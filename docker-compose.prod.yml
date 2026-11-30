@@ -20,6 +20,7 @@ services:
     environment:
       - DB_HOST=db
       - DB_PORT=5432
+      - APP_ENV=production   # switches on the start-up safety checks (tender_app/startup_checks.py)
       - FIREBASE_CREDENTIALS_PATH=/app/secrets/firebase-service-account.json
     volumes:
       # Firebase Admin SDK key — place firebase-service-account.json on the host (gitignored)

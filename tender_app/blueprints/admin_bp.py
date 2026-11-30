@@ -155,3 +155,17 @@ def api_admin_growth_service_visibility(service_row_id):
     cursor.close()
     conn.close()
     return jsonify({"ok": bool(changed)}), (200 if changed else 404)
+
+
+@admin_bp.get("/api/admin/data-freshness")
+def api_admin_data_freshness():
+    """When each scheduled data job last succeeded (planning, funding, awards, the portal index), and which have gone quiet."""
+    if not session.get("logged_in") or not _is_admin():
+        return jsonify({"error": "Forbidden"}), 403
+    from tender_app import freshness
+    conn = _get_db()
+    try:
+        items = freshness.collect(conn.cursor())
+    finally:
+        conn.close()
+    return jsonify({"items": items, "stale": len(freshness.stale_items(items))})

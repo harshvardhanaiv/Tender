@@ -3681,6 +3681,8 @@ def create_app() -> Flask:
         print("WARNING: FLASK_SECRET_KEY not set — using a random key. Sessions will not survive restarts. "
               "Set FLASK_SECRET_KEY in .env to fix this.")
     app.secret_key = _flask_secret
+    from tender_app import startup_checks as _startup_checks
+    _startup_checks.run(os.environ)  # prints unsafe production settings; stops the app only when STRICT_STARTUP=1
     app.config.update(
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
@@ -3802,6 +3804,11 @@ def create_app() -> Flask:
             start_pcs_index(get_db_connection)
         except Exception as _ix_err:
             print("Warning: Could not start the Public Contracts Scotland index:", _ix_err)
+        try:
+            from tender_app.freshness import start_monitor as start_freshness_monitor
+            start_freshness_monitor(get_db_connection)
+        except Exception as _fr_err:
+            print("Warning: Could not start the data freshness monitor:", _fr_err)
         try:
             # Contracts Finder has no keyword filter, so every search scans its whole feed
             # (minutes). Warm that cache at startup and keep it warm, otherwise the first search

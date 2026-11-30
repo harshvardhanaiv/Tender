@@ -132,6 +132,7 @@
 
       /* Coverage in numbers: filled from /api/public/stats, hidden until real figures arrive */
       .cov[hidden] { display: none; }
+      .cov__note { margin-top: 14px; font-size: 12.5px; color: var(--mute); max-width: 720px; }
       .cov { background: var(--panel); border-bottom: 1px solid var(--line); }
       .cov .wrap { padding-top: 26px; padding-bottom: 26px; }
       .cov__lab { font-size: 11.5px; letter-spacing: .08em; color: var(--mute); font-weight: 700; margin-bottom: 14px; }
@@ -247,8 +248,8 @@
             </div>
             <div class="hero__stats">
               <div class="hstat"><b id="heroTenders">&mdash;</b><span>Tenders tracked</span></div>
-              <div class="hstat"><b>18</b><span>Live sources</span></div>
-              <div class="hstat"><b>UK + EU</b><span>Coverage</span></div>
+              <div class="hstat"><b>19</b><span>Live sources</span></div>
+              <div class="hstat"><b>UK-first</b><span>Plus Ireland, EU and more</span></div>
             </div>
           </div>
           <div class="matches" id="heroCard" role="img" aria-label="Example list of top tender matches with fit scores">
@@ -262,7 +263,7 @@
       </div>
     </section>
 
-    <div class="sources" id="sources"><div class="wrap"><span class="lab">LIVE SOURCES</span><span>Find a Tender</span><span>Contracts Finder</span><span>Public Contracts Scotland</span><span>Sell2Wales</span><span>ProContract</span><span>eTenders Ireland</span><span>TED (EU)</span><span>+ 11 more</span></div></div>
+    <div class="sources" id="sources"><div class="wrap"><span class="lab">LIVE SOURCES</span><span>Find a Tender</span><span>Contracts Finder</span><span>Public Contracts Scotland</span><span>Sell2Wales</span><span>ProContract</span><span>eTenders Ireland</span><span>TED (EU)</span><span>+ 12 more</span></div></div>
 
     <div class="cov" id="coverage" hidden><div class="wrap">
       <div class="cov__lab">WHAT IS BEHIND THE SEARCH</div>
@@ -273,6 +274,7 @@
         <div class="cov__item" data-k="planning" hidden><b>&mdash;</b><span>Planning applications</span></div>
         <div class="cov__item" data-k="grants" hidden><b>&mdash;</b><span>Open grants</span></div>
       </div>
+      <p class="cov__note">Award history is deepest for England (Find a Tender and Contracts Finder). Scotland, Wales and Ireland award history is still being added, so supplier and buyer figures there are partial.</p>
     </div></div>
 
     <section class="block" id="workspaces"><div class="wrap">
