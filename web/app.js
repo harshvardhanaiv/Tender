@@ -28477,15 +28477,22 @@ async function renderPricingModalContent() {
       // price_id — these hardcoded values are only the last-resort fallback if that field is
       // ever missing, so keep them matching the net, ex-VAT price.
       const priceVal = p.amount_gbp || (p.plan === "standard" ? "49.99" : "99.99");
-      const cutPrice = p.plan === "standard" ? "99.99" : "199.99";
+      // What a credit buys, from the live per-action cost the server reports (no hard-coded figures).
+      const propCost = Number(state.creditCosts && state.creditCosts.proposal) || 0;
+      const planCredits = Number(p.credits) || 0;
+      const creditNote = propCost > 0 && planCredits > 0
+        ? `One bid proposal costs ${propCost} credits, so about ${Math.floor(planCredits / propCost)} a month`
+        : "";
 
       const featuresList = p.plan === "standard" ? [
         `${p.credits} credits/month`,
+        ...(creditNote ? [creditNote] : []),
         "Multi-portal search & live scraper",
         "AI fit score & tender analytics",
         "Standard email & deadline alerts"
       ] : [
         `${p.credits} credits/month`,
+        ...(creditNote ? [creditNote] : []),
         "Unlimited multi-portal search",
         "Full AI proposal & bid writer suite",
         "Priority alerts & dedicated support"
@@ -28496,9 +28503,9 @@ async function renderPricingModalContent() {
       div.innerHTML = `
         <div class="bl-plan__top">
           <h3>${esc(p.label)}</h3>
-          ${isCurrent ? '<span class="bl-tag bl-tag--green">Current</span>' : '<span class="bl-tag">50% off</span>'}
+          ${isCurrent ? '<span class="bl-tag bl-tag--green">Current</span>' : ""}
         </div>
-        <div class="bl-price"><s>£${cutPrice}</s> <b>£${priceVal}</b> <span>per month + taxes</span></div>
+        <div class="bl-price"><b>£${priceVal}</b> <span>per month + taxes</span></div>
         <ul>${featuresList.map(f => `<li>${esc(f)}</li>`).join("")}</ul>
         <button type="button" class="bl-btn ${isCurrent ? "bl-btn--muted" : (isFeatured ? "bl-btn--gold" : "bl-btn--dark")} btn-pricing-action" data-plan="${esc(p.id)}" data-action="${action}" ${btnDisabled ? "disabled" : ""}>${esc(btnLabel)}</button>
       `;

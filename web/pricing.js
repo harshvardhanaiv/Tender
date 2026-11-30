@@ -233,19 +233,9 @@
 
     // p.amount_gbp comes from /api/billing/catalog, which reads the live Stripe price by
     // price_id. Never hardcode a price here: a stale fallback shows customers a number we
-    // will not charge. The struck-through "was" price is derived from the real one so the
-    // "50% OFF" badge always agrees with the figures next to it.
+    // will not charge. No struck-through "was" price: only the real price is shown.
     const hasPrice = Number.isFinite(Number(p.amount_gbp)) && Number(p.amount_gbp) > 0;
     const priceVal = hasPrice ? String(p.amount_gbp) : "—";
-    // Double the price, keeping ".99" pricing: 49.99 -> 99.99 and 99.99 -> 199.99 (not 99.98 / 199.98),
-    // matching the struck-through figures the in-app billing screen (app.js) shows.
-    const cutPrice = (() => {
-      if (!hasPrice) return "";
-      const price = Number(p.amount_gbp);
-      const endsIn99 = Math.abs((price % 1) - 0.99) < 0.005;
-      const doubled = endsIn99 ? Math.round(price * 2) - 0.01 : price * 2;
-      return (Math.round(doubled * 100) / 100).toString();
-    })();
 
     const featuresList = p.plan === "standard" ? [
       `${p.credits} credits/month`,
@@ -275,14 +265,12 @@
     div.innerHTML = `
       <h3>
         ${p.label}
-        <span class="plan-card__badge" style="background:#ef4444;color:#fff;font-weight:700;margin-left:4px;">50% OFF</span>
         ${btn.current ? '<span class="plan-card__badge">Current</span>' : (featured ? '<span class="plan-card__badge" style="background:#2563eb;color:#fff;">Popular</span>' : '')}
       </h3>
       <div class="plan-card__price">
-        ${hasPrice ? `<span style="text-decoration: line-through; color: #94a3b8; font-size: 0.65em; font-weight: 500; margin-right: 6px;">£${cutPrice}</span>` : ""}
         ${hasPrice ? "£" : ""}${priceVal}<span>/mo + taxes</span>
       </div>
-      <div class="plan-card__price-sub" style="color: #16a34a; font-weight: 600;">50% special discount &middot; Billed monthly</div>
+      <div class="plan-card__price-sub">Billed monthly &middot; cancel any time</div>
       <ul class="plan-card__features" style="margin-bottom: 20px;">
         ${featureItemsHtml}
       </ul>
