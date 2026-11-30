@@ -1535,6 +1535,25 @@ HEADER_LABELS = {
 
 # ── Dynamic non-eTenders document crawler ───────────────────────────────────
 def list_non_etenders_documents(source: str, resource_id: str, detail_url: str = "") -> list[dict[str, str]]:
+    """The documents of a notice on a non-eTenders portal. The notice address may come from the browser, and every document link comes
+    from a web page, so both pass tender_app.url_safety before the server fetches anything (no internal or non-portal addresses)."""
+    from tender_app.url_safety import is_public_http_url, trusted_detail_url
+    cfg = SOURCES.get(source) or {}
+    roots = [cfg.get("site_root"), cfg.get("base_url")]
+    if detail_url:
+        safe = trusted_detail_url(detail_url, "", roots)
+        if not safe:  # the browser's address is not on the portal: use the one we hold for this notice, if any
+            try:
+                safe = trusted_detail_url("", (_get_tender_details_dict(source, resource_id) or {}).get("detail_url") or "", roots)
+            except Exception:
+                safe = ""
+        detail_url = safe
+    docs = _list_non_etenders_documents(source, resource_id, detail_url)
+    return [d for d in docs if not str(d.get("doc_id") or "").lower().startswith(("http://", "https://"))
+            or is_public_http_url(d.get("doc_id"))]
+
+
+def _list_non_etenders_documents(source: str, resource_id: str, detail_url: str = "") -> list[dict[str, str]]:
     if (SOURCES.get(source) or {}).get("type") == "contracts_finder":
         from etenders_scraper.sources.contracts_finder import cf_notice_id, fetch_cf_notice_documents
         if not cf_notice_id(detail_url):
@@ -5739,6 +5758,7 @@ Include every question, in the form's order."""
     _DEEP_JOBS_LOCK = threading.Lock()
 
     @app.post("/api/tender-deep-start")
+    @rate_limit(20, 3600)
     def api_tender_deep_start():
         """Start the crawl in the background and return a job id to poll for live progress."""
         import uuid
@@ -5749,7 +5769,8 @@ Include every question, in the form's order."""
             return jsonify({"ok": False, "error": "unknown tender"}), 404
         refresh = bool(body.get("refresh"))
         job_id = uuid.uuid4().hex[:16]
-        job = {"status": "running", "steps": ["Starting"], "result": None, "error": "", "started": time.time()}
+        job = {"status": "running", "steps": ["Starting"], "result": None, "error": "", "started": time.time(),
+               "owner": session.get("username", "")}
         with _DEEP_JOBS_LOCK:
             for k in [k for k, v in _DEEP_JOBS.items() if time.time() - v["started"] > 1800]:
                 _DEEP_JOBS.pop(k, None)
@@ -5769,7 +5790,7 @@ Include every question, in the form's order."""
     @app.get("/api/tender-deep-status/<job_id>")
     def api_tender_deep_status(job_id: str):
         job = _DEEP_JOBS.get(job_id)
-        if not job:
+        if not job or job.get("owner") != session.get("username", ""):
             return jsonify({"ok": False, "error": "job not found"}), 404
         out = {"ok": True, "status": job["status"], "steps": job["steps"][-12:], "elapsed_s": round(time.time() - job["started"], 1),
                "costs": {"briefing": CREDIT_COST_DEEP_ANALYSIS, "form_answers": CREDIT_COST_FORM_ANSWERS}}
@@ -6903,6 +6924,7 @@ Return this JSON structure:
             return jsonify({"ok": False, "error": str(exc)}), 500
 
     @app.post("/api/summary")
+    @rate_limit(40, 3600)
     @require_credits(CREDIT_COST_SUMMARY, "summary", get_db_connection)
     def api_summary():
         """Generate a brief overview and requirements summary of a tender using DeepSeek."""
@@ -7050,6 +7072,10 @@ Return ONLY valid JSON with no markdown fences:
                     k, res_obj = future.result()
                     summary_parts[k] = res_obj if isinstance(res_obj, dict) else {}
 
+            # If the AI service failed for (nearly) every agent, the summary would be the notice text dressed up as an analysis. Fail
+            # instead: the credit is refunded (5xx) and nothing is cached or put in History.
+            if sum(1 for _v in summary_parts.values() if _v) < 2:
+                return jsonify({"ok": False, "error": "The summary could not be generated just now. Nothing was charged; please try again in a minute."}), 503
             exec_part = summary_parts.get("executive") or {}
             tech_part = summary_parts.get("technical") or {}
             comp_part = summary_parts.get("compliance") or {}
@@ -7059,7 +7085,7 @@ Return ONLY valid JSON with no markdown fences:
                 "title": title,
                 "authority": authority,
                 "overview": exec_part.get("overview") or (description[:350] if description else f"Tender opportunity published by {authority}."),
-                "scope_of_work": tech_part.get("scope_of_work") or [description[:250]] if description else ["Refer to tender documentation for full scope"],
+                "scope_of_work": tech_part.get("scope_of_work") or ([description[:250]] if description else ["Refer to tender documentation for full scope"]),
                 "requirements": tech_part.get("requirements") or [],
                 "eligibility": comp_part.get("eligibility") or ["Refer to tender documentation for mandatory eligibility requirements"],
                 "key_deadlines": comm_part.get("key_deadlines") or {
@@ -7941,6 +7967,7 @@ Return ONLY this JSON structure:
         return jsonify({"ok": True, "plan": plan, "cached": False})
 
     @app.post("/api/proposal")
+    @rate_limit(30, 3600)
     @require_credits(CREDIT_COST_PROPOSAL, "proposal", get_db_connection)
     def api_proposal():
         """Analyze tender details/documents to build a required document checklist and covering letter using DeepSeek."""

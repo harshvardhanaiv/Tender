@@ -10,6 +10,19 @@ from tender_app.credits import InsufficientCredits, consume_credits, refund_cred
 from tender_app.email_svc import send_low_credit
 
 
+def response_status(result) -> int:
+    """The HTTP status of what a Flask handler returned: a Response, a (body, status) tuple, or a bare body (200)."""
+    try:
+        if isinstance(result, tuple):
+            for part in result[1:]:
+                if isinstance(part, int):
+                    return part
+            result = result[0]
+        return int(getattr(result, "status_code", 200) or 200)
+    except Exception:
+        return 200
+
+
 def require_credits(cost: int, reason: str, get_db_connection, skip_if=None):
     """Deduct credits before handler; refund on 5xx failure.
 
@@ -51,6 +64,16 @@ def require_credits(cost: int, reason: str, get_db_connection, skip_if=None):
                     deducted = True
                 conn.close()
                 result = fn(*args, **kwargs)
+                # A handler that catches its own error and returns a 5xx did not deliver what was charged for: refund it, the same
+                # as when it raises (below). A 4xx (bad input) is not refunded here.
+                if deducted and response_status(result) >= 500:
+                    try:
+                        rconn = get_db_connection()
+                        refund_credits(rconn, username, cost, f"refund_{reason}")
+                        rconn.close()
+                    except Exception:
+                        pass
+                    deducted = False
                 # Check low balance after success
                 if deducted:
                     conn2 = get_db_connection()

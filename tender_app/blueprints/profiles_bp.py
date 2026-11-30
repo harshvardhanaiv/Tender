@@ -1184,8 +1184,10 @@ def api_pipeline():
            contracting_authority=EXCLUDED.contracting_authority,
            submission_deadline=EXCLUDED.submission_deadline,
            estimated_value=EXCLUDED.estimated_value, stage=EXCLUDED.stage,
-           notes=EXCLUDED.notes, fit_score=EXCLUDED.fit_score,
-           fit_band=EXCLUDED.fit_band, added_from=COALESCE(pipeline.added_from, EXCLUDED.added_from),
+           notes=CASE WHEN COALESCE(EXCLUDED.notes, '') <> '' THEN EXCLUDED.notes ELSE pipeline.notes END,
+           fit_score=COALESCE(EXCLUDED.fit_score, pipeline.fit_score),
+           fit_band=CASE WHEN COALESCE(EXCLUDED.fit_band, '') <> '' THEN EXCLUDED.fit_band ELSE pipeline.fit_band END,
+           added_from=COALESCE(pipeline.added_from, EXCLUDED.added_from),
            updated_at=CURRENT_TIMESTAMP""",
         (username, tender_key, *fields),
     )
@@ -1210,16 +1212,25 @@ def api_pipeline_item(tender_key):
         notes = body.get("notes")
         if stage and stage not in _PIPELINE_STAGES:
             return jsonify({"error": "invalid stage"}), 400
+        notes = None if notes is None else str(notes)[:20000]
+        changed = 0
         if stage is not None:
             cur.execute(
                 "UPDATE pipeline SET stage=%s, updated_at=CURRENT_TIMESTAMP WHERE username=%s AND tender_key=%s",
                 (stage, username, tender_key),
             )
+            changed += cur.rowcount
         if notes is not None:
             cur.execute(
                 "UPDATE pipeline SET notes=%s, updated_at=CURRENT_TIMESTAMP WHERE username=%s AND tender_key=%s",
                 (notes, username, tender_key),
             )
+            changed += cur.rowcount
+        if (stage is not None or notes is not None) and not changed:
+            conn.rollback()
+            cur.close()
+            conn.close()
+            return jsonify({"ok": False, "error": "That tender is not in your pipeline."}), 404
     conn.commit()
     cur.close()
     conn.close()
