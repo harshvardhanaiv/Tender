@@ -328,7 +328,7 @@ test("every picker outside the filter bar asks for makeDefault: false", () => {
 test("saving a profile auto-selects it only when it is becoming the default", () => {
   const calls = [];
   appLines.forEach((line, i) => { if (/autoSelectFitProfile\(result\.id\)/.test(line)) calls.push(i); });
-  assert.equal(calls.length, 2, "the two profile-save handlers");
+  assert.equal(calls.length, 3, "the profile-save handlers");
   for (const i of calls) {
     const indent = (s) => s.match(/^\s*/)[0].length;
     let j = i - 1;

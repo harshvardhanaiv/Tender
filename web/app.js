@@ -7177,9 +7177,20 @@ function renderEmptyState(container, asCard) {
       <div class="empty-state__msg">${msg}</div>
       ${suggestedHtml}
       ${showCreateBtn ? `
-        <button id="btnEmptyStateCreateProfile" class="btn btn--primary" style="margin-top: 20px; padding: 10px 24px; font-size: 14px; display: inline-flex; align-items: center; gap: 8px;">
-          ＋ Create Company Profile
-        </button>
+        <form id="qsForm" class="qs" style="margin:18px auto 0;max-width:420px;text-align:left;display:grid;gap:10px">
+          <label style="font-size:12.5px;font-weight:600">Company name
+            <input id="qsName" class="input" style="width:100%;margin-top:4px" maxlength="120" placeholder="e.g. Acme Facilities Ltd" autocomplete="organization" required></label>
+          <label style="font-size:12.5px;font-weight:600">What do you sell?
+            <textarea id="qsSell" class="input" style="width:100%;margin-top:4px;min-height:64px" maxlength="600" placeholder="e.g. commercial cleaning, grounds maintenance, security guarding" required></textarea></label>
+          <label style="font-size:12.5px;font-weight:600">Where do you work?
+            <select id="qsWhere" class="input" style="width:100%;margin-top:4px">
+              <option value="">Anywhere in the UK</option>
+              <option>England</option><option>Scotland</option><option>Wales</option><option>Northern Ireland</option><option>Ireland</option>
+            </select></label>
+          <button type="submit" id="qsGo" class="btn btn--primary" style="padding:10px 22px;font-size:14px">Show me matching tenders</button>
+          <div id="qsErr" style="font-size:12px;color:#b91c1c" role="alert"></div>
+          <button type="button" id="btnEmptyStateCreateProfile" class="btn btn--sm" style="justify-self:start;background:none;border:0;color:var(--muted,#64748b);text-decoration:underline;padding:0">Or fill in the full company profile</button>
+        </form>
       ` : ''}
     </div>`;
 
@@ -7194,6 +7205,50 @@ function renderEmptyState(container, asCard) {
     // view and go straight to the creation form — openCpModal would otherwise still make
     // them click "+ New Profile" a second time right after they just clicked this one.
     container.querySelector("#btnEmptyStateCreateProfile")?.addEventListener("click", openCpModalForOnboarding);
+    container.querySelector("#qsForm")?.addEventListener("submit", (ev) => { ev.preventDefault(); quickStartSubmit(container); });
+  }
+}
+
+// First-run quick start: three answers become a default company profile, then the first search runs on what they sell.
+// The full profile form stays available (and the profile can be completed there later).
+async function quickStartSubmit(container) {
+  const val = (id) => (container.querySelector(id)?.value || "").trim();
+  const name = val("#qsName"), sell = val("#qsSell"), where = val("#qsWhere");
+  const err = container.querySelector("#qsErr"), go = container.querySelector("#qsGo");
+  if (!name || !sell) { if (err) err.textContent = "Please add your company name and what you sell."; return; }
+  if (err) err.textContent = "";
+  if (go) { go.disabled = true; go.textContent = "Setting up…"; }
+  try {
+    const profileText = `${name} supplies: ${sell}.` + (where ? ` Works in ${where}.` : " Works across the UK.");
+    const res = await fetch("/api/company-profiles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": _csrfToken || sessionStorage.getItem("tf_csrf") || "" },
+      body: JSON.stringify({
+        id: null, name, profile_text: profileText, is_default: true,
+        meta_json: JSON.stringify({ org_name: name, country: "GB", cov_country: "GB", cov_region: where, business_type: "", quick_start: true }),
+      }),
+    });
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok || !result.id) throw new Error(result.error || "Could not save your profile");
+    await loadCompanyProfiles();
+    const isDefaultChecked = true;
+    if (isDefaultChecked || result.is_default || !state.activeProfileId) {
+      state.defaultProfileId = String(result.id);
+      state.activeProfileId = String(result.id);
+      lsSet(LS_PROFILE, String(result.id));
+      if (typeof populateFitProfileSelect === "function") populateFitProfileSelect();
+      if (typeof populateCompanyProfileDropdown === "function") populateCompanyProfileDropdown();
+      autoSelectFitProfile(result.id);
+    }
+    // Their own words are the search: "a, b, c" already means "a or b or c" in the search box.
+    const terms = sell.split(/[,;\n]+/).map((s) => s.trim()).filter((s) => s.length >= 2).slice(0, 3).join(", ");
+    const box = $("rmSearchKeywordInput") || $("q");
+    if (box) box.value = terms;
+    state.q = terms;
+    search();
+  } catch (e) {
+    if (err) err.textContent = (e && e.message) || "Something went wrong. Please try again.";
+    if (go) { go.disabled = false; go.textContent = "Show me matching tenders"; }
   }
 }
 
