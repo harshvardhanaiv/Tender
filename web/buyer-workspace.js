@@ -171,6 +171,7 @@
     const main = document.getElementById("bwMain");
     setActiveNav(name);
     document.title = `${views[name].title} · Buyer workspace · TenderFlow`;
+    main.classList.remove("bw-main--frame");
     try {
       await views[name].fn({ parts, params, main, isCurrent: () => token === routeToken });
     } catch (err) {
@@ -910,6 +911,38 @@
     return `<div class="bw-table-wrap"><table class="bw-table bw-table--stack"><thead><tr><th>Buyer</th><th>Category</th><th>Supplier</th><th class="num">Value</th><th>Awarded</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }
 
+  // ── first-run checklist ──────────────────────────────────────────────────────────────────────
+  // Four steps, each ticked from the user's own data (never a stored flag), so it stays right across devices. The user can hide
+  // it in this browser; once every step is done it goes away by itself.
+  const GS_HIDE_KEY = "tf_bw_getting_started_hidden";
+  function gsHidden() { try { return localStorage.getItem(GS_HIDE_KEY) === "1"; } catch { return false; } }
+  function gsSetHidden() { try { localStorage.setItem(GS_HIDE_KEY, "1"); } catch { /* storage blocked */ } }
+  function gettingStartedSteps(d, org, verification) {
+    const verified = !verification || verification.verified !== false;
+    const steps = [];
+    if (!verified) steps.push({ key: "verify", title: "Verify your public-body account", hint: "Sign in with your work email (for example name@camden.gov.uk) or ask an administrator", href: "#/settings", done: false });
+    steps.push(
+      { key: "org", title: "Choose your organisation", hint: "Shows your contracts ending soon and the peers you are compared with", href: "#/settings", done: Boolean(org) },
+      { key: "follow", title: "Follow a category in Market Radar", hint: "See who buys it, from whom and for roughly what", href: "#/radar", done: Boolean(d && d.watchlist && d.watchlist.count > 0) },
+      { key: "engage", title: "Plan your first market engagement", hint: "Scope it, pick suppliers, draft the notice", href: "#/engagements", done: Boolean(d && d.engagements && d.engagements.total > 0), locked: !verified },
+    );
+    return steps;
+  }
+  function gettingStartedHtml(d, org, verification) {
+    const steps = gettingStartedSteps(d, org, verification);
+    const n = steps.filter((x) => x.done).length;
+    if (n === steps.length) { gsSetHidden(); return ""; }
+    if (gsHidden()) return "";
+    const next = steps.find((x) => !x.done);
+    return `<section class="bw-gs" aria-label="Getting started"><div class="bw-gs__top"><h2>Get started</h2><span>${n} of ${steps.length} done</span>
+      <div class="bw-gs__bar" role="progressbar" aria-valuemin="0" aria-valuemax="${steps.length}" aria-valuenow="${n}"><i style="width:${Math.round((n / steps.length) * 100)}%"></i></div>
+      <button type="button" class="bw-gs__x" data-action="gs-hide" aria-label="Hide getting started" title="Hide">×</button></div>
+      <ol class="bw-gs__list">${steps.map((x, i) => `<li class="bw-gs__step${x.done ? " is-done" : ""}${next && next.key === x.key ? " is-next" : ""}">
+        <a ${x.done ? 'tabindex="-1" aria-disabled="true"' : `href="${x.href}"`}><span class="bw-gs__tick">${x.done ? "✓" : i + 1}</span><span><b>${esc(x.title)}</b><small>${esc(x.hint)}</small></span></a></li>`).join("")}</ol></section>`;
+  }
+  BW.gettingStartedSteps = gettingStartedSteps;
+  BW.gettingStartedHtml = gettingStartedHtml;
+
   async function renderDashboard(ctx) {
     ctx.main.innerHTML = `<div class="bw-page"><div class="bw-head"><h1>Dashboard</h1><p>${S.org ? `Procurement view for ${esc(S.org.name)}.` : "Choose your organisation to see your own contract renewals and the peers you are compared with."}</p></div>${skeleton(4)}</div>`;
     const d = await api("/api/buyer-workspace/dashboard");
@@ -920,6 +953,7 @@
     const unavailable = new Set(d.unavailable || []);
     const html = [
       `<div class="bw-page"><div class="bw-head"><h1>Dashboard</h1><p>${S.org ? `Procurement view for ${esc(S.org.name)}.` : "Choose your organisation to see your own contract renewals and the peers you are compared with."}</p></div>`,
+      gettingStartedHtml(d, S.org, S.verification),
       S.org ? "" : `<div class="bw-note bw-note--info"><strong>Choose your organisation.</strong> It lets TenderFlow show the contracts you have ending soon and compare you with similar buyers. <a class="bw-link" href="#/settings">Choose it now</a></div>`,
       `<div class="bw-grid bw-grid--4">`,
       stat("Contracts ending in the next 6 months", renewals ? fmtInt(renewals.count) : "–", renewals ? "from published award notices" : (unavailable.has("renewals") ? "could not be loaded" : "choose your organisation"), null),
@@ -1029,6 +1063,7 @@
         case "not-awarded-more": moreNotAwarded(); break;
         case "similar-suppliers": await openSimilarSuppliers(target.dataset.supplier); break;
         case "drawer-close": closeDrawer(); break;
+        case "gs-hide": gsSetHidden(); { const gs = target.closest(".bw-gs"); if (gs) gs.remove(); } break;
         case "peers-page": radar.peers.page = Number(target.dataset.page); await refreshPeers(); break;
         case "unfollow": await saveWatchlist(S.watchlist.filter((c) => c.key !== target.dataset.key)); toast("Stopped following"); if (parseHash().parts[0] === "watchlist") renderWatchlist({ main: document.getElementById("bwMain"), isCurrent: () => true }); break;
         case "org-use": await setOrganisation(target.dataset.name); navigate("#/dashboard"); break;
@@ -1150,6 +1185,18 @@
     main.parentElement.insertBefore(note, main);
   }
 
+  // Buyer intelligence, Planning leads and Funding are existing pages: shown here inside the buyer workspace (own menu kept)
+  // as an embedded frame of the page, so the buyer never leaves this shell.
+  function frameView(path) {
+    return async (ctx) => {
+      const q = ctx.params.toString();
+      ctx.main.classList.add("bw-main--frame");
+      ctx.main.innerHTML = `<iframe class="bw-frame" title="" src="${path}?embed=1${q ? "&" + esc(q) : ""}"></iframe>`;
+    };
+  }
+  BW.registerView("buyers", frameView("/buyers"), "Buyer intelligence");
+  BW.registerView("planning", frameView("/planning"), "Planning leads");
+  BW.registerView("funding", frameView("/funding"), "Funding");
   BW.registerView("dashboard", renderDashboard, "Dashboard");
   BW.registerView("radar", renderRadar, "Market Radar");
   BW.registerView("watchlist", renderWatchlist, "Followed categories");

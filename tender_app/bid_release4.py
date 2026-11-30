@@ -118,7 +118,14 @@ def addressee(stage1) -> str:
     a = re.split(r",?\s*(?:M|T|Tel|Mob|Mobile|Phone|Email|E-?mail)\b\.?\s*:", a, maxsplit=1, flags=re.I)[0]
     a = re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "", a)
     a = re.sub(r"\+?\d[\d\s()-]{7,}", "", a)
-    return a.strip(" ,;()")
+    # A sentence is not an addressee: "Victoria Moore (contact name on notice); tenders to be submitted by email to"
+    a = re.sub(r"\([^)]*\)", "", a)
+    a = re.split(r"\s*;\s*|\.\s+(?=[A-Z])", a, maxsplit=1)[0]
+    a = a.strip(" ,;()")
+    if re.search(r"\b(tenders?|submitted|submit|should|must|please|email|by post)\b", a, re.I) or len(a) > 80:
+        m = re.match(r"[A-Z][a-z'’-]+(?: [A-Z][a-z'’-]+){1,2}", a)
+        return m.group(0) if m else ""
+    return a
 
 
 # ---- N5: deadline with its time zone --------------------------------------------------------------------------------

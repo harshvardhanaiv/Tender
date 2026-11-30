@@ -11,11 +11,28 @@
     try { localStorage.setItem("tf_role", next === "buyer" ? "buyer" : "supplier"); } catch (e) { /* storage blocked */ }
     location.href = next === "buyer" ? "/buyer-workspace" : "/";
   };
+  // Embedded: the buyer workspace shows Buyer intelligence, Planning leads and Funding inside its own page (an iframe of
+  // /buyers?embed=1 ...), so only the section itself is drawn: no top bar, no side menu, no redirects.
+  var embedded = false;
+  try { embedded = window.top !== window && /(^|[?&])embed=1(&|$)/.test(location.search); } catch (e) { embedded = false; }
+  if (embedded) {
+    document.documentElement.classList.add("tf-embed", "role-buyer");
+    var est = document.createElement("style");
+    est.textContent = "html.tf-embed .tf-masthead, html.tf-embed .tf-rail { display: none !important; }" +
+      "html.tf-embed .tf-body { display: block !important; }" +
+      "html.tf-embed, html.tf-embed body, html.tf-embed body.tf-shell { --tf-rail: 0px !important; --tf-head: 0px !important; }" +
+      "html.tf-embed #tenderSearchHead { display: none !important; }";
+    document.head.appendChild(est);
+    return;
+  }
   if (role !== "buyer") return;
 
   var path = (location.pathname.replace(/\/+$/, "") || "/");
   var BUYER_PATH = /^\/(buyer-workspace|buyers|planning|funding)(\/|$)/;
   if (!BUYER_PATH.test(path)) { location.replace("/buyer-workspace"); return; }
+  // A buyer opening one of the three market-intelligence addresses directly lands in the buyer workspace, on that page.
+  var inWs = /^\/(buyers|planning|funding)(\/|$)/.exec(path);
+  if (inWs) { location.replace("/buyer-workspace#/" + inWs[1] + (location.search ? "?" + location.search.slice(1) : "")); return; }
 
   document.documentElement.classList.add("role-buyer");
 
@@ -42,7 +59,8 @@
     "html.role-buyer #btnAivDashboard, html.role-buyer #navGrowthGroup, html.role-buyer #btnGrowthStudio,",
     "html.role-buyer #btnAnswerBank, html.role-buyer #btnDropdownCompanyProfiles, html.role-buyer #btnUserDocuments,",
     "html.role-buyer #btnHistory, html.role-buyer #btnProfile, html.role-buyer #btnConnectionsNav, html.role-buyer #navBilling,",
-    "html.role-buyer #linkBuyerWorkspace,",
+    "html.role-buyer #linkBuyerWorkspace, html.role-buyer #btnUploadCustomTender, html.role-buyer #btnCredits,",
+    "html.role-buyer #btnTeam, html.role-buyer #btnIntegrations, html.role-buyer #headerPlanBadge,",
     "html.role-buyer .tf-rail__group:has(> [data-i18n=\"group_bid_content\"]),",
     "html.role-buyer .tf-rail__group:has(> [data-i18n=\"group_account\"]) { display: none !important; }"
   ].join("\n");
@@ -74,14 +92,21 @@
       var sw = [].find.call(list.querySelectorAll("a.tf-nav"), function (a) { return a.getAttribute("href") === "/"; });
       var swGroup = sw && sw.previousElementSibling;
       var anchor = swGroup || null;
-      var add = [group("Market intelligence"), link("/buyers", ICON_BUYER, "Buyer intelligence"), link("/planning", ICON_PLAN, "Planning leads"), link("/funding", ICON_FUND, "Funding")];
-      add.forEach(function (el) { list.insertBefore(el, anchor); });
+      // (Buyer intelligence, Planning leads and Funding are links in buyer-workspace.html itself.)
       // Buyers have no way across to the supplier workspace from here (buyer pricing will be separate).
       if (sw) sw.remove();
       if (swGroup) swGroup.remove();
       return;
     }
 
+    // Main app (Buyer intelligence, Planning leads, Funding): brand it as the buyer portal, not the supplier "Bid workspace".
+    var sub = document.querySelector(".tf-brand__sub");
+    if (sub) sub.textContent = "Market research and engagement for public sector buyers";
+    var nm = document.querySelector(".tf-brand__name");
+    if (nm && !nm.querySelector(".bw-badge-buyers")) {
+      var bd = document.createElement("span"); bd.className = "plan-badge plan-badge--pro bw-badge-buyers"; bd.textContent = "BUYERS";
+      bd.style.marginLeft = "8px"; nm.appendChild(bd);
+    }
     // Main app: relabel the first group, then put the buyer workspace first and a switch at the bottom.
     var top = list.querySelector(".tf-rail__group--top .tf-rail__group-text");
     if (top) { top.removeAttribute("data-i18n"); top.textContent = "Buyer portal"; }

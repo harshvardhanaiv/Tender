@@ -363,3 +363,28 @@
   .bw-head h1 { font-size: 22px; }
   .bw-grid--4, .bw-grid--3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* First-run checklist on the buyer dashboard */
+.bw-gs { margin: 0 0 16px; padding: 14px 16px; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 12px; background: var(--panel); }
+.bw-gs__top { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.bw-gs__top h2 { margin: 0; font-size: 15px; }
+.bw-gs__top span { font-size: 12.5px; color: var(--mute); white-space: nowrap; }
+.bw-gs__bar { flex: 1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.bw-gs__bar i { display: block; height: 100%; background: var(--accent); transition: width 0.3s; }
+.bw-gs__x { border: 0; background: none; color: var(--mute); font-size: 20px; line-height: 1; cursor: pointer; padding: 2px 8px; }
+.bw-gs__list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.bw-gs__step a { display: flex; gap: 10px; align-items: flex-start; height: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; color: inherit; text-decoration: none; }
+.bw-gs__step a:hover { border-color: var(--accent); }
+.bw-gs__step b { display: block; font-size: 13.5px; }
+.bw-gs__step small { display: block; margin-top: 2px; font-size: 12px; color: var(--mute); }
+.bw-gs__tick { flex: none; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--bw-line-strong); display: grid; place-items: center; font-size: 12px; font-weight: 700; color: var(--mute); }
+.bw-gs__step.is-next a { border-color: var(--accent); background: var(--bw-accent-soft); }
+.bw-gs__step.is-next .bw-gs__tick { border-color: var(--accent); color: var(--accent); }
+.bw-gs__step.is-done a { cursor: default; opacity: 0.75; }
+.bw-gs__step.is-done .bw-gs__tick { background: var(--accent); border-color: var(--accent); color: #fff; }
+.bw-gs__step.is-done b { text-decoration: line-through; font-weight: 500; color: var(--mute); }
+@media (max-width: 640px) { .bw-gs__top { flex-wrap: wrap; } .bw-gs__bar { flex-basis: 100%; order: 3; } }
+
+/* Buyer intelligence, Planning leads and Funding: the existing page shown in a frame filling the content area */
+.bw-main.bw-main--frame { padding: 0; overflow: hidden; display: flex; }
+.bw-frame { flex: 1 1 auto; width: 100%; height: 100%; border: 0; display: block; background: var(--paper); }

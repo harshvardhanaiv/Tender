@@ -14,6 +14,15 @@
   var ROLES = ["owner", "admin", "member", "viewer"];
   var ROLE_HELP = { owner: "Everything, including deleting the team", admin: "Manage members and anyone's items", member: "Share tenders, comment, update stage, add tasks", viewer: "Read only" };
 
+  var SV = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
+  var ICON = {
+    copy: SV + '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>',
+    check: SV + '<path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+    download: SV + '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg>',
+    calAdd: SV + '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4M12 13v4.5M9.75 15.25h4.5"/></svg>',
+    refresh: SV + '<path d="M20 11a8 8 0 0 0-14.5-3.5M4 4v4h4M4 13a8 8 0 0 0 14.5 3.5M20 20v-4h-4"/></svg>'
+  };
+
   function addStyle() {
     if (document.getElementById("tmStyle")) return;
     var s = document.createElement("style");
@@ -38,7 +47,43 @@
       ".tm-muted{color:var(--muted,#64748b);font-size:12.5px}.tm-err{color:#b91c1c;font-size:12.5px;min-height:16px}.tm-ok{color:#15803d;font-size:12.5px}" +
       ".tm-cm{background:var(--ground,#f8fafc);border-radius:8px;padding:8px 10px;margin-top:6px}.tm-cm p{margin:0 0 6px;font-size:12.5px}" +
       ".tm-card{border:1px solid var(--line,#e2e8f0);border-radius:10px;padding:12px 14px;margin:0 0 12px}.tm-card h3{margin:0 0 6px;font-size:14px}" +
-      ".tm-link{font:inherit;font-size:12.5px;background:var(--ground,#f1f5f9);padding:6px 8px;border-radius:6px;word-break:break-all;display:block;margin:6px 0}";
+      ".tm-link{font:inherit;font-size:12.5px;background:var(--ground,#f1f5f9);padding:6px 8px;border-radius:6px;word-break:break-all;display:block;margin:6px 0}" +
+      ".tm-dlg{position:absolute;inset:0;z-index:5;background:rgba(15,23,42,.5);display:flex;align-items:center;justify-content:center;padding:16px}" +
+      ".tm-dlg__box{background:var(--panel,#fff);color:var(--ink,#0f172a);border-radius:16px;padding:24px;width:min(460px,100%);box-shadow:0 18px 50px rgba(0,0,0,.35)}" +
+      ".tm-dlg__box h3{margin:0 0 8px;font-size:19px}.tm-dlg__box p{margin:0 0 20px;font-size:15px;line-height:1.5;color:var(--muted,#475569)}" +
+      ".tm-btn--danger{background:#b91c1c;border-color:#b91c1c}.tm-box{position:relative}" +
+      ".tm-linkbox{display:flex;align-items:center;gap:6px;border:1px solid var(--line,#cbd5e1);border-radius:12px;padding:6px 6px 6px 14px;background:var(--ground,#f8fafc);margin:10px 0 4px}" +
+      ".tm-linkbox code{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;user-select:all}" +
+      ".tm-ibtn{flex:none;width:40px;height:40px;border-radius:9px;border:0;background:transparent;color:var(--ink,#334155);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;text-decoration:none}" +
+      ".tm-ibtn:hover{background:rgba(15,23,42,.08)}.tm-ibtn:focus-visible{outline:3px solid rgba(15,118,110,.35)}" +
+      ".tm-ibtn--p{background:var(--teal,#0f766e);color:#fff}.tm-ibtn--p:hover{background:var(--teal,#0f766e);filter:brightness(1.1)}" +
+      ".tm-menuwrap{position:relative;flex:none}.tm-menu{position:absolute;right:0;top:46px;z-index:6;min-width:230px;background:var(--panel,#fff);border:1px solid var(--line,#e2e8f0);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.22);padding:6px}" +
+      ".tm-menu[hidden]{display:none}.tm-menu a{display:block;padding:11px 14px;border-radius:8px;color:inherit;text-decoration:none;font-size:15px}.tm-menu a:hover{background:rgba(15,23,42,.07)}" +
+      ".tm-btn--link{border-color:transparent;color:var(--muted,#475569);gap:8px;padding:0 6px}.tm-btn--link:hover{color:var(--ink,#0f172a);text-decoration:underline}.tm-btn svg{margin-right:6px}.tm-btn--link svg{margin-right:0}" +
+      /* larger, easier to read and tap: text 15px, controls 44px high, wider panel, plain-language set-up steps */
+      ".tm-box{width:min(1080px,100%);min-height:min(620px,88vh);border-radius:18px;font-size:15px}" +
+      ".tm-head{padding:20px 28px}.tm-head h2{font-size:22px}.tm-head small{font-size:14px}.tm-x{font-size:30px;padding:0 6px}" +
+      ".tm-tabs{padding:10px 24px 0}.tm-tab{font-size:15px;padding:12px 16px}" +
+      ".tm-body{padding:26px 28px 30px}" +
+      ".tm-in,.tm-sel{font-size:15px;padding:0 14px;height:46px;border-radius:10px}.tm-in{flex:1 1 240px}" +
+      ".tm-btn{font-size:15px;padding:0 20px;height:46px;border-radius:10px;font-weight:600;display:inline-flex;align-items:center;text-decoration:none}" +
+      ".tm-btn--p:hover{filter:brightness(1.08)}.tm-btn:focus-visible,.tm-in:focus-visible,.tm-sel:focus-visible{outline:3px solid rgba(15,118,110,.35);outline-offset:1px}" +
+      ".tm-tbl{font-size:14.5px}.tm-tbl th{font-size:12.5px;padding:10px}.tm-tbl td{padding:12px 10px}" +
+      ".tm-muted{font-size:14px;line-height:1.5}.tm-err{font-size:14px;min-height:20px}.tm-ok{font-size:14px}" +
+      ".tm-card{padding:18px 20px;border-radius:14px}.tm-card h3{font-size:17px;margin-bottom:8px}" +
+      ".tm-hero{text-align:center;padding:6px 0 22px}.tm-hero h3{font-size:26px;margin:0 0 8px;letter-spacing:-.01em}.tm-hero p{margin:0 auto;max-width:560px;color:var(--muted,#64748b);font-size:16px;line-height:1.5}" +
+      ".tm-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin:0 0 24px}" +
+      ".tm-tile{border:1px solid var(--line,#e2e8f0);border-radius:14px;padding:18px;background:var(--ground,#f8fafc)}.tm-tile b{display:block;font-size:16px;margin:8px 0 4px}.tm-tile span{color:var(--muted,#64748b);font-size:14px;line-height:1.45}" +
+      ".tm-ico{width:40px;height:40px;border-radius:12px;background:var(--teal,#0f766e);color:#fff;display:flex;align-items:center;justify-content:center;font-size:20px}" +
+      ".tm-setup{max-width:680px;margin:0 auto}.tm-setup label{display:block;font-weight:700;font-size:15px;margin:0 0 8px}" +
+      ".tm-big .tm-in{height:54px;font-size:17px}.tm-big .tm-btn{height:54px;font-size:16px;padding:0 28px}" +
+      ".tm-chips{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 14px}.tm-chip{font:inherit;font-size:14px;border:1px solid var(--line,#cbd5e1);background:none;color:inherit;border-radius:999px;padding:6px 14px;cursor:pointer}.tm-chip:hover{border-color:var(--teal,#0f766e);color:var(--teal,#0f766e)}" +
+      ".tm-steps{display:flex;gap:10px;justify-content:center;margin:0 0 22px;font-size:14px;color:var(--muted,#64748b)}.tm-steps b{color:var(--ink,#0f172a)}" +
+      ".tm-step{display:inline-flex;align-items:center;gap:8px}.tm-step i{font-style:normal;width:26px;height:26px;border-radius:50%;background:var(--line,#e2e8f0);display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:13px}.tm-step.is-on i{background:var(--teal,#0f766e);color:#fff}.tm-step.is-on{color:var(--ink,#0f172a);font-weight:600}" +
+      ".tm-roles{display:grid;gap:8px;margin:0 0 14px}.tm-role{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--line,#cbd5e1);border-radius:12px;padding:12px 14px;cursor:pointer}.tm-role input{margin-top:4px;width:18px;height:18px}.tm-role.is-on{border-color:var(--teal,#0f766e);background:rgba(15,118,110,.07)}.tm-role b{display:block;font-size:15px}.tm-role span{font-size:13.5px;color:var(--muted,#64748b)}" +
+      ".tm-added{display:flex;flex-direction:column;gap:6px;margin:14px 0}.tm-added div{background:rgba(21,128,61,.09);color:#166534;border-radius:10px;padding:9px 14px;font-size:14.5px}" +
+      ".tm-empty{text-align:center;padding:34px 10px;color:var(--muted,#64748b);font-size:15px;line-height:1.5}.tm-empty b{display:block;color:var(--ink,#0f172a);font-size:18px;margin-bottom:6px}" +
+      "@media(max-width:640px){.tm-body{padding:18px 16px}.tm-head{padding:16px}.tm-hero h3{font-size:21px}}";
     document.head.appendChild(s);
   }
 
@@ -54,6 +99,26 @@
     document.addEventListener("keydown", onKey);
     document.body.appendChild(ov);
     return ov;
+  }
+
+  // In-panel replacements for the browser's confirm() and alert() pop-ups.
+  function ask(title, message, okLabel, danger) {
+    return new Promise(function (resolve) {
+      if (!ov) { resolve(false); return; }
+      var d = document.createElement("div");
+      d.className = "tm-dlg";
+      d.innerHTML = '<div class="tm-dlg__box" role="alertdialog" aria-modal="true" aria-label="' + esc(title) + '"><h3>' + esc(title) + '</h3><p>' + esc(message) + '</p>' +
+        '<div class="tm-row" style="justify-content:flex-end;margin:0"><button type="button" class="tm-btn" data-no>' + (okLabel ? "Cancel" : "OK") + '</button>' +
+        (okLabel ? '<button type="button" class="tm-btn tm-btn--p' + (danger ? " tm-btn--danger" : "") + '" data-yes>' + esc(okLabel) + '</button>' : "") + '</div></div>';
+      var done = function (v) { document.removeEventListener("keydown", key, true); d.remove(); resolve(v); };
+      var key = function (e) { if (e.key === "Escape") { e.stopPropagation(); done(false); } };
+      document.addEventListener("keydown", key, true);
+      d.addEventListener("mousedown", function (e) { if (e.target === d) done(false); });
+      d.querySelector("[data-no]").addEventListener("click", function () { done(false); });
+      var y = d.querySelector("[data-yes]"); if (y) y.addEventListener("click", function () { done(true); });
+      ov.appendChild(d);
+      (y || d.querySelector("[data-no]")).focus();
+    });
   }
 
   // ───────────────────────── Team ─────────────────────────
@@ -78,15 +143,33 @@
     if (d._status && d._status >= 400 && !d.team && d.error) { tabs.hidden = true; body.innerHTML = '<p class="tm-err">' + esc(d.error) + '</p>'; return; }
     if (!d.team) {
       tabs.hidden = true;
-      body.innerHTML = '<div class="tm-card"><h3>Create a team workspace</h3><p class="tm-muted">A team shares a tender pipeline, comments and tasks. You become its owner and can add colleagues by their sign-in email (they need an account first).</p>' +
-        '<div class="tm-row"><input id="tmName" class="tm-in" maxlength="80" placeholder="Team name, e.g. Bid team"><button id="tmCreate" class="tm-btn tm-btn--p" type="button">Create team</button></div><div id="tmErr" class="tm-err"></div></div>';
-      body.querySelector("#tmCreate").addEventListener("click", function () {
-        var name = body.querySelector("#tmName").value.trim();
-        if (!name) { body.querySelector("#tmErr").textContent = "Give the team a name."; return; }
-        api("/api/team", "POST", { name: name }).then(function (r) { if (r.ok) load(); else body.querySelector("#tmErr").textContent = r.error || "Could not create the team."; });
-      });
+      body.innerHTML = stepsHtml(1) +
+        '<div class="tm-hero"><h3>Bid together, in one place</h3><p>Set up a team workspace in under a minute. Everyone sees the same tenders, who is doing what, and what has been said.</p></div>' +
+        '<div class="tm-tiles">' +
+        '<div class="tm-tile"><div class="tm-ico">&#9776;</div><b>Shared pipeline</b><span>Share the tenders you are tracking so the whole team works from one list.</span></div>' +
+        '<div class="tm-tile"><div class="tm-ico">&#10003;</div><b>Tasks with owners</b><span>Assign work with a due date, for example "Draft the method statement".</span></div>' +
+        '<div class="tm-tile"><div class="tm-ico">&#9993;</div><b>Comments on each tender</b><span>Keep notes and decisions on the tender itself, not in email threads.</span></div></div>' +
+        '<div class="tm-setup tm-big"><label for="tmName">What is your team called?</label>' +
+        '<div class="tm-chips">' + ["Bid team", "Tender response team", "Sales and bids"].map(function (n) { return '<button type="button" class="tm-chip" data-name="' + esc(n) + '">' + esc(n) + '</button>'; }).join("") + '</div>' +
+        '<div class="tm-row"><input id="tmName" class="tm-in" maxlength="80" placeholder="Type a name, e.g. Bid team" autocomplete="off"><button id="tmCreate" class="tm-btn tm-btn--p" type="button">Create team</button></div>' +
+        '<div id="tmErr" class="tm-err"></div><p class="tm-muted">You become the owner. Next you can invite colleagues by their sign-in email; they need a TenderFlow account first.</p></div>';
+      var nameIn = body.querySelector("#tmName");
+      Array.prototype.forEach.call(body.querySelectorAll(".tm-chip"), function (c) { c.addEventListener("click", function () { nameIn.value = c.getAttribute("data-name"); nameIn.focus(); }); });
+      var create = function () {
+        var name = nameIn.value.trim();
+        if (!name) { body.querySelector("#tmErr").textContent = "Give the team a name, or pick one above."; nameIn.focus(); return; }
+        var btn = body.querySelector("#tmCreate"); btn.disabled = true; btn.textContent = "Creating…";
+        api("/api/team", "POST", { name: name }).then(function (r) {
+          if (r.ok) { T.setup = true; T.added = []; load(); }
+          else { btn.disabled = false; btn.textContent = "Create team"; body.querySelector("#tmErr").textContent = r.error || "Could not create the team."; }
+        });
+      };
+      body.querySelector("#tmCreate").addEventListener("click", create);
+      nameIn.addEventListener("keydown", function (e) { if (e.key === "Enter") create(); });
+      setTimeout(function () { nameIn.focus(); }, 50);
       return;
     }
+    if (T.setup) { renderInviteStep(body, tabs, d); return; }
     ov.querySelector(".tm-head h2").textContent = d.team.name;
     ov.querySelector(".tm-head small").textContent = "Your role: " + d.team.role;
     tabs.hidden = false;
@@ -96,6 +179,48 @@
     }).join("");
     Array.prototype.forEach.call(tabs.querySelectorAll(".tm-tab"), function (b) { b.addEventListener("click", function () { T.tab = b.getAttribute("data-tab"); render(); }); });
     if (T.tab === "tasks") renderTasks(body); else if (T.tab === "members") renderMembers(body); else renderPipeline(body);
+  }
+
+  function stepsHtml(n) {
+    return '<div class="tm-steps"><span class="tm-step' + (n === 1 ? " is-on" : "") + '"><i>1</i>Name your team</span><span>&rarr;</span><span class="tm-step' + (n === 2 ? " is-on" : "") + '"><i>2</i>Invite colleagues</span></div>';
+  }
+
+  // Second set-up step, shown right after the team is created: invite people (optional), then land on the shared pipeline.
+  function renderInviteStep(body, tabs, d) {
+    tabs.hidden = true;
+    ov.querySelector(".tm-head h2").textContent = d.team.name;
+    ov.querySelector(".tm-head small").textContent = "Team created";
+    var roles = [["member", "Member", "Shares tenders, comments, updates stages and adds tasks. Right for most colleagues."],
+      ["viewer", "Viewer", "Can look but not change anything. Good for managers or partners."],
+      ["admin", "Admin", "Everything a member can do, plus managing the team's members."]];
+    var added = (T.added || []).map(function (a) { return '<div>&#10003; ' + esc(a) + ' added</div>'; }).join("");
+    body.innerHTML = stepsHtml(2) +
+      '<div class="tm-hero"><h3>Invite your colleagues</h3><p>Add the people who will work on tenders with you. You can skip this and do it later from the Members tab.</p></div>' +
+      '<div class="tm-setup tm-big"><label for="mbEmail">Their sign-in email</label>' +
+      '<div class="tm-row"><input id="mbEmail" class="tm-in" type="email" placeholder="name@company.com" autocomplete="off"></div>' +
+      '<label>What can they do?</label><div class="tm-roles">' + roles.map(function (r, i) {
+        return '<label class="tm-role' + (i === 0 ? " is-on" : "") + '"><input type="radio" name="mbRoleR" value="' + r[0] + '"' + (i === 0 ? " checked" : "") + '><div><b>' + r[1] + '</b><span>' + r[2] + '</span></div></label>';
+      }).join("") + '</div>' +
+      '<div class="tm-row"><button id="mbAdd" class="tm-btn tm-btn--p" type="button">Add colleague</button><button id="mbDone" class="tm-btn" type="button">' + (T.added && T.added.length ? "Finish" : "Skip for now") + '</button></div>' +
+      '<div id="tmErr" class="tm-err"></div><div class="tm-added">' + added + '</div></div>';
+    var emailIn = body.querySelector("#mbEmail");
+    Array.prototype.forEach.call(body.querySelectorAll(".tm-role input"), function (r) {
+      r.addEventListener("change", function () { Array.prototype.forEach.call(body.querySelectorAll(".tm-role"), function (l) { l.classList.toggle("is-on", l.querySelector("input").checked); }); });
+    });
+    var done = function () { T.setup = false; T.tab = "pipeline"; load(); };
+    var add = function () {
+      var em = emailIn.value.trim();
+      if (!em) { body.querySelector("#tmErr").textContent = "Type their email, or press Skip for now."; emailIn.focus(); return; }
+      var role = body.querySelector('input[name="mbRoleR"]:checked').value;
+      api("/api/team/members", "POST", { username: em, role: role }).then(function (r) {
+        if (r.ok) { (T.added = T.added || []).push(em); load(); }
+        else body.querySelector("#tmErr").textContent = (r.error || "Could not add them.") + " They may need to sign up to TenderFlow first.";
+      });
+    };
+    body.querySelector("#mbAdd").addEventListener("click", add);
+    body.querySelector("#mbDone").addEventListener("click", done);
+    emailIn.addEventListener("keydown", function (e) { if (e.key === "Enter") add(); });
+    setTimeout(function () { emailIn.focus(); }, 50);
   }
 
   function memberOptions(sel, withNone) {
@@ -109,7 +234,7 @@
     if (canEdit()) {
       h += '<div class="tm-row"><select id="tmMine" class="tm-sel" style="flex:1 1 260px"><option value="">Share a tender from my pipeline…</option></select><button id="tmShare" class="tm-btn tm-btn--p" type="button">Share with team</button></div><div id="tmErr" class="tm-err"></div>';
     }
-    if (!items.length) h += '<p class="tm-muted">Nothing shared yet. Track tenders in your own Pipeline, then share the ones the team should work on.</p>';
+    if (!items.length) h += '<div class="tm-empty"><b>No tenders shared yet</b>Track a tender in your own Pipeline, then pick it in the box above and press &ldquo;Share with team&rdquo;. Your colleagues will see it here.</div>';
     else {
       h += '<table class="tm-tbl"><thead><tr><th>Tender</th><th>Deadline</th><th>Stage</th><th>Owner</th><th></th></tr></thead><tbody>';
       items.forEach(function (it) {
@@ -128,7 +253,7 @@
     if (canEdit()) fillMine(body);
     Array.prototype.forEach.call(body.querySelectorAll("[data-stage]"), function (s) { s.addEventListener("change", function () { patchItem(s.getAttribute("data-stage"), { stage: s.value }); }); });
     Array.prototype.forEach.call(body.querySelectorAll("[data-assign]"), function (s) { s.addEventListener("change", function () { patchItem(s.getAttribute("data-assign"), { assignee: s.value }); }); });
-    Array.prototype.forEach.call(body.querySelectorAll("[data-rm]"), function (b) { b.addEventListener("click", function () { if (window.confirm("Remove this tender from the team pipeline? It stays in your own pipeline.")) api("/api/team/items/" + encodeURIComponent(b.getAttribute("data-rm")), "DELETE").then(load); }); });
+    Array.prototype.forEach.call(body.querySelectorAll("[data-rm]"), function (b) { b.addEventListener("click", function () { ask("Remove this tender?", "It is removed from the team pipeline for everyone. It stays in your own pipeline.", "Remove").then(function (ok) { if (ok) api("/api/team/items/" + encodeURIComponent(b.getAttribute("data-rm")), "DELETE").then(load); }); }); });
     Array.prototype.forEach.call(body.querySelectorAll("[data-cm]"), function (b) { b.addEventListener("click", function () { var k = b.getAttribute("data-cm"); T.openComments[k] = !T.openComments[k]; render(); }); });
     Array.prototype.forEach.call(body.querySelectorAll("[data-cmbox]"), function (box) { loadComments(box); });
   }
@@ -150,7 +275,7 @@
 
   function patchItem(key, patch) {
     api("/api/team/items/" + encodeURIComponent(key), "PATCH", patch).then(function (r) {
-      if (!r.ok) { window.alert(r.error || "Could not save that change."); }
+      if (!r.ok) { ask("Could not save", r.error || "Could not save that change.").then(load); return; }
       load();
     });
   }
@@ -173,7 +298,7 @@
     if (canEdit()) {
       h += '<div class="tm-row"><input id="tkTitle" class="tm-in" maxlength="200" placeholder="New task, e.g. Draft the method statement"><select id="tkWho" class="tm-sel">' + memberOptions(T.data.me, true) + '</select><input id="tkDue" class="tm-in" type="date" style="flex:0 0 150px"><select id="tkFor" class="tm-sel"><option value="">No tender</option>' + (T.data.items || []).map(function (i) { return '<option value="' + esc(i.tender_key) + '">' + esc((i.title || i.tender_key).slice(0, 50)) + '</option>'; }).join("") + '</select><button id="tkAdd" class="tm-btn tm-btn--p" type="button">Add task</button></div><div id="tmErr" class="tm-err"></div>';
     }
-    if (!tasks.length) h += '<p class="tm-muted">No tasks yet.</p>';
+    if (!tasks.length) h += '<div class="tm-empty"><b>No tasks yet</b>Type what needs doing above, choose who does it and a due date, then press &ldquo;Add task&rdquo;.</div>';
     else {
       h += '<table class="tm-tbl"><thead><tr><th></th><th>Task</th><th>Assigned to</th><th>Due</th><th></th></tr></thead><tbody>' + tasks.map(function (t) {
         var tender = (T.data.items || []).filter(function (i) { return i.tender_key === t.tender_key; })[0];
@@ -213,9 +338,16 @@
       api("/api/team/members", "POST", { username: em, role: body.querySelector("#mbRole").value }).then(function (r) { if (r.ok) load(); else body.querySelector("#tmErr").textContent = r.error || "Could not add them."; });
     });
     Array.prototype.forEach.call(body.querySelectorAll("[data-role]"), function (s) { s.addEventListener("change", function () { api("/api/team/members/" + encodeURIComponent(s.getAttribute("data-role")), "PATCH", { role: s.value }).then(load); }); });
-    Array.prototype.forEach.call(body.querySelectorAll("[data-kick]"), function (b) { b.addEventListener("click", function () { if (window.confirm("Are you sure?")) api("/api/team/members/" + encodeURIComponent(b.getAttribute("data-kick")), "DELETE").then(load); }); });
+    Array.prototype.forEach.call(body.querySelectorAll("[data-kick]"), function (b) { b.addEventListener("click", function () {
+      var self = b.getAttribute("data-kick") === T.data.me;
+      ask(self ? "Leave this team?" : "Remove this member?", self ? "You will lose access to the team's shared pipeline, tasks and comments." : b.getAttribute("data-kick") + " will lose access to the team's shared pipeline, tasks and comments.", self ? "Leave team" : "Remove", true)
+        .then(function (ok) { if (ok) api("/api/team/members/" + encodeURIComponent(b.getAttribute("data-kick")), "DELETE").then(load); });
+    }); });
     var del = body.querySelector("#mbDel");
-    if (del) del.addEventListener("click", function () { if (window.confirm("Delete the team, its shared pipeline, comments and tasks? Your own pipeline is not affected.")) api("/api/team", "DELETE").then(load); });
+    if (del) del.addEventListener("click", function () {
+      ask("Delete this team?", "The team, its shared pipeline, comments and tasks are deleted for everyone. Your own pipeline is not affected. This cannot be undone.", "Delete team", true)
+        .then(function (ok) { if (ok) { T.setup = false; api("/api/team", "DELETE").then(load); } });
+    });
   }
 
   // ───────────────────────── Integrations ─────────────────────────
@@ -228,19 +360,43 @@
       var cal = d.calendar_url ? (location.origin + d.calendar_url) : "";
       body.innerHTML =
         '<div class="tm-card"><h3>Calendar: tender deadlines</h3><p class="tm-muted">Every tender in your pipeline with a deadline, as calendar events. Subscribe once in Google Calendar, Outlook or Apple Calendar (add by URL) and it stays up to date.</p>' +
-        '<code class="tm-link" id="icUrl">' + esc(cal || "Not created yet") + '</code>' +
-        '<div class="tm-row"><button id="icMake" class="tm-btn tm-btn--p" type="button">' + (cal ? "Create a new link (old one stops working)" : "Create subscription link") + '</button>' +
-        (cal ? '<button id="icCopy" class="tm-btn" type="button">Copy link</button>' : "") +
-        '<a class="tm-btn" href="/api/calendar/deadlines.ics" download>Download .ics once</a></div><div class="tm-muted">Anyone with the link can see these tender titles and deadlines, so keep it private.</div></div>' +
+        (cal
+          ? '<div class="tm-linkbox"><code id="icUrl">' + esc(cal) + '</code>' +
+            '<button id="icCopy" class="tm-ibtn" type="button" title="Copy link" aria-label="Copy link">' + ICON.copy + '</button>' +
+            '<a class="tm-ibtn" href="/api/calendar/deadlines.ics" download title="Download .ics file (one-off)" aria-label="Download .ics file">' + ICON.download + '</a>' +
+            '<div class="tm-menuwrap"><button id="icAdd" class="tm-ibtn tm-ibtn--p" type="button" title="Add to calendar" aria-label="Add to calendar" aria-haspopup="true" aria-expanded="false">' + ICON.calAdd + '</button>' +
+            '<div id="icMenu" class="tm-menu" hidden>' +
+            '<a href="https://calendar.google.com/calendar/r?cid=' + encodeURIComponent(cal.replace(/^https?:/, "webcal:")) + '" target="_blank" rel="noopener">Google Calendar</a>' +
+            '<a href="' + esc(cal.replace(/^https?:/, "webcal:")) + '">Outlook or Apple Calendar</a></div></div></div>' +
+            '<div id="icCopied" class="tm-ok" style="min-height:20px"></div>' +
+            '<div class="tm-row" style="margin:0"><button id="icMake" class="tm-btn tm-btn--link" type="button">' + ICON.refresh + ' Create a new link</button></div>'
+          : '<div class="tm-row"><button id="icMake" class="tm-btn tm-btn--p" type="button">Create subscription link</button>' +
+            '<a class="tm-btn" href="/api/calendar/deadlines.ics" download>' + ICON.download + ' Download .ics once</a></div>') +
+        '<div class="tm-muted">Anyone with the link can see these tender titles and deadlines, so keep it private. Creating a new link stops the old one working.</div></div>' +
         '<div class="tm-card"><h3>Export</h3><p class="tm-muted">Your pipeline as a spreadsheet, or laid out for a CRM import.</p><div class="tm-row">' +
         '<a class="tm-btn" href="/api/export/pipeline.csv">Pipeline (CSV)</a><a class="tm-btn" href="/api/export/pipeline.csv?crm=hubspot">For HubSpot</a><a class="tm-btn" href="/api/export/pipeline.csv?crm=salesforce">For Salesforce</a><a class="tm-btn" href="/api/export/pipeline.csv?crm=pipedrive">For Pipedrive</a><a class="tm-btn" href="/api/export/team.csv">Team pipeline (CSV)</a></div></div>' +
         '<div class="tm-card"><h3>CRM webhook</h3><p class="tm-muted">Send your pipeline to any tool that accepts a webhook (Zapier, Make, n8n, or your CRM\'s own). We POST JSON to the address below when you press Send. https addresses only.</p>' +
         '<div class="tm-row"><input id="icHook" class="tm-in" type="url" placeholder="https://hooks.example.com/…" value="' + esc((d.webhook && d.webhook.url) || "") + '"><button id="icSave" class="tm-btn" type="button">Save</button></div>' +
         '<div class="tm-row"><button id="icTest" class="tm-btn" type="button">Send a test</button><button id="icSend" class="tm-btn tm-btn--p" type="button">Send my pipeline</button></div><div id="icMsg" class="tm-muted"></div></div>';
       var msg = function (t, bad) { var m = body.querySelector("#icMsg"); m.className = bad ? "tm-err" : "tm-ok"; m.textContent = t; };
-      body.querySelector("#icMake").addEventListener("click", function () { api("/api/integrations/calendar/rotate", "POST", {}).then(function () { openIntegrations(); }); });
-      var cp = body.querySelector("#icCopy");
-      if (cp) cp.addEventListener("click", function () { try { navigator.clipboard.writeText(cal); cp.textContent = "Copied"; } catch (e) { window.prompt("Copy this link", cal); } });
+      body.querySelector("#icMake").addEventListener("click", function () {
+        var rotate = function () { api("/api/integrations/calendar/rotate", "POST", {}).then(function () { openIntegrations(); }); };
+        if (!cal) { rotate(); return; }
+        ask("Create a new link?", "The current link stops working, so any calendar already subscribed to it will stop updating until you add the new one.", "Create new link").then(function (ok) { if (ok) rotate(); });
+      });
+      var cp = body.querySelector("#icCopy"), copied = body.querySelector("#icCopied");
+      if (cp) cp.addEventListener("click", function () {
+        var u = body.querySelector("#icUrl");
+        var showSel = function () { var rg = document.createRange(); rg.selectNodeContents(u); var sl = window.getSelection(); sl.removeAllRanges(); sl.addRange(rg); };
+        var ok = function () { cp.innerHTML = ICON.check; copied.textContent = "Link copied"; setTimeout(function () { cp.innerHTML = ICON.copy; copied.textContent = ""; }, 2000); };
+        try { navigator.clipboard.writeText(cal).then(ok, function () { showSel(); copied.textContent = "Press Ctrl+C to copy the selected link"; }); }
+        catch (e) { showSel(); copied.textContent = "Press Ctrl+C to copy the selected link"; }
+      });
+      var add = body.querySelector("#icAdd"), menu = body.querySelector("#icMenu");
+      if (add) {
+        add.addEventListener("click", function (e) { e.stopPropagation(); menu.hidden = !menu.hidden; add.setAttribute("aria-expanded", String(!menu.hidden)); });
+        body.addEventListener("click", function () { menu.hidden = true; add.setAttribute("aria-expanded", "false"); });
+      }
       body.querySelector("#icSave").addEventListener("click", function () { api("/api/integrations/webhook", "POST", { url: body.querySelector("#icHook").value.trim() }).then(function (r) { r.ok ? msg("Saved.") : msg(r.error || "Could not save.", true); }); });
       var send = function (test) { msg("Sending…"); api("/api/integrations/webhook/send", "POST", { test: !!test }).then(function (r) { r.ok ? msg(test ? "Test delivered." : "Sent " + (r.sent || 0) + " tender(s).") : msg(r.error || "Delivery failed.", true); }); };
       body.querySelector("#icTest").addEventListener("click", function () { send(true); });

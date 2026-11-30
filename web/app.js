@@ -1769,6 +1769,20 @@ document.addEventListener("click", async (e) => {
 
 // `existingKey` is the key a tracked tender already has (moving a card on the board): a pipeline item carries no resource id, so
 // rowKey(item) would make a different, title-based key and the move would save a second card and lose the original's tag.
+// After a tender is moved to another stage, light up its card in its new column so the user sees where it landed.
+function highlightMovedCard(key) {
+  try {
+    const card = document.querySelector(`.dash-card[data-key="${CSS.escape(key)}"]`);
+    if (!card) return;
+    document.querySelectorAll(".dash-card--landed").forEach(c => c.classList.remove("dash-card--landed"));
+    const stage = card.closest(".dash-col")?.querySelector(".dash-col__head span")?.textContent?.trim() || "";
+    card.dataset.landedLabel = stage ? "Moved to " + stage : "Moved";
+    card.classList.add("dash-card--landed");
+    card.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    setTimeout(() => card.classList.remove("dash-card--landed"), 4000);
+  } catch (_) { /* highlighting is cosmetic */ }
+}
+
 async function trackTender(row, stage, existingKey) {
   const key = existingKey || row.tender_key || rowKey(row); // a pipeline item opened in the details panel has its key too
   const known = existingKey || row.tender_key ? state.pipeline[key] : null;
@@ -1797,6 +1811,7 @@ async function trackTender(row, stage, existingKey) {
     state.pipeline[key] = { ...body, notes: state.pipeline[key]?.notes || "" };
     renderRows();
     renderPipelineBoard();
+    highlightMovedCard(key);
     // Refresh the track panel in the details panel if this is the active tender.
     if (state.activeKey === key && window._detailRow) refreshTrackPanel(window._detailRow);
   }
@@ -8285,10 +8300,16 @@ function wireDashboardActions(body) {
       e.dataTransfer.setData("text/plain", card.dataset.key);
       e.dataTransfer.effectAllowed = "move";
       card.classList.add("dash-card--dragging");
+      // Show every column as a place the card can go, and which one it came from.
+      const board = card.closest(".dash-kanban");
+      if (board) board.classList.add("dash-kanban--dragging");
+      const from = card.closest(".dash-col");
+      if (from) from.classList.add("dash-col--drag-source");
     });
     card.addEventListener("dragend", () => {
       card.classList.remove("dash-card--dragging");
-      body.querySelectorAll(".dash-col").forEach(col => col.classList.remove("dash-col--drop-target"));
+      body.querySelectorAll(".dash-kanban").forEach(b => b.classList.remove("dash-kanban--dragging"));
+      body.querySelectorAll(".dash-col").forEach(col => col.classList.remove("dash-col--drop-target", "dash-col--drag-source"));
     });
   });
 
@@ -8296,7 +8317,13 @@ function wireDashboardActions(body) {
     col.addEventListener("dragover", (e) => {
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
-      col.classList.add("dash-col--drop-target");
+      if (!col.classList.contains("dash-col--drop-target")) {
+        // The one column the card is over lights up and says what will happen.
+        body.querySelectorAll(".dash-col--drop-target").forEach(c => c.classList.remove("dash-col--drop-target"));
+        const name = (col.querySelector(".dash-col__head span") || {}).textContent || col.dataset.stage || "";
+        col.dataset.dropLabel = col.classList.contains("dash-col--drag-source") ? "Already here" : "Drop to move to " + name.trim();
+        col.classList.add("dash-col--drop-target");
+      }
     });
     col.addEventListener("dragleave", (e) => {
       if (!col.contains(e.relatedTarget)) {
@@ -8306,6 +8333,7 @@ function wireDashboardActions(body) {
     col.addEventListener("drop", (e) => {
       e.preventDefault();
       col.classList.remove("dash-col--drop-target");
+      body.querySelectorAll(".dash-kanban").forEach(b => b.classList.remove("dash-kanban--dragging"));
       const key = e.dataTransfer.getData("text/plain");
       const targetStage = col.dataset.stage;
       if (!key || !targetStage) return;
@@ -13610,8 +13638,21 @@ async function executeProposalTask(task) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal,
-      body: JSON.stringify({ tender: task.row, company: task.company, files: task.files, company_files: task.company_files, user_document_ids: task.user_document_ids, winning_bid_ids: task.winning_bid_ids || [], past_bids_mode: task.past_bids_mode || "", profile_id: task.profile_id, fit_check: task.fit_check || null, refresh: task.refresh || false, ...bidPricesPayload(task.row) }),
+      body: JSON.stringify({ tender: task.row, company: task.company, files: task.files, company_files: task.company_files, user_document_ids: task.user_document_ids, winning_bid_ids: task.winning_bid_ids || [], past_bids_mode: task.past_bids_mode || "", profile_id: task.profile_id, fit_check: task.fit_check || null, refresh: task.refresh || false, confirm_draft: !!task.confirm_draft, ...bidPricesPayload(task.row) }),
     });
+
+    if (res.status === 409 && !task.confirm_draft) {
+      // Closed tender or a No-bid check: nothing has been charged. Ask before spending credits.
+      let gate = {};
+      try { gate = await res.json(); } catch (_) { gate = {}; }
+      if (gate && gate.gate === "confirm") {
+        if (window.confirm((gate.message || "This draft may not be worth it.") + "\n\nDraft it anyway? Credits are only charged if you continue.")) {
+          task.confirm_draft = true;
+          return executeProposalTask(task);
+        }
+        throw new Error("Draft cancelled. Nothing was charged. " + (gate.message || ""));
+      }
+    }
 
     if (!res.ok) {
       const errText = await res.text();

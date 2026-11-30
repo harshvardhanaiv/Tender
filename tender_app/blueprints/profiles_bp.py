@@ -1706,6 +1706,12 @@ def api_answer_bank_generate():
             doc_blocks.append(f"Attached Answer Reference Documents Content:\n{document_context[:8000]}")
 
         combined_doc_context = "\n\n".join(doc_blocks)
+        GROUND = (
+            "STRICT FACT RULE: state facts about the company (numbers, percentages, headcounts, named certifications, clients, "
+            "contract values, processes in use) ONLY if they appear in the material above. Never invent a statistic, a "
+            "certification, a placement count or an outcome. Where the answer needs a fact you were not given, write a "
+            "placeholder such as [NEEDS INPUT: number of apprentices] instead. General method statements are fine. "
+        )
 
         if existing_answer:
             # Enrich existing answer
@@ -1713,8 +1719,8 @@ def api_answer_bank_generate():
                 "You are an expert bid-writing consultant specializing in public-sector and enterprise tender responses. "
                 "Your task is to enrich, enhance, and polish the provided pre-written answer to make it more persuasive, "
                 "professional, factual, and compliant with procurement best-practices. "
-                "MANDATORY: Carefully review all provided company profile information and attached reference documents. "
-                "Weave in specific facts, figures, methodology, qualifications, and evidence from the documents into the answer. "
+                "Use the company profile information and attached reference documents. "
+                "Weave in the specific facts, figures, methodology, qualifications and evidence that THEY contain. " + GROUND +
                 "Keep the tone professional and written in the first-person plural (we/our). "
                 "Return ONLY the final enriched answer text — no explanations, no headers, no markdown fencing."
             )
@@ -1730,8 +1736,8 @@ def api_answer_bank_generate():
                 "You are an expert bid-writing consultant specializing in public-sector and enterprise tender responses. "
                 "Your task is to write a highly professional, factual, concise, and persuasive pre-written answer that can be "
                 "reused in tender and procurement bid responses. "
-                "MANDATORY: You MUST thoroughly review and incorporate facts, capabilities, methodologies, certifications, and details "
-                "from the provided company profile and attached reference documents into the answer. "
+                "Use the capabilities, methodologies, certifications and details from the provided company profile and attached "
+                "reference documents. " + GROUND +
                 "The answer should be factual, credible, and written in the first-person plural (we/our). "
                 "Return ONLY the answer text — no explanations, no headers, no markdown fencing."
             )
@@ -1748,7 +1754,18 @@ def api_answer_bank_generate():
             max_tokens=1000,
             temperature=0.3,
         )
-        return jsonify({"ok": True, "answer": generated.strip()})
+        from tender_app.grounding import flag_ungrounded, ungrounded_claims
+        evidence = (combined_doc_context, question, existing_answer)
+        bad = ungrounded_claims(generated, *evidence)
+        if bad:  # one retry that names the invented claims, then mark whatever is left
+            generated = call_chat_api(
+                system=system,
+                user=user + "\n\nYour previous draft contained facts that are not in the material: " + ", ".join(bad[:12])
+                + ". Rewrite the answer without them (use [NEEDS INPUT: ...] where a fact is required).",
+                max_tokens=1000, temperature=0.1,
+            )
+        generated, left = flag_ungrounded(generated.strip(), *evidence)
+        return jsonify({"ok": True, "answer": generated.strip(), "unverified": left})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
 

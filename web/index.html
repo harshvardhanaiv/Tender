@@ -24,7 +24,13 @@
       try {
         if (/^\/(funding|planning|buyers|suppliers|growth|answers|documents|history|pipeline)(\/|$)/.test(location.pathname)) {
           document.documentElement.classList.add("tf-routing");
-          setTimeout(function () { document.documentElement.classList.remove("tf-routing"); }, 4000);
+          setTimeout(function () {
+            var h = document.documentElement;
+            if (!h.classList.contains("tf-routing")) return;
+            h.classList.remove("tf-routing");
+            // A buyer whose section never opened goes to the buyer workspace, not to the supplier's Tender search.
+            try { if (window.top === window && localStorage.getItem("tf_role") === "buyer") location.replace("/buyer-workspace"); } catch (e) { /* ignore */ }
+          }, 6000);
         }
       } catch (e) { /* ignore */ }
     })();
@@ -41,7 +47,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
   <link rel="stylesheet" href="/styles.css?v=151" />
-  <link rel="stylesheet" href="/theme.css?v=55" />
+  <link rel="stylesheet" href="/theme.css?v=56" />
   <link rel="stylesheet" href="/mobile.css?v=4" />
   <link rel="stylesheet" href="/responsive-fixes.css?v=11" />
   <link rel="stylesheet" href="/growth-studio.css?v=20" />
@@ -50,7 +56,7 @@
   <link rel="stylesheet" href="/funding.css?v=25" />
   <link rel="stylesheet" href="/tooltips.css?v=1" />
   <link rel="stylesheet" href="/connections.css?v=10" />
-  <script src="/role.js?v=3"></script>
+  <script src="/role.js?v=7"></script>
   <script src="/translations.js?v=7"></script>
 </head>
 
@@ -3615,7 +3621,7 @@
   <script src="/shell.js?v=8"></script>
   <script src="/search-filters.js?v=13"></script>
   <script src="/getting-started.js?v=1"></script>
-  <script src="/team.js?v=1"></script>
+  <script src="/team.js?v=4"></script>
   <script>
     // The buyer workspace (Market Radar, market engagement) is a separate page for public sector buyers,
     // and Growth Studio is a section of this one; each menu item only appears when the server has the

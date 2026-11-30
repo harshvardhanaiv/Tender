@@ -3702,6 +3702,7 @@ def create_app() -> Flask:
     app.secret_key = _flask_secret
     from tender_app import startup_checks as _startup_checks
     _startup_checks.run(os.environ)  # prints unsafe production settings; stops the app only when STRICT_STARTUP=1
+    from tender_app.draft_gate import draft_gate
     app.config.update(
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
@@ -4675,6 +4676,11 @@ def create_app() -> Flask:
         except Exception:
             score = 0
         score = max(0, min(100, score))
+        # One score per tender: a bid-check / draft decision already made for this tender and profile text stands.
+        from tender_app import fit_sync as _fit_sync
+        _kept = _fit_sync.decision_score(get_db_connection, username, tender_key, profile_id, profile_hash)
+        if _kept is not None:
+            score = _kept
         band = "strong" if score >= 80 else "possible" if score >= 50 else "weak"
         reasons = [str(r) for r in (parsed.get("reasons") or [])][:4]
         gaps = [str(g) for g in (parsed.get("gaps") or [])][:4]
@@ -5625,6 +5631,10 @@ def create_app() -> Flask:
         decision["notice_kind"] = "pre_market" if is_pre_market(
             desc, fields=(t.get("title"), t.get("procedure"), t.get("notice_type"))) else "tender"
         _BID_CHECK_CACHE[key] = (time.time(), decision)
+        if t.get("source") and (t.get("resource_id") or t.get("title")):
+            from tender_app import fit_sync as _fit_sync
+            _fit_sync.record_decision_score(get_db_connection, username, str(t.get("source")), str(t.get("resource_id") or ""),
+                                            str(t.get("title") or ""), profile_id, decision)
         if len(_BID_CHECK_CACHE) > 500:
             for k in sorted(_BID_CHECK_CACHE, key=lambda k: _BID_CHECK_CACHE[k][0])[:100]:
                 _BID_CHECK_CACHE.pop(k, None)
@@ -7967,6 +7977,7 @@ Return ONLY this JSON structure:
         return jsonify({"ok": True, "plan": plan, "cached": False})
 
     @app.post("/api/proposal")
+    @draft_gate
     @rate_limit(30, 3600)
     @require_credits(CREDIT_COST_PROPOSAL, "proposal", get_db_connection)
     def api_proposal():
@@ -8701,6 +8712,10 @@ Return ONLY this JSON structure:
                         stage1_result, company=bid_company, company_data=company_structured_data,
                         company_context=company_ctx_short, answer_bank=answer_bank_short,
                         warnings=passed_stages, closed=tender_closed), passed_stages, tender_closed)
+                    if bid_decision and source and (resource_id or title):
+                        from tender_app import fit_sync as _fit_sync
+                        _fit_sync.record_decision_score(get_db_connection, username, str(source), str(resource_id or ""),
+                                                        str(title or ""), profile_id, bid_decision)
                 if bid_decision:
                     _fit = f" (fit {bid_decision['fit_score']}/100)" if bid_decision.get("fit_score") is not None else ""
                     yield json.dumps({"status": "progress", "stage": 4, "message": f"Advice: {bid_decision['verdict']}{_fit}. The draft is still written; gaps are marked, not filled."}) + "\n"

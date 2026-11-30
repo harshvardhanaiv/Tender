@@ -1877,6 +1877,10 @@ def get_supplier_executive_summary(identifier: str):
         valued_count = win_counts["valued_direct_awards"]     # awards whose value is trusted (the sum and average use these)
         fw_count = win_counts["framework_appointments"]
         avg_value = total_value / valued_count if valued_count > 0 else 0.0
+        import re as _re_reg
+        _cn = str(cnum or "").strip()
+        reg_label = (f"Companies House no. {_cn}" if _re_reg.fullmatch(r"[A-Z]{0,2}\d{5,8}[A-Z]?", _cn.upper())
+                     else (f"portal ID {_cn}, no Companies House number on record" if _cn else "no registration number on record"))
         non_comp_awards, known_route_awards = _competition_stats(awards)
         non_comp_pct = round((non_comp_awards / known_route_awards * 100), 1) if known_route_awards > 0 else 0.0
 
@@ -1893,29 +1897,29 @@ def get_supplier_executive_summary(identifier: str):
 
         top_authorities = sorted(auth_map.values(), key=lambda x: (x["count"], x["total_value"]), reverse=True)
 
-        win_bullet = f"🏆 **Win Track Record**: Secured {direct_count} direct contract award(s) totaling £{total_value:,.2f} (Avg contract size: £{avg_value:,.2f})."
+        win_bullet = f"🏆 **Win Track Record**: Secured {direct_count} contract award(s) (outside frameworks) totaling £{total_value:,.2f} (Avg contract size: £{avg_value:,.2f})."
         if valued_count != direct_count:
             win_bullet += f" The total and average use the {valued_count} with a published value we trust."
         if fw_count > 0:
             win_bullet += f" Also appointed to {fw_count} framework agreement(s) (Shared Framework Ceiling: £{framework_total_ceiling:,.2f})."
 
         summary_bullets = [
-            f"🏢 **Supplier Profile**: {sup.get('name')} (Reg #{cnum}) is registered in {sup.get('region', 'UK')}.",
+            f"🏢 **Supplier Profile**: {sup.get('name')} ({reg_label}) is registered in {sup.get('region', 'UK')}.",
             f"🌱 **Entity Classification**: {sup.get('sme_status', 'Non-SME')} · VCSE Status: {sup.get('vcse_status', 'Non-VCSE')}.",
             f"📞 **Direct Contacts**: Email: {sup.get('email') or 'N/A'} | Phone: {sup.get('phone') or 'N/A'} | Web: {sup.get('website') or 'N/A'}.",
             f"🏠 **Registered Address**: {sup.get('address') or 'N/A'}.",
             win_bullet,
             f"🏛️ **Primary Public Sector Clients**: Top contracting bodies include {', '.join([a['authority_name'] for a in top_authorities[:3]]) or 'Public Sector Bodies'}.",
-            f"⚡ **Competitive Stance**: {non_comp_pct}% non-competitive / direct ({non_comp_awards} of {known_route_awards} awards with a stated procurement route)."
+            (f"⚡ **Competitive Stance**: {non_comp_pct}% non-competitive / direct ({non_comp_awards} of {known_route_awards} awards with a stated procurement route)." if known_route_awards else "⚡ **Competitive Stance**: procurement route not stated in this supplier's notices.")
         ]
 
         # Structured 1-paragraph Company Summary
         top_auth_names = ", ".join([a['authority_name'] for a in top_authorities[:2]]) or "UK public sector bodies"
         fw_clause = f" Additionally, they hold {fw_count} framework appointment(s) with a shared framework ceiling of £{framework_total_ceiling:,.2f}." if fw_count > 0 else ""
         company_summary = (
-            f"{sup.get('name')} (Reg #{cnum}) is a UK public sector supplier registered in {sup.get('region', 'UK')}, "
+            f"{sup.get('name')} ({reg_label}) is a UK public sector supplier registered in {sup.get('region', 'UK')}, "
             f"classified as a {sup.get('sme_status', 'SME')} / {sup.get('vcse_status', 'Non-VCSE')}. "
-            f"The company has secured {direct_count} direct contract award(s) with a cumulative contract value of £{total_value:,.2f} "
+            f"The company has secured {direct_count} contract award(s) outside frameworks with a cumulative contract value of £{total_value:,.2f} "
             f"(average contract size £{avg_value:,.2f}), primarily delivering services to public sector contracting clients such as {top_auth_names}.{fw_clause}"
         )
 
@@ -1944,12 +1948,12 @@ def get_supplier_executive_summary(identifier: str):
                 "You are an expert Public Sector Procurement & Intelligence Analyst. "
                 "Analyze the supplier details and contract history provided. Return JSON format with two keys:\n"
                 "1. \"company_summary\": EXACTLY ONE concise paragraph summarizing the company background, region, classification, direct contract win value, and framework appointments (noting framework ceilings are shared maximums across multiple suppliers).\n"
-                "2. \"contract_win_analysis\": EXACTLY 2 TO 3 SENTENCES explaining how they won their contract(s), specifying the procurement route (e.g. open competition vs direct award), contracting authority, award value, and bidding strategy factors.\n"
+                "2. \"contract_win_analysis\": EXACTLY 2 TO 3 SENTENCES explaining how they won their contract(s), stating only what the data shows: the procurement route if one is stated (otherwise say it is not stated), the contracting authority and the award value. Do NOT guess why they won, the nature of the procedure from a title (e.g. 'fast track'), or their bidding strategy.\n"
                 "CRITICAL RULE FOR FRAMEWORKS: If an award is a framework agreement (is_framework=1/YES), its contract_value is a shared maximum framework ceiling across multiple appointed suppliers, NOT direct contract revenue for this supplier alone. NEVER state framework ceilings as total revenue or direct contract wins earned by this supplier alone."
             )
             user_prompt = f"""
             SUPPLIER INFORMATION:
-            Name: {sup.get('name')} (Reg #{cnum})
+            Name: {sup.get('name')} ({reg_label})
             Region: {sup.get('region', 'UK')}
             Classification: {sup.get('sme_status')}, {sup.get('vcse_status')}
 
@@ -1957,7 +1961,7 @@ def get_supplier_executive_summary(identifier: str):
             Total Awards: {total_awards}
             Total Value: £{total_value:,.2f}
             Avg Value: £{avg_value:,.2f}
-            Direct Award Ratio: {non_comp_pct}% ({non_comp_awards} of {known_route_awards} awards with a stated route; the rest are not stated)
+            Direct Award Ratio: {(str(non_comp_pct) + '% (' + str(non_comp_awards) + ' of ' + str(known_route_awards) + ' awards with a stated route; the rest are not stated)') if known_route_awards else 'not stated in the notices'}
 
             PRIMARY CLIENTS:
             {top_auth_str or 'None'}
@@ -2189,6 +2193,9 @@ def _resolve_seller_services(cursor, conn, req_body: dict | None = None, req_arg
     ]
     seller_desc = "UK B2B Services Provider specializing in public sector IT delivery, project management, and subcontractor staffing."
 
+    profile_found = False
+    services_found = False
+    meta = None
     try:
         # Only ever the signed-in user's own profile: with no username there is no row, so the generic
         # defaults above stay (an unscoped read returned whichever user's default profile had the highest id).
@@ -2203,6 +2210,7 @@ def _resolve_seller_services(cursor, conn, req_body: dict | None = None, req_arg
                 _execute(cursor, conn, "SELECT name, profile_text, meta_json FROM company_profiles WHERE username = ? ORDER BY is_default DESC, id ASC LIMIT 1;", (username,))
                 row = cursor.fetchone()
         if row:
+            profile_found = True
             p_dict = _row_to_dict(cursor, row)
             if p_dict.get("name"):
                 seller_name = p_dict.get("name")
@@ -2216,13 +2224,23 @@ def _resolve_seller_services(cursor, conn, req_body: dict | None = None, req_arg
                     if isinstance(meta, dict):
                         found_services = meta.get("services") or meta.get("capabilities") or meta.get("core_services")
                         if isinstance(found_services, list) and found_services:
-                            services_list = [str(s).strip() for s in found_services if str(s).strip()]
+                            services_list = [str(s).strip() for s in found_services if str(s).strip()]; services_found = bool(services_list)
                         elif isinstance(found_services, str) and found_services.strip():
                             services_list = [s.strip() for s in found_services.split("\n") if s.strip()]
+                            services_found = bool(services_list)
                 except Exception:
                     pass
     except Exception:
         pass
+
+    if profile_found and not services_found:
+        # The user has a profile but never listed services: describe what THEY say they do, never another company's list.
+        sectors = ""
+        try:
+            sectors = str((meta or {}).get("sectors") or "").strip() if isinstance(meta, dict) else ""
+        except Exception:
+            sectors = ""
+        services_list = [x for x in (sectors, (seller_desc or "").strip()[:240]) if x]
 
     seller_context = f"{seller_name}: {seller_desc}"
     return seller_context, services_list

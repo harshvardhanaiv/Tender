@@ -2276,4 +2276,6 @@ body.tf-shell #pipelineKindPills { display: inline-flex; gap: 4px; }
 /* Opening /funding, /planning, /buyers ... directly: show a neutral loading state, not Tender search, until the section opens (re-test 3 FN5). */
 html.tf-routing body.tf-shell #mainContent > * { visibility: hidden; }
 html.tf-routing body.tf-shell #mainContent { position: relative; }
+/* the "Find work / Tender search" heading is part of the page above #mainContent: hide it too while a section is opening */
+html.tf-routing body.tf-shell .pg-crumb, html.tf-routing body.tf-shell .pg-title { visibility: hidden; }
 html.tf-routing body.tf-shell #mainContent::before { content: "Loading\2026"; position: absolute; top: 40vh; left: 0; right: 0; text-align: center; color: var(--muted, #64748b); font-size: 14px; }

@@ -634,6 +634,41 @@ test("category fields: reading, comparing and drawing", () => {
 });
 
 // ── runner ────────────────────────────────────────────────────────────────────────────────────
+// ── first-run checklist ───────────────────────────────────────────────────────────────────────
+const store = {};
+globalThis.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
+const fresh = { watchlist: { count: 0 }, engagements: { total: 0 } };
+test("a new verified user has three open steps", () => {
+  const steps = BW.gettingStartedSteps(fresh, null, { verified: true });
+  assert.deepEqual(steps.map((x) => x.key), ["org", "follow", "engage"]);
+  assert.ok(steps.every((x) => !x.done));
+});
+test("an unverified account gets a verify step first, and engagement is locked", () => {
+  const steps = BW.gettingStartedSteps(fresh, null, { verified: false });
+  assert.equal(steps[0].key, "verify");
+  assert.equal(steps.find((x) => x.key === "engage").locked, true);
+});
+test("steps tick from the user's own data", () => {
+  const steps = BW.gettingStartedSteps({ watchlist: { count: 2 }, engagements: { total: 0 } }, { name: "Camden" }, { verified: true });
+  assert.deepEqual(steps.map((x) => x.done), [true, true, false]);
+});
+test("checklist html shows progress, links, and marks the next step", () => {
+  delete store.tf_bw_getting_started_hidden;
+  const html = BW.gettingStartedHtml(fresh, null, { verified: true });
+  has(html, "Get started", "0 of 3 done", 'href="#/settings"', 'href="#/radar"', 'href="#/engagements"', "is-next", 'data-action="gs-hide"');
+});
+test("checklist is empty and stays hidden once every step is done", () => {
+  delete store.tf_bw_getting_started_hidden;
+  const html = BW.gettingStartedHtml({ watchlist: { count: 1 }, engagements: { total: 1 } }, { name: "Camden" }, { verified: true });
+  assert.equal(html, "");
+  assert.equal(store.tf_bw_getting_started_hidden, "1");
+});
+test("checklist stays hidden after the user hides it", () => {
+  store.tf_bw_getting_started_hidden = "1";
+  assert.equal(BW.gettingStartedHtml(fresh, null, { verified: true }), "");
+  delete store.tf_bw_getting_started_hidden;
+});
+
 (async () => {
   let failed = 0;
   for (const [name, fn] of tests) {

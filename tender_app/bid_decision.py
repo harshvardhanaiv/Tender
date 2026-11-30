@@ -28,6 +28,18 @@ _DATE_TXT = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\.?,?\s+(\
 _DATE_ISO = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 
 
+def _trim_sentences(text: str, limit: int) -> str:
+    """Shorten to at most `limit` characters at a sentence end, never mid-sentence (and drop a dangling "(e.g.")."""
+    t = (text or "").strip()
+    if len(t) <= limit:
+        return t
+    cut = t[:limit]
+    ends = [m.end() for m in re.finditer(r"[.!?](?=\s|$)", cut)]
+    if ends and ends[-1] > limit * 0.4:
+        return cut[:ends[-1]].strip()
+    return cut.rsplit(" ", 1)[0].rstrip(" ,;:(") + "..."
+
+
 def last_date(text: Any) -> _dt.date | None:
     """The latest date written in a string ("01/11/26 - 04/11/26" -> 4 Nov 2026), or None. UK day-first."""
     s = str(text or "")
@@ -247,7 +259,7 @@ def normalise_decision(raw: Any, warnings: list[dict], closed: bool) -> dict | N
     return {
         "verdict": verdict,
         "fit_score": fit,
-        "summary": str(raw.get("summary") or "").strip()[:700],
+        "summary": _trim_sentences(str(raw.get("summary") or ""), 1100),
         "adjusted_because": reasons,
         "criteria": crit[:20],
         "mandatory": mand[:20],

@@ -14638,3 +14638,68 @@ body.focus-mode-active.rm-drawer-expanded #resultsTotal {
 [data-theme="dark"] .bdx-chip, [data-theme="dark"] .bdx-contact, [data-theme="dark"] .bdx-stat { background: #1f2842; }
 [data-theme="dark"] .bdx-card--tint { background: #16302a; border-color: #24473d; }
 [data-theme="dark"] .bdx-tab[aria-selected="true"], [data-theme="dark"] .bdx-btn--dark { background: #e8ebf5; color: #111a33; border-color: #e8ebf5; }
+
+/* Pipeline drag and drop: every column is a visible target while a card is dragged; the one under the card lights up */
+.dash-kanban--dragging .dash-col {
+  outline: 2px dashed rgba(37, 99, 235, 0.35);
+  outline-offset: -4px;
+  border-radius: 12px;
+  transition: background 0.12s ease, outline-color 0.12s ease, transform 0.12s ease;
+}
+.dash-kanban--dragging .dash-col--drag-source { opacity: 0.6; }
+.dash-kanban--dragging .dash-col.dash-col--drop-target {
+  position: relative;
+  background: rgba(37, 99, 235, 0.14) !important;
+  border: none !important;
+  outline: 3px solid var(--primary, #2563eb);
+  outline-offset: -3px;
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.18), 0 10px 24px rgba(37, 99, 235, 0.18);
+  transform: translateY(-2px);
+}
+.dash-kanban--dragging .dash-col.dash-col--drop-target::after {
+  content: attr(data-drop-label);
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--primary, #2563eb);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+}
+.dash-kanban--dragging .dash-col.dash-col--drop-target.dash-col--drag-source::after { background: #64748b; }
+.dash-kanban--dragging .dash-card:not(.dash-card--dragging) { pointer-events: none; }
+
+/* The card that was just moved: a green ring that fades, plus a label saying where it landed */
+.dash-card--landed {
+  position: relative;
+  animation: dash-landed 1.2s ease-out 3;
+  outline: 3px solid #16a34a;
+  outline-offset: 1px;
+  background: rgba(22, 163, 74, 0.1) !important;
+  z-index: 1;
+}
+.dash-card--landed::after {
+  content: "✓  " attr(data-landed-label);
+  position: absolute;
+  top: -11px;
+  right: 10px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #16a34a;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+@keyframes dash-landed {
+  0% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.55); }
+  100% { box-shadow: 0 0 0 14px rgba(22, 163, 74, 0); }
+}
