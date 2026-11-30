@@ -38,7 +38,11 @@ def search_eu_supply_ctm(
         resp.raise_for_status()
         form = _form_defaults(resp.text)
         if not form:
-            raise RuntimeError("search form not found")
+            # A 202 with an empty body is the portal's bot check answering instead of its search page. Say so plainly;
+            # nothing here tries to get past it.
+            if resp.status_code == 202 and not resp.text.strip():
+                raise RuntimeError("the portal is not answering automated searches right now (its own access check replied instead of the search page)")
+            raise RuntimeError("the portal did not return its search page")
         form["SearchFilter.PagingInfo.PageSize"] = str(_PAGE_SIZE)
         if keyword:
             # The page's own "Name" text filter; the portal wraps the keyword in wildcards.

@@ -134,8 +134,10 @@ test("summaryHtml: a chip per portal that needs attention, Retry only where a re
   const html = S.summaryHtml(list);
   has(html, "portal-summary__chip--error", "portal-summary__chip--timeout",
     "Find a Tender (UK)", "ProContract (UK Councils)", "rate-limited", "4 shown · timed out",
-    '<div class="portal-summary__reason"><b>Find a Tender</b> is rate-limiting requests (HTTP 429). Try again in a minute.</div>',
-    '<div class="portal-summary__reason"><b>ProContract</b> did not respond in time (waited 75 s)</div>');
+    '<b>Find a Tender</b> is rate-limiting requests (HTTP 429). Try again in a minute.</div>',
+    '<b>ProContract</b> did not respond in time (waited 75 s)</div>',
+    // two portals needing attention fold into one line (a tooltip carries each full reason)
+    '<details class="portal-summary__fold"', "2 portals need attention", 'class="portal-summary__reason" title="');
   assert.equal((html.match(/data-portal-action="retry"/g) || []).length, 2);
   has(html, 'data-portal-action="retry" data-portal="find_tender"', 'data-portal-action="retry" data-portal="procontract"');
   lacks(html, "portal-summary__chip--ok", "Contracts Finder (UK)");   // answered normally: no chip
@@ -153,7 +155,7 @@ test("summaryHtml: when every portal answered normally there is no chip row at a
 });
 
 test("the reason line names the portal once, however the server worded the message", () => {
-  const line = (label, message) => S.summaryHtml([{ id: "x", label, status: "error", message, count: 0 }]).match(/<div class="portal-summary__reason">.*?<\/div>/)[0];
+  const line = (label, message) => S.summaryHtml([{ id: "x", label, status: "error", message, count: 0 }]).match(/<div class="portal-summary__reason"[^>]*>.*?<\/div>/)[0].replace(/ title="[^"]*"/, "");
   assert.equal(line("Contracts Finder (UK)", "Contracts Finder did not respond in time (waited 60 s)"),
     '<div class="portal-summary__reason"><b>Contracts Finder</b> did not respond in time (waited 60 s)</div>');
   assert.equal(line("Contracts Finder", "contracts finder did not respond"), '<div class="portal-summary__reason"><b>contracts finder</b> did not respond</div>', "the message's own spelling is kept");

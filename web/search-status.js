@@ -213,6 +213,9 @@
     return `<b>${e(p.label)}</b>: ${e(message)}`;
   }
 
+  /* Portals that answer automated searches with a bot check (YORtender sits behind AWS WAF since late 2026): the page to search by hand. */
+  const OWN_SITE = { yortender: "https://yortender.eu-supply.com/ctm/Supplier/PublicTenders?B=YORTENDER" };
+
   /* A portal that needs the reader's attention: it failed, timed out, was stopped, or answered only in part. */
   function needsAttention(p) {
     return FAILED.has(p.status) || p.status === "stopped" || (p.status === "ok" && p.partial);
@@ -231,16 +234,36 @@
         : p.status === "stopped"
           ? `<button type="button" class="portal-summary__action" data-portal-action="resume" data-portal="${e(p.id)}">Resume</button>`
           : "";
+      // A portal that refuses automated searches can still be searched by hand: link to its own search page.
+      const site = FAILED.has(p.status) && OWN_SITE[p.id]
+        ? `<a class="portal-summary__action" href="${e(OWN_SITE[p.id])}" target="_blank" rel="noopener noreferrer">Open site</a>`
+        : "";
       return `<span class="portal-summary__chip portal-summary__chip--${e(p.status)}" data-portal="${e(p.id)}" title="${e(chipTitle(p))}">`
         + `<span class="portal-summary__icon" aria-hidden="true">${ICON[p.status] || "○"}</span>`
         + `<span class="portal-summary__name">${e(p.label)}</span>`
-        + `<span class="portal-summary__text">${e(chipText(p))}</span>${action}</span>`;
+        + `<span class="portal-summary__text">${e(chipText(p))}</span>${action}${site}</span>`;
     }).join("");
     const reasons = shown
       .filter((p) => (FAILED.has(p.status) || (p.status === "ok" && p.partial)) && p.message)
-      .map((p) => `<div class="portal-summary__reason">${reasonLine(p, e)}</div>`)
+      .map((p) => { const line = reasonLine(p, e); return `<div class="portal-summary__reason" title="${line.replace(/<[^>]+>/g, "")}">${line}</div>`; })
       .join("");
-    return `<div class="portal-summary__chips">${chips}</div>${reasons}`;
+    const body = `<div class="portal-summary__chips">${chips}</div>${reasons}`;
+    // One portal fits in a line or two. Several stacked chips and reasons took more than half of the results card, so they fold
+    // into one line that opens on click. The summary is redrawn on every poll, so whether it is open is remembered here.
+    if (shown.length < 2) return body;
+    const names = shown.map((p) => p.label).join(", ");
+    return `<details class="portal-summary__fold"${foldOpen ? " open" : ""}>`
+      + `<summary><span class="portal-summary__icon" aria-hidden="true">⚠</span> ${shown.length} portals need attention`
+      + `<span class="portal-summary__names">${e(names)}</span></summary>${body}</details>`;
+  }
+
+  let foldOpen = false;
+  // "toggle" does not bubble, so it is caught in the capture phase.
+  if (typeof document !== "undefined") {
+    document.addEventListener("toggle", (event) => {
+      const el = event.target;
+      if (el && el.classList && el.classList.contains("portal-summary__fold")) foldOpen = el.open;
+    }, true);
   }
 
   /* The line under the chips about rows the county filter removed, so a portal that answered but lost

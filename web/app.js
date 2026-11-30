@@ -2124,6 +2124,9 @@ function clearAllRecent() {
   fetch("/api/recent-searches", { method: "DELETE" }).catch(() => { });
 }
 
+// Portals taken out of the list for now. YORtender sits behind an AWS bot check that only a browser can pass (2026-11), so every
+// search of it failed. Delete its id here to put it back: its entry below, the server's source and the county lists are untouched.
+const PORTALS_PAUSED = new Set(["yortender"]);
 const PORTALS = [
   // Ireland
   { id: "etenders_ie", label: "Ireland eTenders", country: "Ireland", flag: `<img src="/flags/ireland.svg" width="20" height="12" alt="Ireland" style="vertical-align: middle; margin-right: 6px; border-radius: 2px; box-shadow: 0 0 1px rgba(0,0,0,0.3); display: inline-block; object-fit: cover;">`, code: "IE", region: "EUROPE", url: "https://www.etenders.gov.ie/epps/home.do" },
@@ -2156,7 +2159,7 @@ const PORTALS = [
   { id: "austender", label: "Australia AusTender", country: "Australia", flag: `<img src="/flags/australia.svg" width="20" height="12" alt="Australia" style="vertical-align: middle; margin-right: 6px; border-radius: 2px; box-shadow: 0 0 1px rgba(0,0,0,0.3); display: inline-block; object-fit: cover;">`, code: "AU", region: "ASIA-PACIFIC", url: "https://www.tenders.gov.au/" },
   { id: "gebiz", label: "Singapore (GeBIZ)", country: "Singapore", flag: `<img src="/flags/singapore.svg" width="20" height="12" alt="Singapore" style="vertical-align: middle; margin-right: 6px; border-radius: 2px; box-shadow: 0 0 1px rgba(0,0,0,0.3); display: inline-block; object-fit: cover;">`, code: "SG", region: "ASIA-PACIFIC", url: "https://www.gebiz.gov.sg/" },
   { id: "gets_nz", label: "New Zealand (GETS)", country: "New Zealand", flag: `<img src="/flags/nz.svg" width="20" height="12" alt="New Zealand" style="vertical-align: middle; margin-right: 6px; border-radius: 2px; box-shadow: 0 0 1px rgba(0,0,0,0.3); display: inline-block; object-fit: cover;">`, code: "NZ", region: "ASIA-PACIFIC", url: "https://www.gets.govt.nz/" }
-];
+].filter((p) => !PORTALS_PAUSED.has(p.id));
 
 const SOURCES_LABEL = Object.fromEntries(PORTALS.map((p) => [p.id, p.label]));
 
@@ -7157,8 +7160,14 @@ function renderEmptyState(container, asCard) {
 
   const showCreateBtn = !loading && !hasQuery && (!state.companyProfiles || state.companyProfiles.length === 0);
   const suggested = !loading && !hasQuery && state.activeProfileId ? suggestedSearchTerms(getActiveProfileMeta()) : [];
+  // One click for the whole profile: the top words searched together (a comma means "or"), so a new user gets a result list
+  // from one button instead of having to guess which single word to try first.
+  const allTerms = suggested.slice(0, 3).join(", ");
+  const profileCta = suggested.length > 1
+    ? `<button type="button" class="btn btn--primary" style="margin:16px 0 4px;padding:10px 22px;font-size:14px" data-suggested-search="${esc(allTerms)}">Find tenders for ${esc((getActiveProfile() || {}).name || "my profile")}</button><div style="font-size:12px;color:var(--muted,#64748b)">Searches ${esc(allTerms)} across your selected portals. Results appear as each portal answers.</div>`
+    : "";
   const suggestedHtml = suggested.length
-    ? `<div class="empty-state__suggest" style="margin-top:16px"><div style="font-size:12px;color:var(--muted,#64748b);margin-bottom:8px">Tenders for ${esc((getActiveProfile() || {}).name || "your profile")}: start with</div>${suggested.map((w) => `<button type="button" class="btn btn--sm" style="margin:0 4px 4px 0" data-suggested-search="${esc(w)}">${esc(w)}</button>`).join("")}</div>`
+    ? `${profileCta}<div class="empty-state__suggest" style="margin-top:16px"><div style="font-size:12px;color:var(--muted,#64748b);margin-bottom:8px">${suggested.length > 1 ? "Or try one word" : `Tenders for ${esc((getActiveProfile() || {}).name || "your profile")}: start with`}</div>${suggested.map((w) => `<button type="button" class="btn btn--sm" style="margin:0 4px 4px 0" data-suggested-search="${esc(w)}">${esc(w)}</button>`).join("")}</div>`
     : "";
 
   const html = `
@@ -9458,14 +9467,22 @@ function searchProgressDetailHtml(portalList) {
   const waiting = portalList.filter((p) => p.status === "pending" || p.status === "running");
   const done = portalList.filter((p) => p.status === "ok" || p.status === "empty");
   const failed = portalList.filter((p) => p.status === "error" || p.status === "timeout");
+  // The line is one row that is cut short when it is long, so the portals still to answer come first, then any that failed,
+  // then the ones already in; the whole list is in the tooltip.
   const parts = [];
-  if (done.length) parts.push(`<span class="sp-done" title="Answered">✓ ${done.map((p) => `${esc(p.label)}${p.count ? " (" + p.count.toLocaleString() + ")" : ""}`).join(", ")}</span>`);
-  if (waiting.length) parts.push(`<span class="sp-wait" title="Still working">⏳ ${waiting.map((p) => esc(p.label)).join(", ")}</span>`);
-  if (failed.length) parts.push(`<span class="sp-fail" title="No answer">⚠ ${failed.map((p) => esc(p.label)).join(", ")}</span>`);
+  const plain = [];
+  if (waiting.length) { parts.push(`<span class="sp-wait" title="Still working">⏳ ${waiting.map((p) => esc(p.label)).join(", ")}</span>`); plain.push("Still working: " + waiting.map((p) => p.label).join(", ")); }
+  if (failed.length) { parts.push(`<span class="sp-fail" title="No answer">⚠ ${failed.map((p) => esc(p.label)).join(", ")}</span>`); plain.push("No answer: " + failed.map((p) => p.label).join(", ")); }
+  if (done.length) {
+    const names = done.map((p) => `${p.label}${p.count ? " (" + p.count.toLocaleString() + ")" : ""}`);
+    parts.push(`<span class="sp-done" title="Answered">✓ ${names.map(esc).join(", ")}</span>`);
+    plain.push("Answered: " + names.join(", "));
+  }
   const startedAt = typeof _searchStartedAt === "number" ? _searchStartedAt : 0;
   const slow = waiting.length && startedAt > 0 && Date.now() - startedAt >= SLOW_SEARCH_MS;
-  const slowNote = slow ? `<span class="sp-slow">${waiting.length === 1 ? esc(waiting[0].label) + " is" : waiting.length + " portals are"} taking longer than usual. Results from the faster portals are already listed below; the rest will be added as they arrive.</span>` : "";
-  return `<span class="sp-sources">${parts.join(" · ")}</span>${slowNote}`;
+  const slowText = `${waiting.length === 1 ? waiting[0].label + " is" : waiting.length + " portals are"} taking longer than usual. Results from the faster portals are already listed below; the rest will be added as they arrive.`;
+  const slowNote = slow ? `<span class="sp-slow" title="${esc(slowText)}">${esc(slowText)}</span>` : "";
+  return `<span class="sp-sources" title="${esc(plain.join(" · "))}">${parts.join(" · ")}</span>${slowNote}`;
 }
 
 function updateSearchProgressUI() {

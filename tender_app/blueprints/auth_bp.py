@@ -195,32 +195,77 @@ def api_me():
     })
 
 
-_STATS_CACHE: dict = {"at": 0.0, "n": None}
+_STATS_CACHE: dict = {"at": 0.0, "n": None, "extra": {}}
+
+
+def _public_coverage(cur) -> dict:
+    """Headline figures and the three latest sizeable awards for the home page. Counts of public-record data only; each
+    figure is read on its own so one missing table drops that figure, not the page. Nothing here names a user."""
+    from datetime import date
+
+    out: dict = {}
+    for key, sql in (("awards", "SELECT COUNT(*) FROM contract_awards"),
+                     ("suppliers", "SELECT COUNT(*) FROM supplier_stats"),
+                     ("buyers", "SELECT COUNT(*) FROM buyer_stats"),
+                     ("planning", "SELECT COUNT(*) FROM planning_applications")):
+        try:
+            cur.execute(sql)
+            out[key] = int(cur.fetchone()[0])
+        except Exception:  # noqa: BLE001
+            cur.connection.rollback()
+    try:
+        from tender_app.funding import _where
+        where, params = _where("", "", "", None, False, date.today())
+        cur.execute("SELECT COUNT(*) FROM funding_opportunities" + where, params)
+        out["grants"] = int(cur.fetchone()[0])
+    except Exception:  # noqa: BLE001
+        cur.connection.rollback()
+    try:
+        from tender_app.text_fix import clean_history_title
+        cur.execute(
+            "SELECT tender_title, authority_name, supplier_name, contract_value, date_signed FROM contract_awards "
+            "WHERE contract_value >= 100000 AND date_signed <= %s AND supplier_name IS NOT NULL AND tender_title IS NOT NULL "
+            "AND LENGTH(tender_title) BETWEEN 15 AND 110 ORDER BY date_signed DESC LIMIT 12", (date.today().isoformat(),))
+        rows = []
+        for title, buyer, supplier, value, signed in cur.fetchall():
+            title = clean_history_title(title, "")
+            if not title or not supplier or not buyer:
+                continue
+            rows.append({"title": title, "buyer": buyer, "supplier": supplier, "value": float(value), "date": str(signed)[:10]})
+            if len(rows) == 3:
+                break
+        out["recent_awards"] = rows
+    except Exception:  # noqa: BLE001
+        cur.connection.rollback()
+    return out
 
 
 @auth_bp.get("/api/public/stats")
 @rate_limit(60, 60)
 def api_public_stats():
     """Re-test 23 Nov: the home page showed a hard-coded tender count. This is the real number of tenders held, cached for
-    an hour so a busy home page cannot load the database. Nothing else is published; a database problem gives null."""
+    an hour so a busy home page cannot load the database. The coverage figures and latest awards ride on the same cache;
+    a database problem gives null."""
     import time
     now = time.time()
     if _STATS_CACHE["n"] is None or now - _STATS_CACHE["at"] > 3600:
         n = None
+        extra: dict = {}
         try:
             conn = _get_db()
             try:
                 cur = conn.cursor()
                 cur.execute("SELECT COUNT(*) FROM tenders_master")
                 n = int(cur.fetchone()[0])
+                extra = _public_coverage(cur)
                 cur.close()
             finally:
                 conn.close()
         except Exception as ex:  # noqa: BLE001
             print("[public stats] not read:", ex)
         if n is not None:
-            _STATS_CACHE["n"], _STATS_CACHE["at"] = n, now
-    return jsonify({"ok": True, "tenders": _STATS_CACHE["n"]})
+            _STATS_CACHE["n"], _STATS_CACHE["at"], _STATS_CACHE["extra"] = n, now, extra
+    return jsonify({"ok": True, "tenders": _STATS_CACHE["n"], **(_STATS_CACHE.get("extra") or {})})
 
 
 @auth_bp.get("/api/config/public")

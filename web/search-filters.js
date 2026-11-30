@@ -273,6 +273,19 @@
       }
     });
 
+    // A popover is tied to the screen it was opened on. A choice made inside it can open another screen (picking "new profile"
+    // from the profile list opens Company profiles) and a click inside the popover is not an "outside" click, so it was left
+    // floating over the new page. Any change of screen closes it.
+    let lastPath = location.pathname;
+    const closeOnNewScreen = () => {
+      if (location.pathname === lastPath) return;
+      lastPath = location.pathname;
+      closePopover();
+    };
+    window.addEventListener("popstate", closeOnNewScreen);
+    window.addEventListener("hashchange", closeOnNewScreen);
+    setInterval(closeOnNewScreen, 250);
+
     // Preferences, profiles and pipeline portals load asynchronously after start-up
     setTimeout(refreshAll, 1500);
   }

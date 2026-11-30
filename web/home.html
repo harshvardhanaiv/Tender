@@ -127,6 +127,19 @@
       .match__s { font-size: 11.5px; color: #5E6E80; margin-top: 2px; }
       .score { font-size: 13px; font-weight: 700; color: #1B7A4B; background: #E4F5EC; padding: 6px 11px; border-radius: 8px; flex: none; }
       .matches__note { font-size: 11px; color: #5E6E80; padding-top: 12px; }
+      .live-tag--example { color: #5E6E80; background: #EEF1F5; }
+      .score--value { color: #0C1D30; background: #EEF1F5; }
+
+      /* Coverage in numbers: filled from /api/public/stats, hidden until real figures arrive */
+      .cov[hidden] { display: none; }
+      .cov { background: var(--panel); border-bottom: 1px solid var(--line); }
+      .cov .wrap { padding-top: 26px; padding-bottom: 26px; }
+      .cov__lab { font-size: 11.5px; letter-spacing: .08em; color: var(--mute); font-weight: 700; margin-bottom: 14px; }
+      .cov__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
+      .cov__item[hidden] { display: none; }
+      .cov__item b { display: block; font-family: var(--font-display); font-size: 28px; line-height: 1.1; letter-spacing: -.02em; }
+      .cov__item span { font-size: 13px; color: var(--slate); }
+      .plans__more { display: inline-block; margin-top: 14px; font-weight: 600; font-size: 14px; }
 
       /* Sources strip */
       .sources { background: var(--paper); border-bottom: 1px solid var(--line); }
@@ -196,7 +209,9 @@
       @media (max-width: 560px) {
         .grid--4 { grid-template-columns: 1fr; }
         .sitenav nav { display: none; }
-        .sitenav__in { padding: 0 16px; }
+        .sitenav__in { padding: 0 12px; gap: 8px; }
+        .sitenav__cta { gap: 6px; }
+        .sitenav__cta .nbtn { padding-left: 12px; padding-right: 12px; font-size: 13px; }
         .band { border-radius: 20px; padding: 28px 22px; }
         .wrap { padding: 0 16px; }
       }
@@ -236,8 +251,8 @@
               <div class="hstat"><b>UK + EU</b><span>Coverage</span></div>
             </div>
           </div>
-          <div class="matches" role="img" aria-label="Example list of top tender matches with fit scores">
-            <div class="matches__head"><span>Top matches today</span><span class="live-tag">Live</span></div>
+          <div class="matches" id="heroCard" role="img" aria-label="Example list of top tender matches with fit scores">
+            <div class="matches__head"><span>Top matches</span><span class="live-tag live-tag--example">Example</span></div>
             <div class="match"><div><div class="match__t">Digital records management service</div><div class="match__s">Sample Council · closes in 38 days</div></div><span class="score">92%</span></div>
             <div class="match"><div><div class="match__t">Cyber security assurance framework</div><div class="match__s">Example Trust · closes in 21 days</div></div><span class="score">84%</span></div>
             <div class="match"><div><div class="match__t">Data platform refresh</div><div class="match__s">Example Port Authority · closes in 55 days</div></div><span class="score">78%</span></div>
@@ -248,6 +263,17 @@
     </section>
 
     <div class="sources" id="sources"><div class="wrap"><span class="lab">LIVE SOURCES</span><span>Find a Tender</span><span>Contracts Finder</span><span>Public Contracts Scotland</span><span>Sell2Wales</span><span>ProContract</span><span>eTenders Ireland</span><span>TED (EU)</span><span>+ 11 more</span></div></div>
+
+    <div class="cov" id="coverage" hidden><div class="wrap">
+      <div class="cov__lab">WHAT IS BEHIND THE SEARCH</div>
+      <div class="cov__grid">
+        <div class="cov__item" data-k="awards" hidden><b>&mdash;</b><span>Contract awards on record</span></div>
+        <div class="cov__item" data-k="suppliers" hidden><b>&mdash;</b><span>Suppliers profiled</span></div>
+        <div class="cov__item" data-k="buyers" hidden><b>&mdash;</b><span>Buyers profiled</span></div>
+        <div class="cov__item" data-k="planning" hidden><b>&mdash;</b><span>Planning applications</span></div>
+        <div class="cov__item" data-k="grants" hidden><b>&mdash;</b><span>Open grants</span></div>
+      </div>
+    </div></div>
 
     <section class="block" id="workspaces"><div class="wrap">
       <h2 class="sec">Two dedicated workspaces, tailored to each side of the tender</h2>
@@ -322,7 +348,8 @@
     <section class="block block--tint" id="plans"><div class="wrap">
       <h2 class="sec">Plans and credits</h2>
       <div class="plans" id="planGrid" aria-live="polite"><p class="plans__note">Loading plans&hellip;</p></div>
-      <p class="plans__note">Prices exclude taxes. Create a free account to subscribe.</p>
+      <p class="plans__note">Prices exclude taxes. Create a free account to subscribe. <a class="plans__more" href="/pricing.html">See plans, credit packs and what a credit buys</a></p>
+      <noscript><p class="plans__note">Plans and prices are on the <a href="/pricing.html">pricing page</a>.</p></noscript>
     </div></section>
 
     <footer class="foot"><div class="wrap">
@@ -379,13 +406,56 @@
         });
       });
 
-      /* the tender count is read from the database, never typed in */
-      fetch("/api/public/stats").then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
-        if (!d || typeof d.tenders !== "number" || d.tenders <= 0) return;
-        ["statTenders", "heroTenders"].forEach(function (id) {
-          var el = document.getElementById(id);
-          if (el) el.textContent = d.tenders.toLocaleString("en-GB");
+      /* every figure and the award rows are read from the database, never typed in */
+      function gbp(n) {
+        n = Number(n);
+        if (!isFinite(n) || n <= 0) return "";
+        if (n >= 1e9) return "£" + (n / 1e9).toFixed(1).replace(/\.0$/, "") + "bn";
+        if (n >= 1e6) return "£" + (n / 1e6).toFixed(1).replace(/\.0$/, "") + "m";
+        if (n >= 1e3) return "£" + Math.round(n / 1e3) + "k";
+        return "£" + Math.round(n);
+      }
+      function paintAwards(rows) {
+        var card = document.getElementById("heroCard");
+        if (!card || !rows || !rows.length) return;
+        card.setAttribute("aria-label", "Latest contract awards recorded in TenderFlow");
+        card.textContent = "";
+        var head = document.createElement("div"); head.className = "matches__head";
+        var h = document.createElement("span"); h.textContent = "Latest contract awards";
+        var tag = document.createElement("span"); tag.className = "live-tag"; tag.textContent = "Live data";
+        head.appendChild(h); head.appendChild(tag); card.appendChild(head);
+        rows.slice(0, 3).forEach(function (r) {
+          var row = document.createElement("div"); row.className = "match";
+          var left = document.createElement("div");
+          var t = document.createElement("div"); t.className = "match__t"; t.textContent = r.title || "Contract award";
+          var s = document.createElement("div"); s.className = "match__s";
+          s.textContent = [r.supplier && ("Won by " + r.supplier), r.buyer, r.date].filter(Boolean).join(" · ");
+          left.appendChild(t); left.appendChild(s); row.appendChild(left);
+          var v = gbp(r.value);
+          if (v) { var sc = document.createElement("span"); sc.className = "score score--value"; sc.textContent = v; row.appendChild(sc); }
+          card.appendChild(row);
         });
+        var note = document.createElement("div"); note.className = "matches__note";
+        note.textContent = "Sign in to see which open tenders fit your business and score them.";
+        card.appendChild(note);
+      }
+      fetch("/api/public/stats").then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+        if (!d) return;
+        if (typeof d.tenders === "number" && d.tenders > 0) {
+          ["statTenders", "heroTenders"].forEach(function (id) {
+            var el = document.getElementById(id);
+            if (el) el.textContent = d.tenders.toLocaleString("en-GB");
+          });
+        }
+        var any = false;
+        document.querySelectorAll("#coverage .cov__item").forEach(function (it) {
+          var n = d[it.getAttribute("data-k")];
+          if (typeof n === "number" && n > 0) {
+            it.querySelector("b").textContent = n.toLocaleString("en-GB"); it.hidden = false; any = true;
+          }
+        });
+        if (any) document.getElementById("coverage").hidden = false;
+        paintAwards(d.recent_awards);
       }).catch(function () { /* the dash stays */ });
     </script>
   </body>

@@ -38,7 +38,7 @@ function cutStatement(firstLine) {
   const start = appLines.findIndex((l) => l.startsWith(firstLine));
   assert.ok(start >= 0, `app.js has no line starting ${firstLine}`);
   let end = start;
-  if (!/;\s*$/.test(appLines[start])) while (!/^[\]})];\s*$/.test(appLines[end])) end += 1;
+  if (!/;\s*$/.test(appLines[start])) while (!/;\s*$/.test(appLines[end])) end += 1;
   return appLines.slice(start, end + 1).join("\n");
 }
 
@@ -47,6 +47,7 @@ const FUNCTIONS = [
   "applyCountyRegionPortalScoping", "populateFitProfileSelect", "autoSelectFitProfile", "handleCompanyProfileSelectionChange",
 ];
 const CODE = [
+  cutStatement("const PORTALS_PAUSED = "),
   cutStatement("const PORTALS = ["),
   cutStatement("const NEW_PORTAL_IDS = "),
   cutStatement("const REGION_PORTAL_IDS = {"),
