@@ -1689,6 +1689,15 @@ async function loadDeepAlerts() {
   } catch {/* alerts are optional */ }
 }
 
+// One tracked tender can carry many alerts (a date that moved five times). The card shows one line; a click opens the full list.
+function deepAlertStripHtml(key) {
+  const list = deepAlertsFor(key);
+  if (!list.length) return "";
+  const latest = [...list].sort((x, y) => (Number(y.id) || 0) - (Number(x.id) || 0))[0];
+  const more = list.length > 1 ? ` <span class="deep-alert-strip__n">+${list.length - 1} more</span>` : "";
+  return `<details class="deep-alert-strip"><summary title="Click to see every change">⚠ <span class="deep-alert-strip__t">${esc(latest.message)}</span>${more}</summary><div class="deep-alert-strip__all">${list.map(a => `<div>${esc(a.message)}</div>`).join("")}</div></details>`;
+}
+
 function deepAlertChip(key) {
   const list = deepAlertsFor(key);
   if (!list.length) return "";
@@ -8218,7 +8227,7 @@ function renderPipelineBoard() {
           <div class="dash-card__title">${esc(item.title || key)}</div>
           ${item.contracting_authority ? `<div class="dash-card__auth">${esc(item.contracting_authority)}</div>` : ""}
           ${item.notes ? `<div class="dash-card__notes">${esc(item.notes)}</div>` : ""}
-          ${deepAlertsFor(key).length ? `<div class="deep-alert-strip">${deepAlertsFor(key).map(a => `⚠ ${esc(a.message)}`).join("<br>")}</div>` : ""}
+          ${deepAlertStripHtml(key)}
           <div class="dash-card__actions">
             <select class="dash-card__stage-select" data-key="${esc(key)}" title="Change stage" aria-label="Change stage">
               ${stageSelectOptions}

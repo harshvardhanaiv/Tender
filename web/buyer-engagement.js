@@ -256,12 +256,22 @@
 
   function stepperHtml(plan) {
     const bodies = [stepScope, stepSuppliers, stepNotice, stepResponses, stepHandover];
-    return `<ol class="bw-steps">${plan.steps.map((s, i) => {
-      const open = detail.open.has(s.n);
-      return `<li class="bw-step bw-step--${s.state}"><div class="bw-step__rail"><span class="bw-step__dot" aria-hidden="true">${s.state === "done" ? "✓" : s.n}</span><span class="bw-step__line"></span></div>
-        <div class="bw-step__body"><button class="bw-stepper__head" type="button" data-action="eng-step" data-step="${s.n}" aria-expanded="${open}" aria-controls="step-${s.n}"><span>${esc(s.title)}</span><small>${stepSummary(plan, s.n)}</small></button>
-        ${open ? `<div class="bw-step__panel" id="step-${s.n}">${bodies[i](plan)}</div>` : ""}</div></li>`;
-    }).join("")}</ol>`;
+    const cur = [...detail.open][0] || 1;
+    const idx = Math.min(Math.max(cur, 1), plan.steps.length) - 1;
+    const rail = plan.steps.map((s) => {
+      const on = s.n === idx + 1;
+      return `<li class="bw-step bw-step--${s.state}${on ? " bw-step--current" : ""}"><div class="bw-step__rail"><span class="bw-step__dot" aria-hidden="true">${s.state === "done" ? "✓" : s.n}</span><span class="bw-step__line"></span></div>
+        <div class="bw-step__body"><button class="bw-stepper__head" type="button" data-action="eng-step" data-step="${s.n}" aria-expanded="${on}" aria-controls="step-${s.n}"${on ? ' aria-current="step"' : ""}><span>${esc(s.title)}</span><small>${stepSummary(plan, s.n)}</small></button></div></li>`;
+    }).join("");
+    const s = plan.steps[idx];
+    const last = idx === plan.steps.length - 1;
+    return `<div class="bw-wiz"><ol class="bw-steps bw-steps--side" aria-label="Steps">${rail}</ol>
+      <section class="bw-wiz__main" id="step-${s.n}" aria-label="${esc(s.title)}">
+        <h2 class="bw-wiz__title">${esc(s.title)}</h2>
+        ${bodies[idx](plan)}
+        <div class="bw-wiz__nav">${idx > 0 ? `<button class="bw-btn" type="button" data-action="eng-step" data-step="${s.n - 1}">Back</button>` : "<span></span>"}
+          ${last ? "" : `<button class="bw-btn bw-btn--primary" type="button" data-action="eng-step" data-step="${s.n + 1}">Next: ${esc(plan.steps[idx + 1].title)}</button>`}</div>
+      </section></div>`;
   }
 
   function detailHtml(plan) {
@@ -432,8 +442,9 @@
       case "eng-create": await createPlan(); break;
       case "eng-step": {
         const n = Number(t.dataset.step);
-        if (detail.open.has(n)) detail.open.delete(n); else detail.open.add(n);
+        detail.open = new Set([n]);
         paint();
+        document.getElementById("bwMain").scrollTop = 0;
         document.querySelector(`[data-action="eng-step"][data-step="${n}"]`)?.focus();
         break;
       }
