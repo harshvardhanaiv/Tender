@@ -130,6 +130,8 @@ from etenders_scraper.sources.registry import UK_IE_SOURCE_IDS
 
 STATIC_DIR = APP_DIR / "web"
 
+_SCHEMA_INIT_LOCK_KEY = 7_204_190_001  # arbitrary app-wide number for the start-up schema lock
+
 def init_db():
     os.makedirs("uploads/profile_docs", exist_ok=True)
     os.makedirs("uploads/user_docs", exist_ok=True)
@@ -147,6 +149,10 @@ def init_db():
 
     try:
         cursor = conn.cursor()
+        # One process sets up the schema at a time. Two containers starting together (an overlapping deploy, a
+        # test run beside the app) used to take table locks in opposite orders and fail with "deadlock detected".
+        # A session-level advisory lock makes the second one wait its turn; it is released when this connection closes.
+        cursor.execute("SELECT pg_advisory_lock(%s)", (_SCHEMA_INIT_LOCK_KEY,))
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 id SERIAL PRIMARY KEY,
@@ -639,15 +645,24 @@ def init_db():
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_awards_notice_url ON contract_awards(notice_url);")
         # Widen columns that were originally VARCHAR(255): real buyer/supplier names (e.g.
         # multi-authority consortia) can run well past that and were being rejected outright.
-        cursor.execute("ALTER TABLE suppliers ALTER COLUMN name TYPE TEXT;")
-        cursor.execute("ALTER TABLE contract_awards ALTER COLUMN supplier_name TYPE TEXT;")
-        cursor.execute("ALTER TABLE contract_awards ALTER COLUMN authority_name TYPE TEXT;")
+        # Only when a column is still not TEXT: ALTER ... TYPE takes an exclusive lock on the whole table even
+        # when it changes nothing, which stalled every start (and every insert running at the time) for 30 s+.
+        for _tbl, _col in (("suppliers", "name"), ("contract_awards", "supplier_name"), ("contract_awards", "authority_name")):
+            cursor.execute(
+                "SELECT data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = %s AND column_name = %s",
+                (_tbl, _col),
+            )
+            _row = cursor.fetchone()
+            if _row and _row[0] != "text":
+                cursor.execute(f"ALTER TABLE {_tbl} ALTER COLUMN {_col} TYPE TEXT;")
 
         conn.commit()
+        print(f"[DATABASE TARGET] Active DB Engine: PostgreSQL (Host: '{db_host}', Port: '{db_port}', Database: '{db_name}')")
+        # The migrations run on their own connection; the start-up lock stays held until they are done.
+        _run_saas_migrations_pg()
+        cursor.execute("SELECT pg_advisory_unlock(%s)", (_SCHEMA_INIT_LOCK_KEY,))
         cursor.close()
         conn.close()
-        print(f"[DATABASE TARGET] Active DB Engine: PostgreSQL (Host: '{db_host}', Port: '{db_port}', Database: '{db_name}')")
-        _run_saas_migrations_pg()
     except Exception as e:
         raise SystemExit(f"Failed database initialization setup: {e}")
 

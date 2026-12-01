@@ -77,7 +77,7 @@ function boardPage(pipeline) {
   const ctx = vm.createContext({
     state: { pipeline, fitCache: {}, activeKey: null }, posts,
     fetch: async (url, init) => { posts.push(JSON.parse(init.body)); return { ok: true }; },
-    renderRows() {}, renderPipelineBoard() {}, refreshTrackPanel() {}, window: {},
+    renderRows() {}, renderPipelineBoard() {}, refreshTrackPanel() {}, highlightMovedCard() {}, window: {},
     getRowFit: () => ({ score: 5, band: "weak" }),
   });
   vm.runInContext([cut("function rowKey("), cut("async function trackTender("), "this.trackTender = trackTender;"].join("\n"), ctx);

@@ -4,7 +4,7 @@ const fs = require("fs");
 const vm = require("vm");
 const assert = require("assert");
 
-const src = fs.readFileSync(__dirname + "/../web/app.js", "utf8");
+const src = fs.readFileSync(__dirname + "/../web/app.js", "utf8").replace(/\r\n/g, "\n");
 const m = src.match(/function grantsPanelHtml\(g, mode\) \{[\s\S]*?\n\}\n/);
 assert(m, "grantsPanelHtml not found in web/app.js");
 const ctx = {

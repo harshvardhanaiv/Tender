@@ -88,6 +88,8 @@ def cleanup():
         with conn.cursor() as cur:
             cur.execute("DELETE FROM company_profiles WHERE username = ANY(%s)", (USERS,))
             cur.execute("DELETE FROM suppliers WHERE company_number = %s", (SUPPLIER_NUMBER,))
+            for t in ("credit_lots", "credit_ledger", "credit_wallet"):
+                cur.execute(f"DELETE FROM {t} WHERE username = ANY(%s)", (USERS,))
         conn.commit()
     finally:
         conn.close()
@@ -111,6 +113,11 @@ def make_fixtures():
             profile("D1", USER_D, False)
             profile("D2", USER_D, False)
             profile("B1", USER_B, True)   # last, so the highest id of all four users
+        conn.commit()
+        # The BD Playbook costs 3 credits (a user with none gets a 402), so every test user needs a balance.
+        from tender_app.credits import grant_credits
+        for user in USERS:
+            grant_credits(conn, user, 1000, "test")
         conn.commit()
     finally:
         conn.close()

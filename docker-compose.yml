@@ -34,6 +34,7 @@ services:
     environment:
       DB_HOST: db
       DB_PORT: "5432"
+      PYTHONPATH: /app   # lets `python tests/<file>.py` import server, tender_app and etenders_scraper
       ENABLE_SCHEDULERS: "0"
       EMAIL_DRY_RUN: "1"  # dev: no code path sends real mail (alerts, resets, digests); remove only to test real delivery
       ENABLE_EMAIL_SCHEDULER: "0"  # dev: a .py save restarts the worker and the startup job really sends mail; set "1" deliberately to test alerts

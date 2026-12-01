@@ -110,6 +110,8 @@
       ".tm-split .tm-ico{flex:none;width:36px;height:36px;font-size:17px}" +
       ".tm-split__r{border:1px solid var(--line,#e2e8f0);border-radius:14px;padding:20px}.tm-split__r .tm-row{margin:0 0 12px}.tm-split__r .tm-chips{margin:0 0 12px}" +
       "@media(max-width:820px){.tm-split{grid-template-columns:1fr;gap:16px}}" +
+      ".tm-row--one{flex-wrap:nowrap}.tm-row--one .tm-in{flex:2 1 150px}.tm-row--one .tm-sel{flex:1 1 110px;width:auto}.tm-row--one .tm-btn{flex:none;white-space:nowrap}" +
+      "@media(max-width:820px){.tm-row--one{flex-wrap:wrap}}" +
       "@media(max-width:640px){.tm-body{padding:18px 16px}.tm-head{padding:16px}.tm-hero h3{font-size:21px}}";
     document.head.appendChild(s);
   }
@@ -329,7 +331,7 @@
   function renderTasks(body) {
     var tasks = T.data.tasks || [], h = "";
     if (canEdit()) {
-      h += '<div class="tm-row"><input id="tkTitle" class="tm-in" maxlength="200" placeholder="New task, e.g. Draft the method statement"><select id="tkWho" class="tm-sel">' + memberOptions(T.data.me, true) + '</select><input id="tkDue" class="tm-in" type="date" style="flex:0 0 150px"><select id="tkFor" class="tm-sel"><option value="">No tender</option>' + (T.data.items || []).map(function (i) { return '<option value="' + esc(i.tender_key) + '">' + esc((i.title || i.tender_key).slice(0, 50)) + '</option>'; }).join("") + '</select><button id="tkAdd" class="tm-btn tm-btn--p" type="button">Add task</button></div><div id="tmErr" class="tm-err"></div>';
+      h += '<div class="tm-row tm-row--one"><input id="tkTitle" class="tm-in" maxlength="200" placeholder="New task, e.g. Draft the method statement"><select id="tkWho" class="tm-sel">' + memberOptions(T.data.me, true) + '</select><input id="tkDue" class="tm-in" type="date" style="flex:0 0 150px"><select id="tkFor" class="tm-sel"><option value="">No tender</option>' + (T.data.items || []).map(function (i) { return '<option value="' + esc(i.tender_key) + '">' + esc((i.title || i.tender_key).slice(0, 50)) + '</option>'; }).join("") + '</select><button id="tkAdd" class="tm-btn tm-btn--p" type="button">Add task</button></div><div id="tmErr" class="tm-err"></div>';
     }
     if (!tasks.length) h += '<div class="tm-empty"><b>No tasks yet</b>Type what needs doing above, choose who does it and a due date, then press &ldquo;Add task&rdquo;.</div>';
     else {

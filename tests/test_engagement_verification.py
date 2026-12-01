@@ -8,6 +8,8 @@ import sys
 import time
 import unittest
 
+# These tests check the verified-organisation rule, so switch it on even when .env turns it off for local work.
+os.environ["ENFORCE_ORG_VERIFICATION"] = "1"
 os.environ["ENABLE_SCHEDULERS"] = "0"
 os.environ["ENABLE_EMAIL_SCHEDULER"] = "0"
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

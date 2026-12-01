@@ -35,7 +35,7 @@ for f in tests/test_*.py; do
   [ -e "$f" ] || continue
   name="$(basename "$f")"
   case "$name" in *"$filter"*) ;; *) continue ;; esac
-  docker compose run --rm --no-deps -T -e ENABLE_EMAIL_SCHEDULER=0 -e ENABLE_SCHEDULERS=0 app python "tests/$name" >"$out/$name.log" 2>&1
+  docker compose run --rm --no-deps -T -e ENABLE_EMAIL_SCHEDULER=0 -e ENABLE_SCHEDULERS=0 -e PYTHONPATH=/app app python "tests/$name" >"$out/$name.log" 2>&1
   report "$name" $? "$out/$name.log"
 done
 
