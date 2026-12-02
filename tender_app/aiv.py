@@ -1,8 +1,9 @@
 """Address of the embedded AIV dashboard.
 
 The embed address carries an AIV access token, so it is server configuration only (AIV_EMBED_URL).
-It must never be written into web/ files or committed: every signed-in browser downloads those,
-and the repository is readable by others. Only the admin-only endpoint hands it out.
+It must never be written into web/ files or committed: every browser downloads those,
+and the repository is readable by others. Only the signed-in endpoint hands it out, to every user,
+so the token should be view-only.
 """
 
 from __future__ import annotations

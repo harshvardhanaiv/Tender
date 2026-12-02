@@ -426,7 +426,8 @@ def _build_search() -> dict[str, Any]:
 
 
 # Params that page or order a result set without narrowing it.
-_NON_FILTER_ARGS = {"page", "per_page", "sort"}
+# include_low_value only widens the list (the page's default shows everything), so it is not a paid filter either.
+_NON_FILTER_ARGS = {"page", "per_page", "sort", "include_low_value"}
 
 
 def _is_free_request() -> bool:
@@ -757,7 +758,9 @@ def planning_stats():
         "approved_last_7_days": approved_7d,
         "last_updated": last_updated.isoformat() if last_updated else None,
         "by": breakdowns,
-        "excludes": "paperwork and householder-scale minor works (see low_value_reason on each application)",
+        "includes_low_value": request.args.get("include_low_value") in ("1", "true"),
+        "excludes": "" if request.args.get("include_low_value") in ("1", "true")
+        else "paperwork and householder-scale minor works (see low_value_reason on each application)",
         # Shown in the UI before searching, so a credit is never spent by surprise.
         "credit_cost_per_search": CREDIT_COST_PLANNING_SEARCH,
     })

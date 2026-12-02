@@ -56,7 +56,7 @@
 
   var css = [
     "html.role-buyer #navSearch, html.role-buyer #btnDashboard, html.role-buyer #btnSupplierIntelligence,",
-    "html.role-buyer #btnAivDashboard, html.role-buyer #navGrowthGroup, html.role-buyer #btnGrowthStudio,",
+    "html.role-buyer #navGrowthGroup, html.role-buyer #btnGrowthStudio,",
     "html.role-buyer #btnAnswerBank, html.role-buyer #btnDropdownCompanyProfiles, html.role-buyer #btnUserDocuments,",
     "html.role-buyer #btnHistory, html.role-buyer #btnProfile, html.role-buyer #btnConnectionsNav, html.role-buyer #navBilling,",
     "html.role-buyer #linkBuyerWorkspace, html.role-buyer #btnUploadCustomTender, html.role-buyer #btnCredits,",

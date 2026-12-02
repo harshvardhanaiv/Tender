@@ -626,8 +626,8 @@ async function loadPrefsFromServer() {
   } catch {/* ignore */ }
 }
 
-// The AIV embed address holds an access token, so it comes from the server (admins only) and is
-// never written into this file.
+// The AIV embed address holds an access token, so it comes from the server (signed-in users only)
+// and is never written into this file.
 async function openAivDashboard() {
   const iframe = document.getElementById("aivDashboardFrame");
   const loader = document.getElementById("aivLoader");
@@ -645,7 +645,6 @@ async function openAivDashboard() {
   try {
     const res = await fetch("/api/aiv/embed-url");
     const data = await res.json();
-    if (res.status === 403) return show("The AIV dashboard is available to administrators only.", false);
     if (!res.ok || !data.ok) throw new Error("embed-url " + res.status);
     if (!data.url) return show("The AIV dashboard is not set up on this server.", false);
     iframe.setAttribute("src", data.url);
@@ -736,8 +735,6 @@ async function loadCurrentUser() {
     updatePlanBadge(); // updateCreditDisplay() returns before this while the balance is unknown
     state.role = data.role || "member";
     state.isAdmin = !!data.is_admin;
-    // Re-test 23 Nov (B2): the AIV dashboard is blank for pilot accounts, so only an admin sees its menu entry.
-    document.getElementById("btnAivDashboard")?.classList.toggle("hidden", !state.isAdmin);
     if (data.csrf_token) {
       _csrfToken = data.csrf_token;
       sessionStorage.setItem("tf_csrf", _csrfToken);
@@ -25011,7 +25008,8 @@ let _buyerFilterState = {
   frameworksOnly: false,
   category: "all",
   feedSort: "best_match",
-  minMatch: "0"
+  minMatch: "0",
+  showAll: true // buyers with no spend in the sector are listed too (they rank last); a link hides them
 };
 window._buyerFilterState = _buyerFilterState; // seedOriginFromProfile() sits outside this closure
 

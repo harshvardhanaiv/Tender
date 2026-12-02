@@ -147,7 +147,8 @@
     const band = (byId("selFundingAward")?.value || "").split("-");
     if (band.length === 2) { if (band[0]) p.set("need_min", band[0]); if (band[1]) p.set("need_max", band[1]); }
     set("sort", "selFundingSort");
-    if (state.touchedApplicant) p.set("applicant", byId("selFundingApplicant")?.value || ""); // untouched: the server uses the profile's own type
+    // every open grant is listed until the reader picks who is applying; the profile still marks which are likely
+    p.set("applicant", state.touchedApplicant ? byId("selFundingApplicant")?.value || "" : "");
     if (!byId("chkFundingUkWide")?.checked) p.set("include_uk_wide", "0");
     if (byId("chkFundingSoon")?.checked) p.set("closing_soon", "1");
     if (byId("chkFundingHideUnlikely")?.checked) p.set("hide_unlikely", "1");

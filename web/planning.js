@@ -176,8 +176,9 @@
     add("authority", form.elements.authority.value);
 
     const type = form.elements.type.value;
-    if (type === "__all__") params.set("include_low_value", "1");
-    else add("type", type);
+    // minor works and paperwork are listed unless the reader asks for new schemes only
+    if (!type) params.set("include_low_value", "1");
+    else if (type !== "__new__") add("type", type);
 
     const dwellings = parseInt(form.elements.min_dwellings.value, 10);
     if (dwellings > 0) params.set("min_dwellings", String(dwellings));
@@ -205,7 +206,7 @@
   // Mirrors the server rule: anything beyond page/per_page/sort is a paid search.
   function isFilteredSearch(params) {
     for (const key of params.keys()) {
-      if (!["page", "per_page", "sort"].includes(key)) return true;
+      if (!["page", "per_page", "sort", "include_low_value"].includes(key)) return true;
     }
     return false;
   }
@@ -854,7 +855,7 @@
     if (!data.total) return;
     const updated = data.last_updated ? ` · updated ${fmtDate(data.last_updated)}` : "";
     byId("planningLeadsSub").textContent =
-      `${fmtInt(data.total)} major and medium schemes ${scopeLabel} · ${fmtInt(data.new_last_7_days)} submitted and ${fmtInt(data.approved_last_7_days)} approved in the last 7 days${updated}`;
+      `${fmtInt(data.total)} major and medium ${data.includes_low_value ? "applications" : "schemes"} ${scopeLabel} · ${fmtInt(data.new_last_7_days)} submitted and ${fmtInt(data.approved_last_7_days)} approved in the last 7 days${updated}`;
     byId("planningLeadsSub").classList.remove("hidden");
   }
 
@@ -862,7 +863,7 @@
   // other filter combination (keyword, authority, dwellings, dates...) falls back to a generic
   // label rather than trying to describe every possible combination.
   function leadsBannerScopeLabel(params) {
-    const nonCountryKeys = [...params.keys()].filter((k) => !["page", "per_page", "sort", "country"].includes(k));
+    const nonCountryKeys = [...params.keys()].filter((k) => !["page", "per_page", "sort", "country", "include_low_value"].includes(k));
     const countries = params.getAll("country");
     if (nonCountryKeys.length === 0 && countries.length > 0) {
       return `in ${countries.join(" and ")}`;
@@ -870,9 +871,9 @@
     return "matching your filters";
   }
 
-  async function loadStats() {
+  async function loadStats(includeLowValue = true) {
     try {
-      const res = await fetch("/api/planning/stats");
+      const res = await fetch(`/api/planning/stats${includeLowValue ? "?include_low_value=1" : ""}`);
       if (!res.ok) return;
       const data = await res.json();
       view.creditCost = data.credit_cost_per_search;
@@ -886,7 +887,7 @@
   // correctly-scoped figure (e.g. "8,422 ... in England") instead of going blank.
   async function updateLeadsBanner(filtered, params) {
     if (!filtered) {
-      loadStats();
+      loadStats(params.has("include_low_value"));
       return;
     }
     try {

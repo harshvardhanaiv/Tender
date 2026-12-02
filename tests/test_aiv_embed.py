@@ -1,4 +1,4 @@
-"""The AIV embed address (it carries a token) comes from server config and reaches admins only."""
+"""The AIV embed address (it carries a token) comes from server config and reaches signed-in users only."""
 
 import os
 import re
@@ -35,7 +35,6 @@ leaks = [p.name for p in (ROOT / "web").rglob("*") if p.suffix in (".js", ".html
 check("no access token in any web file " + str(leaks), not leaks)
 
 import server
-from tender_app.blueprints import admin_bp
 
 app = server.create_app()
 client = app.test_client()
@@ -55,14 +54,8 @@ check("signed out: 401", r.status_code == 401 and "not-a-real-token" not in r.ge
 
 sign_in("zz_aiv_member@example.invalid")
 r = client.get("/api/aiv/embed-url")
-check("a member gets 403 and no address", r.status_code == 403 and "not-a-real-token" not in r.get_data(as_text=True))
-
-admin = "zz_aiv_admin@example.invalid"
-admin_bp.ADMIN_EMAILS = set(admin_bp.ADMIN_EMAILS) | {admin}
-sign_in(admin)
-r = client.get("/api/aiv/embed-url")
 body = r.get_json()
-check("an admin gets their own address", r.status_code == 200 and body["configured"] and "zz_aiv_admin%40example.invalid" in body["url"])
+check("a member gets their own address", r.status_code == 200 and body["configured"] and "zz_aiv_member%40example.invalid" in body["url"])
 check("the answer is not cached", "no-store" in (r.headers.get("Cache-Control") or ""))
 
 os.environ.pop("AIV_EMBED_URL")
