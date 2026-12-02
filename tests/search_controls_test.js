@@ -38,14 +38,14 @@ function fakePage(phase, extra = {}) {
   const ids = ["searchProgressTrack", "searchProgressBar", "searchProgressText", "searchProgressPct", "btnPauseSearch", "btnResumeSearch", "btnStopSearchBanner"];
   const els = Object.fromEntries(ids.map((id) => [id, make()]));
   els.searchProgressTrack.attrs["data-active"] = "true";
-  const { __portals, ...stateExtra } = extra;
+  const { __portals, __startedAt, ...stateExtra } = extra;
   const state = { searchPhase: phase, jobId: "j1", q: "plumbing", rows: [], meta: {}, searchPaused: false, ...stateExtra };
   const ctx = vm.createContext({
     $: (id) => els[id] || null, state, SearchStatus, esc: (s) => String(s), SOURCES_LABEL: {}, setTimeout: () => 0,
     currentPortalList: () => extra.__portals || [], filteredAndSortedRows: () => [], getActiveSelectedPortalsCount: () => 3,
     updateActiveSearchKeywordBadge: () => {},
   });
-  vm.runInContext(CODE, ctx);
+  vm.runInContext("var SEARCH_BACKGROUND_MS = 60000, _searchStartedAt = " + (extra.__startedAt || 0) + ";\n" + CODE, ctx);
   return { els, state, run: () => vm.runInContext("updateSearchProgressUI()", ctx) };
 }
 
@@ -88,6 +88,19 @@ test("a running search says which portals answered and which are still working",
   const html = p.els.searchProgressText.innerHTML;
   assert.ok(html.includes("✓ Find a Tender (120)") && html.includes("⏳ Contracts Finder") && html.includes("⚠ Sell2Wales"), html);
   assert.ok(!html.includes("taking longer"), "no slow note in the first seconds");
+});
+
+test("after a minute with portals still out, the results are offered as ready and the rest as background work", () => {
+  const portals = [{ id: "a", label: "Find a Tender", status: "ok", count: 20 }, { id: "b", label: "Public Contracts Scotland", status: "running", count: 0 }];
+  const early = fakePage("loading", { __portals: portals, __startedAt: Date.now() - 5000 });
+  early.run();
+  assert.ok(early.els.searchProgressText.innerHTML.includes("Searching portals"), early.els.searchProgressText.innerHTML);
+  const late = fakePage("loading", { __portals: portals, __startedAt: Date.now() - 61000 });
+  late.run();
+  const html = late.els.searchProgressText.innerHTML;
+  assert.ok(html.includes("Results ready to use") && html.includes("1 still being added") && !html.includes("search-progress-spinner"), html);
+  assert.ok(late.els.searchProgressTrack.classList.contains("search-progress-track--background"));
+  assert.ok(!html.includes("found so far"), "the header carries the only tender count");
 });
 
 (async () => {

@@ -805,3 +805,14 @@ body.tf-shell #analyseModal .modal__body :is(.card, .analysis-card, .summary-car
 body.tf-shell #analyseModal .modal__body :is(table) { border-radius: 12px; overflow: hidden; border-collapse: separate; border-spacing: 0; border: 1px solid var(--pg-line); }
 body.tf-shell #analyseModal .modal__body :is(th) { background: var(--pg-field); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--pg-mute); }
 body.tf-shell #analyseModal .modal__body :is(button, .btn):not(:disabled) { border-radius: 10px; }
+
+/* ══ Phone search bar: the keyword field had shrunk to 48px beside the scope and Search buttons ══ */
+@media (max-width: 640px) {
+  body.tf-shell .app-layout { padding-left: 0 !important; padding-right: 0 !important; }
+  body.tf-shell .app-layout #focusPillBar.tf-filterbar { padding: 8px !important; }
+  body.tf-shell .app-layout #focusPillBar > .tf-keyword { flex: 1 1 100% !important; min-width: 0 !important; flex-wrap: wrap; row-gap: 6px; }
+  body.tf-shell .app-layout #focusPillBar .tf-keyword #rmSearchKeywordInput { flex: 1 0 100%; width: 100%; }
+  body.tf-shell .app-layout #focusPillBar .tf-keyword .sidebar-search-icon { top: 13px; transform: none; }
+  body.tf-shell .app-layout #focusPillBar .tf-keyword .search-scope-segment { flex: 1 1 0; max-width: none; }
+  body.tf-shell .app-layout #focusPillBar .tf-keyword #btnRmSearchSubmit { flex: 0 0 auto; padding: 0 16px; justify-content: center; }
+}

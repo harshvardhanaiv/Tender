@@ -677,12 +677,12 @@ body.tf-shell .search-progress-bar-fill { border-radius: 0; background: #0f766e;
 body.tf-shell .search-progress-track { padding-bottom: 12px; }
 body.tf-shell .search-progress-text { white-space: normal; line-height: 1.35; }
 body.tf-shell .search-progress-info { color: var(--ink); font-size: 12px; }
-/* The portal list and the "taking longer" note are one line each (the full text is in the tooltip), so the results table keeps
+/* The portal list is one line (the full text is in the tooltip), so the results table keeps
    the room: stacked, they and the failure notes under them took more than half of the results card. */
 .search-progress-text { min-width: 0; }
 .sp-sources { display: block; margin-top: 2px; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sp-done { color: #047857; } .sp-wait { color: #92400e; font-weight: 600; } .sp-fail { color: #b91c1c; }
-.sp-slow { display: block; margin-top: 2px; padding: 2px 8px; border-radius: 6px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.tf-shell .search-progress-track--background :is(.search-progress-pct, .search-progress-bar-bg, #btnPauseSearch) { display: none; }
 body.tf-shell .search-progress-bar-fill::after { display: none; }
 
 /* What each portal returned to this search: one chip per portal, a Retry on the ones that gave no
@@ -1901,6 +1901,7 @@ body.tf-shell #planningFilterBar select.tf-chip--select { flex: none; width: aut
   font-size: 13px;
   line-height: 1.4;
 }
+.planning-lead__addr { display: block; margin-top: 3px; font-size: 12px; color: var(--slate); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .planning-lead__meta { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 5px; color: var(--slate); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .planning-lead__agent { margin-top: 3px; color: var(--ink); font-size: 11.5px; }
 

@@ -244,7 +244,7 @@
       "Standard email & deadline alerts"
     ] : [
       `${p.credits} credits/month`,
-      "Unlimited multi-portal search",
+      "Everything in Solo, with more credits each month",
       "Full AI proposal & bid writer suite",
       "Priority alerts & dedicated support"
     ];

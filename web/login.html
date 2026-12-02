@@ -311,7 +311,7 @@
           <span class="portal-note" id="portalNote">Supplier portal</span>
           <h1 id="lpHeading">Search once. <em>Bid smarter.</em></h1>
           <p class="tag" id="lpTag">AI-powered discovery, fit scoring and bid drafting across UK, Ireland and international public tenders.</p>
-          <ul class="checks" id="lpChecks"><li>Tenders from four live sources in one search</li><li>AI fit score on every notice</li><li>First-draft bids from your Answer Bank</li></ul>
+          <ul class="checks" id="lpChecks"><li>UK and Irish public tender portals in one search</li><li>AI fit score on every notice</li><li>First-draft bids from your Answer Bank</li></ul>
         </div>
         <span aria-hidden="true"></span>
       </aside>
@@ -319,7 +319,7 @@
         <span class="pill">Public tender search and bid workspace</span>
         <h1>Find it. Fit it. <em>Win it.</em></h1>
         <p class="tag">Sign in on this page and go straight to your tenders. No pop-ups, no extra page.</p>
-        <div class="stats"><div class="stat"><b>2,198</b><span>Tenders tracked</span></div><div class="stat"><b>82%</b><span>Average AI fit</span></div></div>
+        <div class="stats" id="lpStats" style="display:none"><div class="stat"><b id="lpTenders"></b><span>Tenders tracked</span></div></div>
       </section>
       <section class="rp">
         <div class="portal-bar portal-bar--rp"><a class="pbtn pbtn--ghost js-back" href="/home.html">Back to website</a><button type="button" class="pbtn pbtn--solid js-switch" data-role-set="buyer">Switch to Buyer Portal</button></div>
@@ -441,6 +441,13 @@
           if (b) setRole(b.getAttribute("data-role-set"));
         });
         document.addEventListener("DOMContentLoaded", function () { window.tfApplyRole(); });
+
+        // the real count from the database, as on the home page; nothing is shown until it arrives
+        fetch("/api/public/stats").then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+          if (!d || !(d.tenders > 0)) return;
+          var n = document.getElementById("lpTenders"), box = document.getElementById("lpStats");
+          if (n && box) { n.textContent = Number(d.tenders).toLocaleString("en-GB"); box.style.display = ""; }
+        }).catch(function () { /* the figure is optional */ });
       })();
     </script>
     <script>

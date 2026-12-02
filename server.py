@@ -4492,6 +4492,18 @@ def create_app() -> Flask:
             return redirect("/")
         return app.send_static_file("admin.html")
 
+    @app.get("/api/aiv/embed-url")
+    def api_aiv_embed_url():
+        # The address contains an AIV token: admins only, and never cached.
+        from tender_app.aiv import embed_url
+        from tender_app.blueprints.admin_bp import _is_admin
+        if not _is_admin():
+            return jsonify({"ok": False, "error": "Forbidden"}), 403
+        url = embed_url(session.get("username") or session.get("email") or "")
+        response = jsonify({"ok": True, "configured": bool(url), "url": url})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     @app.get("/api/health")
     def api_health():
         return jsonify(

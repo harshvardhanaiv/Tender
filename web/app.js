@@ -626,30 +626,32 @@ async function loadPrefsFromServer() {
   } catch {/* ignore */ }
 }
 
-function updateAivDashboardUrl(username) {
-  const user = username || state?.username || state?.email || "Admin";
-  const btn = document.getElementById("btnAivDashboard");
+// The AIV embed address holds an access token, so it comes from the server (admins only) and is
+// never written into this file.
+async function openAivDashboard() {
   const iframe = document.getElementById("aivDashboardFrame");
-
-  const currentHref = btn?.getAttribute("href") || iframe?.getAttribute("src") ||
-    "https://aiv.test.oneaiv.com:8086/aiv/embed/external/5068476a6870253242536a73706d676f7a6976496c4462427467567675463870706b71356e6a6755545a377267253344/a_u__Admin&a_p__&a_t__eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJBZG1pbjo6RGVmYXVsdCIsImlhdCI6MTc4MTUyNzA1NH0.MegE9u4WF9VJkSl9h6w-NTP9jEanXlDgOMOqyWcKOvI&a_d__Default&a_af__false/noparam";
-
-  const newUrl = currentHref.replace(/a_u__[^&]+/, "a_u__" + encodeURIComponent(user));
-
-  if (btn && btn.tagName === "A") btn.href = newUrl;
-  const tab = document.getElementById("aivOpenTab");
-  if (tab) tab.href = newUrl;
-  window._aivUrl = newUrl;
-  // Only reload the frame while it is showing; a closed dashboard loads when it is opened.
-  const open = !document.getElementById("aivDashboardModal")?.classList.contains("hidden");
-  if (iframe && open && iframe.getAttribute("src") !== newUrl) iframe.setAttribute("src", newUrl);
-}
-
-function openAivDashboard() {
-  updateAivDashboardUrl();
-  const iframe = document.getElementById("aivDashboardFrame");
+  const loader = document.getElementById("aivLoader");
+  const label = loader?.querySelector("span");
+  const spinner = loader?.querySelector(".aiv-spinner");
+  const show = (text, busy) => {
+    if (!loader) return;
+    loader.style.display = "";
+    if (label) label.textContent = text;
+    if (spinner) spinner.style.display = busy ? "" : "none";
+  };
   document.getElementById("aivDashboardModal")?.classList.remove("hidden");
-  if (iframe && iframe.getAttribute("src") !== window._aivUrl) iframe.setAttribute("src", window._aivUrl);
+  if (!iframe || iframe.getAttribute("src")) return;
+  show("Loading dashboard…", true);
+  try {
+    const res = await fetch("/api/aiv/embed-url");
+    const data = await res.json();
+    if (res.status === 403) return show("The AIV dashboard is available to administrators only.", false);
+    if (!res.ok || !data.ok) throw new Error("embed-url " + res.status);
+    if (!data.url) return show("The AIV dashboard is not set up on this server.", false);
+    iframe.setAttribute("src", data.url);
+  } catch {
+    show("The dashboard could not be loaded. Close it and try again.", false);
+  }
 }
 
 function closeAivDashboard() {
@@ -672,9 +674,6 @@ async function loadCurrentUser() {
     if (window.TFLocation) { window.TFLocation.configure({ storageKey: () => storageKey("last_location") }); window.TFLocation.init(); }
     if (window.RecentViews) window.RecentViews.configure({ storageKey: () => storageKey("recent_views") });
     state.email = data.email || "";
-
-    // Update AIV dashboard link with logged-in user's username
-    updateAivDashboardUrl(state.username || state.email);
 
     // Now that username is known, reload all preferences from user-scoped keys.
     // 1) Pull from server first — writes authoritative values into localStorage
@@ -8138,8 +8137,10 @@ function renderPipelineBoard() {
     .filter(i => i.daysLeft !== null && i.daysLeft >= 0 && i.daysLeft <= 14)
     .sort((a, b) => a.daysLeft - b.daysLeft);
 
+  // a tender whose deadline has gone is not an opportunity any more, however well it fitted
+  const hasClosed = i => { const d = dashDaysLeft(i.submission_deadline, now); return d !== null && d < 0; };
   const highFit = items
-    .filter(i => i.fit_score != null && i.fit_score >= 60)
+    .filter(i => i.fit_score != null && i.fit_score >= 60 && !hasClosed(i))
     .sort((a, b) => (b.fit_score || 0) - (a.fit_score || 0));
 
   const entityOnlyView = _pipelineKind === "buyer" || _pipelineKind === "supplier";
@@ -8202,7 +8203,7 @@ function renderPipelineBoard() {
 
   const colsHtml = PIPELINE_STAGES.map(stage => {
     const stageItems = items.filter(i => i.stage === stage);
-    const cardsHtml = stageItems.map(item => {
+    const cardHtml = item => {
       const key = item.tender_key;
       const daysLeft = dashDaysLeft(item.submission_deadline, now);
       const daysHtml = daysLeft !== null
@@ -8235,17 +8236,26 @@ function renderPipelineBoard() {
             <button class="btn btn--xs dash-card__view" data-key="${esc(key)}" title="Open tender">View</button>
           </div>
         </div>`;
-    }).join("");
+    };
+    // closed tenders nobody bid for are folded away under the column; later stages keep them in place
+    const lapsed = stage === "watching" ? stageItems.filter(hasClosed) : [];
+    const liveItems = stageItems.filter(i => !lapsed.includes(i));
+    const cardsHtml = liveItems.map(cardHtml).join("");
+    const lapsedHtml = lapsed.length
+      ? `<details class="dash-col__lapsed"><summary>Deadline passed (${lapsed.length})</summary>${lapsed.map(cardHtml).join("")}</details>` : "";
 
     const entityCards = stage === "watching" ? entities.map(pipelineEntityCardHtml).join("") : "";
-    const count = stageItems.length + (stage === "watching" ? entities.length : 0);
+    // the number counts tenders; watched buyers and suppliers are named beside it, not added into it
+    const watchedHere = stage === "watching" && entities.length;
+    const onlyEntities = _pipelineKind === "buyer" || _pipelineKind === "supplier";
+    const count = onlyEntities ? entities.length : `${liveItems.length}${watchedHere ? ` + ${entities.length} watched` : ""}`;
     return `
       <div class="dash-col" data-stage="${esc(stage)}">
         <div class="dash-col__head ${STAGE_COLOR[stage]}">
           <span>${STAGE_LABEL[stage]}</span>
           <span class="dash-col__count">${count}</span>
         </div>
-        <div class="dash-col__body">${(cardsHtml + entityCards) || `<div class="dash-col__empty">No tenders</div>`}</div>
+        <div class="dash-col__body">${(cardsHtml + entityCards) || `<div class="dash-col__empty">${lapsed.length ? "No open tenders" : "No tenders"}</div>`}${lapsedHtml}</div>
       </div>`;
   }).filter((html, idx) => _pipelineKind === "buyer" || _pipelineKind === "supplier" ? PIPELINE_STAGES[idx] === "watching" : true).join("");
 
@@ -9551,10 +9561,8 @@ function setSearchControlsHidden(hidden) {
   });
 }
 
-// Which portals have answered, which are still working, and a plain note when the wait is long. The rows from the
-// portals that answered are already in the table, so the note says to start reading them.
+// Which portals have answered and which are still working, on one line.
 function searchProgressDetailHtml(portalList) {
-  const SLOW_SEARCH_MS = 20000;
   if (!portalList || !portalList.length) return "";
   const waiting = portalList.filter((p) => p.status === "pending" || p.status === "running");
   const done = portalList.filter((p) => p.status === "ok" || p.status === "empty");
@@ -9570,12 +9578,10 @@ function searchProgressDetailHtml(portalList) {
     parts.push(`<span class="sp-done" title="Answered">✓ ${names.map(esc).join(", ")}</span>`);
     plain.push("Answered: " + names.join(", "));
   }
-  const startedAt = typeof _searchStartedAt === "number" ? _searchStartedAt : 0;
-  const slow = waiting.length && startedAt > 0 && Date.now() - startedAt >= SLOW_SEARCH_MS;
-  const slowText = `${waiting.length === 1 ? waiting[0].label + " is" : waiting.length + " portals are"} taking longer than usual. Results from the faster portals are already listed below; the rest will be added as they arrive.`;
-  const slowNote = slow ? `<span class="sp-slow" title="${esc(slowText)}">${esc(slowText)}</span>` : "";
-  return `<span class="sp-sources" title="${esc(plain.join(" · "))}">${parts.join(" · ")}</span>${slowNote}`;
+  return `<span class="sp-sources" title="${esc(plain.join(" · "))}">${parts.join(" · ")}</span>`;
 }
+
+const SEARCH_BACKGROUND_MS = 60000;
 
 function updateSearchProgressUI() {
   const track = $("searchProgressTrack");
@@ -9669,31 +9675,20 @@ function updateSearchProgressUI() {
   fill.style.width = `${pct}%`;
   if (pctEl) pctEl.textContent = `${pct}%`;
 
-  // "found so far" only ever goes up while a search runs: the merged list is rebuilt on every poll (duplicates between portals are
-  // dropped as more arrive), so the raw count wobbled 100, 99, 105, 103, 100. The final line shows the true count.
-  const liveCount = typeof filteredAndSortedRows === "function" ? filteredAndSortedRows().length : state.rows.length;
-  if (!state._foundPeak || state._foundPeak.job !== state.jobId) state._foundPeak = { job: state.jobId, n: 0 };
-  state._foundPeak.n = Math.max(state._foundPeak.n, liveCount);
-  const tenderCount = state._foundPeak.n;
+  // The results header carries the one tender count; a second running total here disagreed with it.
   const kwNote = state.q ? ` for "${esc(state.q)}"` : "";
 
   if (state.searchPhase === "stopped") {
     if (btnPause) btnPause.disabled = true;
     if (btnResume) btnResume.disabled = true;
     if (btnStop) btnStop.disabled = true;
-    let detailText = `Stopped (${completedCount} of ${allPortals} finished)...`;
-    if (tenderCount > 0) {
-      detailText = `Stopped: ${completedCount} of ${allPortals} finished (${tenderCount} tenders found so far)...`;
-    }
+    const detailText = `${completedCount} of ${allPortals} portals finished`;
     textEl.innerHTML = `<span class="search-progress-state search-progress-state--stopped">Search stopped</span> — ${detailText}`;
   } else if (state.searchPaused) {
     if (btnPause) btnPause.disabled = true;
     if (btnResume) btnResume.disabled = false;
     if (btnStop) btnStop.disabled = false;
-    let detailText = `Paused (${completedCount} of ${allPortals} finished)...`;
-    if (tenderCount > 0) {
-      detailText = `Paused: ${completedCount} of ${allPortals} finished (${tenderCount} tenders found so far)...`;
-    }
+    const detailText = `${completedCount} of ${allPortals} portals finished`;
     textEl.innerHTML = `<span class="search-progress-state search-progress-state--paused">Search paused</span> — ${detailText}`;
   } else {
     if (btnPause) btnPause.disabled = false;
@@ -9706,11 +9701,14 @@ function updateSearchProgressUI() {
       : (loadingSources.length > 0 && loadingSources.length <= 2
         ? ` — waiting on ${loadingSources.map((id) => esc(SOURCES_LABEL[id] || id)).join(" and ")}`
         : "");
-    let detailText = `Searching portals${kwNote} (${completedCount} of ${allPortals} finished${waitNote})...`;
-    if (tenderCount > 0) {
-      detailText = `Searching portals${kwNote}: ${completedCount} of ${allPortals} finished${waitNote} (${tenderCount} tenders found so far)...`;
-    }
-    textEl.innerHTML = `<span class="search-progress-spinner"></span> ${detailText}${searchProgressDetailHtml(portalList)}`;
+    // Some portals take several minutes. After a minute, with others in, say the results are ready to use and the
+    // rest are still being added, instead of showing the whole search as unfinished.
+    const startedAt = typeof _searchStartedAt === "number" ? _searchStartedAt : 0;
+    const background = completedCount > 0 && loadingSources.length > 0 && startedAt > 0 && Date.now() - startedAt >= SEARCH_BACKGROUND_MS;
+    track.classList.toggle("search-progress-track--background", !!background);
+    textEl.innerHTML = background
+      ? `<strong>Results ready to use</strong>${kwNote} — ${completedCount} of ${allPortals} portals in, ${loadingSources.length} still being added in the background${searchProgressDetailHtml(portalList)}`
+      : `<span class="search-progress-spinner"></span> Searching portals${kwNote}: ${completedCount} of ${allPortals} finished${waitNote}...${searchProgressDetailHtml(portalList)}`;
   }
   if (typeof updateActiveSearchKeywordBadge === "function") {
     updateActiveSearchKeywordBadge();
@@ -20394,7 +20392,7 @@ function renderAnswerBank() {
 
     let fileBadgeHtml = "";
     if (item.file_name) {
-      fileBadgeHtml = `<span class="ab-card__file-pill" title="Attached to this answer: its text was read when the answer was written. It is kept with the answer and is not listed in My Documents.">📄 Attached: ${esc(item.file_name)}</span>`;
+      fileBadgeHtml = `<span class="ab-card__file-pill" title="Only the text of this file was read, to write this answer. The file is not kept and is not attached to bids: upload certificates and policies in Documents.">📄 Text from: ${esc(item.file_name)} · file not attached to bids</span>`;
     }
 
     const catLabel = typeof formatCatLabel === "function" ? formatCatLabel(item.category) : item.category;
@@ -27478,11 +27476,10 @@ function initAll() {
       state.activeKey = null;
       window._detailRow = targetRow;
 
-      // When opening from an email direct link, collapse filter sidebar and hide tender details panel
+      // A tender's own link (email alert, shared address) opens its details; the one-row list stays behind them
       setSidebarCollapsed(true);
-      state.autoExpandDetails = false;
-      setDetailsPanelVisible(false);
-      renderRows();
+      state.autoExpandDetails = true;
+      loadDetails(targetRow);
 
       // Enrich table row metadata in the background
       const langParam = state.lang ? `?lang=${state.lang}` : "";
@@ -28598,7 +28595,7 @@ async function renderPricingModalContent() {
       ] : [
         `${p.credits} credits/month`,
         ...(creditNote ? [creditNote] : []),
-        "Unlimited multi-portal search",
+        "Everything in Solo, with more credits each month",
         "Full AI proposal & bid writer suite",
         "Priority alerts & dedicated support"
       ];

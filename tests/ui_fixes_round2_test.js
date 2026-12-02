@@ -1,7 +1,7 @@
 "use strict";
 /* Run: node tests/ui_fixes_round2_test.js
    Small fixes from the second QA round, pinned so they do not come back:
-     - "tenders found so far" never goes down while a search runs, and a search left in a hidden tab asks for its answer when the
+     - the progress line shows no competing tender count, and a search left in a hidden tab asks for its answer when the
        tab is shown again (hidden tabs run timers about once a minute, so it looked stuck on its last portal),
      - changing the buyer feed's filters keeps the cards on screen instead of swapping in blank skeletons,
      - French and Dutch "Keyword Score" headers wrap instead of running into the next header (styles.css has
@@ -28,10 +28,9 @@ function cut(first) {
 const tests = [];
 const test = (n, f) => tests.push([n, f]);
 
-test("the found count is the highest seen for this search and starts again for the next one", () => {
+test("the progress line carries no second tender count beside the results header's", () => {
   const src = cut("function updateSearchProgressUI(");
-  assert.match(src, /if \(!state\._foundPeak \|\| state\._foundPeak\.job !== state\.jobId\) state\._foundPeak = \{ job: state\.jobId, n: 0 \};/);
-  assert.match(src, /state\._foundPeak\.n = Math\.max\(state\._foundPeak\.n, liveCount\);\s*const tenderCount = state\._foundPeak\.n;/);
+  assert.ok(!src.includes("tenders found so far"));
 });
 
 test("showing the tab again polls the running search at once", () => {

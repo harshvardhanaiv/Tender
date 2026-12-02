@@ -48,11 +48,11 @@ except SystemExit:
 check("secret values are never printed", not any("TOPSECRETVALUE" in l for l in lines))
 
 # --- freshness
-now = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+now = datetime.now(timezone.utc)  # the real clock: check_and_alert() reads it too, so a fixed date would go stale
 check("recent is ok", fr.classify(now - timedelta(hours=1), 6, now) == ("ok", 1.0))
 check("old is stale", fr.classify(now - timedelta(hours=10), 6, now) == ("stale", 10.0))
 check("none is never", fr.classify(None, 6, now) == ("never", None))
-check("naive timestamps are read as UTC", fr.classify(datetime(2026, 11, 30, 11, 0), 6, now)[0] == "ok")
+check("naive timestamps are read as UTC", fr.classify((now - timedelta(hours=1)).replace(tzinfo=None), 6, now)[0] == "ok")
 
 
 class FakeCursor:

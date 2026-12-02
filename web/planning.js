@@ -270,6 +270,25 @@
     return `Planning leads could not be loaded (error ${res.status}). <div><button type="button" class="tf-chip" data-planning-action="retry">Try again</button></div>`;
   }
 
+  /* A list heading from a planning description: the legal preamble and long bracketed notes go, and it is
+     cut at a word. The full wording stays in the tooltip and on the lead itself. */
+  function leadHeadline(text, max = 110) {
+    let t = String(text || "").replace(/\s+/g, " ").trim();
+    t = t.replace(/\s*\((?:[^()]|\([^()]*\)){40,}\)/g, "");
+    let prefix = "";
+    const reserved = t.match(/^(?:approval of |application for (?:the )?(?:approval of )?)?reserved matters(?: application)?(?: (?:following|pursuant to) (?:the )?(?:outline )?(?:planning )?(?:application|permission|consent)(?: ref(?:erence)?\.?:?)?(?: [A-Z0-9][A-Z0-9\/.\-]*\d[A-Z0-9\/.\-]*)?)?[\s,:\-]*/i);
+    if (reserved) { prefix = "Reserved matters: "; t = t.slice(reserved[0].length); }
+    // "following Application CB/23/01719/VOC", left over after "Reserved matters"
+    t = t.replace(/^(?:following|pursuant to) (?:the )?(?:outline )?(?:planning )?(?:application|permission|consent)(?: ref(?:erence)?\.?:?)? [A-Z0-9][A-Z0-9\/.\-]*\d[A-Z0-9\/.\-]*[\s,:\-]*/i, "");
+    t = t.replace(/^(?:an? )?(?:(?:full|outline|hybrid|detailed) )?(?:planning )?application (?:is made )?(?:for|to) (?:the )?/i, "");
+    t = t.replace(/^the proposed development (?:would |will )?(?:comprises?|consists?) (?:of )?/i, "");
+    t = t.replace(/^(?:for|of|relating to) (?:the )?/i, "").trim();
+    if (!t) return String(text || "").trim().slice(0, max);
+    t = t.charAt(0).toUpperCase() + t.slice(1);
+    if (t.length > max) t = t.slice(0, max + 1).replace(/\s+\S*$/, "").replace(/[\s,;:.\-]+$/, "") + "…";
+    return prefix + t;
+  }
+
   function renderResults() {
     const list = byId("planningResults");
     const count = byId("planningResultsCount");
@@ -296,7 +315,8 @@
             <span class="${scoreClass(row.lead_score)}" title="Lead score out of 100">${esc(row.lead_score ?? "–")}</span>
             ${tags(row)}
           </span>
-          <span class="planning-lead__desc">${esc(row.description || row.address || "No description published")}</span>
+          <span class="planning-lead__desc" title="${esc(row.description || "")}">${esc(leadHeadline(row.description) || row.address || "No description published")}</span>
+          ${row.address && row.description ? `<span class="planning-lead__addr">${esc(row.address)}</span>` : ""}
           <span class="planning-lead__meta">${meta}</span>
           ${party ? `<span class="planning-lead__agent">${esc(party)}</span>` : ""}
         </button>`;

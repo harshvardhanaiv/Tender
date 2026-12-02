@@ -260,15 +260,15 @@ def _count_real_suppliers(cursor, conn) -> int:
     return cursor.fetchone()[0]
 
 
-@suppliers_bp.route("/api/suppliers/status", methods=["GET"])
-def get_supplier_system_status():
-    """Returns dynamic status of the database and background award scraper worker."""
-    try:
-        from etenders_scraper.awards import get_award_scheduler_status
-        sched_status = get_award_scheduler_status()
-    except Exception:
-        sched_status = {"active": False, "last_run_at": None, "sources": {}}
+# The three counts scan the whole awards table (4-7 s on live) and move only when the award job runs, so they are kept for a while.
+_STATUS_TTL_S = 300.0
+_status_cache: dict[str, Any] = {}
 
+
+def _status_counts() -> tuple[int, int, dict]:
+    hit = _status_cache.get("counts")
+    if hit and time.monotonic() - hit[0] < _STATUS_TTL_S:
+        return hit[1]
     conn = _get_connection()
     cursor = conn.cursor()
     try:
@@ -278,11 +278,24 @@ def get_supplier_system_status():
         _execute(cursor, conn, f"SELECT source_portal, COUNT(*) FROM contract_awards WHERE source_portal IN ({_PORTALS_SQL_LIST}) GROUP BY source_portal;")
         by_portal = {row[0]: row[1] for row in cursor.fetchall()}
     except Exception:
-        sup_count = 0
-        award_count = 0
-        by_portal = {}
+        return 0, 0, {}  # not cached: the next request tries again
     finally:
         conn.close()
+    result = (sup_count, award_count, by_portal)
+    _status_cache["counts"] = (time.monotonic(), result)
+    return result
+
+
+@suppliers_bp.route("/api/suppliers/status", methods=["GET"])
+def get_supplier_system_status():
+    """Returns dynamic status of the database and background award scraper worker."""
+    try:
+        from etenders_scraper.awards import get_award_scheduler_status
+        sched_status = get_award_scheduler_status()
+    except Exception:
+        sched_status = {"active": False, "last_run_at": None, "sources": {}}
+
+    sup_count, award_count, by_portal = _status_counts()
 
     return jsonify({
         "status": "ok",

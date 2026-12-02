@@ -168,3 +168,8 @@ body.search-quiet #status { display: none !important; }
 .deep-alert-strip__n { flex: none; font-weight: 700; text-decoration: underline; }
 .deep-alert-strip__all { margin-top: 4px; max-height: 160px; overflow: auto; }
 .deep-alert-strip__all div { padding: 2px 0; border-top: 1px solid rgba(185, 28, 28, .2); }
+
+/* Pipeline: tenders whose deadline passed, folded under the Watching column */
+.dash-col__lapsed { margin-top: 8px; }
+.dash-col__lapsed > summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--mute); padding: 6px 2px; }
+.dash-col__lapsed > .dash-card { margin-top: 8px; opacity: .75; }
