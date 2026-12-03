@@ -393,9 +393,15 @@ body.tf-shell #supplierIntelligenceModal #supplierFilterBar > .tf-search { flex:
 body.tf-shell #supplierIntelligenceModal #supplierFilterBar .tf-search input { height: 32px; border-radius: 10px !important; background: var(--pg-field) !important; border: 1px solid var(--pg-line) !important; font-size: 12.5px; }
 body.tf-shell #supplierIntelligenceModal #supplierFilterBar :is(.tf-chip, .tf-chip--select, select) { height: 32px; border-radius: 10px !important; background-color: var(--pg-card) !important; border: 1px solid var(--pg-line) !important; font-size: 12.5px; }
 body.tf-shell #supplierIntelligenceModal #supplierFilterBar .tf-chip.is-on, body.tf-shell #supplierIntelligenceModal #supplierFilterBar .tf-chip[aria-pressed="true"] { background: #0C1A33 !important; border-color: #0C1A33 !important; color: #fff !important; }
-.sp-viewswitch { margin-left: auto; display: inline-flex !important; gap: 2px; padding: 3px !important; border: 0 !important; border-radius: 10px; background: var(--pg-ground) !important; }
-.sp-viewswitch .buyer-tab-btn { border: 0 !important; border-radius: 8px !important; background: transparent !important; padding: 5px 14px !important; font-size: 12.5px; color: var(--pg-mute) !important; }
-.sp-viewswitch .buyer-tab-btn.active { background: var(--pg-card) !important; color: var(--pg-ink) !important; font-weight: 700; box-shadow: 0 1px 2px rgba(15, 23, 42, .12); }
+/* List / Map View: one two-part switch, as tall as the filter chips beside it, each part with its icon and the chosen one filled */
+body.tf-shell #supplierIntelligenceModal .sp-viewswitch { margin: 0 0 0 auto !important; display: inline-flex !important; align-items: stretch; gap: 3px; height: 32px; box-sizing: border-box; padding: 3px !important; border: 1px solid var(--pg-line) !important; border-radius: 10px !important; background: var(--pg-ground) !important; }
+body.tf-shell #supplierIntelligenceModal .sp-viewswitch .buyer-tab-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin: 0 !important; padding: 0 13px !important; border: 0 !important; border-radius: 7px !important; background: transparent !important; color: var(--pg-mute) !important; font-size: 12.5px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: background-color .15s, color .15s; }
+body.tf-shell #supplierIntelligenceModal .sp-viewswitch .buyer-tab-btn::before { content: ""; width: 14px; height: 14px; flex: none; background: currentColor; -webkit-mask: var(--sp-icon) center / contain no-repeat; mask: var(--sp-icon) center / contain no-repeat; }
+body.tf-shell #supplierIntelligenceModal .sp-viewswitch #tabBtnSupplierList { --sp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01'/%3E%3C/svg%3E"); }
+body.tf-shell #supplierIntelligenceModal .sp-viewswitch #tabBtnSupplierMap { --sp-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round' stroke-linecap='round'%3E%3Cpath d='M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14'/%3E%3C/svg%3E"); }
+body.tf-shell #supplierIntelligenceModal .sp-viewswitch .buyer-tab-btn:hover:not(.active) { background: var(--pg-card) !important; color: var(--pg-ink) !important; }
+body.tf-shell #supplierIntelligenceModal .sp-viewswitch .buyer-tab-btn.active { background: var(--pg-ink) !important; color: var(--pg-card) !important; box-shadow: 0 1px 3px rgba(15, 23, 42, .22); }
+body.tf-shell #supplierIntelligenceModal .sp-viewswitch .buyer-tab-btn:focus-visible { outline: 2px solid var(--pg-gold); outline-offset: 1px; }
 
 body.tf-shell #supplierIntelligenceModal .buyer-workspace { margin: 0 28px 16px !important; flex: 1 1 auto; min-height: 0; background: var(--pg-card) !important; border: 1px solid var(--pg-line) !important; border-radius: 14px !important; overflow: hidden; }
 body.tf-shell #supplierIntelligenceModal .buyer-workspace__main { height: 100%; }
@@ -575,6 +581,9 @@ body.tf-shell .tf-rail .tf-nav { white-space: nowrap; font-size: 13.5px; }
 body.tf-shell .tf-rail .tf-nav span { overflow: hidden; text-overflow: ellipsis; }
 body.tf-shell .tf-rail .tf-nav__pin { display: none; }
 body.tf-shell .tf-rail .tf-nav__pin.is-on { display: inline; }
+/* Icons only: the landing star has no room, and left showing it pushed its item's icon out of line with the rest */
+body.tf-shell.tf-rail-collapsed .tf-rail .tf-nav__pin { display: none; }
+@media (max-width: 1024px) { body.tf-shell .tf-rail .tf-nav__pin.is-on { display: none; } }
 
 /* top bar buttons: dark text on white, and the loading placeholders visible */
 body.tf-shell .tf-masthead .topbar-btn :is(span, svg, i) { color: var(--pg-ink) !important; }
@@ -670,6 +679,13 @@ body.tf-shell .tf-rail .tf-brand__sub { display: block; }
   body.tf-shell .tf-rail .tf-rail__group { padding-top: 5px; padding-bottom: 1px; }
   body.tf-shell .tf-rail .tf-brand__sub { display: none; }
 }
+
+/* ══ Side panel, held still: the fixed spacing above could add up to a few pixels more than the window, and the mouse wheel
+   then nudged the whole menu. The items now give up that height between them; only a window too short even for the
+   smallest rows still scrolls, so nothing becomes unreachable ══ */
+body.tf-shell .tf-rail__list { display: flex; flex-direction: column; overscroll-behavior: contain; }
+body.tf-shell .tf-rail__list > * { flex-shrink: 0; }
+body.tf-shell .tf-rail .tf-rail__list > .tf-nav { flex-shrink: 1; min-height: 22px; height: calc(19px + 2 * clamp(3px, 0.8vh, 9px)); padding-top: 0; padding-bottom: 0; margin-top: 0; margin-bottom: clamp(0px, 0.2vh, 3px); }
 
 /* ══ Pipeline, second pass: the search box at the top right, the type chips under the figures ══ */
 body.tf-shell #dashboardModal .modal__header--dashboard .tf-search { flex: none !important; width: 380px !important; min-width: 0 !important; margin-left: auto; position: relative; display: flex; align-items: center; }

@@ -234,21 +234,27 @@
       }, 30);
     };
 
-    bar.addEventListener("click", (event) => {
-      const chip = event.target.closest(".tf-chip[aria-controls]");
-      if (chip) {
-        if (chip === openChip) closePopover();
-        else openPopover(chip, bar);
-      }
-      refresh();
-    });
-    bar.addEventListener("change", refresh);
-    bar.addEventListener("input", refresh);
-    new MutationObserver(refresh).observe(bar, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ["class"],
+    // pages.js moves the buyer spend / distance / signal filters beside the tabs, outside their bar, so that group
+    // has to be listened to as well; without it those three dropdowns never opened
+    const hosts = [bar];
+    if (bar.id === "buyerFilterBar") hosts.push(...document.querySelectorAll("#buyerIntelligenceModal .buyer-tabs__filters"));
+    hosts.forEach((host) => {
+      host.addEventListener("click", (event) => {
+        const chip = event.target.closest(".tf-chip[aria-controls]");
+        if (chip) {
+          if (chip === openChip) closePopover();
+          else openPopover(chip, host);
+        }
+        refresh();
+      });
+      host.addEventListener("change", refresh);
+      host.addEventListener("input", refresh);
+      new MutationObserver(refresh).observe(host, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["class"],
+      });
     });
     refreshers.push(refresh);
     refresh();

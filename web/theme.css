@@ -1727,7 +1727,12 @@ body.tf-shell .tf-filterbar select.tf-chip--select.is-set { border-color: #E0C88
 .tf-field__row { display: flex; align-items: center; gap: 6px; }
 .tf-field__note { color: var(--mute); font-size: 11px; line-height: 1.4; }
 body.tf-shell .tf-filterbar input[type="range"] { width: 100%; }
-body.tf-shell #buyerFilterBar :is(#selBuyerLocationCity, #txtBuyerLocationCustom) { width: 100%; min-width: 0; height: 30px; padding: 0 8px; font-size: 12.5px; }
+/* .input's own 11px top and bottom padding leaves 8px for text in a 32px box, which cut the letters in half */
+body.tf-shell .tf-popover .tf-field :is(select.input, input.input) { width: 100%; min-width: 0; height: 32px; padding: 0 8px; font-size: 12.5px; }
+/* "Measure from": room for "RG2 6UB (your company profile)" beside the location buttons */
+.tf-popover .tf-field:has(> .tf-field__row) { min-width: min(320px, 80vw); }
+.tf-field__row select.input { flex: 1 1 0; text-overflow: ellipsis; }
+.tf-field__row .btn--icon { flex: none; }
 .tf-checks { display: flex; flex-direction: column; gap: 8px; }
 .tf-check { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 12.5px; cursor: pointer; }
 .buyer-workspace { flex: 1; min-height: 0; display: flex; overflow: hidden; padding: 12px 20px 16px; background: var(--paper); }
