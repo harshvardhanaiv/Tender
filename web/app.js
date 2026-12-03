@@ -9472,6 +9472,7 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
   const scope = state.scope || "all";
   if (isNewSearch) {
     state._userStopped = false;
+    state._pollFailures = 0;
     stopSearchPoll();
     state.jobId = null;
     state.total = null;
@@ -9575,6 +9576,7 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
     _endSearchWithError("The server's answer could not be read, so this search did not finish. Press Search to try again.");
     return;
   }
+  if (isPoll) state._pollFailures = 0; // answered, whoever asked: the count of failures starts again
   const incomingRows = (data.rows || []).map(normalizeRow);
   const incomingPhase = data.searchPhase || "complete";
   // While a progressive search is still loading, don't let the panel flash down to a tiny
@@ -9976,6 +9978,8 @@ function updateSearchProgressUI() {
   }
 }
 
+const POLL_GIVE_UP_MS = 90000;
+
 async function pollSearchProgress() {
   if (!state.jobId || state.searchPhase === "complete" || state.searchPaused) return;
   if (_pollRunning && _pollRunning.generation === _searchGeneration) return; // the request that is out sets the next one
@@ -9983,11 +9987,18 @@ async function pollSearchProgress() {
     await loadPage(false, true);
     state._pollFailures = 0;
   } catch (err) {
-    // The server went away mid-search: retry a few times, then say so instead of an endless progress strip.
+    // The server did not answer mid-search. A busy or restarting server is usually back within a minute (3 Dec 2026:
+    // four quick failures, about 10 s, ended a search), so keep asking, a little less often each time, and only then
+    // say so instead of an endless progress strip.
     state._pollFailures = (state._pollFailures || 0) + 1;
-    if (state._pollFailures < 4) {
+    if (state._pollFailures === 1) state._pollFailedSince = Date.now();
+    // a restarted server runs the search again from nothing: what is on screen must not shrink to its first answers
+    _lastSettledRowCount = Math.max(_lastSettledRowCount, (state.rows || []).length);
+    if (state._pollFailures < 4 || Date.now() - state._pollFailedSince < POLL_GIVE_UP_MS) {
       stopSearchPoll();
-      state.pollTimer = setTimeout(() => pollSearchProgress(), 3000);
+      state.pollTimer = setTimeout(() => pollSearchProgress(), Math.min(3000 * state._pollFailures, 15000));
+      const line = $("searchProgressText");
+      if (line && state._pollFailures > 1) line.textContent = "Reconnecting to the server… results found so far stay on screen.";
       return;
     }
     state._pollFailures = 0;
