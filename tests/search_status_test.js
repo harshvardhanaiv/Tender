@@ -137,7 +137,7 @@ test("summaryHtml: a chip per portal that needs attention, Retry only where a re
     '<b>Find a Tender</b> is rate-limiting requests (HTTP 429). Try again in a minute.</div>',
     '<b>ProContract</b> did not respond in time (waited 75 s)</div>',
     // two portals needing attention fold into one line (a tooltip carries each full reason)
-    '<details class="portal-summary__fold"', "2 portals need attention", 'class="portal-summary__reason" title="');
+    '<details class="portal-summary__fold"', "2 portals incomplete", 'class="portal-summary__reason" title="');
   assert.equal((html.match(/data-portal-action="retry"/g) || []).length, 2);
   has(html, 'data-portal-action="retry" data-portal="find_tender"', 'data-portal-action="retry" data-portal="procontract"');
   lacks(html, "portal-summary__chip--ok", "Contracts Finder (UK)");   // answered normally: no chip
@@ -145,6 +145,21 @@ test("summaryHtml: a chip per portal that needs attention, Retry only where a re
   has(withZero, 'data-portal-action="resume" data-portal="contracts_finder"', "Contracts Finder (UK)");
   lacks(withZero, 'data-portal-action="retry"', "portal-summary__reason", "no results", "searching…");   // empty and running portals get no chip
   assert.equal(S.summaryHtml([]), "");
+});
+
+test("summaryHtml: even one incomplete portal is a single quiet line, opened only when asked to be", () => {
+  const list = S.portalList(metaOf({ find_tender: "timeout" }, {}), labelOf);
+  const html = S.summaryHtml(list);
+  has(html, '<details class="portal-summary__fold">', "1 portal incomplete", 'data-portal-action="retry"');
+  lacks(html, "⚠", " open>");
+  has(S.summaryHtml(list, undefined, { open: true }), '<details class="portal-summary__fold" open>');
+});
+
+test("summaryHtml: Find a Tender cut short gets Retry; another portal's partial answer does not", () => {
+  const cut = S.summaryHtml(S.portalList(metaOf({ find_tender: "ok" }, { find_tender: { count: 80, partial: true, message: "results page 5 failed: HTTP 429" } }), labelOf));
+  has(cut, 'data-portal-action="retry" data-portal="find_tender"', "80 · incomplete");
+  const other = S.summaryHtml(S.portalList(metaOf({ contracts_finder: "ok" }, { contracts_finder: { count: 8, partial: true, message: "only part of the feed" } }), labelOf));
+  lacks(other, 'data-portal-action="retry"');
 });
 
 test("summaryHtml: when every portal answered normally there is no chip row at all (it read as applied filters)", () => {

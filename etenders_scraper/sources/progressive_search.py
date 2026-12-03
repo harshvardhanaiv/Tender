@@ -48,6 +48,18 @@ _FIRST_PAGE_BUDGET_OVERRIDES = {"find_tender": 75.0, "procontract": 75.0, "etend
 _FULL_LIST_BUDGET_OVERRIDES = {"pcs": 600.0, "contracts_finder": 420.0}
 WATCHDOG_TICK_SEC = 0.5
 
+# Before a portal is shown as failed the search tries once more by itself, so a passing fault or limit is not something
+# the reader has to deal with. SEARCH_AUTO_RETRY=0 switches both off.
+#  - a portal that failed, or Find a Tender cut short by its rate limit, is asked again after a pause;
+#  - a portal that runs out of time is waited for a little longer instead: its request is still out, and starting it
+#    again would throw that answer away.
+AUTO_RETRY = os.environ.get("SEARCH_AUTO_RETRY", "1") != "0"
+AUTO_RETRY_PAUSE_SEC = 10.0
+AUTO_RETRY_RATE_LIMIT_PAUSE_SEC = 60.0
+AUTO_GRACE_CAP_SEC = 90.0
+_RATE_LIMITED = re.compile(r"429|rate.?limit|limiting requests", re.I)
+_BOT_CHECK = re.compile(r"captcha|bot check", re.I)
+
 
 # A comma-separated search asks a portal once per phrase, two at a time, so it gets longer (3 Dec 2026, three phrases: Sell2Wales
 # needed 80 to 104 s for its first page against a 45 s limit, was shown as timed out, and each "Retry" started it over; the search ran
@@ -557,6 +569,15 @@ def _update_job_portal(
     with job.lock:
         rows_by_source = _rows_by_source(job.rows, sources)
         seeded = (job.meta.get("_seeded") or {}).get(source_id)
+        # A retried portal keeps what it had until the new attempt reads the whole list without a warning: its first
+        # page, or another cut-short answer, must not shrink the table.
+        kept = (job.meta.get("_kept") or {}).get(source_id)
+        if kept:
+            if progress == "complete" and not err:
+                job.meta["_kept"].pop(source_id, None)
+            elif batch:
+                batch = _keeping(batch, kept)
+                batch.sort(key=_sort_key)
         if batch or not rows_by_source.get(source_id):
             rows_by_source[source_id] = batch
             if seeded and batch:
@@ -696,6 +717,9 @@ def _portal_worker(
         # (captcha/time/domain for NI and Meta; ProContract's own small page cap) -- skip a
         # second, duplicate full pass.
         if source_id == "etenders_ni" or cfg.get("type") in ("meta", "procontract", "eu_supply_ctm", "nepo_open"):
+            if not err and (job.meta.get("_kept") or {}).get(source_id):
+                # a retry that read everything: the fresh list replaces the one kept from before
+                _update_job_portal(job, sources, sid, preview, progress="complete")
             with job.lock:
                 _set_state(job, source_id, "complete")
                 # loading_sources is derived from source_progress and only _finalize_job_meta
@@ -770,8 +794,10 @@ def _portal_worker(
             if full_notes:
                 with job.lock:
                     job.meta.setdefault("portal_notes", {}).setdefault(source_id, {}).update(full_notes)
+        if full_err:
+            full_batch = _keeping(full_batch, (job.meta.get("_kept") or {}).get(source_id) or [])
         if full_batch or not full_err:
-            _PORTAL_RESULTS_CACHE[cache_key] = (full_batch, full_err, time.time(), {**notes, **full_notes})
+            _PORTAL_RESULTS_CACHE[cache_key] =(full_batch, full_err, time.time(), {**notes, **full_notes})
         full_sec = round(time.monotonic() - t1, 1)
         _update_job_portal(
             job,
@@ -942,6 +968,7 @@ def _complete_if_settled(job: SearchJob, sources: dict[str, dict[str, str]]) -> 
     progress = job.meta.get("source_progress", {})
     if job.status != "loading":
         return
+    _schedule_auto_retries(job, sources)
     if not all(progress.get(sid) in SETTLED_STATES for sid in sources):
         settled = sum(1 for sid in sources if progress.get(sid) in SETTLED_STATES)
         if (sources and settled >= EARLY_SPELLING_SHARE * len(sources)
@@ -966,6 +993,62 @@ def _complete_if_settled(job: SearchJob, sources: dict[str, dict[str, str]]) -> 
         + ", ".join(f"{sid}={progress.get(sid)}({counts.get(sid, 0)})" for sid in sources)
         + (f"; errors: { {k: str(v)[:80] for k, v in errors.items()} }" if errors else ""),
     )
+
+
+# ── trying again without being asked ─────────────────────────────────────────────────────────
+
+def _reset_portal(job: SearchJob, source_id: str, sources: dict[str, dict[str, str]]) -> None:
+    """Put one portal back to "pending" for a fresh attempt, keeping the rows it had (job.lock held)."""
+    job.cancelled_sources.discard(source_id)
+    job.meta.setdefault("errors", {}).pop(source_id, None)
+    job.meta.setdefault("portal_notes", {}).pop(source_id, None)
+    job.meta.setdefault("_late", {}).pop(source_id, None)
+    job.meta.setdefault("_portal_times", {}).pop(source_id, None)  # not timed again until its worker starts
+    job.meta.setdefault("_kept", {})[source_id] = list(_rows_by_source(job.rows, sources).get(source_id) or [])
+    job.meta["source_progress"][source_id] = "pending"
+    _PORTAL_RESULTS_CACHE.pop((job.query.strip().lower(), source_id), None)
+
+
+def _auto_retry_pause(job: SearchJob, source_id: str) -> float | None:
+    """Seconds to wait before asking this settled portal again by itself, or None when it should be left as it is."""
+    state = job.meta.get("source_progress", {}).get(source_id)
+    message = str((job.meta.get("errors") or {}).get(source_id) or "")
+    if _BOT_CHECK.search(message):
+        return None
+    limited = bool(_RATE_LIMITED.search(message))
+    if state == "error" or (state == "complete" and source_id == "find_tender" and limited):
+        return AUTO_RETRY_RATE_LIMIT_PAUSE_SEC if limited else AUTO_RETRY_PAUSE_SEC
+    return None
+
+
+def _schedule_auto_retries(job: SearchJob, sources: dict[str, dict[str, str]]) -> None:
+    """Once per portal per search (job.lock held). The portal shows as still being searched during the pause."""
+    if not AUTO_RETRY or job.cancelled:
+        return
+    done = job.meta.setdefault("_auto_retried", set())
+    for source_id in sources:
+        if source_id in done or source_id in job.cancelled_sources:
+            continue
+        pause = _auto_retry_pause(job, source_id)
+        if pause is None:
+            continue
+        done.add(source_id)
+        _log(job, f"{source_id} will be tried again in {int(pause)}s: {str((job.meta.get('errors') or {}).get(source_id))[:120]}")
+        _reset_portal(job, source_id, sources)
+        attempts = job.meta.setdefault("_attempts", {})
+        attempt = attempts[source_id] = attempts.get(source_id, 0) + 1  # anything the old worker still does is ignored
+        _finalize_job_meta(job, sources, _rows_by_source(job.rows, sources))
+        timer = threading.Timer(pause, _run_auto_retry, args=(job, source_id, sources, attempt))
+        timer.daemon = True
+        timer.start()
+
+
+def _run_auto_retry(job: SearchJob, source_id: str, sources: dict[str, dict[str, str]], attempt: int) -> None:
+    with job.lock:
+        if (job.cancelled or source_id in job.cancelled_sources or job.meta.get("_attempts", {}).get(source_id) != attempt
+                or job.meta.get("source_progress", {}).get(source_id) != "pending"):
+            return  # stopped, or already started again, during the pause
+        _start_worker(job, source_id, sources[source_id], sources)
 
 
 # ── time limits ──────────────────────────────────────────────────────────────────────────────
@@ -1005,12 +1088,20 @@ def _check_time_limits(job: SearchJob, sources: dict[str, dict[str, str]], now: 
         if state not in UNSETTLED_STATES or started is None:
             continue
         waited = now - started
-        if state == "loading" and waited > first_page_budget(sid, phrases):
+        budget = first_page_budget(sid, phrases) if state == "loading" else full_list_budget(sid, phrases)
+        grace = job.meta.setdefault("_grace", {})
+        if waited <= budget + grace.get(sid, 0.0):
+            continue
+        if AUTO_RETRY and AUTO_GRACE_CAP_SEC > 0 and sid not in grace:
+            grace[sid] = min(budget, AUTO_GRACE_CAP_SEC)
+            _log(job, f"{sid} has taken {int(waited)}s; waiting up to {int(grace[sid])}s more")
+            continue
+        if state == "loading":
             why = "did not respond in time"
             if sid == "find_tender" and find_tender.recently_rate_limited():
                 why = "is limiting requests from this server (HTTP 429), so it could not answer in time"
             _give_up_on_portal(job, sources, sid, waited, why)
-        elif state in ("first_page", "fetching_all") and waited > full_list_budget(sid, phrases):
+        elif state in ("first_page", "fetching_all"):
             have = len(rows_by_source.get(sid, []))
             _give_up_on_portal(
                 job, sources, sid, waited,
@@ -1300,12 +1391,7 @@ def retry_source_search(job_id: str, source_id: str) -> bool | None:
             return True
         # a fresh attempt: forget what the old one said (a late answer from it is ignored by the
         # settled-state guard in _update_job_portal only while it is still marked settled)
-        job.cancelled_sources.discard(source_id)
-        job.meta.setdefault("errors", {}).pop(source_id, None)
-        job.meta.setdefault("portal_notes", {}).pop(source_id, None)
-        job.meta.setdefault("_late", {}).pop(source_id, None)
-        job.meta["source_progress"][source_id] = "pending"
-        _PORTAL_RESULTS_CACHE.pop((job.query.strip().lower(), source_id), None)
+        _reset_portal(job, source_id, sources)
         job.status = "loading"
         _finalize_job_meta(job, sources, _rows_by_source(job.rows, sources))
         _start_worker(job, source_id, cfg, sources)

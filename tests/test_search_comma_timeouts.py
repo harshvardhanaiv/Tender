@@ -10,6 +10,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from etenders_scraper.sources import find_tender as fat  # noqa: E402
 from etenders_scraper.sources import progressive_search as ps  # noqa: E402
+
+ps.AUTO_RETRY = False  # these checks are about how one attempt ends; the automatic second try has its own tests
 from etenders_scraper.sources import registry  # noqa: E402
 
 SOURCES = {"find_tender": {"label": "Find a Tender (UK)", "type": "find_tender"}}

@@ -34,6 +34,7 @@ ps.FIRST_PAGE_BUDGET_SEC = 0.6
 ps.FULL_LIST_BUDGET_SEC = 1.2
 ps._FIRST_PAGE_BUDGET_OVERRIDES = {}
 ps.WATCHDOG_TICK_SEC = 0.05
+ps.AUTO_RETRY = False  # these checks are about how one attempt ends; the automatic second try has its own tests
 
 
 def rows(sid, n, start=1):
@@ -277,6 +278,40 @@ def test_one_portal_can_be_retried_without_touching_the_others():
 
     assert ps.retry_source_search("no-such-job", "find_tender") is None
     assert ps.retry_source_search(job.job_id, "sell2wales") is False, "not part of this search"
+
+
+def test_retrying_a_cut_short_portal_never_shrinks_the_list():
+    fk = Fakes().everyone_answers()
+    limited = "results page 5 failed: Find a Tender is rate-limiting requests (HTTP 429)."
+    gate = threading.Event()
+    answer = {"rows": rows("find_tender", 6), "err": limited}
+    fk.first["find_tender"] = lambda kw, notes: (rows("find_tender", 2), None)
+    fk.full["find_tender"] = lambda kw, notes: (gate.wait(0.5) and None) or (answer["rows"], answer["err"])
+    ps.FULL_LIST_BUDGET_SEC, budget = 20.0, ps.FULL_LIST_BUDGET_SEC
+    try:
+        gate.set()
+        job = start("test retry cut short")
+        wait_for(lambda: finished(job))
+        assert (result(job, "find_tender")["count"], result(job, "find_tender")["partial"]) == (6, True)
+
+        # cut short again, and earlier: all six stay, during the retry and after it
+        gate.clear()
+        answer.update(rows=rows("find_tender", 3), err=limited)
+        assert ps.retry_source_search(job.job_id, "find_tender") is True
+        wait_for(lambda: fk.count("full", "find_tender") == 2)
+        assert result(job, "find_tender")["count"] == 6, "the retry's first page must not shrink the list"
+        wait_for(lambda: finished(job))
+        assert (result(job, "find_tender")["count"], result(job, "find_tender")["partial"]) == (6, True)
+        assert len(ps._PORTAL_RESULTS_CACHE[("test retry cut short", "find_tender")][0]) == 6
+
+        # a retry that reads the whole list replaces it, rows no longer on the portal included
+        answer.update(rows=rows("find_tender", 4, start=5), err=None)
+        assert ps.retry_source_search(job.job_id, "find_tender") is True
+        wait_for(lambda: finished(job) and fk.count("full", "find_tender") == 3)
+        now = result(job, "find_tender")
+        assert (now["count"], now["partial"], now["message"]) == (4, False, None), now
+    finally:
+        ps.FULL_LIST_BUDGET_SEC = budget
 
 
 def test_a_retry_that_finds_nothing_is_empty_not_the_old_failure():

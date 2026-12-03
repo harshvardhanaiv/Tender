@@ -3911,7 +3911,8 @@ function renderPortalSummary() {
     if (noteEl) { noteEl.innerHTML = ""; noteEl.classList.add("hidden"); }
     return;
   }
-  const chips = SearchStatus.summaryHtml(list, esc);
+  // opened by itself only when there is nothing else to look at: the empty list then points to its Retry buttons
+  const chips = SearchStatus.summaryHtml(list, esc, { open: !state.rows.length && state.searchPhase !== "loading" });
   chipsEl.innerHTML = chips;
   // The "N results hidden by your county filter" banner was removed on request; the county chip in the
   // filter bar already shows what is applied.
@@ -9831,7 +9832,7 @@ function searchProgressDetailHtml(portalList) {
   const parts = [];
   const plain = [];
   if (waiting.length) { parts.push(`<span class="sp-wait" title="Still working">⏳ ${waiting.map((p) => esc(p.label)).join(", ")}</span>`); plain.push("Still working: " + waiting.map((p) => p.label).join(", ")); }
-  if (failed.length) { parts.push(`<span class="sp-fail" title="No answer">⚠ ${failed.map((p) => esc(p.label)).join(", ")}</span>`); plain.push("No answer: " + failed.map((p) => p.label).join(", ")); }
+  if (failed.length) { parts.push(`<span class="sp-fail" title="No answer">No answer: ${failed.map((p) => esc(p.label)).join(", ")}</span>`); plain.push("No answer: " + failed.map((p) => p.label).join(", ")); }
   if (done.length) {
     const names = done.map((p) => `${p.label}${p.count ? " (" + p.count.toLocaleString() + ")" : ""}`);
     parts.push(`<span class="sp-done" title="Answered">✓ ${names.map(esc).join(", ")}</span>`);
@@ -9881,8 +9882,7 @@ function updateSearchProgressUI() {
 
       if (failedPortals.length > 0) {
         const failedNames = failedPortals.map((id) => esc(SOURCES_LABEL[id] || id)).join(", ");
-        textEl.innerHTML = `<span class="search-progress-state search-progress-state--stopped" style="background:#fee2e2;color:#b91c1c;border-color:#fca5a5;padding:2px 8px;border-radius:4px;font-weight:700;">Partial results</span>${kwDone} — ${failedNames} did not respond. Showing ${shownText} found from the portals that did${beforeFilters}.`;
-        fill.style.background = "#f59e0b";
+        textEl.innerHTML = `✓ Search finished${kwDone} — ${shownText} found${beforeFilters}. No full answer from ${failedNames}.`;
         setTimeout(() => {
           if (state.searchPhase === "complete") {
             track.classList.add("hidden");
@@ -9965,8 +9965,10 @@ function updateSearchProgressUI() {
     const startedAt = typeof _searchStartedAt === "number" ? _searchStartedAt : 0;
     const background = completedCount > 0 && loadingSources.length > 0 && startedAt > 0 && Date.now() - startedAt >= SEARCH_BACKGROUND_MS;
     track.classList.toggle("search-progress-track--background", !!background);
+    // Once the results are usable this is one quiet line; which portals are still out is in its tooltip.
+    const stillOut = portalList.filter((p) => loadingSources.includes(p.id)).map((p) => p.label).join(", ");
     textEl.innerHTML = background
-      ? `<strong>Results ready to use</strong>${kwNote} — ${completedCount} of ${allPortals} portals in, ${loadingSources.length} still being added in the background${searchProgressDetailHtml(portalList)}`
+      ? `<span title="${esc(stillOut)}"><strong>Results ready to use</strong>${kwNote} — still checking ${loadingSources.length} portal${loadingSources.length === 1 ? "" : "s"}</span>`
       : `<span class="search-progress-spinner"></span> Searching portals${kwNote}: ${completedCount} of ${allPortals} finished${waitNote}...${searchProgressDetailHtml(portalList)}`;
   }
   if (typeof updateActiveSearchKeywordBadge === "function") {

@@ -116,6 +116,7 @@ def test_stored_query_reads_one_column_unless_the_words_need_more():
 
 def test_phrases_show_as_each_is_read_and_a_failed_one_keeps_its_first_page():
     from etenders_scraper.sources import progressive_search as ps
+    ps.AUTO_RETRY = False
     from etenders_scraper.sources import registry
 
     cfg = {"label": "Find a Tender (UK)", "type": "find_tender"}

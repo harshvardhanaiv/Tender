@@ -681,7 +681,7 @@ body.tf-shell .search-progress-info { color: var(--ink); font-size: 12px; }
    the room: stacked, they and the failure notes under them took more than half of the results card. */
 .search-progress-text { min-width: 0; }
 .sp-sources { display: block; margin-top: 2px; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sp-done { color: #047857; } .sp-wait { color: #92400e; font-weight: 600; } .sp-fail { color: #b91c1c; }
+.sp-done { color: #047857; } .sp-wait { color: #92400e; font-weight: 600; } .sp-fail { color: #64748b; }
 body.tf-shell .search-progress-track--background :is(.search-progress-pct, .search-progress-bar-bg, #btnPauseSearch) { display: none; }
 body.tf-shell .search-progress-bar-fill::after { display: none; }
 
@@ -735,7 +735,7 @@ a.portal-summary__action { text-decoration: none; }
 .portal-summary__fold > summary::-webkit-details-marker { display: none; }
 .portal-summary__fold > summary::after { content: "▾"; margin-left: auto; color: var(--slate); }
 .portal-summary__fold[open] > summary::after { content: "▴"; }
-.portal-summary__fold > summary .portal-summary__icon { color: var(--neg); }
+.portal-summary__fold > summary .portal-summary__icon { color: var(--slate); }
 .portal-summary__names { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--slate); }
 .portal-summary__names::before { content: "· "; }
 .portal-summary__fold[open] { max-height: 150px; overflow-y: auto; }

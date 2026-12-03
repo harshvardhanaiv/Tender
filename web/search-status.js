@@ -221,16 +221,20 @@
     return FAILED.has(p.status) || p.status === "stopped" || (p.status === "ok" && p.partial);
   }
 
-  /* One chip per portal that needs attention, then the reason for each portal that failed. Portals that answered
-     normally get no chip: a row of green ticks read as filters that had been applied. Returns "" when there is
-     nothing to show. Failed and timed-out portals get a Retry button; stopped ones a Resume button. */
-  function summaryHtml(list, esc) {
+  /* One quiet line for the portals that are incomplete; opening it shows a chip per portal and the reason for each.
+     Portals that answered normally get no chip: a row of green ticks read as filters that had been applied. Returns ""
+     when there is nothing to show. Failed, timed-out and cut-short Find a Tender portals get a Retry button; stopped
+     ones a Resume button. The server has already tried again by itself before a portal gets here. `opts.open` opens
+     the line (nothing else is on screen). */
+  function summaryHtml(list, esc, opts) {
     const e = esc || defaultEsc;
     const shown = list.filter(needsAttention);
     if (!shown.length) return "";
     const chips = shown.map((p) => {
-      const action = FAILED.has(p.status)
-        ? `<button type="button" class="portal-summary__action" data-portal-action="retry" data-portal="${e(p.id)}">Retry</button>`
+      // Find a Tender cut short (rate limit part-way through its pages) can be asked again; the rows it gave stay.
+      const cutShort = p.id === "find_tender" && p.status === "ok" && p.partial;
+      const action = FAILED.has(p.status) || cutShort
+        ?`<button type="button" class="portal-summary__action" data-portal-action="retry" data-portal="${e(p.id)}">Retry</button>`
         : p.status === "stopped"
           ? `<button type="button" class="portal-summary__action" data-portal-action="resume" data-portal="${e(p.id)}">Resume</button>`
           : "";
@@ -248,12 +252,11 @@
       .map((p) => { const line = reasonLine(p, e); return `<div class="portal-summary__reason" title="${line.replace(/<[^>]+>/g, "")}">${line}</div>`; })
       .join("");
     const body = `<div class="portal-summary__chips">${chips}</div>${reasons}`;
-    // One portal fits in a line or two. Several stacked chips and reasons took more than half of the results card, so they fold
-    // into one line that opens on click. The summary is redrawn on every poll, so whether it is open is remembered here.
-    if (shown.length < 2) return body;
+    // Stacked chips and reasons took more than half of the results card and read as an error screen, so they fold into
+    // one line that opens on click. The summary is redrawn on every poll, so whether it is open is remembered here.
     const names = shown.map((p) => p.label).join(", ");
-    return `<details class="portal-summary__fold"${foldOpen ? " open" : ""}>`
-      + `<summary><span class="portal-summary__icon" aria-hidden="true">⚠</span> ${shown.length} portals need attention`
+    return `<details class="portal-summary__fold"${foldOpen || (opts && opts.open) ? " open" : ""}>`
+      + `<summary><span class="portal-summary__icon" aria-hidden="true">ⓘ</span> ${plural(shown.length, "portal")} incomplete`
       + `<span class="portal-summary__names">${e(names)}</span></summary>${body}</details>`;
   }
 

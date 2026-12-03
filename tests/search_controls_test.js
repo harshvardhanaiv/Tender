@@ -86,7 +86,7 @@ test("a running search says which portals answered and which are still working",
   const p = fakePage("loading", { __portals: portals });
   p.run();
   const html = p.els.searchProgressText.innerHTML;
-  assert.ok(html.includes("✓ Find a Tender (120)") && html.includes("⏳ Contracts Finder") && html.includes("⚠ Sell2Wales"), html);
+  assert.ok(html.includes("✓ Find a Tender (120)") && html.includes("⏳ Contracts Finder") && html.includes("No answer: Sell2Wales") && !html.includes("⚠"), html);
   assert.ok(!html.includes("taking longer"), "no slow note in the first seconds");
 });
 
@@ -98,7 +98,7 @@ test("after a minute with portals still out, the results are offered as ready an
   const late = fakePage("loading", { __portals: portals, __startedAt: Date.now() - 61000 });
   late.run();
   const html = late.els.searchProgressText.innerHTML;
-  assert.ok(html.includes("Results ready to use") && html.includes("1 still being added") && !html.includes("search-progress-spinner"), html);
+  assert.ok(html.includes("Results ready to use") && html.includes("still checking 1 portal") && !html.includes("search-progress-spinner"), html);
   assert.ok(late.els.searchProgressTrack.classList.contains("search-progress-track--background"));
   assert.ok(!html.includes("found so far"), "the header carries the only tender count");
 });

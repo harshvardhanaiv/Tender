@@ -43,6 +43,7 @@ ps.FIRST_PAGE_BUDGET_SEC = 0.6
 ps.FULL_LIST_BUDGET_SEC = 1.2
 ps._FIRST_PAGE_BUDGET_OVERRIDES = {}
 ps.WATCHDOG_TICK_SEC = 0.05
+ps.AUTO_RETRY = False  # these checks are about how one attempt ends; the automatic second try has its own tests
 
 
 class Skip(Exception):

@@ -448,6 +448,10 @@ body.tf-shell .tf-masthead { background: var(--pg-card) !important; color: var(-
 body.tf-shell .tf-masthead .topbar-btn { color: var(--pg-ink) !important; background: var(--pg-card) !important; border: 1px solid var(--pg-line) !important; }
 body.tf-shell .tf-masthead .topbar-btn:hover { background: var(--pg-ground) !important; }
 body.tf-shell .tf-masthead .topbar-btn--cta { background: var(--pg-gold) !important; border-color: var(--pg-gold) !important; color: var(--pg-gold-ink) !important; font-weight: 700; }
+/* the filled button keeps its fill on hover: the plain-button hover above turned it white under its light label */
+body.tf-shell .tf-masthead .topbar-btn--cta:hover { background: var(--pg-gold) !important; border-color: var(--pg-gold) !important; filter: brightness(1.07); }
+/* likewise the word "credits": theme.css keeps it white on hover, which vanishes on this light bar */
+body.tf-shell .tf-masthead .topbar-btn--credits:hover .topbar-btn__credits-label { color: var(--pg-ink) !important; }
 body.tf-shell .tf-masthead .topbar-avatar { background: #0C1A33 !important; color: #fff !important; }
 .tf-crumb { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--pg-mute); min-width: 0; white-space: nowrap; overflow: hidden; }
 .tf-crumb b { color: var(--pg-ink); font-weight: 600; }
