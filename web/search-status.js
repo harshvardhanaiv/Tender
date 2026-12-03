@@ -221,6 +221,38 @@
     return FAILED.has(p.status) || p.status === "stopped" || (p.status === "ok" && p.partial);
   }
 
+  function chipHtml(p, e) {
+    // Find a Tender cut short (rate limit part-way through its pages) can be asked again; the rows it gave stay.
+    const cutShort = p.id === "find_tender" && p.status === "ok" && p.partial;
+    const action = FAILED.has(p.status) || cutShort
+      ?`<button type="button" class="portal-summary__action" data-portal-action="retry" data-portal="${e(p.id)}">Retry</button>`
+      : p.status === "stopped"
+        ? `<button type="button" class="portal-summary__action" data-portal-action="resume" data-portal="${e(p.id)}">Resume</button>`
+        : "";
+    // A portal that refuses automated searches can still be searched by hand: link to its own search page.
+    const site = FAILED.has(p.status) && OWN_SITE[p.id]
+      ? `<a class="portal-summary__action" href="${e(OWN_SITE[p.id])}" target="_blank" rel="noopener noreferrer">Open site</a>`
+      : "";
+    return `<span class="portal-summary__chip portal-summary__chip--${e(p.status)}" data-portal="${e(p.id)}" title="${e(chipTitle(p))}">`
+      + `<span class="portal-summary__icon" aria-hidden="true">${ICON[p.status] || "○"}</span>`
+      + `<span class="portal-summary__name">${e(p.label)}</span>`
+      + `<span class="portal-summary__text">${e(chipText(p))}</span>${action}${site}</span>`;
+  }
+
+  /* While the search runs: every portal in it, from the moment Search is pressed, each saying whether it is still
+     searching or what it returned. The order stays the same so chips do not jump as portals answer. */
+  function liveHtml(list, esc) {
+    const e = esc || defaultEsc;
+    if (!list.length) return "";
+    return `<div class="portal-summary__chips portal-summary__chips--live">${list.map((p) => chipHtml(p, e)).join("")}</div>`;
+  }
+
+  /* The portals of a search the server has not answered about yet: all of them are being searched. */
+  function startingList(ids, labelOf) {
+    const label = labelOf || ((id) => id);
+    return ids.map((id) => ({ id, label: label(id), status: "running", count: 0, stored: 0, message: null, partial: false }));
+  }
+
   /* One quiet line for the portals that are incomplete; opening it shows a chip per portal and the reason for each.
      Portals that answered normally get no chip: a row of green ticks read as filters that had been applied. Returns ""
      when there is nothing to show. Failed, timed-out and cut-short Find a Tender portals get a Retry button; stopped
@@ -230,23 +262,7 @@
     const e = esc || defaultEsc;
     const shown = list.filter(needsAttention);
     if (!shown.length) return "";
-    const chips = shown.map((p) => {
-      // Find a Tender cut short (rate limit part-way through its pages) can be asked again; the rows it gave stay.
-      const cutShort = p.id === "find_tender" && p.status === "ok" && p.partial;
-      const action = FAILED.has(p.status) || cutShort
-        ?`<button type="button" class="portal-summary__action" data-portal-action="retry" data-portal="${e(p.id)}">Retry</button>`
-        : p.status === "stopped"
-          ? `<button type="button" class="portal-summary__action" data-portal-action="resume" data-portal="${e(p.id)}">Resume</button>`
-          : "";
-      // A portal that refuses automated searches can still be searched by hand: link to its own search page.
-      const site = FAILED.has(p.status) && OWN_SITE[p.id]
-        ? `<a class="portal-summary__action" href="${e(OWN_SITE[p.id])}" target="_blank" rel="noopener noreferrer">Open site</a>`
-        : "";
-      return `<span class="portal-summary__chip portal-summary__chip--${e(p.status)}" data-portal="${e(p.id)}" title="${e(chipTitle(p))}">`
-        + `<span class="portal-summary__icon" aria-hidden="true">${ICON[p.status] || "○"}</span>`
-        + `<span class="portal-summary__name">${e(p.label)}</span>`
-        + `<span class="portal-summary__text">${e(chipText(p))}</span>${action}${site}</span>`;
-    }).join("");
+    const chips = shown.map((p) => chipHtml(p, e)).join("");
     const reasons = shown
       .filter((p) => (FAILED.has(p.status) || (p.status === "ok" && p.partial)) && p.message)
       .map((p) => { const line = reasonLine(p, e); return `<div class="portal-summary__reason" title="${line.replace(/<[^>]+>/g, "")}">${line}</div>`; })
@@ -316,7 +332,7 @@
     };
   }
 
-  const api = { portalList, progress, waitingNote, failedPortals, headerSub, resultsHeadline, reconciliationText, supplyChainLabel, shortReason, chipText, summaryHtml, countyNoteHtml, emptyState, fmtInt, plural };
+  const api = { portalList, progress, waitingNote, failedPortals, headerSub, resultsHeadline, reconciliationText, supplyChainLabel, shortReason, chipText, summaryHtml, liveHtml, startingList, countyNoteHtml, emptyState, fmtInt, plural };
   root.SearchStatus = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

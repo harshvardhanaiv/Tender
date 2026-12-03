@@ -49,9 +49,9 @@
   <link rel="stylesheet" href="/styles.css?v=151" />
   <link rel="stylesheet" href="/theme.css?v=59" />
   <link rel="stylesheet" href="/mobile.css?v=4" />
-  <link rel="stylesheet" href="/responsive-fixes.css?v=16" />
+  <link rel="stylesheet" href="/responsive-fixes.css?v=21" />
   <link rel="stylesheet" href="/growth-studio.css?v=20" />
-  <link rel="stylesheet" href="/pages.css?v=41" />
+  <link rel="stylesheet" href="/pages.css?v=42" />
   <link rel="stylesheet" href="/workspace.css?v=12" />
   <link rel="stylesheet" href="/funding.css?v=25" />
   <link rel="stylesheet" href="/tooltips.css?v=1" />
@@ -545,6 +545,7 @@
             <line x1="13" y1="13" x2="17.5" y2="17.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
           </svg>
           <input id="rmSearchKeywordInput" class="sidebar-search-input" placeholder="Keywords, e.g. software, cyber security" data-i18n-placeholder="placeholder_rm_keywords" autocomplete="off" aria-label="Search keywords" />
+          <span id="rmTermCount" class="tf-term-count hidden" title="Up to 5 searches at once, separated by commas"></span>
           <div class="search-scope-divider"></div>
           <div class="search-scope-segment" id="searchScopeSegmentRm" title="Change search field scope">
             <span class="search-scope-text" id="searchScopeTextRm">All fields</span>
@@ -568,7 +569,7 @@
         </select>
 
         <div class="tf-chip-wrap">
-          <button type="button" id="chipRecent" class="tf-chip tf-chip--icon" aria-haspopup="dialog" aria-expanded="false" aria-controls="popRecent" aria-label="Recent searches" title="Recent searches"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 7v5l3 2"/></svg></button>
+          <button type="button" id="chipRecent" class="tf-chip tf-chip--recent" aria-haspopup="dialog" aria-expanded="false" aria-controls="popRecent" title="Recent searches"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 7v5l3 2"/></svg><span>Recent searches</span></button>
           <div id="popRecent" class="tf-popover hidden" role="dialog" aria-label="Recent searches">
             <div class="rm-field-group">
               <span class="rm-field-label">Recent searches</span>
@@ -698,7 +699,7 @@
           <div id="popDistance" class="tf-popover hidden" role="dialog" aria-label="Distance">
             <div class="rm-field-group tf-distance">
               <label class="rm-field-label" for="rmDistanceFrom">Measure from (postcode or town)</label>
-              <input type="text" id="rmDistanceFrom" class="tf-distance__from" maxlength="60" placeholder="e.g. CM9 5ED or Maldon" autocomplete="postal-code">
+              <input type="text" id="rmDistanceFrom" class="tf-distance__from" maxlength="60" placeholder="e.g. CM9 5ED or Maldon" autocomplete="off">
               <label class="rm-field-label" for="rmDistanceMiles">Within</label>
               <select id="rmDistanceMiles" class="rm-select" aria-label="Distance in miles">
                 <option value="0">Any distance</option>
@@ -3620,16 +3621,17 @@
   <script src="/uk_counties.js?v=122"></script>
   <script src="/name-format.js?v=2"></script>
   <script src="/search-url.js?v=2"></script>
-  <script src="/search-status.js?v=16"></script>
+  <script src="/search-status.js?v=17"></script>
   <script src="/portal-prefs.js?v=1"></script>
-  <script src="/search-cache.js?v=5"></script>
+  <script src="/search-cache.js?v=6"></script>
   <script src="/tender-distance.js?v=2"></script>
   <script src="/watchlist.js?v=2"></script>
   <script src="/recent-views.js?v=1"></script>
   <script src="/answer-bank-assist.js?v=2"></script>
   <script src="/location-pin.js?v=4"></script>
-  <script src="/app.js?v=345"></script>
-  <script src="/planning.js?v=25"></script>
+  <script src="/place-suggest.js?v=1"></script>
+  <script src="/app.js?v=349"></script>
+  <script src="/planning.js?v=26"></script>
   <script src="/funding.js?v=12"></script>
   <script src="/grants-board.js?v=1"></script>
   <script src="/funding-ai.js?v=8"></script>

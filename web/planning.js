@@ -1047,7 +1047,7 @@
         if (found) {
           hidLat.value = found.lat;
           hidLng.value = found.lon;
-          if (lblStatus) lblStatus.innerHTML = `📍 Centered on <strong>${esc(found.name)}</strong> (${esc(txt)})`;
+          if (lblStatus) lblStatus.innerHTML = `📍 Centered on <strong>${esc(found.name)}</strong>${found.name === txt ? "" : ` (${esc(txt)})`}`;
           search(1);
         } else if (lblStatus) {
           lblStatus.innerHTML = `⚠️ Couldn’t find “${esc(txt)}”. Enter a UK postcode (e.g. CM9 5ED) or a city name.`;

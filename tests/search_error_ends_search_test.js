@@ -31,7 +31,7 @@ function makeEnv(fetchImpl) {
     $: (id) => (id === "activeSearchKeywordBadge" ? badge : null),
     t: (k) => (k === "searching_keyword" ? "Searching:" : "Keyword:"),
     setStatus: (m) => status.push(m),
-    renderSkeletonRows() {}, renderPortalChips() {}, renderPortalsInCountries() {}, renderPortalSummary() {},
+    renderSkeletonRows() {}, renderPortalChips() {}, renderPortalsInCountries() {}, renderPortalSummary() {}, startingPortals: () => null,
     updateStopButton() {}, updateSearchProgressUI() {}, getScopeValue: () => "find_tender",
     parseKeywordQuery: (q) => ({ query: q, scope: "all" }), translateKeyword: (q) => q,
     isUkCountryActive: () => true, activeCountySelection: () => [], fullySelectedNations: () => [],

@@ -98,7 +98,8 @@ body.tf-shell .tf-keyword .sidebar-search-input { min-width: 0; text-overflow: e
 /* The chips and the advice take a line of their own: squeezed into the header row, long phrases wrapped inside the
    26px pills and printed over each other. Each phrase is one line, cut short, with the whole of it in the tooltip. */
 body.tf-shell .results-total { flex-wrap: wrap; }
-.results-terms { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; flex: 1 0 100%; min-width: 0; }
+.results-terms { display: flex; flex-wrap: nowrap; gap: 6px; margin-top: 6px; padding-bottom: 2px; flex: 1 0 100%; width: 0; min-width: 0; overflow-x: auto; }
+.results-terms > .term-chip { flex: 0 0 auto; max-width: 220px; }
 .results-advice { flex: 1 0 100%; font-size: 12.5px; font-weight: 500; color: var(--ink, #0f172a); }
 .term-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .term-chip {
@@ -186,3 +187,40 @@ body.search-quiet #status { display: none !important; }
 .tf-distance__status { font-size: 12px; color: var(--ink, #0f172a); max-width: 280px; }
 .distance-badge { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 12px; border: 1px solid var(--line, #d0d5dd); font-size: 11px; font-weight: 600; white-space: normal; }
 .distance-badge--unknown { border-style: dashed; opacity: .85; }
+
+/* Town and county suggestions under a "Measure from" box. In the flow, so a filter panel never clips it */
+.tf-suggest { list-style: none; margin: 4px 0 0; padding: 4px; max-height: 190px; overflow-y: auto; border: 1px solid var(--line, #d0d5dd); border-radius: 10px; background: var(--paper, #fff); box-shadow: 0 8px 24px rgba(15, 23, 42, .12); text-align: left; flex: none; }
+.tf-suggest.hidden { display: none; }
+.tf-suggest__item { padding: 7px 10px; border-radius: 7px; font-size: 13px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--ink, #0f172a); cursor: pointer; }
+.tf-suggest__item:hover, .tf-suggest__item[aria-selected="true"] { background: var(--gold-soft, #fdf3d7); }
+:root[data-theme="dark"] .tf-suggest__item:hover, :root[data-theme="dark"] .tf-suggest__item[aria-selected="true"] { background: rgba(255, 255, 255, .08); }
+
+/* "8,171 closed tenders not shown", beside the result count */
+.results-total__note { white-space: nowrap; }
+.results-total__btn { margin-left: 6px; padding: 2px 10px; border: 1px solid var(--line, #d0d5dd); border-radius: 999px; background: var(--paper, #fff); color: var(--ink, #0f172a); font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+.results-total__btn:hover { border-color: var(--ink, #0f172a); }
+
+/* How many of the five comma searches are in the keyword box */
+.tf-term-count { flex: none; margin-right: 6px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: 11px; font-weight: 700; white-space: nowrap; color: var(--slate); }
+.tf-term-count.hidden { display: none; }
+.tf-term-count--full { border-color: color-mix(in srgb, var(--gold) 55%, var(--line)); background: var(--gold-soft); color: var(--ink); }
+
+/* While a search runs: one chip per portal, from the moment Search is pressed */
+body.tf-shell .portal-summary.portal-summary--live { max-height: none; overflow: visible; padding-top: 5px; padding-bottom: 3px; }
+.portal-summary--live .portal-summary__chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 3px; }
+.portal-summary--live .portal-summary__chip { flex: 0 0 auto; max-width: none; }
+.portal-summary--live .portal-summary__chip--running .portal-summary__icon { display: inline-block; width: 10px; height: 10px; border: 2px solid color-mix(in srgb, var(--teal) 25%, transparent); border-top-color: var(--teal); border-radius: 50%; font-size: 0; animation: tf-portal-spin .8s linear infinite; }
+@keyframes tf-portal-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .portal-summary--live .portal-summary__chip--running .portal-summary__icon { animation: none; } }
+/* the chips name every portal, so the progress line does not list them a second time */
+body.tf-shell .search-progress-text .sp-sources { display: none; }
+
+/* The line under the count wraps: cut off with "…", its Show buttons could not be seen or pressed */
+body.tf-shell .results-total__sub { white-space: normal; overflow: visible; line-height: 1.8; }
+
+/* the one-line rows: the terms take the whole width beside the Table / Cards buttons, under a slim scroll bar */
+@media (min-width: 641px) { body.tf-shell .app-layout .tf-cardhead .results-total:has(.results-terms) { flex: 1 1 0; min-width: 0; } }
+@media (max-width: 640px) { .results-terms { width: 100%; } }
+.results-terms::-webkit-scrollbar, .portal-summary--live .portal-summary__chips::-webkit-scrollbar { height: 4px; }
+.results-terms::-webkit-scrollbar-thumb, .portal-summary--live .portal-summary__chips::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--slate, #64748b) 45%, transparent); border-radius: 4px; }
+@supports not selector(::-webkit-scrollbar) { .results-terms, .portal-summary--live .portal-summary__chips { scrollbar-width: thin; } }

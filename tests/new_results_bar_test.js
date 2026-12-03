@@ -1,7 +1,7 @@
 "use strict";
 /* Run: node tests/new_results_bar_test.js
    Re-test 4 T3: a list painted from saved results must not move while the portals are searched again. Rows the portals add are held
-   behind a "N new results: show" link (the page's own wording is checked in the source; the splitting rule is run here). */
+   behind a "N new results found [Show]" button (the page's own wording is checked in the source; the splitting rule is run here). */
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -10,7 +10,7 @@ const src = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8")
 const tests = [];
 const test = (n, f) => tests.push([n, f]);
 
-test("fresh rows are held back only for a list painted from saved results, and released by the link", () => {
+test("fresh rows are held back only for a list painted from saved results, and released by the button", () => {
   assert.ok(src.includes("if (state.instantFrom && state.rows.length && !state._releaseNew"), "the hold must apply to a saved-results list only");
   assert.ok(src.includes('data-show-new="1"') && src.includes("state._releaseNew = true"));
   assert.ok(src.includes("state._pendingNew = [];\n    state._releaseNew = false;"), "a new search must reset the held rows");
@@ -30,7 +30,7 @@ test("the split keeps the order on screen and moves unseen rows into the pending
 });
 
 test("the header says how many are waiting", () => {
-  assert.ok(/new result\$\{pendingNew === 1 \? "" : "s"\} — show/.test(src));
+  assert.ok(/new result\$\{pendingNew === 1 \? "" : "s"\} found/.test(src));
 });
 
 (() => {

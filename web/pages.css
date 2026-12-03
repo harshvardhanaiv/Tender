@@ -600,6 +600,12 @@ body.tf-shell .app-layout #focusPillBar .tf-chip--icon svg { stroke: var(--pg-in
 body.tf-shell .app-layout #focusPillBar .tf-filterbar__actions { flex: none; }
 body.tf-shell .app-layout #focusPillBar #btnRmSaveSearch { white-space: nowrap; }
 
+/* Recent searches: a larger icon with its name beside it (an icon on its own was not understood) */
+body.tf-shell .app-layout #focusPillBar #chipRecent { height: 34px; width: auto; padding: 0 14px; gap: 8px; font-weight: 700; color: var(--pg-ink) !important; }
+body.tf-shell .app-layout #focusPillBar #chipRecent svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+body.tf-shell .app-layout #focusPillBar > .tf-keyword:has(~ .tf-chip-wrap #chipRecent) { flex-basis: calc(100% - 200px) !important; }
+@media (max-width: 640px) { body.tf-shell .app-layout #focusPillBar #chipRecent span { display: none; } body.tf-shell .app-layout #focusPillBar > .tf-keyword:has(~ .tf-chip-wrap #chipRecent) { flex-basis: calc(100% - 64px) !important; } }
+
 /* results table: fewer columns so it fits the card without sideways scrolling */
 body.tf-shell .app-layout .table { table-layout: fixed; width: 100%; min-width: 0; }
 body.tf-shell .app-layout .table col.col-watchlist, body.tf-shell .app-layout .table th.col-watchlist { width: 34px !important; }

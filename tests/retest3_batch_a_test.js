@@ -102,9 +102,10 @@ test("B9: the radar sends its two widening filters and says what it shows", () =
 test("T5: the weaker-matches link says whether they are in the count and how many", () => {
   const f = cut("looseHintHtml");
   assert.equal(f(0, false), "");
-  assert.match(f(12, false), /12 weaker matches not counted — show them/);
-  assert.match(f(12, true), /12 weaker matches included in this count — hide them/);
-  assert.match(f(1, false), /1 weaker match not counted — show it/);
+  const words = (n, on) => f(n, on).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.match(words(12, false), /12 weaker matches not counted Show them/);
+  assert.match(words(12, true), /12 weaker matches included in this count Hide them/);
+  assert.match(words(1, false), /1 weaker match not counted Show it/);
   assert.match(f(1500, true), /1,500 weaker matches/);
   assert.ok(f(3, false).includes('data-toggle-loose="1"'), "the click handler still finds it");
   assert.ok(web("app.js").includes("looseHint = looseHintHtml(loose, wasShowing)"));

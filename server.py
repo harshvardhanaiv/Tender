@@ -3893,6 +3893,14 @@ def create_app() -> Flask:
 
     _GEOCODE_CACHE = {}
 
+    @app.get("/api/place-suggest")
+    def api_place_suggest():
+        """Town and county suggestions while a "Measure from" place is typed."""
+        if not session.get("logged_in"):
+            return jsonify({"error": "login required"}), 401
+        from tender_app import place_suggest
+        return jsonify({"places": place_suggest.suggest(request.args.get("q") or "")})
+
     @app.get("/api/geocode")
     def api_geocode():
         """Resolve a UK postcode (full or outward, e.g. 'CM9 5ED' / 'CM9') to lat/lon via postcodes.io.
@@ -3905,6 +3913,10 @@ def create_app() -> Flask:
         import urllib.request
         raw = (request.args.get("q") or "").strip().upper()
         compact = re.sub(r"\s+", "", raw)
+        if "," in raw:  # a picked suggestion, "Chelmsford, Essex", remembered from an earlier visit
+            from tender_app import place_suggest
+            hit = place_suggest.find(raw)
+            return jsonify({"found": True, "lat": hit["lat"], "lon": hit["lon"], "name": hit["label"]} if hit else {"found": False})
         if not re.fullmatch(r"[A-Z]{1,2}\d[A-Z\d]?(\d[A-Z]{2})?", compact):
             # A town name ("Chelmsford", "Harlow"): the built-in towns first, then postcodes.io's place index.
             town = re.sub(r"\s+", " ", raw.lower()).strip()

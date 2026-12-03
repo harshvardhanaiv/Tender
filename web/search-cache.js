@@ -27,6 +27,28 @@
     return out;
   }
 
+  /* The search box takes at most MAX_TERMS comma-separated searches. `text` is the search with anything past the
+     fifth term removed (unchanged when it fits); `dropped` lists what was removed, as typed. */
+  function capQuery(query) {
+    const raw = String(query == null ? "" : query);
+    const seen = new Set();
+    const kept = [];
+    const dropped = [];
+    raw.split(/[,;]+/).forEach((part, i) => {
+      const typed = part.trim();
+      const term = (i ? typed : typed.replace(PREFIX, "")).replace(/\s+/g, " ").toLowerCase();
+      if (!term) return;
+      if (term !== "all" && !seen.has(term)) {
+        if (seen.size >= MAX_TERMS) { dropped.push(typed); return; }
+        seen.add(term);
+      }
+      kept.push(typed);
+    });
+    return { text: dropped.length ? kept.join(", ") : raw, dropped };
+  }
+
+  function countTerms(query) { return splitTerms(query, Infinity).length; }
+
   const MAX_PHRASE_WORDS = 6;
 
   /* Plain warnings about a typed search that will not do what it looks like: more phrases than are searched, or a
@@ -225,7 +247,7 @@
   }
 
   const api = {
-    splitTerms, queryAdvice, pastedList, hiddenMessage, entryKey, rowIdentity, mergeRows, lookup, store, init, clear, combineChips, termCounts,
+    MAX_TERMS, capQuery, countTerms, splitTerms, queryAdvice, pastedList, hiddenMessage, entryKey, rowIdentity, mergeRows, lookup, store, init, clear, combineChips, termCounts,
     _lookupIn: lookupIn, _storeIn: storeIn, MAX_AGE_MS, MAX_ENTRIES,
   };
   root.SearchCache = api;

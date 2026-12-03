@@ -1178,6 +1178,7 @@ function initRightmoveFocusFilters() {
     if (sidebarQ && sidebarQ.value !== val) sidebarQ.value = val;
     if (rmInput && rmInput.value !== val) rmInput.value = val;
     if (rmKeywordInput && rmKeywordInput.value !== val) rmKeywordInput.value = val;
+    updateTermCount();
     if (typeof renderRows === "function") renderRows();
     updateRightmoveResultsCount();
   };
@@ -1190,11 +1191,14 @@ function initRightmoveFocusFilters() {
     }
   };
 
-  rmInput?.addEventListener("input", (e) => handleKeywordChange(e.target.value));
+  [rmInput, rmKeywordInput].forEach((box) => box?.addEventListener("beforeinput", () => {
+    box._tfBefore = { value: box.value, start: box.selectionStart, end: box.selectionEnd };
+  }));
+  rmInput?.addEventListener("input", (e) => { holdTermLimit(e.target, e.inputType); handleKeywordChange(e.target.value); });
   rmInput?.addEventListener("keydown", (e) => {
     if (e.key === "Enter") triggerSearch();
   });
-  rmKeywordInput?.addEventListener("input", (e) => handleKeywordChange(e.target.value));
+  rmKeywordInput?.addEventListener("input", (e) => { holdTermLimit(e.target, e.inputType); handleKeywordChange(e.target.value); });
   rmKeywordInput?.addEventListener("keydown", (e) => {
     if (e.key === "Enter") triggerSearch();
   });
@@ -1204,7 +1208,9 @@ function initRightmoveFocusFilters() {
     const list = typeof SearchCache !== "undefined" && SearchCache.pastedList(e.clipboardData?.getData("text"));
     if (!list) return;
     e.preventDefault();
+    rmKeywordInput._tfBefore = null;
     rmKeywordInput.setRangeText(list, rmKeywordInput.selectionStart, rmKeywordInput.selectionEnd, "end");
+    holdTermLimit(rmKeywordInput, "insertFromPaste");
     handleKeywordChange(rmKeywordInput.value);
   });
 
@@ -3745,7 +3751,7 @@ async function applyDistanceControls() {
     lsSet(LS_DISTANCE_FROM, text);
     setDistanceStatus(`Within ${miles} miles of ${text}, in a straight line. Notices with no known place stay in the list.`);
   } else if (!(miles > 0)) {
-    setDistanceStatus("");
+    setDistanceStatus(text ? "Now choose a distance under Within." : "");
   }
   state.distanceMiles = origin ? miles : 0;
   state.distanceOrigin = origin || state.distanceOrigin || null;
@@ -3896,6 +3902,7 @@ function updateCountyFilterNote() {
 // sidebar, which the current layout never shows, so they reached nobody.)
 function currentPortalList() {
   if (typeof SearchStatus === "undefined") return [];
+  if (state._starting) return state._starting; // Search pressed, the server has not answered yet
   return SearchStatus.portalList(state.meta, (id) => SOURCES_LABEL[id] || id);
 }
 
@@ -3904,21 +3911,41 @@ function renderPortalSummary() {
   if (!wrap) return;
   const chipsEl = $("portalSummaryChips");
   const noteEl = $("portalSummaryNote");
-  const list = (state.q || "").trim() && state.jobId ? currentPortalList() : [];
+  const list = (state.q || "").trim() && (state.jobId || state._starting) ? currentPortalList() : [];
   if (!list.length) {
     wrap.classList.add("hidden");
+    wrap.classList.remove("portal-summary--live");
+    if (chipsEl) chipsEl._html = "";
     if (chipsEl) chipsEl.innerHTML = "";
     if (noteEl) { noteEl.innerHTML = ""; noteEl.classList.add("hidden"); }
     return;
   }
   // opened by itself only when there is nothing else to look at: the empty list then points to its Retry buttons
-  const chips = SearchStatus.summaryHtml(list, esc, { open: !state.rows.length && state.searchPhase !== "loading" });
-  chipsEl.innerHTML = chips;
+  const live = state.searchPhase === "loading";
+  const chips = live
+    ? SearchStatus.liveHtml(list, esc)
+    : SearchStatus.summaryHtml(list, esc, { open: !state.rows.length });
+  if (chipsEl._html !== chips) { // unchanged chips keep spinning smoothly
+    const at = chipsEl.firstElementChild?.scrollLeft || 0; // a redraw must not jump the portal line back to its start
+    chipsEl.innerHTML = chips;
+    chipsEl._html = chips;
+    if (at && chipsEl.firstElementChild) chipsEl.firstElementChild.scrollLeft = at;
+  }
+  wrap.classList.toggle("portal-summary--live", live && !!chips);
   // The "N results hidden by your county filter" banner was removed on request; the county chip in the
   // filter bar already shows what is applied.
   if (noteEl) { noteEl.innerHTML = ""; noteEl.classList.add("hidden"); }
   wrap.classList.toggle("hidden", !chips);
 }
+
+// The search terms and the portals each sit on one line that scrolls sideways; an ordinary mouse wheel moves it too.
+document.addEventListener("wheel", (e) => {
+  const line = e.target.closest?.(".results-terms, .portal-summary__chips--live");
+  if (!line || line.scrollWidth <= line.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  const before = line.scrollLeft;
+  line.scrollLeft += e.deltaY;
+  if (line.scrollLeft !== before) e.preventDefault(); // at either end the page scrolls as usual
+}, { passive: false });
 
 // Retry / Resume buttons on the summary chips
 $("portalSummary")?.addEventListener("click", (e) => {
@@ -4049,6 +4076,39 @@ function renderSearchChips() {
 function _chipKey(kind, q) {
   return `${kind}:${String(q == null ? "" : q).trim().replace(/\s+/g, " ").toLowerCase()}`;
 }
+// At most five comma-separated searches at once (SearchCache.MAX_TERMS; the server applies the same limit).
+let _termLimitSaidAt = 0;
+function sayTermLimit(dropped) {
+  if (Date.now() - _termLimitSaidAt < 3000) return;
+  _termLimitSaidAt = Date.now();
+  const left = dropped && dropped.length ? ` Left out: ${dropped.join(", ")}.` : "";
+  _showToast(`You can search up to ${SearchCache.MAX_TERMS} terms at once, separated by commas.${left}`, "info");
+}
+// Called as the keyword box changes. A keystroke that would start a sixth term is undone; a pasted list keeps its first five.
+function holdTermLimit(input, inputType) {
+  if (typeof SearchCache === "undefined" || !SearchCache.capQuery) return;
+  const before = input._tfBefore;
+  const count = SearchCache.countTerms(input.value);
+  if (count <= SearchCache.MAX_TERMS || (before && count <= SearchCache.countTerms(before.value))) return;
+  // Only a single typed character is undone: text put in all at once (paste, dictation) keeps its first five terms instead.
+  if (before && input.value.length - before.value.length <= 1 && !/paste|drop|replacement/i.test(inputType || "")) {
+    input.value = before.value;
+    try { input.setSelectionRange(before.start, before.end); } catch (e) { /* not a text box */ }
+    sayTermLimit();
+    return;
+  }
+  const capped = SearchCache.capQuery(input.value);
+  input.value = capped.text;
+  sayTermLimit(capped.dropped);
+}
+function updateTermCount() {
+  const el = $("rmTermCount");
+  if (!el || typeof SearchCache === "undefined" || !SearchCache.countTerms) return;
+  const n = SearchCache.countTerms($("rmSearchKeywordInput")?.value || "");
+  el.classList.toggle("hidden", n < 2);
+  el.classList.toggle("tf-term-count--full", n >= SearchCache.MAX_TERMS);
+  el.textContent = `${Math.min(n, SearchCache.MAX_TERMS)} of ${SearchCache.MAX_TERMS}`;
+}
 // Terms (comma separated) of what is in the search box right now.
 function _currentSearchTerms() {
   const raw = ($("rmSearchInput")?.value || $("rmSearchKeywordInput")?.value || $("q")?.value || state.q || "").trim();
@@ -4093,6 +4153,10 @@ async function _addChipToSearch(chipEl) {
     });
   } else {
     next = [...cur, ...add.filter((t) => !has(cur, t))];
+    if (typeof SearchCache !== "undefined" && next.length > SearchCache.MAX_TERMS) {
+      sayTermLimit(next.slice(SearchCache.MAX_TERMS));
+      return true;
+    }
     const chip = { q: chipEl.dataset.q, scope: chipEl.dataset.scope, id: chipEl.dataset.id, kind: chipEl.dataset.kind };
     const { scope, countiesKey } = _searchCacheKeys();
     const own = typeof SearchCache !== "undefined"
@@ -4120,6 +4184,7 @@ async function _addChipToSearch(chipEl) {
   _primeSearchInputsForChip(next.join(", "), undefined);
   stopSearchPoll();
   state.jobId = null;
+  state._starting = null;
   state.activeKey = null;
   state.rows = rows;
   state.total = rows.length;
@@ -4167,6 +4232,8 @@ async function _searchSelectedChips() {
     .map((c) => ({ q: c.dataset.q, scope: c.dataset.scope, id: c.dataset.id, kind: c.dataset.kind }));
   if (chips.length < 2) return;
   const combo = SearchCache.combineChips(chips);
+  const asked = new Set(chips.flatMap((c) => SearchCache.splitTerms(c.q, Infinity)));
+  if (asked.size > combo.terms.length) sayTermLimit([...asked].filter((t) => !combo.terms.includes(t)));
   // The ticks stay on, so a further chip can be ticked and "Search together" run again with it added.
   renderSearchChips();
   if (combo.mixedScopes) _showToast("These searches use different fields, so the combined search looks in all fields.");
@@ -4219,6 +4286,7 @@ function _primeSearchInputsForChip(q, scope) {
   if (typeof updateActiveSearchKeywordBadge === "function") {
     updateActiveSearchKeywordBadge();
   }
+  updateTermCount();
   updateActiveChipHighlight();
 }
 
@@ -4244,6 +4312,7 @@ async function _openCachedSearch(kind, searchId, q, scope) {
 
   stopSearchPoll();
   state.jobId = null;
+  state._starting = null;
   state.activeKey = null;
   state.sort = null;
   setDetailsPanelVisible(false);
@@ -4586,12 +4655,24 @@ document.addEventListener("click", (ev) => {
 // them while they are shown, so the wording says so: "12 weaker matches are in the count above" (re-test 3 T5).
 function looseHintHtml(loose, showing) {
   if (!(loose > 0)) return "";
-  const n = Number(loose).toLocaleString();
   const noun = loose === 1 ? "weaker match" : "weaker matches";
   const title = "Notices a portal returned for your search that do not contain all of your words";
-  return showing
-    ? ` · <a href="#" class="results-total__hint" data-toggle-loose="1" title="${title}">${n} ${noun} included in this count — hide ${loose === 1 ? "it" : "them"}</a>`
-    : ` · <a href="#" class="results-total__hint" data-toggle-loose="1" title="${title}">${n} ${noun} not counted — show ${loose === 1 ? "it" : "them"}</a>`;
+  const what = `${Number(loose).toLocaleString()} ${noun} ${showing ? "included in this count" : "not counted"}`;
+  const press = `${showing ? "Hide" : "Show"} ${loose === 1 ? "it" : "them"}`;
+  return ` · <span class="results-total__hint results-total__note" title="${title}">${what}`
+    + `<button type="button" class="results-total__btn" data-toggle-loose="1">${press}</button></span>`;
+}
+
+// Beside the count: what the Opportunities / Awarded tab leaves out, in words, with a button that shows it. A link
+// reading "8,171 closed hidden — see Awarded / All" was not understood.
+function hiddenStatusHtml(hidden, tabFilter) {
+  const closed = tabFilter === "opportunities";
+  const what = `${closed ? "closed or awarded" : "still open"} tender${hidden === 1 ? "" : "s"}`;
+  const why = closed
+    ? "You are looking at Opportunities, which lists only tenders you can still bid for"
+    : "You are looking at Awarded, which leaves out tenders that are still open";
+  return `<span class="results-total__hint results-total__note" title="${why}">${Number(hidden).toLocaleString()} ${what} not shown`
+    + `<button type="button" class="results-total__btn" data-show-all-status="1">Show all</button></span>`;
 }
 
 // `rowsNow` is the list renderRows() is drawing: the "N tenders" count, the pagination and the visible rows must
@@ -4659,7 +4740,7 @@ function updateResultsTotal(rowsNow) {
       const withAll = filteredAndSortedRows().length;
       const hidden = withAll - tabCount;
       if (hidden > 0) {
-        hiddenHint = ` · <a href="#" class="results-total__hint" data-show-all-status="1">${hidden.toLocaleString()} ${tabFilter === "opportunities" ? "closed" : "open"} hidden — see ${tabFilter === "opportunities" ? "Awarded / All" : "Opportunities / All"}</a>`;
+        hiddenHint = ` · ${hiddenStatusHtml(hidden, tabFilter)}`;
       }
     } finally {
       state.statusFilter = tabFilter;
@@ -4698,7 +4779,8 @@ function updateResultsTotal(rowsNow) {
   }
   const pendingNew = Array.isArray(state._pendingNew) ? state._pendingNew.length : 0;
   const newHint = pendingNew
-    ? ` · <a href="#" class="results-total__hint" data-show-new="1" title="Found by the portals since your saved results were stored. They are held back so the list does not move while you read it.">${pendingNew.toLocaleString()} new result${pendingNew === 1 ? "" : "s"} — show</a>`
+    ? ` · <span class="results-total__hint results-total__note" title="Found by the portals since your saved results were stored. They are held back so the list does not move while you read it.">${pendingNew.toLocaleString()} new result${pendingNew === 1 ? "" : "s"} found`
+      + `<button type="button" class="results-total__btn" data-show-new="1">Show</button></span>`
     : "";
   const uncheckedCount = filteredRows.filter((r) => r && r._unchecked).length;
   const partialCount = filteredRows.filter((r) => r && r._partial && !r._unchecked).length;
@@ -4728,7 +4810,13 @@ function updateResultsTotal(rowsNow) {
   if (typeof SearchCache !== "undefined" && SearchCache.queryAdvice) {
     html += SearchCache.queryAdvice(state.q || "").map((a) => `<div class="results-advice" role="note">${esc(a)}</div>`).join("");
   }
+  if (state._leftOut && state._leftOut.q === state.q) {
+    html += `<div class="results-advice" role="note">Up to 5 terms are searched at once. Left out: ${esc(state._leftOut.terms.join(", "))}. Search those separately.</div>`;
+  }
+  const termsAt = el.querySelector?.(".results-terms")?.scrollLeft || 0;
   el.innerHTML = html;
+  const termsLine = termsAt ? el.querySelector(".results-terms") : null;
+  if (termsLine) termsLine.scrollLeft = termsAt;
 
   try {
     updateActiveSearchKeywordBadge();
@@ -9178,7 +9266,10 @@ function syncSearchUrl() {
 
 async function search() {
   state._cacheOpenToken++; // invalidate any in-flight background refresh from a cached-search open
-  const q = ($("rmSearchKeywordInput")?.value || $("q")?.value || state.q || "").trim();
+  let q = ($("rmSearchKeywordInput")?.value || $("q")?.value || state.q || "").trim();
+  // A search from a link, a saved search or a button can carry more than the box allows
+  const capped = typeof SearchCache !== "undefined" && SearchCache.capQuery ? SearchCache.capQuery(q) : { text: q, dropped: [] };
+  q = capped.text;
   if (!q || (q.length < 2 && !/^[\u0080-\uFFFF]$/.test(q))) {
     const qEl = $("rmSearchKeywordInput") || $("q");
     if (qEl) {
@@ -9190,6 +9281,8 @@ async function search() {
   }
 
   state.q = q;
+  state._leftOut = capped.dropped.length ? { q, terms: capped.dropped } : null;
+  if (capped.dropped.length) { _termLimitSaidAt = 0; sayTermLimit(capped.dropped); }
   syncKeywordScopeFromInput(q);
   _resetCollapsedMatchGroups();
   state.scope = getScopeValue();
@@ -9208,6 +9301,7 @@ async function search() {
   if (qEl) qEl.value = q;
   if ($("rmSearchKeywordInput")) $("rmSearchKeywordInput").value = q;
   if ($("rmSearchInput")) $("rmSearchInput").value = q;
+  updateTermCount();
 
   // Collapse expanded Rightmove filter drawer if open so table/card view and topbar are visible
   const rmDrawer = $("rmFilterDrawer");
@@ -9409,13 +9503,24 @@ function stopSearchPoll() {
   }
 }
 
+// The portals a search of `scope` covers, all shown as searching the moment Search is pressed: the server's first
+// answer can take several seconds, and until it came nothing said what was being searched.
+function startingPortals(scope) {
+  if (typeof SearchStatus === "undefined" || !(state.q || "").trim()) return null;
+  const ids = scope && scope !== "all"
+    ? scope.split(",").map((s) => s.trim()).filter(Boolean)
+    : PORTALS.filter((p) => state.managedCountries.includes(p.country) && BACKEND_PORTAL_IDS.includes(p.id)).map((p) => p.id);
+  return ids.length ? SearchStatus.startingList(ids, (id) => SOURCES_LABEL[id] || id) : null;
+}
+
 // The search ended without an answer (error status, no connection, unreadable reply): leave "loading" so the
 // "Searching:" badge, spinner and Stop button go away, and say why.
 function _endSearchWithError(message) {
   stopSearchPoll();
   document.body.classList.remove("search-quiet");
   state.searchPhase = "stopped";
-  try { updateStopButton(); updateSearchProgressUI(); updateActiveSearchKeywordBadge(); } catch (e) { /* non-critical */ }
+  state._starting = null;
+  try { updateStopButton(); updateSearchProgressUI(); updateActiveSearchKeywordBadge(); renderPortalSummary(); } catch (e) { /* non-critical */ }
   if (message) setStatus(message);
 }
 
@@ -9484,7 +9589,9 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
     // The last search's row count says nothing about this one: left in place, a narrower search kept the table
     // empty until its slowest portal finished, however many rows the others had returned.
     _lastSettledRowCount = 0;
-    try { renderPortalSummary(); } catch (e) { console.error("renderPortalSummary error:", e); } // no job yet: hides the last search's summary
+    state.meta = null;
+    state._starting = startingPortals(scope);
+    try { renderPortalSummary(); updateSearchProgressUI(); } catch (e) { console.error("renderPortalSummary error:", e); }
   }
   if (!isPoll) {
     setStatus(
@@ -9665,6 +9772,7 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
   state.total = data.total != null ? data.total + (shownRows.length - incomingRows.length) : null;
   state.totalExact = data.totalExact !== false;
   state.hasMore = Boolean(data.hasMore);
+  state._starting = null;
   state.meta = data.meta || null;
   state.jobId = data.jobId || null;
   // A search the reader stopped stays "stopped" (the server reports the stopped job as complete)
@@ -9898,13 +10006,13 @@ function updateSearchProgressUI() {
   const btnStop = $("btnStopSearchBanner");
   if (!track || !fill || !textEl) return;
 
-  const isSearching = (state.searchPhase === "loading" || state.searchPhase === "stopped") && state.jobId;
+  const starting = !!state._starting && state.searchPhase === "loading" && !state.jobId;
+  const isSearching = starting || ((state.searchPhase === "loading" || state.searchPhase === "stopped") && state.jobId);
   if (!isSearching) {
     if (state.searchPhase === "complete" && track.getAttribute("data-active") === "true") {
       setSearchControlsHidden(true);
       fill.style.width = "100%";
       if (pctEl) pctEl.textContent = "100%";
-      const kwDone = state.q ? ` for "${esc(state.q)}"` : "";
       // The same count the results header shows (what is left after the page's own filters), with the raw
       // total beside it when they differ: this banner used to say "370 tenders found" over a header that
       // said "9 tenders".
@@ -9928,7 +10036,7 @@ function updateSearchProgressUI() {
       if (failedPortals.length > 0) {
         const failedNames = failedPortals.map((id) => esc(SOURCES_LABEL[id] || id)).join(", ");
         const lateNote = (state.meta?.late_pending || []).length ? " Late answers will be added as they arrive." : "";
-        textEl.innerHTML = `✓ Search finished${kwDone} — ${shownText} found${beforeFilters}. No full answer from ${failedNames}.${lateNote}`;
+        textEl.innerHTML = `✓ Search finished — ${shownText} found${beforeFilters}. No full answer from ${failedNames}.${lateNote}`;
         setTimeout(() => {
           if (state.searchPhase === "complete") {
             track.classList.add("hidden");
@@ -9940,7 +10048,7 @@ function updateSearchProgressUI() {
           }
         }, 5000);
       } else {
-        textEl.innerHTML = `✓ Search complete${kwDone} — ${shownText} found${beforeFilters}`;
+        textEl.innerHTML = `✓ Search complete — ${shownText} found${beforeFilters}`;
         setTimeout(() => {
           if (state.searchPhase === "complete") {
             track.classList.add("hidden");
@@ -9963,7 +10071,7 @@ function updateSearchProgressUI() {
 
   track.classList.remove("hidden");
   track.setAttribute("data-active", "true");
-  setSearchControlsHidden(false);
+  setSearchControlsHidden(starting); // there is nothing to pause or stop until the server has the search
   // "N of M finished" and who is being waited for both come from the same per-portal list, so the
   // line can only ever name portals that have genuinely not settled.
   const portalList = currentPortalList();
@@ -9981,7 +10089,6 @@ function updateSearchProgressUI() {
   if (pctEl) pctEl.textContent = `${pct}%`;
 
   // The results header carries the one tender count; a second running total here disagreed with it.
-  const kwNote = state.q ? ` for "${esc(state.q)}"` : "";
 
   if (state.searchPhase === "stopped") {
     if (btnPause) btnPause.disabled = true;
@@ -10014,8 +10121,8 @@ function updateSearchProgressUI() {
     // Once the results are usable this is one quiet line; which portals are still out is in its tooltip.
     const stillOut = portalList.filter((p) => loadingSources.includes(p.id)).map((p) => p.label).join(", ");
     textEl.innerHTML = background
-      ? `<span title="${esc(stillOut)}"><strong>Results ready to use</strong>${kwNote} — still checking ${loadingSources.length} portal${loadingSources.length === 1 ? "" : "s"}</span>`
-      : `<span class="search-progress-spinner"></span> Searching portals${kwNote}: ${completedCount} of ${allPortals} finished${waitNote}...${searchProgressDetailHtml(portalList)}`;
+      ? `<span title="${esc(stillOut)}"><strong>Results ready to use</strong> — still checking ${loadingSources.length} portal${loadingSources.length === 1 ? "" : "s"}</span>`
+      : `<span class="search-progress-spinner"></span> Searching portals: ${completedCount} of ${allPortals} finished${waitNote}...${searchProgressDetailHtml(portalList)}`;
   }
   if (typeof updateActiveSearchKeywordBadge === "function") {
     updateActiveSearchKeywordBadge();
@@ -10050,7 +10157,7 @@ async function pollSearchProgress() {
     state.searchPhase = "stopped";
     document.body.classList.remove("search-quiet");
     state.jobId = null;
-    try { updateStopButton(); updateSearchProgressUI(); updateActiveSearchKeywordBadge(); } catch (e) { /* non-critical */ }
+    try { updateStopButton(); updateSearchProgressUI(); updateActiveSearchKeywordBadge(); renderPortalSummary(); } catch (e) { /* non-critical */ }
     setStatus("Lost contact with the server, so this search stopped. Showing what was found so far. Press Search to try again.");
     _showToast("Lost contact with the server. Search stopped.", "error");
   }
@@ -25243,8 +25350,8 @@ function initSupplierIntelligenceEvents() {
       if (found) {
         _supplierFilterState.userLat = found.lat;
         _supplierFilterState.userLon = found.lon;
-        _supplierFilterState.locationLabel = `${txt} (~${found.name})`;
-        if (lblSupplierStatus) lblSupplierStatus.innerHTML = `📍 Centered on <strong>${escapeHtml(found.name)}</strong> (${escapeHtml(txt)})`;
+        _supplierFilterState.locationLabel = found.name === txt ? txt : `${txt} (~${found.name})`;
+        if (lblSupplierStatus) lblSupplierStatus.innerHTML = `📍 Centered on <strong>${escapeHtml(found.name)}</strong>${found.name === txt ? "" : ` (${escapeHtml(txt)})`}`;
         refreshSuppliersNow();
       } else if (lblSupplierStatus) {
         lblSupplierStatus.innerHTML = `⚠️ Couldn’t find “${escapeHtml(txt)}”. Enter a UK postcode (e.g. CM9 5ED) or a city name.`;
@@ -25347,6 +25454,8 @@ async function resolveLocationAsync(text) {
   const clean = String(text || "").trim();
   if (!clean) return null;
   const lower = clean.toLowerCase();
+  const offered = window.PlaceSuggest && window.PlaceSuggest.known(clean);
+  if (offered) return offered;
   for (const [key, preset] of Object.entries(UK_BUYER_CITY_COORDS)) {
     if (lower === key || (lower.length >= 4 && key.startsWith(lower))) return preset;
   }
@@ -26452,8 +26561,8 @@ function initBuyerIntelligenceEvents() {
       if (found) {
         _buyerFilterState.userLat = found.lat;
         _buyerFilterState.userLon = found.lon;
-        _buyerFilterState.locationLabel = `${txt} (~${found.name})`;
-        if (lblStatus) lblStatus.innerHTML = `📍 Centered on <strong>${escapeHtml(found.name)}</strong> (${escapeHtml(txt)})`;
+        _buyerFilterState.locationLabel = found.name === txt ? txt : `${txt} (~${found.name})`;
+        if (lblStatus) lblStatus.innerHTML = `📍 Centered on <strong>${escapeHtml(found.name)}</strong>${found.name === txt ? "" : ` (${escapeHtml(txt)})`}`;
         refreshBuyerIntelligenceView();
       } else if (lblStatus) {
         lblStatus.innerHTML = `⚠️ Couldn’t find “${escapeHtml(txt)}”. Enter a UK postcode (e.g. CM9 5ED) or a city name.`;
