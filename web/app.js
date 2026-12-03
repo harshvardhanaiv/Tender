@@ -5182,6 +5182,23 @@ function valueUnstatedBadgeHtml() {
   return `<span class="distance-badge distance-badge--unknown">Value not stated</span>`;
 }
 
+// Find a Tender's result list dates a notice by its latest edit, not its first publication. A date after the deadline on
+// a notice that is not an award or a correction therefore means "edited since", and the edit may have set new dates.
+function editedAfterDeadline(row) {
+  if (!row || row.source !== "find_tender") return false;
+  if (/award|contract details|terminat|corrigend|change|modification/i.test(`${row.status || ""} ${String(row.notice_type || "").replace(/^UK\d+:\s*/i, "")}`)) return false;
+  const day = (v) => parseDate(String(v || "").trim().split(/[ T]/)[0]);
+  const published = day(row.date_published);
+  const deadline = day(row.submission_deadline);
+  return !!(published && deadline && published > deadline);
+}
+function editedAfterDeadlineBadgeHtml() {
+  return `<span class="distance-badge distance-badge--unknown" title="Find a Tender shows the date of the latest edit. Open the notice to see whether the edit added or moved a date.">Edited after deadline: check notice for new dates</span>`;
+}
+function deadlineName(row) {
+  return /engagement/i.test(String((row && row.notice_type) || "")) ? "Engagement deadline" : "Deadline";
+}
+
 function parseValueNum(row) {
   const raw = String(row.estimated_value_eur || row.estimated_value || "").trim();
   if (!raw) return -1;
@@ -7021,7 +7038,9 @@ function buildResultRow(row) {
 
     let pubDate = row.date_published || "";
     if (pubDate.includes(" ")) pubDate = pubDate.split(" ")[0];
-    tr.appendChild(tdText(tableDate(pubDate), "col-published td--published"));
+    const tdPublished = tdText(tableDate(pubDate), "col-published td--published");
+    if (editedAfterDeadline(row)) tdPublished.insertAdjacentHTML("beforeend", `<div class="td--deadline-raw">last updated</div>`);
+    tr.appendChild(tdPublished);
 
     const tdDeadline = document.createElement("td");
     tdDeadline.className = "col-days td--days";
@@ -7059,6 +7078,7 @@ function buildResultRow(row) {
   tr.addEventListener("dblclick", () => loadDetails(row));
   if (row._distance) tr.querySelector(".col-title")?.insertAdjacentHTML("beforeend", distanceBadgeHtml(row));
   if (valueUnstatedInRange(row)) tr.querySelector(".col-title")?.insertAdjacentHTML("beforeend", valueUnstatedBadgeHtml());
+  if (editedAfterDeadline(row)) tr.querySelector(".col-title")?.insertAdjacentHTML("beforeend", editedAfterDeadlineBadgeHtml());
   return tr;
 }
 
@@ -7164,8 +7184,10 @@ function buildResultCard(row) {
   }
   if (value) bits.push(`<span class="result-card__meta-item" title="Estimated value"><span class="result-card__meta-label">Value</span> ${esc(formatValue(value, row.source))}</span>`);
   if (row.procedure) bits.push(`<span class="result-card__meta-item" title="Procedure"><span class="result-card__meta-label">Procedure</span> ${esc(row.procedure)}</span>`);
-  if (published) bits.push(`<span class="result-card__meta-item" title="Published"><span class="result-card__meta-label">Published</span> ${esc(noticeDate(published))}</span>`);
-  if (deadline) bits.push(`<span class="result-card__meta-item" title="Deadline"><span class="result-card__meta-label">Deadline</span> ${esc(noticeDate(deadline))}</span>`);
+  const publishedName = editedAfterDeadline(row) ? "Last updated" : "Published";
+  if (published) bits.push(`<span class="result-card__meta-item" title="${publishedName}"><span class="result-card__meta-label">${publishedName}</span> ${esc(noticeDate(published))}</span>`);
+  if (deadline) bits.push(`<span class="result-card__meta-item" title="${deadlineName(row)}"><span class="result-card__meta-label">${deadlineName(row)}</span> ${esc(noticeDate(deadline))}</span>`);
+  if (editedAfterDeadline(row)) bits.push(editedAfterDeadlineBadgeHtml());
   if (row.status) bits.push(`<span class="result-card__meta-item" title="Status"><span class="result-card__meta-label">Status</span> ${esc(statusLabel(row))}${correctsLinkHtml(row) ? ` · ${correctsLinkHtml(row)}` : ""}</span>`);
   meta.innerHTML = bits.join("");
   card.appendChild(meta);

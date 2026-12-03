@@ -89,6 +89,8 @@ def search_bravo_first_page(
         )
     except Exception as exc:
         print(f"[search_bravo_first_page error for {source_id}]: {exc}")
+        if source_id == "pcs":
+            raise  # a search that did not run is an error with a Retry, not "0 results"
         return []
 
 
@@ -127,6 +129,8 @@ def search_bravo_portal(
         )
     except Exception as exc:
         print(f"[search_bravo_portal error for {source_id}]: {exc}")
+        if source_id == "pcs":
+            raise
         return []
 
 
@@ -542,24 +546,22 @@ def _pcs_initial_search(
     keyword: str,
     timeout: int,
 ) -> str:
+    """The first results page. A word is only searched by submitting the portal's form: given in the address it is
+    ignored, and the newest notices come back as if they were results (3 Dec 2026: a nonsense word returned ten)."""
     req_timeout = max(timeout, 35) if timeout else 35
-    params = {"noticeType": "-1", "keywords": keyword}
-    try:
-        response = session.get(search_url, params=params, timeout=req_timeout)
-        response.raise_for_status()
-        if "search-result" in response.text or "ctl00$maincontent$btnSearch" in response.text:
-            return response.text
-    except Exception:
-        pass
-
-    # Fallback to GET + POST
+    keyword = re.sub(r"^(?:supplier|winner|contractor|buyer|authority|title):\s*", "", (keyword or "").strip(), flags=re.I)
     response = session.get(search_url, timeout=req_timeout)
     response.raise_for_status()
+    if not keyword or keyword.lower() == "all":
+        return response.text
     data = _essential_asp_fields(response.text)
     data["ctl00$maincontent$txtKeywords"] = keyword
     data["ctl00$maincontent$btnSearch"] = "Search"
     response = session.post(search_url, data=data, timeout=req_timeout)
     response.raise_for_status()
+    box = BeautifulSoup(response.text, "lxml").find("input", {"name": "ctl00$maincontent$txtKeywords"})
+    if box is None or (box.get("value") or "").strip().lower() != keyword.lower():
+        raise RuntimeError("Public Contracts Scotland did not apply the search word")
     return response.text
 
 

@@ -154,9 +154,12 @@ def is_invalid_tender_row(row: dict, query: str = "") -> bool:
 
 
 
-# Portals whose own keyword search returns loosely related notices (fix plan H5: 50 unrelated Public Contracts
-# Scotland results for "Matthewsgreen", 112 for EEF's title words). Their rows must contain a query word.
-LOOSE_MATCH_SOURCES = {"pcs"}
+# Portals whose own keyword search returns loosely related notices, so their rows must contain a query word. None at
+# present: Public Contracts Scotland was here (fix plan H5) because its word was never submitted (bravo_search); it
+# matches on notice text its result rows do not carry, so a local check dropped real matches.
+LOOSE_MATCH_SOURCES: set[str] = set()
+# Too slow to be asked a second time with another spelling.
+NO_SPELLING_RETRY = {"pcs"}
 _QUERY_STOP = {"and", "the", "for", "with", "from", "into", "of", "to", "in", "on", "at", "by", "a", "an", "or",
                "services", "service", "contract", "contracts", "tender", "tenders", "provision", "supply", "framework",
                "lot", "dps", "uk", "new"}
@@ -907,7 +910,7 @@ def _start_spelling_pass(job: SearchJob, sources: dict[str, dict[str, str]], ear
         by0 = _rows_by_source(job.rows, sources)
         if not [sid for sid in sources if progress0.get(sid) == "complete" and not by0.get(sid)
                 and sid not in (job.meta.get("errors") or {}) and sid not in job.cancelled_sources
-                and sid not in LOOSE_MATCH_SOURCES]:
+                and sid not in NO_SPELLING_RETRY]:
             return False
     job.meta["_spelling_pass"] = True
     if not variants:
@@ -916,7 +919,7 @@ def _start_spelling_pass(job: SearchJob, sources: dict[str, dict[str, str]], ear
     by_source = _rows_by_source(job.rows, sources)
     empty = [sid for sid in sources if progress.get(sid) == "complete" and not by_source.get(sid)
              and sid not in (job.meta.get("errors") or {}) and sid not in job.cancelled_sources
-             and sid not in LOOSE_MATCH_SOURCES]
+             and sid not in NO_SPELLING_RETRY]
     if not empty:
         return False
     job.meta["spelling_variant"] = variants[0]
