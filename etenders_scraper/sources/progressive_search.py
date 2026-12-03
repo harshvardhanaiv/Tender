@@ -631,6 +631,8 @@ def _portal_worker(
         # the watchdog times a portal from here, not from when the search was submitted
         job.meta.setdefault("_portal_times", {})[source_id] = {"start": time.monotonic()}
         job.meta.setdefault("_late", {}).pop(source_id, None)
+        job.meta.setdefault("_gave_up", set()).discard(source_id)
+        job.meta.setdefault("_working", set()).add(source_id)
     try:
         # Check cache
         if cache_key in _PORTAL_RESULTS_CACHE:
@@ -829,9 +831,11 @@ def _portal_worker(
         with job.lock:
             if replaced():
                 pass  # the newer attempt reports how this portal ends
-            elif job.meta.get("source_progress", {}).get(source_id) not in SETTLED_STATES:
-                # the worker ended without saying how: a recorded error means it failed, otherwise it finished
-                _set_state(job, source_id, "error" if source_id in (job.meta.get("errors") or {}) else "complete")
+            else:
+                job.meta["_working"].discard(source_id)
+                if job.meta.get("source_progress", {}).get(source_id) not in SETTLED_STATES:
+                    # the worker ended without saying how: a recorded error means it failed, otherwise it finished
+                    _set_state(job, source_id, "error" if source_id in (job.meta.get("errors") or {}) else "complete")
             _finalize_job_meta(job, sources, _rows_by_source(job.rows, sources))
             _complete_if_settled(job, sources)
 
@@ -1003,6 +1007,7 @@ def _reset_portal(job: SearchJob, source_id: str, sources: dict[str, dict[str, s
     job.meta.setdefault("errors", {}).pop(source_id, None)
     job.meta.setdefault("portal_notes", {}).pop(source_id, None)
     job.meta.setdefault("_late", {}).pop(source_id, None)
+    job.meta.setdefault("_gave_up", set()).discard(source_id)
     job.meta.setdefault("_portal_times", {}).pop(source_id, None)  # not timed again until its worker starts
     job.meta.setdefault("_kept", {})[source_id] = list(_rows_by_source(job.rows, sources).get(source_id) or [])
     job.meta["source_progress"][source_id] = "pending"
@@ -1056,8 +1061,9 @@ def _run_auto_retry(job: SearchJob, source_id: str, sources: dict[str, dict[str,
 def _give_up_on_portal(job: SearchJob, sources: dict[str, dict[str, str]], source_id: str, waited: float, why: str) -> None:
     """Mark one portal "timeout" (job.lock held). Its rows so far stay in the results."""
     label = sources.get(source_id, {}).get("label", source_id)
+    job.meta.setdefault("_gave_up", set()).add(source_id)  # its worker is still out: what it brings is still wanted
     rows_now = _rows_by_source(job.rows, sources)
-    stale = None if rows_now.get(source_id) else _stale_answer(job.query, source_id)
+    stale =None if rows_now.get(source_id) else _stale_answer(job.query, source_id)
     if stale:
         # Timed out with nothing new: keep the tenders this portal gave for the same query earlier.
         rows_now[source_id] = [dict(r) for r in stale[0]]
@@ -1264,6 +1270,10 @@ def job_snapshot(job: SearchJob) -> tuple[list[dict[str, Any]], dict[str, Any], 
         rows = list(job.rows)
         meta = {k: v for k, v in job.meta.items() if not k.startswith("_")}
         meta["portal_results"] = build_portal_results(job.meta, rows, _sources_for_scope(job.scope))
+        # Portals the search gave up waiting for whose request is still out. The page keeps asking while this is not
+        # empty: without that, rows that arrived after "finished" never reached the screen (629 shown, 1,179 held).
+        late = set() if job.cancelled else (job.meta.get("_gave_up", set()) & job.meta.get("_working", set())) - job.cancelled_sources
+        meta["late_pending"] = sorted(late)
         status = job.status
     # The same tender on two portals is linked, so a stale "Closed" on one shows the other's later date (A1).
     from etenders_scraper.sources.notice_links import link_same_tender

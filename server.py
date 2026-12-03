@@ -5226,6 +5226,11 @@ def create_app() -> Flask:
         # The same copy fills the table while the live call is still running and has returned nothing yet, so the first poll shows rows at
         # once instead of waiting for a slow or throttled portal; the live rows replace it as they arrive.
         failed_ocds = _ocds_portals_needing_saved(meta, rows, scope)
+        # Saved rows already shown to this search stay when the portal finishes: removing them then took hundreds of tenders
+        # off the screen (3 Dec 2026, "software": 900 became 629 the moment Find a Tender answered with its first 120).
+        if use_progressive and job is not None:
+            with job.lock:
+                failed_ocds += sorted(s for s in job.meta.get("_saved_filled", ()) if s not in failed_ocds)
         if failed_ocds and _use_index:
             try:
                 from tender_app import tender_index as _ti
@@ -5237,6 +5242,9 @@ def create_app() -> Flask:
                 saved = [r for r in translate_row_list(saved) if not _is_invalid_tender_row(r, q)]
                 index_rows = list(index_rows) + saved
                 meta["served_from_saved"] = {src: sum(1 for r in saved if r.get("source") == src) for src in failed_ocds}
+                if use_progressive and job is not None and saved:
+                    with job.lock:
+                        job.meta.setdefault("_saved_filled", set()).update(r["source"] for r in saved)
             except Exception as exc:
                 print(f"[Search] saved fallback skipped: {exc}", flush=True)
         if _cpv_rows:

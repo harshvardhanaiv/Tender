@@ -5,10 +5,11 @@ Notices rarely carry coordinates, so each is placed from the best thing it says:
   1. a full postcode in its location or title                          (the point of the postcode)
   2. a county, city or region named in its location ("UKH3 - Essex")   (the area's centre, approximate)
   3. the buyer: the stored buyer position, else the place in its name  (approximate)
+  4. the portal's country, for the portals that serve one (Ireland, Northern Ireland, Scotland, Wales)  (very wide)
 
 A notice that none of these places is returned as None and the page keeps it, labelled "distance unknown". The same is
-true of notices for the whole UK, of national frameworks and of central government buyers: the buyer's office says
-nothing about where that work is.
+true of national frameworks, and of central government buyers on the UK-wide, Scottish and Welsh portals: the buyer's
+office says nothing about where that work is.
 
 A location is {"points": [[lat, lon, slack_km], ...], "basis": str, "approx": bool}. `slack_km` is roughly how far an
 area reaches from its centre, so a county is not ruled out because its middle is a little beyond the limit.
@@ -67,6 +68,67 @@ AREAS: dict[str, tuple[float, float, float]] = {
     # Northern Ireland
     "belfast": (54.60, -5.93, 12),
 }
+# More towns and council areas. Read in a notice's location, and in a buyer's name only when it is a public or housing
+# body: a company called Preston or Halifax need not be there.
+TOWNS: dict[str, tuple[float, float, float]] = {
+    # England: metropolitan boroughs and unitary areas
+    "newcastle": (54.98, -1.61, 10), "newcastle-under-lyme": (53.01, -2.23, 10), "newcastle under lyme": (53.01, -2.23, 10),
+    "gateshead": (54.95, -1.60, 12), "north tyneside": (55.02, -1.50, 8), "south tyneside": (54.97, -1.43, 8),
+    "hartlepool": (54.69, -1.21, 8), "middlesbrough": (54.57, -1.23, 6), "stockton-on-tees": (54.57, -1.32, 10),
+    "redcar": (54.58, -1.02, 15), "darlington": (54.52, -1.55, 10), "bolton": (53.58, -2.43, 9), "bury": (53.59, -2.30, 7),
+    "oldham": (53.54, -2.11, 8), "rochdale": (53.61, -2.16, 9), "stockport": (53.41, -2.16, 8), "tameside": (53.48, -2.08, 7),
+    "trafford": (53.42, -2.35, 8), "wigan": (53.55, -2.63, 9), "salford": (53.49, -2.35, 8), "knowsley": (53.44, -2.85, 7),
+    "sefton": (53.50, -3.00, 14), "st helens": (53.45, -2.73, 8), "wirral": (53.37, -3.07, 12), "barnsley": (53.55, -1.48, 12),
+    "doncaster": (53.52, -1.13, 15), "rotherham": (53.43, -1.36, 11), "calderdale": (53.72, -1.96, 12), "halifax": (53.72, -1.86, 6),
+    "kirklees": (53.61, -1.78, 12), "huddersfield": (53.65, -1.78, 8), "dudley": (52.51, -2.08, 7), "sandwell": (52.51, -2.01, 6),
+    "walsall": (52.59, -1.98, 7), "black country": (52.54, -2.05, 14), "nuneaton": (52.52, -1.47, 8),
+    "blackburn": (53.75, -2.48, 8), "blackpool": (53.82, -3.05, 5), "warrington": (53.39, -2.59, 9), "halton": (53.35, -2.70, 8),
+    "telford": (52.68, -2.45, 12), "stoke on trent": (53.00, -2.18, 8), "north lincolnshire": (53.59, -0.65, 20),
+    "grimsby": (53.57, -0.08, 7), "scunthorpe": (53.59, -0.65, 7), "bracknell": (51.41, -0.75, 7), "wokingham": (51.41, -0.83, 9),
+    "maidenhead": (51.52, -0.72, 6), "bournemouth": (50.72, -1.88, 8), "poole": (50.72, -1.98, 8), "torbay": (50.46, -3.55, 9),
+    # England: towns and districts
+    "preston": (53.76, -2.70, 7), "burnley": (53.79, -2.24, 6), "lancaster": (54.05, -2.80, 15), "carlisle": (54.89, -2.93, 20),
+    "kendal": (54.33, -2.75, 8), "barrow-in-furness": (54.11, -3.23, 10), "chester": (53.19, -2.89, 10),
+    "chester-le-street": (54.86, -1.57, 5), "crewe": (53.10, -2.44, 6), "macclesfield": (53.26, -2.13, 7),
+    "southport": (53.65, -3.01, 5), "harrogate": (53.99, -1.54, 20), "scarborough": (54.28, -0.40, 15),
+    "chesterfield": (53.24, -1.42, 7), "mansfield": (53.14, -1.20, 6), "lincoln": (53.23, -0.54, 8),
+    "loughborough": (52.77, -1.21, 6), "hinckley": (52.54, -1.37, 8), "northampton": (52.24, -0.90, 8),
+    "kettering": (52.40, -0.73, 9), "corby": (52.49, -0.70, 6), "bedford": (52.14, -0.47, 12), "huntingdon": (52.33, -0.18, 15),
+    "king's lynn": (52.75, 0.40, 15), "kings lynn": (52.75, 0.40, 15), "breckland": (52.62, 0.87, 22),
+    "great yarmouth": (52.61, 1.73, 10), "lowestoft": (52.48, 1.75, 6), "bury st edmunds": (52.25, 0.71, 8),
+    "stevenage": (51.90, -0.20, 5), "watford": (51.66, -0.40, 5), "st albans": (51.75, -0.34, 9), "harlow": (51.77, 0.10, 6),
+    "basildon": (51.58, 0.46, 8), "braintree": (51.88, 0.55, 15), "crawley": (51.11, -0.19, 6), "guildford": (51.24, -0.57, 12),
+    "woking": (51.32, -0.56, 6), "maidstone": (51.27, 0.52, 12), "canterbury": (51.28, 1.08, 14), "dover": (51.13, 1.31, 10),
+    "hastings": (50.86, 0.58, 5), "eastbourne": (50.77, 0.29, 5), "worthing": (50.82, -0.37, 5), "chichester": (50.84, -0.78, 18),
+    "basingstoke": (51.27, -1.09, 12), "winchester": (51.06, -1.31, 15), "salisbury": (51.07, -1.80, 20),
+    "taunton": (51.02, -3.10, 12), "yeovil": (50.94, -2.63, 7), "frome": (51.23, -2.32, 6), "cheltenham": (51.90, -2.08, 6),
+    "stroud": (51.75, -2.22, 12), "worcester": (52.19, -2.22, 6), "hereford": (52.06, -2.72, 8), "shrewsbury": (52.71, -2.75, 12),
+    "stafford": (52.81, -2.12, 15), "lichfield": (52.68, -1.83, 10), "tamworth": (52.63, -1.69, 5),
+    # Wales
+    "merthyr tydfil": (51.75, -3.38, 8), "aberfan": (51.69, -3.35, 3), "rhondda cynon taf": (51.62, -3.42, 18),
+    "neath port talbot": (51.65, -3.75, 18), "neath": (51.66, -3.81, 6), "bridgend": (51.51, -3.58, 12),
+    "caerphilly": (51.66, -3.23, 12), "torfaen": (51.70, -3.04, 10), "monmouthshire": (51.78, -2.87, 25),
+    "blaenau gwent": (51.77, -3.20, 8), "vale of glamorgan": (51.44, -3.40, 17), "carmarthen": (51.86, -4.31, 12),
+    "abergele": (53.28, -3.58, 5), "aberystwyth": (52.42, -4.08, 8), "llandudno": (53.32, -3.83, 5),
+    "north wales": (53.10, -3.60, 80), "mid wales": (52.35, -3.60, 60), "east wales": (52.10, -3.20, 100),
+    "south wales": (51.65, -3.50, 70), "west wales": (51.90, -4.50, 70),
+    # Scotland
+    "inverness": (57.48, -4.22, 15), "paisley": (55.85, -4.42, 6), "kilmarnock": (55.61, -4.50, 7),
+    "livingston": (55.88, -3.52, 6), "dunbartonshire": (55.95, -4.30, 20), "clackmannanshire": (56.12, -3.75, 10),
+}
+_PUBLIC_BODY = re.compile(
+    r"\b(council|borough|district|university|college|school|academy|nhs|hospital|police|fire|housing|homes)\b", re.I)
+
+# A portal that serves one country: the last resort for a notice that nothing else places
+PORTAL_COUNTRY: dict[str, tuple[str, tuple[float, float, float]]] = {
+    "etenders_ie": ("Ireland", (53.35, -7.70, 220)),
+    "etenders_ni": ("Northern Ireland", (54.65, -6.70, 90)),
+    "pcs": ("Scotland", (56.80, -4.20, 290)),
+    "sell2wales": ("Wales", (52.30, -3.70, 135)),
+}
+# Their buyers are all in that country, central government included
+_ONE_COUNTRY_PORTALS = {"etenders_ie", "etenders_ni"}
+
 # The UK's regions by the first letters of their notice codes ("UKM - Scotland"): wide, so a long reach
 REGION_CODES: dict[str, tuple[float, float, float]] = {
     "UKC": (55.00, -1.80, 110), "UKD": (54.00, -2.70, 140), "UKE": (53.85, -1.10, 110), "UKF": (52.95, -0.80, 120),
@@ -76,6 +138,8 @@ REGION_CODES: dict[str, tuple[float, float, float]] = {
 _REGION_CODE = re.compile(r"^\s*(UK[C-N])[0-9A-Z]{0,2}\b")
 _AREA_PATTERN = re.compile(
     r"(?<![a-z])(" + "|".join(re.escape(n) for n in sorted(AREAS, key=len, reverse=True)) + r")(?![a-z])")
+_TOWN_PATTERN = re.compile(
+    r"(?<![a-z])(" + "|".join(re.escape(n) for n in sorted({**AREAS, **TOWNS}, key=len, reverse=True)) + r")(?![a-z])")
 _POSTCODE = re.compile(r"\b([A-Z]{1,2}\d[A-Z\d]?)\s?(\d[A-Z]{2})\b")
 _NO_PLACE = {"", "location not specified", "not specified", "not available", "n/a"}
 # Their address is not where the work is.
@@ -121,9 +185,11 @@ def lookup_postcodes(postcodes: list[str], *, timeout: float = 4.0) -> None:
                 _postcode_cache[item.get("query")] = (lat, lon) if lat is not None and lon is not None else None
 
 
-def areas_in(text: str) -> list[list[float]]:
-    names = dict.fromkeys(_AREA_PATTERN.findall(str(text or "").lower()))
-    return [list(AREAS[n]) for n in names]
+def areas_in(text: str, towns: bool = False) -> list[list[float]]:
+    """The places named in `text`; with `towns`, the longer list of TOWNS too."""
+    pattern = _TOWN_PATTERN if towns else _AREA_PATTERN
+    names = dict.fromkeys(pattern.findall(str(text or "").lower()))
+    return [list(AREAS.get(n) or TOWNS[n]) for n in names]
 
 
 Position = Callable[[str], "tuple[float, float, bool] | None"]
@@ -131,7 +197,7 @@ Position = Callable[[str], "tuple[float, float, bool] | None"]
 
 def places_in_location(part: str) -> list[list[float]]:
     """One entry of a notice's location: the areas it names, else its region, else nothing."""
-    named = areas_in(part)
+    named = areas_in(part, towns=True)
     if named:
         return named
     code = _REGION_CODE.match(str(part or "").upper())
@@ -156,12 +222,24 @@ def locate(row: dict[str, Any], buyer_position: Position, buyer_place: Position 
         if len(parts) > 1:  # one of the entries cannot be placed ("the whole UK"): the work could be anywhere
             return None
 
-    if row.get("source") in _NATIONAL_SOURCES:
+    source = row.get("source")
+    if source in _NATIONAL_SOURCES:
         return None
     buyer = str(row.get("contracting_authority") or "").strip()
-    if not buyer or _NATIONAL_BUYER.search(buyer):
-        return None
-    named = areas_in(buyer)
+    national = bool(_NATIONAL_BUYER.search(buyer))
+    found = _from_buyer(buyer, source, buyer_position, buyer_place) if buyer and not national else None
+    if found:
+        return found
+    if source in PORTAL_COUNTRY and (source in _ONE_COUNTRY_PORTALS or not national):
+        country, area = PORTAL_COUNTRY[source]
+        return {"points": [list(area)], "basis": f"{country}, going by the portal", "approx": True}
+    return None
+
+
+def _from_buyer(buyer: str, source: Any, buyer_position: Position, buyer_place: Position | None) -> dict[str, Any] | None:
+    # the longer list is of places in Great Britain: not for a buyer on an Irish portal
+    towns = source not in _ONE_COUNTRY_PORTALS and bool(_PUBLIC_BODY.search(buyer))
+    named = areas_in(buyer, towns=towns)
     stored = buyer_position(buyer)
     if stored:
         # a position that is only an area's centre reaches as far as the area the buyer is named after

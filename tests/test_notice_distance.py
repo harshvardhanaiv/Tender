@@ -68,6 +68,54 @@ def test_area_names_match_whole_words_only():
     assert nd.areas_in("Yorkshire Water") == [] and nd.areas_in("Kentwood Academy") == []
 
 
+def test_a_public_body_is_placed_by_the_town_in_its_name():
+    for buyer, town in (("Newcastle City Council", "newcastle"), ("Nuneaton and Bedworth Borough Council", "nuneaton"),
+                        ("Breckland District Council", "breckland"), ("Merthyr Tydfil Housing Association", "merthyr tydfil"),
+                        ("Frome Town Council", "frome"), ("Newcastle-under-Lyme Borough Council", "newcastle-under-lyme")):
+        got = where({"source": "find_tender", "contracting_authority": buyer})
+        assert got and got["points"] == [list(nd.TOWNS[town])] and got["basis"] == "buyer's area", (buyer, got)
+
+
+def test_a_company_is_not_placed_by_a_town_in_its_name():
+    for buyer in ("Preston & Sons Ltd", "Halifax Scaffolding Limited", "PROSPER"):
+        assert where({"source": "contracts_finder", "contracting_authority": buyer}) is None, buyer
+
+
+def test_a_town_in_the_notice_location_places_it():
+    got = where({"source": "sell2wales", "location": "Central Valleys (Merthyr Tydfil, Rhondda Cynon Taf)"})
+    assert got["basis"] == "area named in the notice" and len(got["points"]) == 2, got
+
+
+def test_a_one_country_portal_is_the_last_resort():
+    for source, buyer in (("etenders_ie", "Bord na Mona PLC"), ("etenders_ie", "Department of Education"),
+                          ("etenders_ni", "Choice Housing"), ("pcs", "Acme Trust"), ("sell2wales", "Barcud Shared Services")):
+        got = where({"source": source, "contracting_authority": buyer})
+        assert got and got["basis"].endswith("going by the portal"), (source, buyer, got)
+    # central government on the Scottish and Welsh portals, and the UK-wide portals, stay unknown
+    assert where({"source": "sell2wales", "contracting_authority": "Welsh Government"}) is None
+    assert where({"source": "find_tender", "contracting_authority": "Sellafield Ltd"}) is None
+    # anything better still wins, and a mix with a place that cannot be read stays unknown
+    assert where({"source": "pcs", "contracting_authority": "Fife Council"})["basis"] == "buyer's area"
+    assert where({"source": "sell2wales", "location": "East Wales; UK - All", "contracting_authority": "Acme Trust"}) is None
+
+
+def test_an_irish_buyer_is_not_placed_in_a_british_town():
+    got = where({"source": "etenders_ie", "contracting_authority": "Newcastle West Community School"})
+    assert got["basis"] == "Ireland, going by the portal", got
+
+
+def test_irish_notices_leave_a_search_around_essex_but_not_around_dublin():
+    from math import asin, cos, radians, sin, sqrt
+    lat, lon, slack = nd.PORTAL_COUNTRY["etenders_ie"][1]
+
+    def km(a, b):
+        h = sin(radians(lat - a) / 2) ** 2 + cos(radians(a)) * cos(radians(lat)) * sin(radians(lon - b) / 2) ** 2
+        return 12742 * asin(sqrt(h))
+
+    assert km(51.73, 0.68) - slack > 150 * 1.609, "Maldon, 150 miles"
+    assert km(53.35, -6.26) - slack <= 10 * 1.609, "Dublin, 10 miles"
+
+
 def test_a_failed_postcode_lookup_is_tried_again():
     real = nd.urllib.request.urlopen
     nd._postcode_cache.clear()

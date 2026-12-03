@@ -9473,6 +9473,8 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
   if (isNewSearch) {
     state._userStopped = false;
     state._pollFailures = 0;
+    state.lateUntil = 0;
+    state._keptExtras = null;
     stopSearchPoll();
     state.jobId = null;
     state.total = null;
@@ -9579,6 +9581,13 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
   if (isPoll) state._pollFailures = 0; // answered, whoever asked: the count of failures starts again
   const incomingRows = (data.rows || []).map(normalizeRow);
   const incomingPhase = data.searchPhase || "complete";
+  // asking a finished search for the answers of portals that ran past their time
+  const followingLate = isPoll && state.searchPhase === "complete" && state.lateUntil > 0;
+  if (followingLate && data.jobId !== state.jobId) {
+    state.lateUntil = 0; // the server no longer has that search (restarted): keep what is on screen
+    return;
+  }
+  const rowsBefore = (state.rows || []).length;
   // While a progressive search is still loading, don't let the panel flash down to a tiny
   // partial count just because one fast portal reported in before the others have -- hold the
   // loading skeleton (renderRows() already shows one whenever state.rows is empty and
@@ -9621,11 +9630,15 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
       extra = extra.concat(lost);
     }
     if (extra.length) shownRows = incomingRows.concat(extra);
+    state._keptExtras = extra;
+  } else if (followingLate && state._keptExtras && state._keptExtras.length && typeof SearchCache !== "undefined") {
+    const have = new Set(incomingRows.map((r) => SearchCache.rowIdentity(r)));
+    shownRows = incomingRows.concat(state._keptExtras.filter((r) => !have.has(SearchCache.rowIdentity(r))));
   }
   if (incomingPhase === "complete") state._instantRows = null;
   // While portals are still reporting, rows already on screen keep their place and new rows are added after them, instead of the
   // whole list being re-ordered on every poll (re-test T3). The final order is taken once the search completes.
-  if (incomingPhase === "loading" && isPoll && state.rows.length && !state.sort) {
+  if ((incomingPhase === "loading" || followingLate) && isPoll && state.rows.length && !state.sort) {
     const place = new Map();
     state.rows.forEach((r, i) => { const k = rowKey(r); if (k && !place.has(k)) place.set(k, i); });
     const kept = [], fresh = [];
@@ -9636,6 +9649,7 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
   // A list painted from saved results is the one the reader is already looking at: rows the portals add are held behind a
   // "12 new results: show" bar instead of being slotted into it while they read (Re-test 4 T3).
   let displayRows = shownRows;
+  if (followingLate) state._pendingNew = []; // every row goes on screen now: a "show new results" bar left behind would add them twice
   if (state.instantFrom && state.rows.length && !state._releaseNew && typeof rowKey === "function") {
     const onScreen = new Map();
     state.rows.forEach((r, i) => { const k = rowKey(r); if (k && !onScreen.has(k)) onScreen.set(k, i); });
@@ -9753,8 +9767,37 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
   } else {
     stopSearchPoll();
     if (state.searchPhase === "complete") {
-      syncActiveSearchCache();
+      const added = followingLate ? state.rows.length - rowsBefore : 0;
+      if (!followingLate || added) syncActiveSearchCache();
+      if (added > 0) _showToast(`${added.toLocaleString()} late result${added === 1 ? "" : "s"} added`, "info");
+      followLateResults();
     }
+  }
+}
+
+// A portal that ran past its time is still working on the server after the search says "finished". The page keeps
+// asking, quietly, until those portals have answered or LATE_FOLLOW_MS is up.
+const LATE_ASK_EVERY_MS = 15000;
+const LATE_FOLLOW_MS = 8 * 60 * 1000;
+
+function followLateResults() {
+  const pending = state.meta?.late_pending || [];
+  if (!pending.length || !state.jobId || state.searchPaused) {
+    state.lateUntil = 0;
+    return;
+  }
+  if (!state.lateUntil) state.lateUntil = Date.now() + LATE_FOLLOW_MS;
+  if (Date.now() < state.lateUntil) state.pollTimer = setTimeout(askForLateResults, LATE_ASK_EVERY_MS);
+}
+
+async function askForLateResults() {
+  if (state.searchPhase !== "complete" || !state.jobId) return;
+  const generation = _searchGeneration;
+  try {
+    await _pollInTurn();
+  } catch (err) {
+    // one unanswered request: ask again later, the results on screen are complete as far as they go
+    if (generation === _searchGeneration && state.searchPhase === "complete") followLateResults();
   }
 }
 
@@ -9884,7 +9927,8 @@ function updateSearchProgressUI() {
 
       if (failedPortals.length > 0) {
         const failedNames = failedPortals.map((id) => esc(SOURCES_LABEL[id] || id)).join(", ");
-        textEl.innerHTML = `✓ Search finished${kwDone} — ${shownText} found${beforeFilters}. No full answer from ${failedNames}.`;
+        const lateNote = (state.meta?.late_pending || []).length ? " Late answers will be added as they arrive." : "";
+        textEl.innerHTML = `✓ Search finished${kwDone} — ${shownText} found${beforeFilters}. No full answer from ${failedNames}.${lateNote}`;
         setTimeout(() => {
           if (state.searchPhase === "complete") {
             track.classList.add("hidden");
