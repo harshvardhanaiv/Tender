@@ -27,6 +27,54 @@
     return out;
   }
 
+  const MAX_PHRASE_WORDS = 6;
+
+  /* Plain warnings about a typed search that will not do what it looks like: more phrases than are searched, or a
+     long run of words with no commas (every word has to be in the same notice, so it finds nothing). */
+  function queryAdvice(query) {
+    const terms = splitTerms(query, Infinity);
+    const out = [];
+    if (terms.length > MAX_TERMS) {
+      const dropped = terms.length - MAX_TERMS;
+      out.push(`Only the first ${MAX_TERMS} phrases are searched: ${dropped} more ${dropped === 1 ? "was" : "were"} left out. Run the rest as a separate search.`);
+    }
+    const long = terms.slice(0, MAX_TERMS).filter((t) => t.split(" ").length > MAX_PHRASE_WORDS);
+    if (long.length) {
+      const first = long[0].split(" ").slice(0, 5).join(" ");
+      out.push(`"${first}…" is one long phrase, so a notice needs all its words. Use short phrases separated by commas (up to ${MAX_TERMS}), and set the area with the county filter.`);
+    }
+    return out;
+  }
+
+  /* A list pasted from an email or document: one phrase per line, bullets removed. Anything else is left alone. */
+  function pastedList(text) {
+    const lines = String(text == null ? "" : text).split(/\r?\n/)
+      .map((l) => l.replace(/^\s*(?:[•·*▪◦‣-]|\d+[.)])\s*/, "").replace(/[,;.\s]+$/, "").trim())
+      .filter(Boolean);
+    return lines.length > 1 ? lines.join(", ") : null;
+  }
+
+  const FILTER_NAMES = { value: "value range", date: "date range", status: "Opportunities / Awarded tab", fit: "AI match score", county: "county selection", distance: "distance limit" };
+  const FILTER_BUTTONS = { value: "Remove the value range", date: "Show any date", status: "Show open and awarded", fit: "Show any match score", distance: "Remove the distance limit" };
+
+  /* The text for "results are in, the filters hide all of them". `hidden` = {total, filters:[{key,count}], noValue}. */
+  function hiddenMessage(hidden, searching) {
+    const n = hidden.total;
+    const title = `${n.toLocaleString("en-GB")} result${n === 1 ? "" : "s"} found${searching ? " so far" : ""}, all hidden by your filters`;
+    const names = hidden.filters.map((f) => FILTER_NAMES[f.key]);
+    let msg = `Active filters: ${names.join(", ")}.`;
+    if (hidden.filters.some((f) => f.key === "value") && hidden.noValue > 0) {
+      msg += ` ${hidden.noValue.toLocaleString("en-GB")} of the notices state no value and are hidden. Tick “Include notices that state no value” under the value filter to keep them.`;
+    }
+    if (searching) msg += " The search is still running.";
+    const actions = hidden.filters.filter((f) => f.count > 0 && FILTER_BUTTONS[f.key])
+      .map((f) => ({ key: f.key, label: `${FILTER_BUTTONS[f.key]} (${f.count.toLocaleString("en-GB")})` }));
+    if (!actions.length && hidden.filters.some((f) => FILTER_BUTTONS[f.key])) {
+      actions.push({ key: "all", label: "Remove these filters" });
+    }
+    return { title, msg, actions };
+  }
+
   function entryKey(scope, countiesKey, terms) {
     return `${scope || "all"}|${countiesKey || ""}|${[...terms].sort().join(",")}`;
   }
@@ -177,7 +225,7 @@
   }
 
   const api = {
-    splitTerms, entryKey, rowIdentity, mergeRows, lookup, store, init, clear, combineChips, termCounts,
+    splitTerms, queryAdvice, pastedList, hiddenMessage, entryKey, rowIdentity, mergeRows, lookup, store, init, clear, combineChips, termCounts,
     _lookupIn: lookupIn, _storeIn: storeIn, MAX_AGE_MS, MAX_ENTRIES,
   };
   root.SearchCache = api;

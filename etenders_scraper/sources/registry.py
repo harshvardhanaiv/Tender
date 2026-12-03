@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -207,7 +208,28 @@ def _fetch_ie_batch(
 
     on_progress(rows_so_far) is called each time another `progress_every` rows have arrived, so
     a caller can show results while a large search is still running. If should_stop() turns true
-    the fetch is abandoned and completed is False."""
+    the fetch is abandoned and completed is False.
+
+    Comma-separated phrases are read one at a time and merged: sent as one string the portal finds nothing."""
+    from tender_app.search_terms import split_terms
+
+    phrases = split_terms(keyword)
+    if len(phrases) > 1:
+        per_term: list[tuple[str, list[dict[str, Any]]]] = []
+
+        def merged(extra: list[tuple[str, list[dict[str, Any]]]]) -> list[dict[str, Any]]:
+            return merge_term_rows([(t, [dict(r) for r in rows]) for t, rows in per_term + extra])
+
+        for phrase in phrases:
+            rows, completed = _fetch_ie_batch(
+                source_id, cfg, phrase, should_stop=should_stop, progress_every=progress_every,
+                on_progress=(lambda part, p=phrase: on_progress(merged([(p, part)]))) if on_progress else None)
+            per_term.append((phrase, rows))
+            if not completed:
+                return merged([]), False
+            if on_progress:
+                on_progress(merged([]))
+        return merged([]), True
     scraper = EtendersScraper(
         delay_seconds=0.15,
         page_size=_ETENDERS_PAGE_SIZE,
@@ -302,8 +324,17 @@ def _fetch_source_batch(
         def one(term: str):
             n: dict[str, Any] = {}
             sub_notes[term] = n
-            return _fetch_source_batch_one(source_id, cfg, term, n)
+            if should_stop and should_stop():
+                return source_id, [], None
+            result = _fetch_source_batch_one(source_id, cfg, term, n, should_stop=should_stop)
+            if on_progress:  # each phrase's full list is shown as soon as it is read, not when the last one is
+                with answered_lock:
+                    answered[term] = [dict(r) for r in result[1]]
+                    on_progress(merge_term_rows([(t, [dict(r) for r in rows]) for t, rows in answered.items()]))
+            return result
 
+        answered: dict[str, list[dict[str, Any]]] = {}
+        answered_lock = threading.Lock()
         fanned = fan_out_terms(keyword, one)
         if fanned is not None:
             good = [(t, r[1]) for t, r in fanned if not isinstance(r, Exception)]
@@ -344,6 +375,7 @@ def _fetch_source_batch_one(
             source_label=cfg["label"],
             max_results=None,
             info=info,
+            should_stop=should_stop,
         )
         if notes is not None and info.get("total") is not None:
             notes["available"] = info["total"]

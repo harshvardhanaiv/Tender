@@ -764,10 +764,18 @@ def search_tenders_db(q="", limit=500):
         q_clean = terms[0] if terms else ""
         _hit = lambda text: any(t in text for t in terms)  # noqa: E731
         if terms:
-            one = "(LOWER(title) LIKE %s OR LOWER(contracting_authority) LIKE %s OR LOWER(description) LIKE %s OR LOWER(location) LIKE %s OR LOWER(raw_json) LIKE %s)"
-            where_clauses.append("(" + " OR ".join([one] * len(terms)) + ")")
-            for t in terms:
-                params.extend([f"%{t}%"] * 5)
+            # raw_json holds the title, buyer, description and location already, so reading those columns as well made every
+            # notice that does not match be lower-cased five times over. ANY(...) lower-cases it once however many phrases
+            # there are, and can use the text index (scripts/add_search_indexes.py). Only a term that JSON writes differently
+            # (accents, "£", quotes) needs the plain columns.
+            ors = ["LOWER(raw_json) LIKE ANY(%s)"]
+            params.append([f"%{t}%" for t in terms])
+            odd = [f"%{t}%" for t in terms if not t.isascii() or '"' in t or "\\" in t]
+            if odd:
+                for col in ("title", "contracting_authority", "description", "location"):
+                    ors.append(f"LOWER({col}) LIKE ANY(%s)")
+                    params.append(odd)
+            where_clauses.append("(" + " OR ".join(ors) + ")")
 
         if where_clauses:
             query_sql += " WHERE " + " AND ".join(where_clauses)
@@ -2753,18 +2761,18 @@ _SYNTHETIC_ROW_PATTERNS = [
 ]
 
 def _ocds_portals_needing_saved(meta: dict, rows: list, scope: str) -> list:
-    """Find a Tender / Contracts Finder portals in this search to fill from the saved copy: one that failed, or one still running that has
-    returned no rows yet. A portal that finished with rows is left to the live results."""
+    """Find a Tender / Contracts Finder portals in this search to fill from the saved copy: one that failed, or one still running. Saved rows
+    stay beside the first live ones (a throttled portal returns a few at a time, and dropping the saved rows then shrank the table); a notice
+    in both is shown once, as the live row. A portal that finished is left to the live results."""
     from etenders_scraper.sources.progressive_search import UNSETTLED_STATES
     wanted = None if scope == "all" else set(scope.split(","))
     errors = meta.get("errors") or {}
     progress = meta.get("source_progress") or {}
-    have = {r.get("source") for r in rows if isinstance(r, dict)}
     out = []
     for src in ("find_tender", "contracts_finder"):
         if wanted is not None and src not in wanted:
             continue
-        if src in errors or (progress.get(src) in UNSETTLED_STATES and src not in have):
+        if src in errors or progress.get(src) in UNSETTLED_STATES:
             out.append(src)
     return out
 
@@ -3947,6 +3955,41 @@ def create_app() -> Flask:
         _GEOCODE_CACHE[compact] = out
         return jsonify(out)
 
+
+    @app.post("/api/tender-locations")
+    def api_tender_locations():
+        """Where each of a page's search results is, for the "within N miles" filter. Asked only when that filter is on,
+        so a search without it costs nothing."""
+        if not session.get("logged_in"):
+            return jsonify({"error": "login required"}), 401
+        body = request.get_json(silent=True) or {}
+        rows = body.get("rows")
+        if not isinstance(rows, list) or len(rows) > 500:
+            return jsonify({"error": "rows must be a list of at most 500"}), 400
+        rows = [{k: str(v)[:600] for k, v in r.items() if k in ("key", "title", "location", "contracting_authority", "source", "postcode")}
+                for r in rows if isinstance(r, dict)]
+        from tender_app import buyer_places, notice_distance
+        from tender_app.blueprints import buyers_bp as _bb
+        known = _bb._buyer_locations()
+        index: dict = {}
+
+        def stored(name):
+            hit = known.get(_bb.buyer_location_key(name))
+            if hit:
+                return hit[0], hit[1], hit[2] != "geocoded"
+            low = name.lower()
+            if "borough" in low or "london" in low:
+                for borough, (lat, lon) in _bb.LONDON_BOROUGH_COORDS.items():
+                    if re.search(rf"(?<![a-z]){re.escape(borough)}(?![a-z])", low):
+                        return lat, lon, False
+            return None
+
+        def placed(name):
+            if "index" not in index:
+                index["index"] = _bb._place_index()
+            return buyer_places.locate_by_place(name, index["index"])
+
+        return jsonify({"locations": notice_distance.locate_all(rows, stored, placed)})
 
     @app.route("/api/alerts/feedback", methods=["GET", "POST"])
     def api_alerts_feedback():

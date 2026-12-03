@@ -81,6 +81,10 @@
     else if (preset !== "all") publishedText = `Last ${preset} days`;
     setChip("chipPublished", publishedText, preset !== "all");
 
+    // Distance
+    const within = state.distanceMiles > 0 && state.distanceOrigin;
+    setChip("chipDistance", within ? `Within ${state.distanceMiles} mi of ${state.distanceOrigin.label}` : "Any distance", !!within);
+
     // Estimated value
     const min = state.valueMin;
     const max = state.valueMax;
@@ -88,6 +92,7 @@
     if (min != null && max != null) valueText = `${shortMoney(min)}–${shortMoney(max)}`;
     else if (min != null) valueText = `${shortMoney(min)}+`;
     else if (max != null) valueText = `Up to ${shortMoney(max)}`;
+    if ((min != null || max != null) && state.valueIncludeUnstated === false) valueText += ", stated only";
     setChip("chipValue", valueText, min != null || max != null);
   }
 

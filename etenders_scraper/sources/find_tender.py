@@ -34,7 +34,7 @@ import re
 import threading
 import time
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable
 
 import requests
 from bs4 import BeautifulSoup
@@ -76,6 +76,13 @@ _boost = 0.0
 _sleep = time.sleep  # tests replace this so they do not wait
 _throttle_lock = threading.Lock()
 _next_slot = 0.0
+_last_429 = float("-inf")  # when the site last said "too many requests" (time.monotonic)
+
+
+def recently_rate_limited(window: float = 120.0) -> bool:
+    """True when Find a Tender answered HTTP 429 to this server within the last `window` seconds, so a search
+    that ran out of time can say why instead of only "did not respond"."""
+    return time.monotonic() - _last_429 <= window
 
 
 def _throttle() -> None:
@@ -105,8 +112,10 @@ def _make_session() -> requests.Session:
 
 
 def _note_response(status: int) -> None:
-    global _boost
+    global _boost, _last_429
     with _throttle_lock:
+        if status == 429:
+            _last_429 = time.monotonic()
         _boost = min(_MAX_BOOST, _boost + 1.0) if status == 429 else max(0.0, _boost - 0.25)
 
 
@@ -361,6 +370,38 @@ def _open_search(keyword: str, source_id: str, source_label: str) -> tuple[reque
     raise FindTenderError('Find a Tender answered the search with its "Something went wrong" page twice in a row')
 
 
+# ---------------------------------------------------------------------------
+# Carrying a preview on into the full list
+# ---------------------------------------------------------------------------
+# A search shows page 1 first and then reads the whole list. Starting the full read from scratch asked the site for the
+# token, the search and page 1 a second time, per phrase; every request waits its turn in the throttle above, so those
+# repeats were a large part of why a five-phrase search ran out of time. The preview leaves its session here instead.
+_RESUME_TTL_SEC = 120.0
+_RESUME_MAX = 200
+_resume: dict[tuple[str, str], tuple[float, requests.Session, int | None, list[dict[str, Any]]]] = {}
+_resume_lock = threading.Lock()
+
+
+def _keep_for_full_list(keyword: str, source_id: str, session: requests.Session, total: int | None,
+                        rows: list[dict[str, Any]]) -> None:
+    now = time.monotonic()
+    with _resume_lock:
+        for key in [k for k, v in _resume.items() if now - v[0] > _RESUME_TTL_SEC]:
+            _resume.pop(key, None)
+        if len(_resume) >= _RESUME_MAX:
+            _resume.clear()
+        _resume[(keyword.strip().lower(), source_id)] = (now, session, total, [dict(r) for r in rows])
+
+
+def _take_preview(keyword: str, source_id: str) -> tuple[requests.Session, int | None, list[dict[str, Any]]] | None:
+    """The preview of this search made moments ago, handed to one caller only (a session is not shared between threads)."""
+    with _resume_lock:
+        hit = _resume.pop((keyword.strip().lower(), source_id), None)
+    if not hit or time.monotonic() - hit[0] > _RESUME_TTL_SEC:
+        return None
+    return hit[1], hit[2], hit[3]
+
+
 def search_find_tender(
     *,
     keyword: str,
@@ -369,25 +410,41 @@ def search_find_tender(
     max_results: int | None = None,
     max_pages: int = 6,
     info: dict[str, Any] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> list[dict[str, Any]]:
     """Search Find a Tender by keyword via the website's full-text search.
+
+    `should_stop` is asked before each further page: a search nobody is waiting for any more (stopped, or replaced
+    by a retry) must not keep taking request slots from the ones that are.
 
     Returns [] only when the portal answered "0 notices". Anything else that goes wrong before the first
     page is in hand raises FindTenderError. If a later page fails the rows already read are returned and
     `info["note"]` says what was missed. `info` also receives `total` (notices the portal reports)."""
     info = info if info is not None else {}
-    session, kind, total, title, rows = _open_search(keyword, source_id, source_label)
-    info["total"] = total
-    if kind == "empty":
-        return []
-    if kind != "results":
-        raise FindTenderError(f"Find a Tender returned a page this app could not read (page title: {title!r})")
+    resumed = _take_preview(keyword, source_id) if max_results is None else None
+    if resumed:
+        session, total, rows = resumed
+        info["total"] = total
+        if not rows:
+            return []
+    else:
+        session, kind, total, title, rows = _open_search(keyword, source_id, source_label)
+        info["total"] = total
+        if kind == "empty":
+            if max_results:
+                _keep_for_full_list(keyword, source_id, session, 0, [])
+            return []
+        if kind != "results":
+            raise FindTenderError(f"Find a Tender returned a page this app could not read (page title: {title!r})")
 
     all_rows = list(rows)
     page = 1
     pages_available = math.ceil(total / _PAGE_SIZE) if total else None
     while page < max_pages and not (max_results and len(all_rows) >= max_results):
         if pages_available is not None and page >= pages_available:
+            break
+        if should_stop and should_stop():
+            info["note"] = "the search was stopped"
             break
         page += 1
         try:
@@ -398,12 +455,21 @@ def search_find_tender(
             break
         page_kind, _total, _title, page_rows = _parse_page(resp.text, source_id, source_label)
         if page_kind != "results":
+            if resumed:  # the site has forgotten the preview's search: start again from the beginning, once
+                resumed = None
+                session, kind, total, title, rows = _open_search(keyword, source_id, source_label)
+                if kind == "results":
+                    all_rows, page = list(rows), 1
+                    continue
             info["note"] = f"results page {page} could not be read"
             break
         known = {r["resource_id"] for r in all_rows}
         all_rows.extend(r for r in page_rows if r["resource_id"] not in known)
 
     if max_results:
+        # only a preview that stopped at the end of page 1 can be carried on from page 2
+        if page == 1 and len(all_rows) <= max_results:
+            _keep_for_full_list(keyword, source_id, session, total, all_rows)
         all_rows = all_rows[:max_results]
     return all_rows
 

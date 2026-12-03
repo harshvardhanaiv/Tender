@@ -261,6 +261,7 @@ const state = {
   sourceFilter: "all", // "all" | one of the portal ids
   valueMin: null, // number | null — min estimated value filter
   valueMax: null, // number | null — max estimated value filter
+  valueIncludeUnstated: true, // a value range keeps notices that state no value, and labels them
   view: "table", // "table" | "card"
   currentPage: 1,
   pageSize: 25,
@@ -1198,6 +1199,14 @@ function initRightmoveFocusFilters() {
     if (e.key === "Enter") triggerSearch();
   });
   rmSearchBtn?.addEventListener("click", triggerSearch);
+  // A pasted bullet list would lose its line breaks in a one-line box and become one phrase that matches nothing
+  rmKeywordInput?.addEventListener("paste", (e) => {
+    const list = typeof SearchCache !== "undefined" && SearchCache.pastedList(e.clipboardData?.getData("text"));
+    if (!list) return;
+    e.preventDefault();
+    rmKeywordInput.setRangeText(list, rmKeywordInput.selectionStart, rmKeywordInput.selectionEnd, "end");
+    handleKeywordChange(rmKeywordInput.value);
+  });
 
   if (rmClearBtn) {
     rmClearBtn.addEventListener("click", () => handleKeywordChange(""));
@@ -1218,6 +1227,7 @@ function initRightmoveFocusFilters() {
 
   // 5. County Multi-Select Events
   initRmCountyMultiSelectEvents();
+  initDistanceFilter();
 
   // 6. Value Min/Max selects
   const rmMinVal = $("rmValueMin");
@@ -1227,6 +1237,7 @@ function initRightmoveFocusFilters() {
     const maxVal = rmMaxVal ? (rmMaxVal.value ? parseFloat(rmMaxVal.value) : null) : null;
     state.valueMin = minVal;
     state.valueMax = maxVal;
+    state.valueIncludeUnstated = $("rmValueUnstated")?.checked !== false;
     if ($("valueMin")) $("valueMin").value = minVal !== null ? minVal : "";
     if ($("valueMax")) $("valueMax").value = maxVal !== null ? maxVal : "";
     if (typeof renderRows === "function") renderRows();
@@ -1234,6 +1245,7 @@ function initRightmoveFocusFilters() {
   };
   rmMinVal?.addEventListener("change", handleValueChange);
   rmMaxVal?.addEventListener("change", handleValueChange);
+  $("rmValueUnstated")?.addEventListener("change", handleValueChange);
 
   // 7. Date selects
   const rmDateSelect = $("rmDateAddedSelect");
@@ -1530,7 +1542,11 @@ function resetAllFilters() {
   state.sourceFilter = "all";
   if ($("sourceFilter")) $("sourceFilter").value = "all";
 
+  resetDistanceFilter();
+
   // 7. Value range
+  state.valueIncludeUnstated = true;
+  if ($("rmValueUnstated")) $("rmValueUnstated").checked = true;
   state.valueMin = null;
   state.valueMax = null;
   if ($("valueMin")) $("valueMin").value = "";
@@ -1964,6 +1980,7 @@ function currentFilterSnapshot() {
     dateFilterType: state.dateFilterType,
     valueMin: state.valueMin,
     valueMax: state.valueMax,
+    valueIncludeUnstated: state.valueIncludeUnstated,
   };
 }
 
@@ -3670,8 +3687,98 @@ function activeCountySelection() {
   return every ? [] : selected;
 }
 
+// ── Distance ("within N miles") ──────────────────────────────────────────────────────────────────
+// var, not const: the page draws its first list before this line of the script has run
+var tenderLocator = typeof TenderDistance !== "undefined"
+  ? TenderDistance.createLocator(
+      (rows) => fetch("/api/tender-locations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows }) })
+        .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+        .then((d) => d.locations || {}),
+      () => redrawForDistance())
+  : null;
+
+function distanceFilterOn() {
+  return !!(tenderLocator && state.distanceMiles > 0 && state.distanceOrigin);
+}
+
+function distanceBadgeHtml(row) {
+  if (!row || !row._distance) return "";
+  const waiting = !tenderLocator.asked(row);
+  const text = waiting ? "Checking distance…" : TenderDistance.label(row._distance);
+  const why = row._distance.state === "unknown"
+    ? "Nothing in this notice says where the work is, so it is not hidden by your distance limit"
+    : "Measured in a straight line from your starting place";
+  return `<span class="distance-badge${row._distance.state === "unknown" ? " distance-badge--unknown" : ""}" title="${esc(why)}">📍 ${esc(text)}</span>`;
+}
+
+function redrawForDistance() {
+  renderRows();
+  updateResultsTotal();
+  if (typeof updateRightmoveResultsCount === "function") updateRightmoveResultsCount();
+}
+
+function setDistanceStatus(text) {
+  if ($("rmDistanceStatus")) $("rmDistanceStatus").textContent = text || "";
+}
+
+// Reads the two controls and applies them. The place is looked up only when its text has changed.
+var _distanceAsk;
+async function applyDistanceControls() {
+  const ask = (_distanceAsk = (_distanceAsk || 0) + 1);
+  const miles = parseFloat($("rmDistanceMiles")?.value || "0") || 0;
+  const text = ($("rmDistanceFrom")?.value || "").trim();
+  let origin = null;
+  if (miles > 0 && !text) {
+    setDistanceStatus("Enter the postcode or town to measure from.");
+  } else if (miles > 0) {
+    if (state.distanceOrigin && state.distanceOrigin.label === text) {
+      origin = state.distanceOrigin;
+    } else {
+      setDistanceStatus("Looking up that place…");
+      const found = await resolveLocationAsync(text);
+      if (ask !== _distanceAsk) return; // a newer choice was made while this one was being looked up
+      if (found) origin = { lat: found.lat, lon: found.lon, label: text };
+      else setDistanceStatus(`"${text}" was not found. Try a full postcode or a town. No distance limit is applied.`);
+    }
+  }
+  if (origin) {
+    lsSet(LS_DISTANCE_FROM, text);
+    setDistanceStatus(`Within ${miles} miles of ${text}, in a straight line. Notices with no known place stay in the list.`);
+  } else if (!(miles > 0)) {
+    setDistanceStatus("");
+  }
+  state.distanceMiles = origin ? miles : 0;
+  state.distanceOrigin = origin || state.distanceOrigin || null;
+  state.currentPage = 1;
+  redrawForDistance();
+}
+
+var LS_DISTANCE_FROM = "tf_distance_from";
+
+// The starting place: what the reader typed last time, else the active company profile's postcode
+function prefillDistanceFrom() {
+  const box = $("rmDistanceFrom");
+  if (!box || box.value.trim()) return;
+  const meta = typeof getActiveProfileMeta === "function" ? getActiveProfileMeta() : null;
+  box.value = lsGet(LS_DISTANCE_FROM, "") || String((meta && meta.postcode) || "").trim();
+}
+
+function initDistanceFilter() {
+  $("chipDistance")?.addEventListener("click", prefillDistanceFrom);
+  $("rmDistanceMiles")?.addEventListener("change", () => { prefillDistanceFrom(); applyDistanceControls(); });
+  $("rmDistanceFrom")?.addEventListener("change", applyDistanceControls);
+}
+
+function resetDistanceFilter() {
+  _distanceAsk = (_distanceAsk || 0) + 1;
+  state.distanceMiles = 0;
+  if ($("rmDistanceMiles")) $("rmDistanceMiles").value = "0";
+  setDistanceStatus("");
+}
+
 function hasActiveFilters() {
   return (
+    distanceFilterOn() ||
     state.dateFilterPreset !== "all" ||
     state.statusFilter !== "all" ||
     (state.sourceFilter && state.sourceFilter !== "all") ||
@@ -4613,8 +4720,12 @@ function updateResultsTotal(rowsNow) {
     try { base = filteredAndSortedRows(); } finally { state.termFilter = picked; }
     const counts = SearchCache.termCounts(base, searchTerms, rowHasTerm);
     html += `<div class="results-terms" role="group" aria-label="Filter by search term">`
-      + counts.map((c) => `<button type="button" class="term-chip${picked === c.term ? " is-active" : ""}" data-term="${esc(c.term)}" aria-pressed="${picked === c.term}">${esc(c.term)} <b>${c.count.toLocaleString()}</b></button>`).join("")
+      + counts.map((c) => `<button type="button" class="term-chip${picked === c.term ? " is-active" : ""}" data-term="${esc(c.term)}" aria-pressed="${picked === c.term}" title="${esc(c.term)}"><span>${esc(c.term)}</span> <b>${c.count.toLocaleString()}</b></button>`).join("")
       + `</div>`;
+  }
+  // Only the first five phrases are searched, and a phrase with no commas needs every one of its words: say so
+  if (typeof SearchCache !== "undefined" && SearchCache.queryAdvice) {
+    html += SearchCache.queryAdvice(state.q || "").map((a) => `<div class="results-advice" role="note">${esc(a)}</div>`).join("");
   }
   el.innerHTML = html;
 
@@ -5063,6 +5174,14 @@ function noticeDate(value) {
 }
 
 // Parse a value string to a number for sorting; returns -1 for blanks (sink to bottom).
+// A row a value range is keeping although it states no value: it says so, so it is not read as being inside the range.
+function valueUnstatedInRange(row) {
+  return (state.valueMin != null || state.valueMax != null) && parseValueNum(row) === -1;
+}
+function valueUnstatedBadgeHtml() {
+  return `<span class="distance-badge distance-badge--unknown">Value not stated</span>`;
+}
+
 function parseValueNum(row) {
   const raw = String(row.estimated_value_eur || row.estimated_value || "").trim();
   if (!raw) return -1;
@@ -6313,6 +6432,18 @@ function filteredAndSortedRows() {
     rows = rows.filter((row) => matchRowToCounties(row, activeCountySelection()));
   }
 
+  // Within N miles of the reader's own place. A notice nothing places is kept and labelled, never dropped.
+  if (typeof distanceFilterOn === "function" && distanceFilterOn()) {
+    rows = rows.filter((row) => {
+      row._distance = TenderDistance.evaluate(tenderLocator.get(row), state.distanceOrigin, state.distanceMiles);
+      return row._distance.state !== "out";
+    });
+  } else {
+    for (const r of rows) {
+      if (r && r._distance) delete r._distance;
+    }
+  }
+
   // Filter out location not stated when toggle is enabled
   if (state.hideLocationNotStated && activeCountySelection().length > 0) {
     rows = rows.filter((row) => !row.location_not_stated && (typeof isLocationUnstated !== "function" || !isLocationUnstated(row)));
@@ -6322,7 +6453,7 @@ function filteredAndSortedRows() {
   if (state.valueMin != null || state.valueMax != null) {
     rows = rows.filter((row) => {
       const n = parseValueNum(row);
-      if (n === -1) return false; // no value → excluded when a value filter is active
+      if (n === -1) return state.valueIncludeUnstated !== false;
       if (state.valueMin != null && n < state.valueMin) return false;
       if (state.valueMax != null && n > state.valueMax) return false;
       return true;
@@ -6926,6 +7057,8 @@ function buildResultRow(row) {
     loadDetails(row);
   });
   tr.addEventListener("dblclick", () => loadDetails(row));
+  if (row._distance) tr.querySelector(".col-title")?.insertAdjacentHTML("beforeend", distanceBadgeHtml(row));
+  if (valueUnstatedInRange(row)) tr.querySelector(".col-title")?.insertAdjacentHTML("beforeend", valueUnstatedBadgeHtml());
   return tr;
 }
 
@@ -7022,6 +7155,8 @@ function buildResultCard(row) {
   } else if (row.location_not_stated || (typeof isLocationUnstated === "function" && isLocationUnstated(row))) {
     bits.push(`<span class="result-card__meta-item badge badge--unstated-location" style="background:#fff7ed; color:#c2410c; border:1px solid #ffedd5; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600;" title="Notice does not state a specific UK county or region">📍 Location not stated</span>`);
   }
+  if (row._distance) bits.push(distanceBadgeHtml(row));
+  if (valueUnstatedInRange(row)) bits.push(valueUnstatedBadgeHtml());
   if (cardSup && cardSup !== "Not available") {
     bits.push(`<button type="button" class="result-card__meta-item btn-intel-badge btn-intel-badge--supplier" title="View Supplier Intelligence for ${esc(cardSup)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceModal('${esc(cardSup)}')">Awarded to ${esc(displayName(cardSup))}</button>`);
   } else if (authority && authority !== "Not available") {
@@ -7113,15 +7248,19 @@ function sourceBadgeEl(row) {
 
 // The words a profile uses most, as one-click searches for the empty start page (re-test T8). Pure: no request is made until one is clicked.
 // Words from the company's legal details, not from what it sells ("registered" came from "registered company": re-test 4 T8)
-const NOT_SOLD_WORDS = new Set(["registered", "registration", "limited", "company", "incorporated", "england", "wales", "scotland", "ireland", "number", "address", "office", "private", "public", "director", "directors"]);
+// The last words are ordinary words of a description ("construction, include, essex" was offered to a heating firm)
+const NOT_SOLD_WORDS = new Set(["registered", "registration", "limited", "company", "incorporated", "england", "wales", "scotland", "ireland", "number", "address", "office", "private", "public", "director", "directors", "include", "includes", "including", "based", "cover", "covers", "covering", "within", "across", "around", "approximately", "miles", "ideally", "further", "other", "their", "which", "would", "initially", "preferred", "types"]);
 function suggestedSearchTerms(meta, limit = 4) {
   if (!meta) return [];
   const counts = new Map();
   const clean = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ");
   // the company's own name is not something it sells ("aivhub" was the first suggestion for AIVHUB LTD, re-test 3 T8)
   const ownName = new Set(clean(meta._name).split(/\s+/).filter(Boolean));
+  // where the company works is the county filter's job, not a search word
+  const places = new Set(typeof UK_COUNTIES !== "undefined" && Array.isArray(UK_COUNTIES)
+    ? UK_COUNTIES.flatMap((c) => clean(typeof c === "object" ? c.name : c).split(/\s+/)) : []);
   for (const w of clean(meta._text).split(/\s+/)) {
-    if (w.length < 5 || STOPWORDS.has(w) || ownName.has(w) || NOT_SOLD_WORDS.has(w) || /^\d+$/.test(w)) continue;
+    if (w.length < 5 || STOPWORDS.has(w) || ownName.has(w) || NOT_SOLD_WORDS.has(w) || places.has(w) || /^\d+$/.test(w)) continue;
     counts.set(w, (counts.get(w) || 0) + 1);
   }
   return [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0].length - a[0].length).slice(0, limit).map(([w]) => w);
@@ -7143,7 +7282,20 @@ function renderEmptyState(container, asCard) {
   let title = t("empty_search_title");
   let msg = t("empty_search_msg");
 
-  if (loading) {
+  // Results are in but the filters hide every one of them: say that, while searching as much as afterwards. The
+  // loading text used to read "Results appear as each portal responds" under a bar showing 24 rows had arrived.
+  const hidden = hasQuery && state.rows.length > 0 && typeof hiddenByFilters === "function" ? hiddenByFilters() : null;
+  let actionsHtml = "";
+
+  if (hidden) {
+    const said = SearchCache.hiddenMessage(hidden, loading);
+    icon = loading ? "⏳" : "🧹";
+    title = said.title;
+    msg = esc(said.msg);
+    actionsHtml = said.actions.length
+      ? `<div style="margin-top:14px">${said.actions.map((a) => `<button type="button" class="btn btn--sm" style="margin:0 4px 6px" data-relax-filter="${esc(a.key)}">${esc(a.label)}</button>`).join("")}</div>`
+      : "";
+  } else if (loading) {
     icon = "⏳";
     title = "Searching portals…";
     msg = "Results appear as each portal responds.";
@@ -7195,6 +7347,7 @@ function renderEmptyState(container, asCard) {
       <div class="empty-state__icon">${icon}</div>
       <div class="empty-state__title">${esc(title)}</div>
       <div class="empty-state__msg">${msg}</div>
+      ${actionsHtml}
       ${suggestedHtml}
       ${showCreateBtn ? `
         <form id="qsForm" class="qs" style="margin:18px auto 0;max-width:420px;text-align:left;display:grid;gap:10px">
@@ -7309,8 +7462,58 @@ function updateFitColumnVisibility() {
   }
 }
 
+// With rows in hand and none showing: how many the filters hide, and what lifting each one alone would bring back.
+// null when no filter is the reason (the rows simply do not match the words).
+function hiddenByFilters() {
+  const filters = [];
+  if (state.valueMin != null || state.valueMax != null) filters.push({ key: "value", off: { valueMin: null, valueMax: null } });
+  if (state.dateFilterPreset !== "all") filters.push({ key: "date", off: { dateFilterPreset: "all" } });
+  if (state.statusFilter !== "all") filters.push({ key: "status", off: { statusFilter: "all" } });
+  if (state.fitMin != null) filters.push({ key: "fit", off: { fitMin: null } });
+  if (activeCountySelection().length > 0) filters.push({ key: "county", off: { selectedUkCounties: [] } });
+  if (typeof distanceFilterOn === "function" && distanceFilterOn()) filters.push({ key: "distance", off: { distanceMiles: 0 } });
+  if (!filters.length) return null;
+  const countWith = (patch) => {
+    const before = {};
+    Object.keys(patch).forEach((k) => { before[k] = state[k]; state[k] = patch[k]; });
+    try { return filteredAndSortedRows().slice(); } finally { Object.assign(state, before); }
+  };
+  const lifted = countWith(Object.assign({}, ...filters.map((f) => f.off)));
+  const total = lifted.length;
+  const alone = filters.map((f) => ({ key: f.key, count: countWith(f.off).length }));
+  const noValue = state.valueIncludeUnstated === false ? lifted.filter((r) => parseValueNum(r) === -1).length : 0;
+  filteredAndSortedRows(); // restore the per-row match labels for the real filters
+  return total > 0 ? { total, filters: alone, noValue } : null;
+}
+
+function relaxFilter(key) {
+  const keys = key === "all" ? ["value", "date", "status", "fit", "distance"] : [key];
+  if (keys.includes("distance")) resetDistanceFilter();
+  if (keys.includes("value")) {
+    ["rmValueMin", "rmValueMax", "valueMin", "valueMax"].forEach((id) => { if ($(id)) $(id).value = ""; });
+    state.valueMin = null;
+    state.valueMax = null;
+  }
+  if (keys.includes("date")) {
+    ["rmDateAddedSelect", "rmQuickDate"].forEach((id) => { if ($(id)) $(id).value = "all"; });
+    syncAllDatePills("all");
+  }
+  if (keys.includes("status") && state.statusFilter !== "all") document.querySelector('.rm-pill[data-status="all"]')?.click();
+  if (keys.includes("fit")) updateRmFitSliderUI(0);
+  state.currentPage = 1;
+  renderRows();
+  updateResultsTotal();
+  if (typeof updateRightmoveResultsCount === "function") updateRightmoveResultsCount();
+}
+
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest && e.target.closest("[data-relax-filter]");
+  if (btn) relaxFilter(btn.dataset.relaxFilter);
+});
+
 function renderRows() {
   if (typeof syncSearchUrl === "function") syncSearchUrl();
+  if (typeof distanceFilterOn === "function" && distanceFilterOn()) tenderLocator.want(state.rows); // answers redraw the list, which asks for the next batch
   const wrap = document.querySelector(".table-wrap");
   const scrollTop = wrap ? wrap.scrollTop : 0;
 
@@ -9218,6 +9421,9 @@ async function loadPage(isNewSearch = false, isPoll = false) {
     state.rows = [];
     state.searchPhase = "loading";
     _searchStartedAt = Date.now();
+    // The last search's row count says nothing about this one: left in place, a narrower search kept the table
+    // empty until its slowest portal finished, however many rows the others had returned.
+    _lastSettledRowCount = 0;
     try { renderPortalSummary(); } catch (e) { console.error("renderPortalSummary error:", e); } // no job yet: hides the last search's summary
   }
   if (!isPoll) {
@@ -12486,6 +12692,7 @@ function openBidModal(row) {
   }
   _bidRow = row;
   _lastProposal = null;
+  // (the company chosen for this tender before is restored below)
   // Opening another tender must not show the last tender's Answer plan, learned style or Bid plan questions.
   _lastStyleData = null;
   _willUseData = null;
@@ -12526,9 +12733,9 @@ function openBidModal(row) {
   const companyFileList = $("bidCompanyFileList");
   if (companyFileList) companyFileList.innerHTML = "";
 
-  setBidProfile(state.activeProfileId);
+  setBidProfile(rememberedBidProfile(rkey) || state.activeProfileId);
   loadCompanyProfiles();
-  
+
   // Ensure all steps start collapsed (no persisted expand state)
   collapseAllBidSteps();
   
@@ -13547,6 +13754,7 @@ async function _runBidAssistantInner(isRefresh = false) {
     : (($("bidPastBidsMode")?.value) || (winning_bid_ids.length ? "library" : "auto"));
 
   rememberBidStepsForBid();
+  rememberBidProfile(rowKey(_bidRow), selectedProfileId);
   const taskId = "proposal-" + rowKey(_bidRow);
   if (state.tasks.find(t => t.id === taskId && t.status === "running")) {
     await showAlert("A bid proposal generation is already running for this tender.");
@@ -16621,6 +16829,7 @@ $("bidCompanyProfileSelect")?.addEventListener("change", (e) => {
     const analyseSelect = $("analyseCompanyProfileSelect");
     if (analyseSelect) analyseSelect.value = String(val);
     syncAnalyseCompanyNameInput();
+    if (_bidRow) rememberBidProfile(rowKey(_bidRow), val);
   }
   loadBidUserDocsChecklist(null, false);
   loadBidWinningBids();
@@ -16906,6 +17115,11 @@ _setupDragAndDrop('label[for="bidWinningBidFiles"]', 'bidWinningBidFiles', handl
 
 $("btnUploadCustomTender")?.addEventListener("click", () => (window.openCustomTenderPage ? window.openCustomTenderPage() : openCustomBidModal()));
 
+// The companies the "Bid on custom tender" page offers, with the account default preselected.
+window.bidProfileChoices = function () {
+  return { profiles: state.companyProfiles || [], selected: state.defaultProfileId || state.activeProfileId };
+};
+
 // Hand-over from the "Bid on custom tender" page (pages.js): opens the bid assistant with those details and files already in place.
 window.startCustomBid = function (d) {
   openCustomBidModal();
@@ -16924,6 +17138,10 @@ window.startCustomBid = function (d) {
     url: d.link || "",
   };
   _bidRow = row;
+  if (d.profileId) {
+    setBidProfile(d.profileId);
+    rememberBidProfile(rowKey(row), d.profileId);
+  }
   state.bidUploadedFiles = (d.files || []).slice();
   renderBidUploadedFiles();
   const ta = $("bidTenderText");
@@ -17528,7 +17746,7 @@ function renderCpProfilesList() {
           ${metaTags || `<span class="cp-profile-card__preview">${esc((p.profile_text || "").slice(0, 80))}</span>`}
         </div>
       </div>
-      ${Number.isFinite(p.document_count) ? `<div class="cp-profile-card__stats"><div><b>${p.document_count}</b><span>Documents</span></div><div><b>${p.answer_count || 0}</b><span>Answers</span></div></div>
+      ${Number.isFinite(p.document_count) ? `<div class="cp-profile-card__stats"><button type="button" data-cp-docs="${p.id}" title="Open the documents of ${esc(p.name)}"><b>${p.document_count}</b><span>Documents ›</span></button><button type="button" data-cp-answers="${p.id}" title="Open the Answer Bank of ${esc(p.name)}"><b>${p.answer_count || 0}</b><span>Answers ›</span></button></div>
       ${p.document_count === 0 ? `<div class="cp-profile-card__warn">No documents yet. Bids will lack certificates.</div>` : ""}` : ""}
       <div class="cp-profile-card__actions">
         ${defaultAction}
@@ -17550,6 +17768,15 @@ function renderCpProfilesList() {
   newTile.innerHTML = `<i>+</i><span>New profile</span>`;
   newTile.addEventListener("click", () => $("cpNewProfileBtn")?.click());
   container.appendChild(newTile);
+
+  container.querySelectorAll("[data-cp-answers]").forEach(btn => btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openAnswerBank(btn.dataset.cpAnswers);
+  }));
+  container.querySelectorAll("[data-cp-docs]").forEach(btn => btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openUserDocuments(btn.dataset.cpDocs);
+  }));
 
   container.querySelectorAll(".cp-profile-card__btn--set-default").forEach(btn => {
     btn.addEventListener("click", async (e) => {
@@ -19034,8 +19261,13 @@ async function loadCompanyProfiles() {
       state.defaultProfileId = defaultProf ? String(defaultProf.id) : "";
       setTimeout(() => { seedOriginFromProfile(); }, 0);
 
-      // Prioritize the designated default profile from database across the whole app
-      if (defaultProf && defaultProf.is_default) {
+      // Prioritize the designated default profile from database across the whole app, unless the reader has picked
+      // another company during this visit: opening a bid reloads the profiles and used to put the default back.
+      const chosen = state.profileChosenThisVisit
+        && state.companyProfiles.some(p => String(p.id) === String(state.activeProfileId));
+      if (chosen) {
+        // the pick stands
+      } else if (defaultProf && defaultProf.is_default) {
         state.activeProfileId = String(defaultProf.id);
         lsSet(LS_PROFILE, state.activeProfileId);
       } else {
@@ -19815,7 +20047,14 @@ const abState = {
   editId: null,    // editing item id, or null for new
   filter: "",      // current category filter
   currentFile: null, // { file_name, file_content }
+  viewProfile: null, // the company this screen is showing ("" = all); null follows the company in use
 };
+
+// Whose answers the Answer Bank is showing. Opened from a bid, that is the company bidding, which may not be the
+// company chosen in the search bar: it used to show (and file new answers under) the search bar's company.
+function abViewProfileId() {
+  return abState.viewProfile != null ? String(abState.viewProfile) : String(state.activeProfileId || "");
+}
 
 const AB_DEFAULT_CATS = [
   "Company Overview", "Experience", "Methodology", "Quality",
@@ -20065,7 +20304,8 @@ function abPopulateProfileSelect(selectedProfileId) {
   if (!sel) return;
   const profiles = state.companyProfiles || [];
   const defProfile = profiles.find(p => p.is_default) || profiles[0];
-  const targetId = selectedProfileId || state.activeProfileId || (defProfile ? defProfile.id : "");
+  // null keeps an existing shared answer shared: editing one used to move it to the company in use
+  const targetId = selectedProfileId === null ? "" : selectedProfileId || abViewProfileId() || (defProfile ? defProfile.id : "");
   sel.innerHTML = `<option value="">Shared / All Profiles</option>` +
     profiles.map(p => `<option value="${p.id}"${String(p.id) === String(targetId) ? " selected" : ""}>${esc(p.name)}${p.is_default ? " (Default)" : ""}</option>`).join("");
 }
@@ -20075,7 +20315,7 @@ function abPopulateProfileFilterSelect() {
   if (!sel) return;
   const profiles = state.companyProfiles || [];
   const defProfile = profiles.find(p => p.is_default) || profiles[0];
-  const targetId = state.activeProfileId || (defProfile ? defProfile.id : "");
+  const targetId = abState.viewProfile === "" ? "" : abViewProfileId() || (defProfile ? defProfile.id : "");
   let html = `<option value="">All Profiles</option>`;
   profiles.forEach(p => {
     html += `<option value="${p.id}"${String(p.id) === String(targetId) ? " selected" : ""}>${esc(p.name)}${p.is_default ? " (Default)" : ""}</option>`;
@@ -20112,7 +20352,7 @@ async function abGetFormCategory() {
 
 let _bidModalHiddenForAnswerBank = false;
 
-function openAnswerBank() {
+function openAnswerBank(profileId) {
   const modal = $("abModal");
   // Can be triggered from inside bidModal. Rather than stacking a second
   // overlay on top of it (fragile z-index/stacking-context territory —
@@ -20124,6 +20364,10 @@ function openAnswerBank() {
     bidModalEl.classList.add("hidden");
     _bidModalHiddenForAnswerBank = true;
   }
+  const asked = typeof profileId === "string" || typeof profileId === "number" ? String(profileId) : "";
+  const bidding = _bidModalHiddenForAnswerBank ? String($("bidCompanyProfileSelect")?.value || "") : "";
+  const view = asked || (bidding === "__add_new__" ? "" : bidding);
+  abState.viewProfile = view || null;
   modal?.classList.remove("hidden");
   abPopulateProfileFilterSelect();
   loadAnswerBank();
@@ -20131,9 +20375,11 @@ function openAnswerBank() {
 function closeAnswerBank() {
   abHideForm();
   $("abModal").classList.add("hidden");
+  abState.viewProfile = null;
   if (_bidModalHiddenForAnswerBank) {
     _bidModalHiddenForAnswerBank = false;
     $("bidModal")?.classList.remove("hidden");
+    if (typeof refreshBidAnswerCount === "function") refreshBidAnswerCount();
     if (typeof updateBidStepSummary === "function") {
       updateBidStepSummary(3);
     }
@@ -20162,7 +20408,7 @@ function abShowForm(editId = null, prefillCat = null, prefillQ = null, prefillA 
     catForQ = item?.category || "General";
     qForForm = item ? item.question : "";
     abPopulateCategorySelect(catForQ);
-    abPopulateProfileSelect(item?.profile_id || "");
+    abPopulateProfileSelect(item?.profile_id || null);
     if (item) {
       $("abFldQ").value = item.question;
       $("abFldA").value = item.answer;
@@ -20186,7 +20432,7 @@ function abShowForm(editId = null, prefillCat = null, prefillQ = null, prefillA 
     catForQ = prefillCat || (abState.filter && abState.filter !== "" ? abState.filter : "Company Overview");
     qForForm = prefillQ || "";
     abPopulateCategorySelect(catForQ);
-    abPopulateProfileSelect(state.activeProfileId || "");
+    abPopulateProfileSelect(abViewProfileId());
     $("abFldQ").value = prefillQ || "";
     $("abFldA").value = prefillA || "";
     if (titleEl) titleEl.textContent = "Add New Answer";
@@ -20229,7 +20475,7 @@ function abUpdateCharCounter() {
 
 async function loadAnswerBank() {
   try {
-    const pid = state.activeProfileId || "";
+    const pid = abViewProfileId();
     const res = await fetch(`/api/answer-bank${pid ? "?profile_id=" + pid : ""}`);
     if (!res.ok) {
       abState.items = [];
@@ -20631,8 +20877,8 @@ function abUpdateCountBadge() {
 
 // Wire up Answer Bank UI events
 function initAnswerBank() {
-  $("btnAnswerBank")?.addEventListener("click", openAnswerBank);
-  $("btnOpenAnswerBank")?.addEventListener("click", openAnswerBank);
+  $("btnAnswerBank")?.addEventListener("click", () => openAnswerBank());
+  $("btnOpenAnswerBank")?.addEventListener("click", () => openAnswerBank());
   $("abClose")?.addEventListener("click", closeAnswerBank);
   $("abFormClose")?.addEventListener("click", abHideForm);
   $("abModal")?.addEventListener("click", e => { if (e.target === $("abModal")) closeAnswerBank(); });
@@ -20732,7 +20978,10 @@ function initAnswerBank() {
   // Profile filter select dropdown change events
   $("abProfileFilter")?.addEventListener("change", async (e) => {
     const val = e.target.value;
-    if (val) {
+    abState.viewProfile = val;
+    if (_bidModalHiddenForAnswerBank) {
+      // looking at another company's answers must not change the company in use behind the bid
+    } else if (val) {
       handleCompanyProfileSelectionChange(val, { makeDefault: false });
     } else {
       state.activeProfileId = "";
@@ -21327,7 +21576,7 @@ async function grantAdminCredits(username) {
   }
 }
 
-function openUserDocuments() {
+function openUserDocuments(profileId) {
   const modal = $("userDocumentsModal");
   // Can be triggered from inside bidModal (same z-index tier as this
   // overlay) — re-parenting to the end of <body> guarantees it paints on
@@ -21342,6 +21591,11 @@ function openUserDocuments() {
   if (filter && defProfile) {
     filter.value = String(defProfile.id);
   }
+  // opened for one company (its card, or the company bidding): list that company's documents, not the default's
+  const asked = typeof profileId === "string" || typeof profileId === "number" ? String(profileId) : "";
+  const bidModal = $("bidModal");
+  const bidding = bidModal && !bidModal.classList.contains("hidden") ? String($("bidCompanyProfileSelect")?.value || "") : "";
+  state.docsProfileWanted = asked || (bidding === "__add_new__" ? "" : bidding);
   loadUserDocuments();
 }
 
@@ -21360,7 +21614,7 @@ function initProfile() {
   initProfileColorSection();
   loadSavedProfileColor();
 
-  $("btnUserDocuments")?.addEventListener("click", openUserDocuments);
+  $("btnUserDocuments")?.addEventListener("click", () => openUserDocuments());
   $("userDocumentsClose")?.addEventListener("click", closeUserDocuments);
   // This box only chooses which company's documents are listed (and which company new uploads go to).
   // It must not switch the company the rest of the app is working as.
@@ -26873,7 +27127,11 @@ async function populateUserDocsCompanyFilter() {
                        (state.companyProfiles || []).find(p => String(p.id) === String(state.defaultProfileId || state.activeProfileId));
     const targetId = defProfile ? String(defProfile.id) : (state.activeProfileId || state.defaultProfileId);
 
-    if (currentVal && currentVal !== "all" && (state.companyProfiles || []).some(p => String(p.id) === String(currentVal))) {
+    const wanted = state.docsProfileWanted;
+    state.docsProfileWanted = "";
+    if (wanted && (state.companyProfiles || []).some(p => String(p.id) === String(wanted))) {
+      filter.value = String(wanted);
+    } else if (currentVal && currentVal !== "all" && (state.companyProfiles || []).some(p => String(p.id) === String(currentVal))) {
       filter.value = String(currentVal);
     } else {
       // Open on "All Documents": a company filter would hide documents that belong to no company (the list looked empty)
@@ -29167,6 +29425,35 @@ function bidStepsOffWarnings() {
 // last showed (pilot: "16 answers linked" for a profile that has 1).
 // Set the company a bid is written as and reload everything that hangs off it. Setting .value does not fire a
 // change event, which is how a new bid showed "AIVHUB LTD (Default)" next to another company's Answer Bank.
+// The company a tender is being bid as, kept per tender: reopening it used to fall back to the default company.
+const BID_PROFILE_PREF = "tf_bid_profiles";
+const BID_PROFILE_KEEP = 200;
+
+function bidProfileMap() {
+  try {
+    const saved = (state.userPrefs && state.userPrefs[BID_PROFILE_PREF]) || lsGet(BID_PROFILE_PREF, "");
+    const map = typeof saved === "string" ? JSON.parse(saved || "{}") : saved;
+    return map && typeof map === "object" ? map : {};
+  } catch (e) { return {}; }
+}
+
+function rememberedBidProfile(tenderKey) {
+  const id = tenderKey ? bidProfileMap()[tenderKey] : "";
+  return id && (state.companyProfiles || []).some((p) => String(p.id) === String(id)) ? String(id) : "";
+}
+
+function rememberBidProfile(tenderKey, id) {
+  if (!tenderKey || !id || id === "__add_new__") return;
+  const map = bidProfileMap();
+  delete map[tenderKey]; // re-inserted last, so the oldest choices are the ones dropped
+  map[tenderKey] = String(id);
+  const keys = Object.keys(map);
+  keys.slice(0, Math.max(0, keys.length - BID_PROFILE_KEEP)).forEach((k) => delete map[k]);
+  const text = JSON.stringify(map);
+  lsSet(BID_PROFILE_PREF, text);
+  savePrefsToServer({ [BID_PROFILE_PREF]: text });
+}
+
 function setBidProfile(id) {
   const sel = $("bidCompanyProfileSelect");
   if (!sel || !id) return;

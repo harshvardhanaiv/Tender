@@ -49,9 +49,9 @@
   <link rel="stylesheet" href="/styles.css?v=151" />
   <link rel="stylesheet" href="/theme.css?v=57" />
   <link rel="stylesheet" href="/mobile.css?v=4" />
-  <link rel="stylesheet" href="/responsive-fixes.css?v=13" />
+  <link rel="stylesheet" href="/responsive-fixes.css?v=16" />
   <link rel="stylesheet" href="/growth-studio.css?v=20" />
-  <link rel="stylesheet" href="/pages.css?v=36" />
+  <link rel="stylesheet" href="/pages.css?v=37" />
   <link rel="stylesheet" href="/workspace.css?v=12" />
   <link rel="stylesheet" href="/funding.css?v=25" />
   <link rel="stylesheet" href="/tooltips.css?v=1" />
@@ -694,6 +694,28 @@
         </div>
 
         <div class="tf-chip-wrap">
+          <button type="button" id="chipDistance" class="tf-chip" aria-haspopup="dialog" aria-expanded="false" aria-controls="popDistance"><span class="tf-chip__text">Any distance</span><span class="tf-chip__car" aria-hidden="true">▾</span></button>
+          <div id="popDistance" class="tf-popover hidden" role="dialog" aria-label="Distance">
+            <div class="rm-field-group tf-distance">
+              <label class="rm-field-label" for="rmDistanceFrom">Measure from (postcode or town)</label>
+              <input type="text" id="rmDistanceFrom" class="tf-distance__from" maxlength="60" placeholder="e.g. CM9 5ED or Maldon" autocomplete="postal-code">
+              <label class="rm-field-label" for="rmDistanceMiles">Within</label>
+              <select id="rmDistanceMiles" class="rm-select" aria-label="Distance in miles">
+                <option value="0">Any distance</option>
+                <option value="10">10 miles</option>
+                <option value="20">20 miles</option>
+                <option value="30">30 miles</option>
+                <option value="50">50 miles</option>
+                <option value="75">75 miles</option>
+                <option value="100">100 miles</option>
+                <option value="150">150 miles</option>
+              </select>
+              <div id="rmDistanceStatus" class="tf-distance__status" role="status"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tf-chip-wrap">
           <button type="button" id="chipValue" class="tf-chip" aria-haspopup="dialog" aria-expanded="false" aria-controls="popValue"><span class="tf-chip__text" data-i18n="chip_any_value">Any value</span><span class="tf-chip__car" aria-hidden="true">▾</span></button>
           <div id="popValue" class="tf-popover hidden" role="dialog" aria-label="Estimated value">
             <div class="rm-field-group">
@@ -702,6 +724,7 @@
                 <div class="rm-select-wrap">
                   <select id="rmValueMin" class="rm-select rm-custom-select" style="padding-left: 12px;" aria-label="Minimum value">
                     <option value="">Min Value</option>
+                    <option value="1000">1,000</option>
                     <option value="10000">10,000</option>
                     <option value="50000">50,000</option>
                     <option value="100000">100,000</option>
@@ -723,6 +746,7 @@
                   </select>
                 </div>
               </div>
+              <label class="tf-unstated"><input type="checkbox" id="rmValueUnstated" checked> Include notices that state no value</label>
             </div>
           </div>
         </div>
@@ -2440,6 +2464,7 @@
           <div class="ct-main">
             <section class="pg-card ct-panel is-active" data-ct-panel="1">
               <h2>Tender details</h2>
+              <label class="pg-field" id="ctProfileField" hidden><span>Company bidding for this tender</span><select id="ctInProfile"></select></label>
               <label class="pg-field"><span>Tender title</span><input type="text" id="ctInTitle" maxlength="300" placeholder="e.g. Digital records management service" autocomplete="off"></label>
               <div class="pg-row">
                 <label class="pg-field"><span>Buyer</span><input type="text" id="ctInBuyer" maxlength="200" placeholder="e.g. Sample Council" autocomplete="off"></label>
@@ -3597,19 +3622,20 @@
   <script src="/search-url.js?v=2"></script>
   <script src="/search-status.js?v=14"></script>
   <script src="/portal-prefs.js?v=1"></script>
-  <script src="/search-cache.js?v=2"></script>
+  <script src="/search-cache.js?v=5"></script>
+  <script src="/tender-distance.js?v=2"></script>
   <script src="/watchlist.js?v=2"></script>
   <script src="/recent-views.js?v=1"></script>
   <script src="/answer-bank-assist.js?v=2"></script>
   <script src="/location-pin.js?v=4"></script>
-  <script src="/app.js?v=336"></script>
+  <script src="/app.js?v=340"></script>
   <script src="/planning.js?v=25"></script>
   <script src="/funding.js?v=12"></script>
   <script src="/grants-board.js?v=1"></script>
   <script src="/funding-ai.js?v=8"></script>
   <script src="/policy-lib.js?v=3"></script>
   <script src="/responsive-fixes.js?v=1" defer></script>
-  <script src="/tooltips.js?v=4"></script>
+  <script src="/tooltips.js?v=5"></script>
   <script src="/connections.js?v=28"></script>
   <script src="/growth-view.js?v=33"></script>
   <script src="/growth-services.js?v=3"></script>
@@ -3617,9 +3643,9 @@
   <script src="/growth-inbox.js?v=5"></script>
   <script src="/growth-studio.js?v=27"></script>
   <script src="/email-outreach.js?v=5"></script>
-  <script src="/pages.js?v=11" defer></script>
+  <script src="/pages.js?v=12" defer></script>
   <script src="/shell.js?v=8"></script>
-  <script src="/search-filters.js?v=13"></script>
+  <script src="/search-filters.js?v=15"></script>
   <script src="/getting-started.js?v=1"></script>
   <script src="/team.js?v=10"></script>
   <script>

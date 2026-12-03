@@ -426,7 +426,9 @@ def api_recent_searches():
             else:
                 cur.execute(
                     "INSERT INTO recent_searches (username, query, scope, searched_at, email_alerts_enabled) "
-                    "VALUES (%s, %s, %s, CURRENT_TIMESTAMP, TRUE)",
+                    "VALUES (%s, %s, %s, CURRENT_TIMESTAMP, TRUE) "
+                    # the page saves the same new search from two places at once; the second one used to answer 500
+                    "ON CONFLICT (username, query, scope) DO UPDATE SET searched_at = CURRENT_TIMESTAMP",
                     (username, q, scope),
                 )
 

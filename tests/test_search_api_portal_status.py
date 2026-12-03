@@ -69,7 +69,7 @@ class Portals:
         batch, err = self.first[source_id](notes if notes is not None else {})
         return source_id, batch, err, None
 
-    def _full(self, source_id, cfg, keyword, notes=None):
+    def _full(self, source_id, cfg, keyword, notes=None, **_kw):
         self.calls.append(("full", source_id))
         batch, err = self.full[source_id](notes if notes is not None else {})
         return source_id, batch, err

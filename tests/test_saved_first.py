@@ -18,8 +18,8 @@ def test_helper_picks_the_portals_that_have_nothing_yet():
     row = {"source": "find_tender"}
     # still running, no rows: fill from the saved copy
     assert pick({"source_progress": {"find_tender": "first_page", "contracts_finder": "pending"}}, [], "all") == ["find_tender", "contracts_finder"]
-    # a running portal that already returned rows is left to the live results
-    assert pick({"source_progress": {"find_tender": "fetching_all", "contracts_finder": "complete"}}, [row], "all") == []
+    # a running portal keeps its saved rows after the first live ones arrive, so the table does not shrink; a finished one does not
+    assert pick({"source_progress": {"find_tender": "fetching_all", "contracts_finder": "complete"}}, [row], "all") == ["find_tender"]
     # a failed portal is filled even when it is no longer running
     assert pick({"errors": {"find_tender": "HTTP 429"}, "source_progress": {"find_tender": "error"}}, [], "all") == ["find_tender"]
     # a portal outside the search is never filled

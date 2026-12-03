@@ -137,6 +137,7 @@ class Session:
 
 def run(site, keyword="construction", **kw):
     ft._make_session = site.new_session
+    ft._resume.clear()  # each run is a new search, not the second half of the last one
     info = {}
     rows = ft.search_find_tender(keyword=keyword, source_id="find_tender", source_label="Find a Tender (UK)", info=info, **kw)
     return rows, info

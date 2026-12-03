@@ -116,7 +116,9 @@
     }
     function review() {
       const val = $("ctInValue").value;
+      const company = $("ctProfileField").hidden ? "" : $("ctInProfile").selectedOptions[0]?.textContent;
       const rows = [
+        ...(company ? [["Bidding as", company]] : []),
         ["Tender title", $("ctInTitle").value.trim()],
         ["Buyer", $("ctInBuyer").value.trim() || "Not set"],
         ["Submission deadline", fmtDate($("ctInDeadline").value)],
@@ -177,9 +179,24 @@
     drop.addEventListener("drop", (e) => addFiles(e.dataTransfer && e.dataTransfer.files));
 
     function close() { modal.classList.add("hidden"); }
+    // Which company is bidding, asked up front: the bid assistant otherwise opens as the default company
+    function fillProfiles() {
+      const info = typeof window.bidProfileChoices === "function" ? window.bidProfileChoices() : null;
+      const sel = $("ctInProfile");
+      sel.textContent = "";
+      ((info && info.profiles) || []).forEach((p) => {
+        const o = document.createElement("option");
+        o.value = String(p.id);
+        o.textContent = p.is_default ? `${p.name} (Default)` : p.name;
+        sel.appendChild(o);
+      });
+      if (info && info.selected) sel.value = String(info.selected);
+      $("ctProfileField").hidden = sel.options.length < 2;
+    }
     function open() {
       ["ctInTitle", "ctInBuyer", "ctInDeadline", "ctInValue", "ctInLink", "ctInText"].forEach((id) => { $(id).value = ""; });
       $("ctInPipeline").checked = true;
+      fillProfiles();
       ct.files = [];
       renderFiles();
       showError("");
@@ -198,6 +215,7 @@
         title: $("ctInTitle").value.trim(), buyer: $("ctInBuyer").value.trim(), deadline: $("ctInDeadline").value,
         value: $("ctInValue").value, link: $("ctInLink").value.trim(), text: $("ctInText").value.trim(),
         files: ct.files.slice(), addToPipeline: $("ctInPipeline").checked,
+        profileId: $("ctProfileField").hidden ? "" : $("ctInProfile").value,
       };
       close();
       if (typeof window.startCustomBid === "function") window.startCustomBid(details);

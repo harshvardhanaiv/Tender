@@ -28,6 +28,7 @@
     chipPortals: "Choose which tender portals to search.",
     chipPublished: "Only show tenders published in a date range.",
     chipValue: "Only show tenders within a contract value range.",
+    chipDistance: "Only show tenders within a set distance of your postcode or town. Notices with no known place stay listed.",
     tasksPanelToggle: "Show or hide the list of summaries, analyses and bids running in the background.",
     btnCloseModal: "Close the analysis window.",
     btnRunAnalysis: "Look through the tender documents for gaps and risks and draft questions to put to the buyer.",

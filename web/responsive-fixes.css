@@ -95,9 +95,14 @@ body.tf-shell .tf-keyword .sidebar-search-input { min-width: 0; text-overflow: e
 }
 
 /* Comma search: term chips above the results, and saved/recent chips that can be ticked together */
-.results-terms { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+/* The chips and the advice take a line of their own: squeezed into the header row, long phrases wrapped inside the
+   26px pills and printed over each other. Each phrase is one line, cut short, with the whole of it in the tooltip. */
+body.tf-shell .results-total { flex-wrap: wrap; }
+.results-terms { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; flex: 1 0 100%; min-width: 0; }
+.results-advice { flex: 1 0 100%; font-size: 12.5px; font-weight: 500; color: var(--ink, #0f172a); }
+.term-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .term-chip {
-  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px;
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; max-width: min(100%, 260px); white-space: nowrap;
   border: 1px solid var(--line, #d0d5dd); border-radius: 13px; background: var(--panel, #fff);
   color: var(--ink, #0f172a); font: inherit; font-size: 12.5px; cursor: pointer;
 }
@@ -173,3 +178,11 @@ body.search-quiet #status { display: none !important; }
 .dash-col__lapsed { margin-top: 8px; }
 .dash-col__lapsed > summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--mute); padding: 6px 2px; }
 .dash-col__lapsed > .dash-card { margin-top: 8px; opacity: .75; }
+
+/* Distance filter (Tender search) */
+.tf-distance { display: flex; flex-direction: column; gap: 8px; min-width: min(260px, 80vw); }
+.tf-distance__from, .tf-distance select { width: 100%; box-sizing: border-box; height: 36px; padding: 0 10px; border: 1px solid var(--line, #d0d5dd); border-radius: 8px; background: var(--panel, #fff); color: var(--ink, #0f172a); font: inherit; font-size: 13px; }
+.tf-unstated { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12px; color: var(--ink, #0f172a); cursor: pointer; }
+.tf-distance__status { font-size: 12px; color: var(--ink, #0f172a); max-width: 280px; }
+.distance-badge { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 12px; border: 1px solid var(--line, #d0d5dd); font-size: 11px; font-weight: 600; white-space: normal; }
+.distance-badge--unknown { border-style: dashed; opacity: .85; }

@@ -56,7 +56,7 @@ class Fakes:
         batch, err = self.first[source_id](keyword, notes if notes is not None else {})
         return source_id, batch, err, None
 
-    def _full_list(self, source_id, cfg, keyword, notes=None):
+    def _full_list(self, source_id, cfg, keyword, notes=None, **_kw):
         self.calls.append(("full", source_id))
         batch, err = self.full[source_id](keyword, notes if notes is not None else {})
         return source_id, batch, err

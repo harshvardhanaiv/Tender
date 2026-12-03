@@ -1,0 +1,87 @@
+/* "Within N miles" in Tender search. The server says where each result is (/api/tender-locations: points, how they
+   were found, and for an area how far it reaches); this file measures them against the reader's own place, so changing
+   the limit needs no new search. A notice whose place is not known is always kept, and says so. */
+(function (root) {
+  "use strict";
+  const KM_PER_MILE = 1.609344;
+  const BATCH = 400;
+
+  function distanceKm(aLat, aLon, bLat, bLon) {
+    const rad = Math.PI / 180;
+    const dLat = (bLat - aLat) * rad;
+    const dLon = (bLon - aLon) * rad;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(aLat * rad) * Math.cos(bLat * rad) * Math.sin(dLon / 2) ** 2;
+    return 12742 * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+
+  /* where: the server's answer for one row (null/undefined when unknown). origin: {lat, lon}.
+     Returns {state: "in" | "out" | "unknown", miles, approx, basis}. */
+  function evaluate(where, origin, miles) {
+    if (!where || !Array.isArray(where.points) || !where.points.length || !origin) return { state: "unknown" };
+    let nearest = Infinity;
+    let reach = Infinity;
+    for (const [lat, lon, slack] of where.points) {
+      const d = distanceKm(origin.lat, origin.lon, lat, lon);
+      nearest = Math.min(nearest, d);
+      reach = Math.min(reach, d - (slack || 0));
+    }
+    return {
+      // kept because the area reaches inside the limit, although its centre is beyond it
+      partly: reach <= miles * KM_PER_MILE && nearest > miles * KM_PER_MILE,
+      state: reach <= miles * KM_PER_MILE ? "in" : "out",
+      miles: Math.round(nearest / KM_PER_MILE),
+      approx: !!where.approx,
+      basis: where.basis || "",
+    };
+  }
+
+  function label(ev) {
+    if (!ev || ev.state === "unknown") return "Distance unknown";
+    if (ev.partly) return `Partly in range: centre ${ev.miles} mi${ev.basis ? ` (${ev.basis})` : ""}`;
+    const miles = ev.miles < 1 ? "under 1 mi" : `${ev.approx ? "about " : ""}${ev.miles} mi`;
+    return ev.basis ? `${miles} (${ev.basis})` : miles;
+  }
+
+  const rowKey = (row) => `${row.source || ""}|${row.resource_id || row.ocid || row.title || ""}`;
+
+  /* Remembers each row's place and asks for the ones not seen yet. `post(rows)` resolves to {key: where}; `done()` runs
+     after an answer arrives. A request that fails is asked again no sooner than `retryMs` later. */
+  function createLocator(post, done, retryMs = 15000) {
+    const known = new Map();
+    let busy = false;
+    let failedAt = 0;
+    function want(rows) {
+      if (busy || (failedAt && Date.now() - failedAt < retryMs)) return false;
+      const ask = [];
+      const seen = new Set();
+      for (const row of rows) {
+        const key = rowKey(row);
+        if (known.has(key) || seen.has(key)) continue;
+        seen.add(key);
+        ask.push({ key, source: row.source || "", title: row.title || "", location: row.location || "",
+          contracting_authority: row.contracting_authority || "", postcode: row.buyer_postcode || row.postcode || "" });
+        if (ask.length >= BATCH) break;
+      }
+      if (!ask.length) return false;
+      busy = true;
+      Promise.resolve()
+        .then(() => post(ask))
+        .then((answers) => {
+          ask.forEach((a) => known.set(a.key, (answers && answers[a.key]) || null));
+          failedAt = 0;
+        })
+        .catch(() => { failedAt = Date.now(); })
+        .then(() => { busy = false; if (!failedAt) done(); });
+      return true;
+    }
+    return {
+      want,
+      get: (row) => known.get(rowKey(row)),
+      asked: (row) => known.has(rowKey(row)),
+    };
+  }
+
+  const api = { KM_PER_MILE, distanceKm, evaluate, label, rowKey, createLocator };
+  root.TenderDistance = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof window !== "undefined" ? window : globalThis);

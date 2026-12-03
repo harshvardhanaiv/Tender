@@ -4,16 +4,19 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from ..deadline import enrich_deadline_fields
 from ..scraper import EtendersScraper
+from tender_app.search_terms import split_terms
+from . import find_tender
 from .bravo_search import search_bravo_first_page
 from .registry import (
     SOURCES,
     _fetch_ie_batch,
     _fetch_ni_portal,
     _fetch_source_batch,
+    _row_identity,
     _interleave_sources,
     fan_out_terms,
     merge_term_rows,
@@ -34,7 +37,9 @@ UNSETTLED_STATES = frozenset({"pending", "loading", "first_page", "fetching_all"
 # solve a captcha get longer. The worker thread is not killed: if it finishes late its rows are kept.
 FIRST_PAGE_BUDGET_SEC = float(os.environ.get("SEARCH_PORTAL_TIMEOUT_SEC", "45"))
 FULL_LIST_BUDGET_SEC = float(os.environ.get("SEARCH_PORTAL_FULL_TIMEOUT_SEC", "150"))
-_FIRST_PAGE_BUDGET_OVERRIDES = {"procontract": 75.0, "etenders_ni": 100.0, "contracts_finder": 60.0, "pcs": 180.0}
+# Find a Tender answers in a few seconds when healthy, but every request this server makes to it waits its turn
+# (one a second, more after an HTTP 429), so under load 45 s ran out while the search was still queueing.
+_FIRST_PAGE_BUDGET_OVERRIDES = {"find_tender": 75.0, "procontract": 75.0, "etenders_ni": 100.0, "contracts_finder": 60.0, "pcs": 180.0}
 # Public Contracts Scotland answers slowly (2.5 to 3 minutes for a broad word on live, ~2 MB of page state per result page),
 # so it gets 3 minutes for its first page and 10 minutes to finish listing (every other portal has 150 s), and keeps the rows
 # it had if it still runs out.
@@ -44,12 +49,25 @@ _FULL_LIST_BUDGET_OVERRIDES = {"pcs": 600.0, "contracts_finder": 420.0}
 WATCHDOG_TICK_SEC = 0.5
 
 
-def first_page_budget(source_id: str) -> float:
-    return max(FIRST_PAGE_BUDGET_SEC, _FIRST_PAGE_BUDGET_OVERRIDES.get(source_id, 0.0))
+# A comma-separated search asks a portal once per phrase, two at a time, so it gets longer (3 Dec 2026, three phrases: Sell2Wales
+# needed 80 to 104 s for its first page against a 45 s limit, was shown as timed out, and each "Retry" started it over; the search ran
+# 12 minutes). Contracts Finder checks every phrase against one download, so it keeps its limits.
+_SEVERAL_FIRST_FACTOR, _SEVERAL_FIRST_CAP = 2.5, 360.0
+_SEVERAL_FULL_FACTOR, _SEVERAL_FULL_CAP = 2.0, 600.0
 
 
-def full_list_budget(source_id: str) -> float:
-    return max(FULL_LIST_BUDGET_SEC, _FULL_LIST_BUDGET_OVERRIDES.get(source_id, 0.0), first_page_budget(source_id))
+def first_page_budget(source_id: str, phrases: int = 1) -> float:
+    base = max(FIRST_PAGE_BUDGET_SEC, _FIRST_PAGE_BUDGET_OVERRIDES.get(source_id, 0.0))
+    if phrases > 1 and source_id != "contracts_finder":
+        return max(base, min(base * _SEVERAL_FIRST_FACTOR, _SEVERAL_FIRST_CAP))
+    return base
+
+
+def full_list_budget(source_id: str, phrases: int = 1) -> float:
+    base = max(FULL_LIST_BUDGET_SEC, _FULL_LIST_BUDGET_OVERRIDES.get(source_id, 0.0))
+    if phrases > 1 and source_id != "contracts_finder":
+        base = max(base, min(base * _SEVERAL_FULL_FACTOR, _SEVERAL_FULL_CAP))
+    return max(base, first_page_budget(source_id, phrases))
 
 
 _INVALID_ROW_PATTERNS = [
@@ -156,7 +174,12 @@ def query_terms(query: str) -> list[str]:
 def matches_query(row: dict, query: str, strict: bool = False) -> bool:
     """True when the row mentions a meaningful word of the query (or the query has none). "&" counts as "and".
     strict (portals that ignore the query): at least half of the words must appear, so "Thetford Activity
-    Interpretation" no longer keeps every notice that says "activity" (release 5: 60 and 102 results for one real one)."""
+    Interpretation" no longer keeps every notice that says "activity" (release 5: 60 and 102 results for one real one).
+    Comma-separated phrases are alternatives: a row needs to satisfy one of them, not half the words of all of them
+    (3 Dec 2026: "analytics, intelligence, platform" dropped all 50 Public Contracts Scotland rows)."""
+    phrases = [p for p in split_terms(query or "") if query_terms(p)]
+    if len(phrases) > 1:
+        return any(matches_query(row, p, strict) for p in phrases)
     terms = query_terms(query)
     if not terms:
         return True
@@ -237,17 +260,31 @@ def _sources_for_scope(scope: str) -> dict[str, dict[str, str]]:
 
 
 def _fetch_source_first_page(
-    source_id: str, cfg: dict[str, str], keyword: str, notes: dict[str, Any] | None = None
+    source_id: str, cfg: dict[str, str], keyword: str, notes: dict[str, Any] | None = None,
+    *,
+    on_partial: Callable[[list[dict[str, Any]]], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> tuple[str, list[dict[str, Any]], str | None, int | None]:
     """First page per portal. A comma-separated keyword is searched term by term and merged (Contracts
-    Finder checks all terms against one feed instead)."""
+    Finder checks all terms against one feed instead). `on_partial` is given the rows of the terms answered so
+    far, so a five-phrase search shows each phrase's results as they come and keeps them if a later one stalls."""
     if cfg["type"] != "contracts_finder":
         sub_notes: dict[str, dict[str, Any]] = {}
+        answered: dict[str, list[dict[str, Any]]] = {}
+        answered_lock = threading.Lock()
 
         def one(term: str):
             n: dict[str, Any] = {}
             sub_notes[term] = n
-            return _fetch_one_with_variant(source_id, cfg, term, n)
+            if should_stop and should_stop():
+                return source_id, [], None, None
+            result = _fetch_one_with_variant(source_id, cfg, term, n)
+            if on_partial and not result[2]:
+                with answered_lock:
+                    answered[term] = [dict(r) for r in result[1]]
+                    so_far = merge_term_rows([(t, [dict(r) for r in rows]) for t, rows in answered.items()])
+                    on_partial(so_far)
+            return result
 
         fanned = fan_out_terms(keyword, one)
         if fanned is not None:
@@ -267,6 +304,8 @@ def _fetch_source_first_page(
 def ampersand_variant(term: str) -> str | None:
     """"Print and Signage" <-> "Print & Signage": portals match titles literally (fix plan R11)."""
     t = term or ""
+    if len(t.split()) > 6:  # a pasted paragraph, not a name: a second request would find nothing either
+        return None
     if "&" in t:
         return re.sub(r"\s*&\s*", " and ", t).strip()
     if re.search(r"\band\b", t, re.I):
@@ -538,6 +577,12 @@ def _update_job_portal(
             return
 
 
+def _keeping(rows: list[dict[str, Any]], earlier: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`rows` plus any row of `earlier` it does not contain."""
+    have = {_row_identity(r) for r in rows}
+    return rows + [dict(r) for r in earlier if _row_identity(r) not in have]
+
+
 def _portal_worker(
     job: SearchJob,
     source_id: str,
@@ -547,6 +592,17 @@ def _portal_worker(
 ) -> None:
     keyword = keyword.strip()
     cache_key = (keyword.lower(), source_id)
+    with job.lock:
+        attempts = job.meta.setdefault("_attempts", {})
+        attempt = attempts[source_id] = attempts.get(source_id, 0) + 1
+
+    def replaced() -> bool:
+        """A retry or resume has started this portal again: what this thread still brings belongs to no one."""
+        return job.meta["_attempts"].get(source_id) != attempt
+
+    def unwanted() -> bool:
+        return replaced() or job.cancelled or source_id in job.cancelled_sources
+
     with job.lock:
         # the watchdog times a portal from here, not from when the search was submitted
         job.meta.setdefault("_portal_times", {})[source_id] = {"start": time.monotonic()}
@@ -596,7 +652,16 @@ def _portal_worker(
         # Phase 1 — first page (show in UI as soon as this portal responds)
         t0 = time.monotonic()
         notes: dict[str, Any] = {}
-        sid, preview, err, total_hint = _fetch_source_first_page(source_id, cfg, keyword, notes)
+        extra: dict[str, Any] = {}
+        if len(split_terms(keyword)) > 1 and cfg.get("type") != "contracts_finder":
+            def _push_term(rows: list[dict[str, Any]]) -> None:
+                if not replaced():
+                    _update_job_portal(job, sources, source_id, rows, progress="first_page")
+
+            extra = {"on_partial": _push_term, "should_stop": unwanted}
+        sid, preview, err, total_hint = _fetch_source_first_page(source_id, cfg, keyword, notes, **extra)
+        if replaced():
+            return
         first_page_sec = round(time.monotonic() - t0, 1)
         if notes:
             with job.lock:
@@ -656,7 +721,7 @@ def _portal_worker(
             # Ireland has no result cap, so a big search takes a while: show rows as pages
             # arrive instead of only when the whole list is done.
             def _push_partial(partial: list[dict[str, Any]]) -> None:
-                _update_job_portal(job, sources, source_id, partial, progress="fetching_all")
+                _update_job_portal(job, sources, source_id, _keeping(partial, preview), progress="fetching_all")
 
             sid = source_id
             full_batch, completed = _fetch_ie_batch(
@@ -669,6 +734,8 @@ def _portal_worker(
             full_err = None
             if not completed:
                 return  # stopped part-way: keep the rows found so far, don't cache a partial list
+            if len(split_terms(keyword)) > 1:
+                full_batch = _keeping(full_batch, preview)
         else:
             if source_id == "contracts_finder":
                 # a cold Contracts Finder scan takes minutes: show matches as the feed downloads
@@ -680,6 +747,21 @@ def _portal_worker(
                     on_progress=_push_cf_partial,
                     should_stop=lambda: job.cancelled or source_id in job.cancelled_sources,
                 )
+            elif cfg.get("type") == "find_tender":
+                def _push_full(rows: list[dict[str, Any]]) -> None:
+                    if not replaced():
+                        _update_job_portal(job, sources, source_id, _keeping(rows, preview), progress="fetching_all")
+
+                several = len(split_terms(keyword)) > 1
+                sid, full_batch, full_err = _fetch_source_batch(source_id, cfg, keyword, full_notes,
+                                                                on_progress=_push_full if several else None,
+                                                                should_stop=unwanted)
+                if replaced():
+                    return
+                if unwanted():
+                    return  # stopped part-way: keep the rows already shown, don't cache a partial list
+                if several:  # a phrase whose full read failed still has the rows its first page gave
+                    full_batch = _keeping(full_batch, preview)
             else:
                 sid, full_batch, full_err = _fetch_source_batch(source_id, cfg, keyword, full_notes)
             if full_notes:
@@ -699,6 +781,8 @@ def _portal_worker(
         )
         _log(job, f"{source_id} complete: {len(full_batch)} rows in {full_sec}s" + (f", warning: {full_err}" if full_err else ""))
     except Exception as exc:  # noqa: BLE001
+        if replaced():
+            return
         _log(job, f"{source_id} FAILED: {exc}")
         stale = _stale_answer(keyword, source_id)
         if stale:
@@ -714,7 +798,9 @@ def _portal_worker(
             _finalize_job_meta(job, sources, _rows_by_source(job.rows, sources))
     finally:
         with job.lock:
-            if job.meta.get("source_progress", {}).get(source_id) not in SETTLED_STATES:
+            if replaced():
+                pass  # the newer attempt reports how this portal ends
+            elif job.meta.get("source_progress", {}).get(source_id) not in SETTLED_STATES:
                 # the worker ended without saying how: a recorded error means it failed, otherwise it finished
                 _set_state(job, source_id, "error" if source_id in (job.meta.get("errors") or {}) else "complete")
             _finalize_job_meta(job, sources, _rows_by_source(job.rows, sources))
@@ -909,15 +995,19 @@ def _check_time_limits(job: SearchJob, sources: dict[str, dict[str, str]], now: 
     progress = job.meta.get("source_progress", {})
     times = job.meta.get("_portal_times", {})
     rows_by_source = _rows_by_source(job.rows, sources)
+    phrases = len(split_terms(job.query))
     for sid in sources:
         state = progress.get(sid)
         started = times.get(sid, {}).get("start")
         if state not in UNSETTLED_STATES or started is None:
             continue
         waited = now - started
-        if state == "loading" and waited > first_page_budget(sid):
-            _give_up_on_portal(job, sources, sid, waited, "did not respond in time")
-        elif state in ("first_page", "fetching_all") and waited > full_list_budget(sid):
+        if state == "loading" and waited > first_page_budget(sid, phrases):
+            why = "did not respond in time"
+            if sid == "find_tender" and find_tender.recently_rate_limited():
+                why = "is limiting requests from this server (HTTP 429), so it could not answer in time"
+            _give_up_on_portal(job, sources, sid, waited, why)
+        elif state in ("first_page", "fetching_all") and waited > full_list_budget(sid, phrases):
             have = len(rows_by_source.get(sid, []))
             _give_up_on_portal(
                 job, sources, sid, waited,
