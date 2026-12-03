@@ -6461,9 +6461,15 @@ function splitQueryOperators(query) {
   return { text, excludes: excludes.filter(Boolean) };
 }
 
+// "M&E", "R&D", "A&E", "O&M": letters joined by "&" are one word. Split apart they were "m" and "e", too short to search for,
+// so an "M&E" search matched nothing on the page while the server counted every notice with words starting m and e
+// (3 Dec 2026). Applied to the search and to the row text alike, so "m&e", "M & E" and "m&amp;e" all become "mx26xe".
+function joinAbbrev(text) {
+  return String(text || "").replace(/(^|[^a-z0-9])([a-z0-9]{1,2})\s*(?:&amp;|&#0*38;|&)\s*([a-z0-9]{1,2})(?=$|[^a-z0-9])/g, "$1$2x26x$3");
+}
+
 function queryAlternatives(query) {
-  return splitQueryOperators(query).text
-    .toLowerCase()
+  return joinAbbrev(splitQueryOperators(query).text.toLowerCase())
     .split(/[,;|]+/)
     .map((part) => part.split(/[^a-z0-9]+/).filter((w) => w.length >= 2 && !QUERY_STOPWORDS.has(w)).map(queryWordStem))
     .filter((words) => words.length);
@@ -6483,7 +6489,7 @@ function rowSearchText(row) {
     row.summary, row.scope, row.contracting_authority, row.authority_name, row.buyer, row.cpv_description,
     row.cpv_codes_text, row.supplier_name, row.awarded_supplier,
   ];
-  return parts.map((f) => extractTextFromField(f)).join(" ").toLowerCase();
+  return joinAbbrev(parts.map((f) => extractTextFromField(f)).join(" ").toLowerCase());
 }
 
 // Release 7: a title word one letter away from a search word counts as a title match ("Matthewsgreen" finds the buyer's own
@@ -6510,10 +6516,10 @@ function fuzzyTitleWords(title, words) {
 function wordMatchLevel(row, query, titleOnly) {
   const alts = queryAlternatives(query);
   if (!alts.length) return "none";
-  const hay = titleOnly ? String(row.title || row.tender_title || row.name || "").toLowerCase() : rowSearchText(row);
+  const hay = titleOnly ? joinAbbrev(String(row.title || row.tender_title || row.name || "").toLowerCase()) : rowSearchText(row);
   const { excludes } = splitQueryOperators(query);
   if (excludes.length && excludes.some((x) => hay.includes(x))) return "none";
-  const titleHay = String(row.title || row.tender_title || row.name || "").toLowerCase();
+  const titleHay = joinAbbrev(String(row.title || row.tender_title || row.name || "").toLowerCase());
   let some = false;
   for (const words of alts) {
     const hits = words.filter((w) => stemInText(hay, w));

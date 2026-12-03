@@ -5,9 +5,20 @@ agree. Words with no comma between them stay together as one AND-style term ("so
 from __future__ import annotations
 
 import re
+import unicodedata
 
 MAX_TERMS = 5
 _PREFIX = re.compile(r"^(?:supplier|winner|contractor|buyer|authority|title):\s*", re.I)
+
+
+def clean_text(text: str | None) -> str:
+    """The text without invisible formatting characters (Unicode "Cf": word joiner U+2060, zero-width space, BOM,
+    bidi marks, soft hyphen). Text pasted from WhatsApp or Word carries them, and they are not whitespace, so
+    strip()/split() kept them and the portals were sent "\\u2060residential refurbishment" (3 Dec 2026, client search)."""
+    s = str(text or "")
+    if s.isascii():
+        return s
+    return "".join(ch for ch in s if unicodedata.category(ch) != "Cf")
 
 
 _OR = re.compile(r"\s+OR\s+|\s*\|\s*")
@@ -20,8 +31,8 @@ def parse_operators(query: str | None) -> tuple[str, list[str]]:
     OR (upper case, or "|") becomes the comma the rest of the app already treats as OR; NOT word / -word / -"a phrase"
     are returned as exclusions to be filtered from the results. A hyphen inside a word ("e-tender") is not an exclusion,
     and lower-case "or" / "not" stay ordinary words. Quote marks around a phrase are dropped, so it is searched as the plain words."""
-    text = str(query or "")
-    excludes = [m.group(1).strip('"').lower() for m in _NOT.finditer(text)]
+    text = clean_text(query)
+    excludes =[m.group(1).strip('"').lower() for m in _NOT.finditer(text)]
     text = _NOT.sub(" ", text)
     # a quoted phrase ("fire safety") is one term: the quote marks are not part of it, or it would never match
     text = text.replace('"', " ").replace("\u201c", " ").replace("\u201d", " ")
@@ -46,6 +57,16 @@ def split_terms(query: str | None, limit: int = MAX_TERMS) -> list[str]:
 
 _TERM_STOP = {"and", "the", "of", "for", "to", "a", "an", "in", "on", "at", "by", "with", "or"}
 
+# "M&E", "R&D", "A&E", "O&M", "D&B": letters joined by "&" are one abbreviation. Split into words they became "m" and "e",
+# and every notice with a word starting with m and one starting with e matched ("grounds maintenance ... east midlands"):
+# 1,013 Contracts Finder rows for "M&E" on 3 Dec 2026.
+_ABBREV = re.compile(r"(?<![a-z0-9])([a-z0-9]{1,2})\s*&\s*([a-z0-9]{1,2})(?![a-z0-9])")
+
+
+def _abbrev_in(a: str, b: str, hay: str) -> bool:
+    """"m&e" in the text, also written "M & E" or HTML-escaped "m&amp;e"."""
+    return re.search(r"(?<![a-z0-9])" + re.escape(a) + r"\s*(?:&amp;|&#0*38;|&)\s*" + re.escape(b) + r"(?![a-z0-9])", hay) is not None
+
 
 def term_matches(term: str, hay: str) -> bool:
     """A term matches when it appears as written, or when every meaningful word of it starts a word in the text.
@@ -55,9 +76,15 @@ def term_matches(term: str, hay: str) -> bool:
         return True
     if re.search(r"(?<![a-z0-9])" + re.escape(term), hay):  # as written, starting a word ("eef" is not in "beef")
         return True
-    words = [w for w in re.findall(r"[a-z0-9]+", term.lower().replace("&", " and ")) if w not in _TERM_STOP]
+    term = term.lower()
+    abbrevs = _ABBREV.findall(term)
+    if abbrevs:
+        if not all(_abbrev_in(a, b, hay) for a, b in abbrevs):
+            return False
+        term = _ABBREV.sub(" ", term)
+    words = [w for w in re.findall(r"[a-z0-9]+", term.replace("&", " and ")) if w not in _TERM_STOP]
     if not words:
-        return False
+        return bool(abbrevs)
     return all(re.search(r"(?<![a-z0-9])" + re.escape(w), hay) for w in words)
 
 

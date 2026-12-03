@@ -8,7 +8,7 @@ from typing import Any, Callable
 
 from ..deadline import enrich_deadline_fields
 from ..scraper import EtendersScraper
-from tender_app.search_terms import split_terms
+from tender_app.search_terms import clean_text, split_terms
 from . import find_tender
 from .bravo_search import search_bravo_first_page
 from .registry import (
@@ -1199,7 +1199,7 @@ def start_progressive_search(keyword: str, scope: str) -> SearchJob:
     job_id = str(uuid.uuid4())
     job = SearchJob(
         job_id=job_id,
-        query=keyword.strip(),
+        query=clean_text(keyword).strip(),
         scope=scope,
         status="loading",
         rows=[],

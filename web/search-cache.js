@@ -15,9 +15,17 @@
   const STORE = "entries";
   const PREFIX = /^(?:supplier|winner|contractor|buyer|authority|title):\s*/i;
 
+  /* Invisible formatting characters (word joiner U+2060, zero-width space, bidi marks, soft hyphen) removed. Text pasted
+     from WhatsApp or Word carries them; they are not whitespace, so trim() kept them and the portals were sent
+     "\u2060residential refurbishment". Same as clean_text in tender_app/search_terms.py. */
+  const INVISIBLE = /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF]/g;
+  function cleanText(text) {
+    return String(text == null ? "" : text).replace(INVISIBLE, "");
+  }
+
   /* Same rule as tender_app/search_terms.py: commas separate terms; words with no comma stay together. */
   function splitTerms(query, limit = MAX_TERMS) {
-    const text = String(query == null ? "" : query).trim().replace(PREFIX, "");
+    const text = cleanText(query).trim().replace(PREFIX, "");
     const out = [];
     for (const part of text.split(/[,;]+/)) {
       const term = part.trim().replace(/\s+/g, " ").toLowerCase();
@@ -30,7 +38,7 @@
   /* The search box takes at most MAX_TERMS comma-separated searches. `text` is the search with anything past the
      fifth term removed (unchanged when it fits); `dropped` lists what was removed, as typed. */
   function capQuery(query) {
-    const raw = String(query == null ? "" : query);
+    const raw = cleanText(query);
     const seen = new Set();
     const kept = [];
     const dropped = [];
@@ -68,12 +76,16 @@
     return out;
   }
 
-  /* A list pasted from an email or document: one phrase per line, bullets removed. Anything else is left alone. */
+  /* A list pasted from an email or document: one phrase per line, bullets removed. A single line is returned only when
+     it carried invisible characters (then without them); anything else is left alone (null). */
   function pastedList(text) {
-    const lines = String(text == null ? "" : text).split(/\r?\n/)
+    const raw = String(text == null ? "" : text);
+    const clean = cleanText(raw);
+    const lines = clean.split(/\r?\n/)
       .map((l) => l.replace(/^\s*(?:[•·*▪◦‣-]|\d+[.)])\s*/, "").replace(/[,;.\s]+$/, "").trim())
       .filter(Boolean);
-    return lines.length > 1 ? lines.join(", ") : null;
+    if (lines.length > 1) return lines.join(", ");
+    return clean !== raw ? clean : null;
   }
 
   const FILTER_NAMES = { value: "value range", date: "date range", status: "Opportunities / Awarded tab", fit: "AI match score", county: "county selection", distance: "distance limit" };
@@ -247,7 +259,7 @@
   }
 
   const api = {
-    MAX_TERMS, capQuery, countTerms, splitTerms, queryAdvice, pastedList, hiddenMessage, entryKey, rowIdentity, mergeRows, lookup, store, init, clear, combineChips, termCounts,
+    MAX_TERMS, cleanText, capQuery, countTerms, splitTerms, queryAdvice, pastedList, hiddenMessage, entryKey, rowIdentity, mergeRows, lookup, store, init, clear, combineChips, termCounts,
     _lookupIn: lookupIn, _storeIn: storeIn, MAX_AGE_MS, MAX_ENTRIES,
   };
   root.SearchCache = api;
