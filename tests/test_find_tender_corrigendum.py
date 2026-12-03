@@ -139,6 +139,31 @@ def test_one_call_reads_at_most_max_lookups_new_pages():
     assert len(asked) == 8
 
 
+def test_a_search_does_not_wait_for_the_pages():
+    import threading
+    asked = install({"027372-2024": FakeResponse(200, HTML)})
+    answer = ft._request
+    gate = threading.Event()
+
+    def slow_request(*a, **k):
+        gate.wait(5)
+        return answer(*a, **k)
+
+    ft._request = slow_request
+    rows = [corrigendum_row("027372-2024")]
+    started = time.monotonic()
+    assert ft.attach_corrigendum_links(rows, wait=False) == 0
+    assert ft.attach_corrigendum_links(rows, wait=False) == 0  # still being read: not asked for twice
+    assert time.monotonic() - started < 1.0, "the call waited for the page"
+    gate.set()
+    deadline = time.monotonic() + 5
+    while ft._corrects_reading and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert ft.attach_corrigendum_links(rows, wait=False) == 1
+    assert rows[0]["corrects_notice_id"] == "025108-2024"
+    assert asked == ["027372-2024"], asked
+
+
 def main():
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     failed = []

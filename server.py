@@ -5063,6 +5063,11 @@ def create_app() -> Flask:
             return rows_list
 
         use_progressive = request.args.get("progressive", "1") != "0"
+        # where a slow answer spent its time, for the server log (see SEARCH_SLOW_LOG_SEC)
+        _marks = [("start", time.monotonic())]
+
+        def _mark(step):
+            _marks.append((step, time.monotonic()))
 
         # Ireland-only legacy pagination (only when progressive=0).
         if scope == "etenders_ie" and not use_progressive:
@@ -5139,6 +5144,7 @@ def create_app() -> Flask:
             total_exact = True
             live_tender_ids = {generate_tender_id(r) for r in rows}
 
+        _mark("portal rows")
         # Translate search list query results
         rows = translate_row_list(rows)
         _c0 = count_by_source(rows)
@@ -5160,6 +5166,7 @@ def create_app() -> Flask:
             else:
                 upsert_tenders(rows)
 
+        _mark("save new rows")
         # Re-test 23 Nov (item 12), measured on the live site: a poll of a search that had already finished still took 2.8 to 3.6 s, all of
         # it these stored-notice, index and CPV reads, repeated on every poll of the same search. They do not change while a search runs,
         # so they are read once per search and kept for SEARCH_DB_PART_TTL_SEC (the live portal rows and the saved fallback are not cached).
@@ -5236,6 +5243,7 @@ def create_app() -> Flask:
             meta["matched_by_cpv"] = len(_cpv_rows)
             index_rows = list(index_rows) + _cpv_rows
         db_rows = list(index_rows) + list(db_rows or [])
+        _mark("stored notices")
         _d = count_by_source(db_rows or [])
 
         # Combine live results + stored DB results (de-duplicating by tender ID)
@@ -5408,12 +5416,19 @@ def create_app() -> Flask:
         for _r in rows:
             fix_row_text(_r)
 
-        # A Find a Tender corrigendum names the notice it changes; say which one (each page is read once)
+        # A Find a Tender corrigendum names the notice it changes; say which one (each page is read once, in the background:
+        # the search never waits for it)
         try:
             from etenders_scraper.sources.find_tender import attach_corrigendum_links
-            attach_corrigendum_links(rows)
+            attach_corrigendum_links(rows, wait=False)
         except Exception as exc:  # the link is a convenience: a failure must never cost the search its rows
             print(f"[Search] corrigendum links skipped: {exc}", flush=True)
+
+        _mark("merge and filter")
+        _spent = _marks[-1][1] - _marks[0][1]
+        if _spent >= float(os.environ.get("SEARCH_SLOW_LOG_SEC", "3")):
+            _steps = ", ".join(f"{name} {at - _marks[i][1]:.1f}s" for i, (name, at) in enumerate(_marks[1:]))
+            print(f"[Search] slow answer {_spent:.1f}s for {q[:40]!r} ({len(rows)} rows): {_steps}", flush=True)
 
         # Recalculate source counts and total in meta to reflect all deduplicated combined rows
         source_counts = {}

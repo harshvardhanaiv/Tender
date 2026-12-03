@@ -43,6 +43,8 @@ function makeEnv(fetchImpl) {
     cut("function updateActiveSearchKeywordBadge(", /^}/),
     cut("function _endSearchWithError(", /^}/),
     "let _searchGeneration = 0; let _lastSettledRowCount = 0; let _searchStartedAt = 0; const MAJORITY_GUARD_TIMEOUT_MS = 5000;",
+    "let _pollRunning = null; function pollSearchProgress() {}",
+    cut("function _pollInTurn(", /^}/),
     cut("async function loadPage(", /^}/),
     "this.loadPage = loadPage; this.updateActiveSearchKeywordBadge = updateActiveSearchKeywordBadge;",
   ].join("\n"), ctx);
@@ -94,6 +96,25 @@ test("a poll that fails throws, so pollSearchProgress can retry and then stop", 
   const gone = makeEnv(async () => { throw new TypeError("Failed to fetch"); });
   gone.ctx.state.jobId = "job-1";
   await assert.rejects(() => gone.ctx.loadPage(false, true), /Failed to fetch/);
+});
+
+test("only one progress request is out at a time; a change asked for meanwhile gets one more after it", async () => {
+  const pending = [];
+  const env = makeEnv(() => new Promise((r) => { pending.push(r); }));
+  env.ctx.state.jobId = "job-1";
+  const answers = [env.ctx.loadPage(false, true), env.ctx.loadPage(false, true), env.ctx.loadPage(false, true)];
+  const settled = Promise.allSettled(answers);
+  await tick();
+  assert.equal(pending.length, 1, "overlapping progress requests");
+  pending[0]({ ok: false, status: 502, text: async () => "Bad Gateway" });
+  const results = await settled;
+  assert.ok(results.every((r) => r.status === "rejected"), "everyone who asked hears that it failed");
+  const next = env.ctx.loadPage(false, true);
+  await tick();
+  assert.equal(pending.length, 2, "a finished request does not block the next one");
+  pending[1]({ ok: false, status: 502, text: async () => "Bad Gateway" });
+  await assert.rejects(() => next, /HTTP 502/);
+  clearTimeout(env.ctx.state.pollTimer);
 });
 
 test("a search that is superseded while in flight is left to the newer one", async () => {

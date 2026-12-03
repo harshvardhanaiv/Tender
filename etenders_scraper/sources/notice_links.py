@@ -54,17 +54,14 @@ def parse_deadline(value: Any) -> _dt.date | None:
         return None
 
 
-def _same(a: dict, b: dict, ta: str, tb: str) -> bool:
-    if _refs(a) & _refs(b):
-        return True
+def _same_title(ta: str, tb: str) -> bool:
     if not ta or not tb:
-        return False
-    ka, kb = _auth_key(str(a.get("contracting_authority") or "")), _auth_key(str(b.get("contracting_authority") or ""))
-    if ka and kb and ka != kb:
         return False
     if ta == tb or (len(min(ta, tb, key=len)) >= 12 and (ta in tb or tb in ta)):
         return True
-    return SequenceMatcher(None, ta, tb).ratio() >= 0.88
+    # real_quick_ratio and quick_ratio are upper bounds of ratio, and far cheaper: most pairs stop there
+    matcher = SequenceMatcher(None, ta, tb)
+    return matcher.real_quick_ratio() >= 0.88 and matcher.quick_ratio() >= 0.88 and matcher.ratio() >= 0.88
 
 
 def link_same_tender(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -77,16 +74,17 @@ def link_same_tender(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for i, r in enumerate(out):
         by_auth.setdefault(_auth_key(str(r.get("contracting_authority") or "")), []).append(i)
     pairs: set[tuple[int, int]] = set()
+    # rows under one key share a buyer (or name none), so only the titles are left to compare
     for idxs in by_auth.values():
         for x in range(len(idxs)):
             for y in range(x + 1, len(idxs)):
                 i, j = idxs[x], idxs[y]
-                if out[i].get("source") != out[j].get("source") and _same(out[i], out[j], titles[i], titles[j]):
+                if out[i].get("source") != out[j].get("source") and _same_title(titles[i], titles[j]):
                     pairs.add((i, j))
     # A shared reference links rows even when the buyer's name is written differently.
     ref_rows: dict[str, list[int]] = {}
     for i, r in enumerate(out):
-        for ref in _refs(r):
+        for ref in _refs(r):  # read once per row: doing it for every compared pair took most of a poll's linking time
             ref_rows.setdefault(ref, []).append(i)
     for idxs in ref_rows.values():
         for x in range(len(idxs)):

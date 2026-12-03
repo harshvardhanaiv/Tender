@@ -9430,7 +9430,41 @@ let _lastSettledRowCount = 0;
 let _searchStartedAt = 0;
 const MAJORITY_GUARD_TIMEOUT_MS = 5000;
 
-async function loadPage(isNewSearch = false, isPoll = false) {
+// One progress request at a time. The timer, returning to the tab, a filter change and Retry / Stop / Resume could each
+// ask while an earlier request was still out; on a slow server they piled up (five at once on the live site, 3 Dec 2026)
+// and slowed it further.
+let _pollRunning = null;
+
+function _pollInTurn() {
+  const running = _pollRunning;
+  if (running && running.generation === _searchGeneration) {
+    running.again = true; // something may have changed since that request left: ask once more when it answers
+    return running.promise;
+  }
+  const mine = { generation: _searchGeneration, again: false, promise: null };
+  _pollRunning = mine;
+  mine.promise = (async () => {
+    try {
+      do {
+        mine.again = false;
+        stopSearchPoll(); // a timer set by the previous answer would only ask the same thing again
+        await loadPage(false, true, true);
+      } while (mine.again && mine.generation === _searchGeneration);
+    } catch (err) {
+      // the timer may have come and gone while this request was out, so the next try is set here
+      if (mine.generation === _searchGeneration && state.searchPhase === "loading" && state.jobId && !state.searchPaused) {
+        state.pollTimer = setTimeout(() => pollSearchProgress(), 3000);
+      }
+      throw err;
+    } finally {
+      if (_pollRunning === mine) _pollRunning = null;
+    }
+  })();
+  return mine.promise;
+}
+
+async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
+  if (isPoll && !isNewSearch && !hasTurn) return _pollInTurn();
   if (isNewSearch) _searchGeneration++;
   const myGeneration = _searchGeneration;
   state.scope = getScopeValue() || state.scope || "all";
@@ -9942,6 +9976,7 @@ function updateSearchProgressUI() {
 
 async function pollSearchProgress() {
   if (!state.jobId || state.searchPhase === "complete" || state.searchPaused) return;
+  if (_pollRunning && _pollRunning.generation === _searchGeneration) return; // the request that is out sets the next one
   try {
     await loadPage(false, true);
     state._pollFailures = 0;
@@ -20390,6 +20425,9 @@ function openAnswerBank(profileId) {
   const bidding = _bidModalHiddenForAnswerBank ? String($("bidCompanyProfileSelect")?.value || "") : "";
   const view = asked || (bidding === "__add_new__" ? "" : bidding);
   abState.viewProfile = view || null;
+  // Company profiles shares this panel's z-index and can sit later in the page, which left the Answer Bank opening
+  // behind it: move to the end of <body>, as openUserDocuments does.
+  if (modal) document.body.appendChild(modal);
   modal?.classList.remove("hidden");
   abPopulateProfileFilterSelect();
   loadAnswerBank();

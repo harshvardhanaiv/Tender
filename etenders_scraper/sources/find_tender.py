@@ -658,29 +658,83 @@ def lookup_corrected_notice(resource_id: str, *, session: requests.Session | Non
     return found
 
 
-def attach_corrigendum_links(rows: list[dict[str, Any]], *, max_lookups: int = 6) -> int:
+_CORRECTS_PENDING: dict[str, None] = {}  # notice ids waiting to be read in the background, oldest first
+_CORRECTS_PENDING_MAX = 200
+_corrects_reading = False  # True while the background reader thread is alive (guarded by _CORRECTS_LOCK)
+
+
+def _read_pending_corrections() -> None:
+    global _corrects_reading
+    session = None
+    try:
+        while True:
+            with _CORRECTS_LOCK:
+                rid = next(iter(_CORRECTS_PENDING), None)
+                if rid is None:
+                    _corrects_reading = False
+                    return
+            try:
+                session = session or _make_session()
+                lookup_corrected_notice(rid, session=session)
+            finally:
+                with _CORRECTS_LOCK:
+                    _CORRECTS_PENDING.pop(rid, None)
+    except BaseException:
+        with _CORRECTS_LOCK:
+            _corrects_reading = False  # the next search starts a new reader
+        raise
+
+
+def _queue_correction_lookups(ids: list[str]) -> None:
+    global _corrects_reading
+    with _CORRECTS_LOCK:
+        for rid in ids:
+            if len(_CORRECTS_PENDING) >= _CORRECTS_PENDING_MAX:
+                break
+            _CORRECTS_PENDING.setdefault(rid, None)
+        if _corrects_reading or not _CORRECTS_PENDING:
+            return
+        _corrects_reading = True
+    threading.Thread(target=_read_pending_corrections, daemon=True, name="fat-corrections").start()
+
+
+def attach_corrigendum_links(rows: list[dict[str, Any]], *, max_lookups: int = 6, wait: bool = True) -> int:
     """Set ``corrects_notice_id`` / ``corrects_url`` on Find a Tender corrigendum rows. Returns how many were set.
 
     At most ``max_lookups`` pages not seen before are read per call, so a list full of corrigenda fills in over
-    a few searches instead of making one search wait."""
+    a few searches instead of making one search wait.
+
+    ``wait=False`` never reads a page itself: it sets what is already known and leaves the rest to one background
+    thread, for a later call to pick up. Each page waits its turn behind the running search's own Find a Tender
+    requests, so reading six of them inside a search poll held it for 8 s on a quiet server and 47 s during a
+    search (3 Dec 2026)."""
     todo = [r for r in rows if isinstance(r, dict) and _is_corrigendum_row(r)]
     if not todo:
         return 0
     fetched = 0
     attached = 0
     session = None
+    unread: list[str] = []
     for row in todo:
         rid = str(row.get("resource_id") or "").strip()
         with _CORRECTS_LOCK:
-            known = rid in _CORRECTS_CACHE
-        if not known:
-            if fetched >= max_lookups:
-                continue
-            fetched += 1
-            session = session or _make_session()
-        original = lookup_corrected_notice(rid, session=session)
+            hit = _CORRECTS_CACHE.get(rid)
+        if not wait:
+            original = hit[0] if hit else ""
+            stale = hit is None or (not hit[1] and time.monotonic() - hit[2] >= _CORRECTS_MISS_TTL)
+            if stale and re.fullmatch(r"\d{6}-\d{4}", rid):
+                unread.append(rid)
+        else:
+            if hit is None:
+                if fetched >= max_lookups:
+                    continue
+                fetched += 1
+                session = session or _make_session()
+            original = lookup_corrected_notice(rid, session=session)
         if original:
             row["corrects_notice_id"] = original
             row["corrects_url"] = f"{_BASE}/Notice/{original}"
             attached += 1
+    if unread:
+        _queue_correction_lookups(unread)
     return attached
