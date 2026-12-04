@@ -124,7 +124,7 @@ def test_stopped_search_asks_for_no_further_pages():
         rows = fat.search_find_tender(keyword="x", source_id="find_tender", source_label="f", info=info,
                                       should_stop=lambda: len(fetched) >= 1)
         assert len(fetched) == 1 and len(rows) == 2, (fetched, rows)
-        assert info["note"] == "the search was stopped"
+        assert info["note"] == "the search was stopped" and info["stopped"] is True
     finally:
         fat._open_search, fat._request, fat._parse_page = real_open, real_req, real_parse
 
@@ -145,6 +145,31 @@ def test_timeout_after_http_429_says_so():
     finally:
         fat._last_429 = real
         fat._boost = 0.0
+
+
+def test_stopped_at_the_time_limit_says_so_plainly():
+    """Seen on a live search: "Only part of the Find a Tender results could be read (the search was stopped)" read as if
+    someone pressed Stop. It now names the time limit, how many results there were, and what Retry does."""
+    real = fat.search_find_tender
+
+    def fake(**kw):
+        kw["info"].update(total=6358, note="the search was stopped", stopped=True)
+        return [_row("p1")]
+
+    fat.search_find_tender = fake
+    try:
+        _sid, rows, err = registry._fetch_source_batch_one("find_tender", registry.SOURCES["find_tender"], "analytics")
+    finally:
+        fat.search_find_tender = real
+    assert len(rows) == 1
+    assert err == ("Stopped at the 30-second limit before all 6,358 results could be read, so these results are incomplete. "
+                   "Press Retry to search it again."), err
+    capped = ps.QUICK_PORTALS
+    ps.QUICK_PORTALS = ps._CappedPortals("find_tender")  # a portal taken out of the 30-second rule
+    try:
+        assert registry._stopped_early_message("find_tender", None).startswith("Stopped at its time limit before every result")
+    finally:
+        ps.QUICK_PORTALS = capped
 
 
 def test_pasted_paragraph_is_not_searched_twice():

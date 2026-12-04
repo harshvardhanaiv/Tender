@@ -464,6 +464,7 @@ def search_find_tender(
             break
         if should_stop and should_stop():
             info["note"] = "the search was stopped"
+            info["stopped"] = True  # by the caller (the time limit, or nobody waiting): registry words it for the reader
             break
         page += 1
         try:
