@@ -894,10 +894,10 @@ body.tf-shell .app-layout .tf-tabs .search-progress-text { white-space: nowrap; 
   body.tf-shell .app-layout .tf-tabs { flex-wrap: wrap; }
   body.tf-shell .app-layout .tf-tabs > :is(#portalSummary, .search-progress-track) { flex: 1 1 100%; max-width: none; }
 }
-/* the query is already in the search box and the progress row shows the search is running, so the
-   "Searching: …" badge only pushed the result summary onto more lines */
+/* while the search box shows the searched words the "Searching: …" badge only repeats them and pushed the
+   result summary onto more lines; once the box is edited or emptied it shows again, to say what the results are for */
 @media (min-width: 761px) {
-  body.tf-shell .app-layout .tf-cardhead > #activeSearchKeywordBadge { display: none !important; }
+  body.tf-shell .app-layout .tf-cardhead > #activeSearchKeywordBadge.is-dup { display: none !important; }
 }
 /* the result count and its summary share a line; the summary's own buttons are text-height */
 @media (min-width: 761px) {
@@ -910,4 +910,14 @@ body.tf-shell .app-layout .tf-tabs .search-progress-text { white-space: nowrap; 
 @media (min-width: 761px) {
   body.tf-shell .app-layout .tf-tabs > #portalSummary .portal-summary__chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
   body.tf-shell .app-layout .tf-tabs > #portalSummary .portal-summary__chip { flex: 0 0 auto; }
+}
+
+/* "Find tenders for <company>": a note beside the keywords says they come from the company profile */
+body.tf-shell .app-layout #focusPillBar .tf-profile-note { flex: none; max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 3px 10px; border-radius: 999px; background: var(--pg-gold-soft, #FDF3D7); color: var(--pg-ink, #0f172a); font-size: 11.5px; font-weight: 600; }
+body.tf-shell .app-layout #focusPillBar .tf-profile-note.hidden { display: none; }
+
+/* Opportunities / Awarded / All sit after the value filter, before Clear all */
+@media (min-width: 761px) {
+  body.tf-shell .app-layout #focusPillBar > #rmStatusPills { order: 1; }
+  body.tf-shell .app-layout #focusPillBar > #btnResetAllFiltersFocus { order: 2; }
 }
