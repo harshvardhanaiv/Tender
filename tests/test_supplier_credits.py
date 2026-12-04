@@ -66,4 +66,11 @@ def test_summary_and_playbook_are_charged_and_refused_without_credits():
 
 
 if __name__ == "__main__":
-    unittest.main()
+    # The tests are plain functions, which unittest.main() does not collect ("NO TESTS RAN", exit 5),
+    # so run them here; a SkipTest (no database, no suppliers) skips that test only.
+    for name, fn in sorted((k, v) for k, v in globals().items() if k.startswith("test_") and callable(v)):
+        try:
+            fn()
+            print(f"ok   {name}")
+        except unittest.SkipTest as exc:
+            print(f"skip {name}: {exc}")
