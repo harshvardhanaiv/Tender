@@ -59,7 +59,8 @@ class _CappedPortals:
 # (Find a Tender's one-request-a-second pace; Scotland's 2.5 to 3 minutes). SEARCH_UNCAPPED_PORTALS= (empty) caps every portal again.
 DEFAULT_UNCAPPED_PORTALS = "find_tender,pcs"
 QUICK_PORTALS = _CappedPortals(os.environ.get("SEARCH_UNCAPPED_PORTALS", DEFAULT_UNCAPPED_PORTALS))
-QUICK_PORTAL_SEC = float(os.environ.get("SEARCH_QUICK_PORTAL_SEC", "30"))
+# 45 s since 4 Dec 2026 (was 30 s, the client's R1.1/R1.6 figure): a little more time for the other portals to answer in full
+QUICK_PORTAL_SEC = float(os.environ.get("SEARCH_QUICK_PORTAL_SEC", "45"))
 # Find a Tender stops asking for more pages this long before its limit, so it ends with its own rows and reason
 _STOP_EARLY_SEC = 4.0
 # Public Contracts Scotland answers slowly (2.5 to 3 minutes for a broad word on live, ~2 MB of page state per result page),
