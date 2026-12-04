@@ -20,7 +20,12 @@
 
      Returns { known, selected, changed }: the known list to save (always the whole catalogue from now on),
      the selection to use, and whether either differs from what was saved. */
-  function reconcileCatalogue({ allIds, newIds = [], known = null, selected = null, hasSavedPrefs = false }) {
+  function reconcileCatalogue({ allIds, newIds = [], known = null, selected = null, hasSavedPrefs = false, defaultIds = [] }) {
+    // A brand-new account (nothing saved, catalogue never shown) starts on the default portals, not on all of them
+    const starters = (defaultIds || []).filter((id) => allIds.includes(id));
+    if (known === null && !hasSavedPrefs && selected === null && starters.length && starters.length < allIds.length) {
+      return { known: allIds.slice(), selected: starters, changed: true };
+    }
     const fresh = new Set(newIds);
     const knownBefore = new Set(known || (hasSavedPrefs ? allIds.filter((id) => !fresh.has(id)) : allIds));
     const unseen = allIds.filter((id) => !knownBefore.has(id));

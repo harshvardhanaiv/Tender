@@ -1366,8 +1366,15 @@ function renderRightmoveFocusFilters() {
       activePortals = PORTALS.filter(p => state.managedCountries.includes(p.country));
       if (activePortals.length === 0) activePortals = PORTALS;
     }
+    const pickerOpen = !!$("popPortals") && !$("popPortals").classList.contains("hidden");
+    const isOn = (p) => !_selectedPortals || _selectedPortals.has(p.id);
+    if (!pickerOpen || !_portalPickerOrder) {
+      _portalPickerOrder = [...activePortals.filter(isOn), ...activePortals.filter((p) => !isOn(p))].map((p) => p.id);
+    }
+    const rank = new Map(_portalPickerOrder.map((id, i) => [id, i]));
+    activePortals = activePortals.slice().sort((a, b) => (rank.has(a.id) ? rank.get(a.id) : 1e3) - (rank.has(b.id) ? rank.get(b.id) : 1e3));
     for (const p of activePortals) {
-      const isSelected = !_selectedPortals || _selectedPortals.has(p.id);
+      const isSelected = isOn(p);
       const flagHtml = typeof getPortalFlagImgHtml === "function" ? getPortalFlagImgHtml(p) : (p.flag || "🌐");
       const displayLabel = p.label || p.id;
       portalHtml += `
@@ -2266,6 +2273,19 @@ const SOURCES_LABEL = Object.fromEntries(PORTALS.map((p) => [p.id, p.label]));
 // switches them on; the user turns one on from the Portals chip, which then keeps it.
 const NEW_PORTAL_IDS = PORTALS.filter((p) => p.isNew).map((p) => p.id);
 
+// What a new account searches until it chooses for itself: the UK-wide portals plus ProContract and NEPO.
+const DEFAULT_PORTAL_IDS = ["find_tender", "contracts_finder", "procontract", "nepo_open", "gca_agreements"];
+
+// The portal picker lists the chosen portals first. The order is fixed while the picker is open, so a pill does
+// not jump away from under the pointer when it is switched on or off; it is worked out again on the next opening.
+let _portalPickerOrder = null;
+document.addEventListener("click", (e) => {
+  if (!e.target.closest || !e.target.closest("#chipPortals")) return;
+  if (!$("popPortals")?.classList.contains("hidden")) return; // closing
+  _portalPickerOrder = null;
+  if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
+}, true);
+
 // ── Portal selection state ──────────────────────────────────────────────
 let _selectedPortals = null; // null means ALL
 
@@ -2852,6 +2872,7 @@ function reconcilePortalCatalogue() {
     known,
     selected: current,
     hasSavedPrefs: "selected_portals" in state.userPrefs || "managed_countries" in state.userPrefs,
+    defaultIds: typeof DEFAULT_PORTAL_IDS !== "undefined" ? DEFAULT_PORTAL_IDS : [],
   });
   if (!out.changed) return;
   if (JSON.stringify(out.selected) !== JSON.stringify(current) && !(typeof location !== "undefined" && /[?&]portals=/.test(location.search))) {
