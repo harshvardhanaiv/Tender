@@ -165,7 +165,7 @@ def test_stopped_at_the_time_limit_says_so_plainly():
         fat.search_find_tender = real
         ps.QUICK_PORTALS = capped
     assert len(rows) == 1
-    assert err == ("Stopped at the 30-second limit before all 6,358 results could be read, so these results are incomplete. "
+    assert err == (f"Stopped at the {int(ps.QUICK_PORTAL_SEC)}-second limit before all 6,358 results could be read, so these results are incomplete. "
                    "Press Retry to search it again."), err
     capped = ps.QUICK_PORTALS
     ps.QUICK_PORTALS = ps._CappedPortals("find_tender")  # a portal taken out of the 30-second rule
