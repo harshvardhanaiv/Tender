@@ -7809,15 +7809,15 @@ async function quickStartSubmit(container) {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": _csrfToken || sessionStorage.getItem("tf_csrf") || "" },
       body: JSON.stringify({
-        id: null, name, profile_text: profileText, is_default: true,
+        // the default only when it is their first company: a quick start must not take the default from another (R3.8)
+        id: null, name, profile_text: profileText, is_default: !(state.companyProfiles || []).length,
         meta_json: JSON.stringify({ org_name: name, country: "GB", cov_country: "GB", cov_region: where, business_type: "", quick_start: true }),
       }),
     });
     const result = await res.json().catch(() => ({}));
     if (!res.ok || !result.id) throw new Error(result.error || "Could not save your profile");
     await loadCompanyProfiles();
-    const isDefaultChecked = true;
-    if (isDefaultChecked || result.is_default || !state.activeProfileId) {
+    if (result.is_default || !state.activeProfileId) {
       state.defaultProfileId = String(result.id);
       state.activeProfileId = String(result.id);
       lsSet(LS_PROFILE, String(result.id));
@@ -17764,7 +17764,10 @@ $("btnUploadCustomTender")?.addEventListener("click", () => (window.openCustomTe
 
 // The companies the "Bid on custom tender" page offers, with the account default preselected.
 window.bidProfileChoices = function () {
-  return { profiles: state.companyProfiles || [], selected: state.defaultProfileId || state.activeProfileId };
+  // the company you are working as, as the bid assistant itself opens with (R3.3); the default only when none is chosen
+  const list = state.companyProfiles || [];
+  const active = list.some((p) => String(p.id) === String(state.activeProfileId)) ? state.activeProfileId : "";
+  return { profiles: list, selected: active || state.defaultProfileId };
 };
 
 // Hand-over from the "Bid on custom tender" page (pages.js): opens the bid assistant with those details and files already in place.
@@ -18226,6 +18229,7 @@ async function cpSaveProfile() {
   if (!data.profile_text) { await showAlert("AI Context is required."); return; }
 
   const isDefaultChecked = document.getElementById("cpIsDefault") ? document.getElementById("cpIsDefault").checked : false;
+  const wasDefaultId = String(state.defaultProfileId || ""); // saving the company that already was the default changes nothing (R3.8)
 
   try {
     const body = {
@@ -18252,7 +18256,9 @@ async function cpSaveProfile() {
     
     // Auto-select the saved profile in the fit bar dropdown and highlight it
     if (result.ok && result.id) {
-      if (isDefaultChecked || result.is_default || !state.activeProfileId) {
+      // Only a company becoming the default (or the first one) is switched to: saving the default again while working as
+      // another company used to switch the whole app back to the default (client feedback R3.8)
+      if ((result.is_default && String(result.id) !== wasDefaultId) || !state.activeProfileId) {
         state.defaultProfileId = String(result.id);
         state.activeProfileId = String(result.id);
         lsSet(LS_PROFILE, String(result.id));
@@ -19348,6 +19354,7 @@ async function cpSaveProfileAndNext() {
   if (!data.profile_text) { await showAlert("AI Context is required."); return; }
 
   const isDefaultChecked = document.getElementById("cpIsDefault") ? document.getElementById("cpIsDefault").checked : false;
+  const wasDefaultId = String(state.defaultProfileId || ""); // saving the company that already was the default changes nothing (R3.8)
 
   try {
     const body = {
@@ -19373,7 +19380,9 @@ async function cpSaveProfileAndNext() {
     await loadCompanyProfiles();
     // Auto-select the saved profile in the fit bar dropdown and highlight it
     if (result.ok && result.id) {
-      if (isDefaultChecked || result.is_default || !state.activeProfileId) {
+      // Only a company becoming the default (or the first one) is switched to: saving the default again while working as
+      // another company used to switch the whole app back to the default (client feedback R3.8)
+      if ((result.is_default && String(result.id) !== wasDefaultId) || !state.activeProfileId) {
         state.defaultProfileId = String(result.id);
         state.activeProfileId = String(result.id);
         lsSet(LS_PROFILE, String(result.id));
@@ -20082,13 +20091,18 @@ function populateHistoryCompanyFilter() {
     state.historyCompanyFilter = defName;
   }
   const currentVal = state.historyCompanyFilter || defName || "all";
-  const companies = new Set();
+  // One entry per company whatever the letter case ("ACME LTD" on an old summary is Acme Ltd): the profile's own spelling wins
+  // (client feedback R3.5; the list showed a company twice)
+  const byLower = new Map();
   (state.companyProfiles || []).forEach(p => {
-    if (p.name && p.name.trim()) companies.add(p.name.trim());
+    const n = (p.name || "").trim();
+    if (n && !byLower.has(n.toLowerCase())) byLower.set(n.toLowerCase(), n);
   });
   (state.historyItems || []).forEach(item => {
-    if (item.company && item.company.trim()) companies.add(item.company.trim());
+    const n = (item.company || "").trim();
+    if (n && !byLower.has(n.toLowerCase())) byLower.set(n.toLowerCase(), n);
   });
+  const companies = new Set(byLower.values());
 
   const sorted = Array.from(companies).sort((a, b) => a.localeCompare(b));
   const hasNoCompany = (state.historyItems || []).some(item => !item.company || !item.company.trim());
@@ -20103,12 +20117,14 @@ function populateHistoryCompanyFilter() {
   }
 
   sel.innerHTML = html;
-  if (currentVal === "all" || currentVal === "__none__" || companies.has(currentVal)) {
-    sel.value = currentVal;
-    state.historyCompanyFilter = currentVal;
-  } else if (defName && companies.has(defName)) {
-    sel.value = defName;
-    state.historyCompanyFilter = defName;
+  const same = (v) => byLower.get(String(v || "").trim().toLowerCase());
+  if (currentVal === "all" || currentVal === "__none__" || same(currentVal)) {
+    const v = currentVal === "all" || currentVal === "__none__" ? currentVal : same(currentVal);
+    sel.value = v;
+    state.historyCompanyFilter = v;
+  } else if (defName && same(defName)) {
+    sel.value = same(defName);
+    state.historyCompanyFilter = same(defName);
   } else {
     sel.value = "all";
     state.historyCompanyFilter = "all";
@@ -20953,7 +20969,7 @@ function abPopulateProfileSelect(selectedProfileId) {
   const defProfile = profiles.find(p => p.is_default) || profiles[0];
   // null keeps an existing shared answer shared: editing one used to move it to the company in use
   const targetId = selectedProfileId === null ? "" : selectedProfileId || abViewProfileId() || (defProfile ? defProfile.id : "");
-  sel.innerHTML = `<option value="">Shared / All Profiles</option>` +
+  sel.innerHTML = `<option value="">Shared by all companies</option>` +
     profiles.map(p => `<option value="${p.id}"${String(p.id) === String(targetId) ? " selected" : ""}>${esc(p.name)}${p.is_default ? " (Default)" : ""}</option>`).join("");
 }
 
@@ -20963,11 +20979,27 @@ function abPopulateProfileFilterSelect() {
   const profiles = state.companyProfiles || [];
   const defProfile = profiles.find(p => p.is_default) || profiles[0];
   const targetId = abState.viewProfile === "" ? "" : abViewProfileId() || (defProfile ? defProfile.id : "");
-  let html = `<option value="">All Profiles</option>`;
+  let html = `<option value="">All companies</option>`;
   profiles.forEach(p => {
     html += `<option value="${p.id}"${String(p.id) === String(targetId) ? " selected" : ""}>${esc(p.name)}${p.is_default ? " (Default)" : ""}</option>`;
   });
   sel.innerHTML = html;
+  abUpdateCompanyNote();
+}
+
+// Says in words whose answers are listed, and where a new answer goes (client feedback R3.1).
+function abUpdateCompanyNote() {
+  const note = $("abCompanyNote");
+  const sel = $("abProfileFilter");
+  if (!note || !sel) return;
+  const p = (state.companyProfiles || []).find((x) => String(x.id) === String(sel.value));
+  note.textContent = p
+    ? `Showing ${p.name}'s answers and the answers shared by all companies. New answers are saved for ${p.name}.`
+    : (() => {
+      const def = (state.companyProfiles || []).find((x) => x.is_default);
+      return def ? `Showing every company's answers. New answers are saved for ${def.name} (the default) unless you choose another.`
+        : "Showing every company's answers.";
+    })();
 }
 
 function abOnCategoryChange() {
@@ -21629,15 +21661,9 @@ function initAnswerBank() {
   $("abProfileFilter")?.addEventListener("change", async (e) => {
     const val = e.target.value;
     abState.viewProfile = val;
-    if (_bidModalHiddenForAnswerBank) {
-      // looking at another company's answers must not change the company in use behind the bid
-    } else if (val) {
-      handleCompanyProfileSelectionChange(val, { makeDefault: false });
-    } else {
-      state.activeProfileId = "";
-      if ($("fitProfileSelect")) $("fitProfileSelect").value = "";
-      lsSet(LS_PROFILE, "");
-    }
+    // Choosing whose answers to look at only changes the Answer Bank (client feedback R3.1, R3.8): it used to switch the
+    // company the whole app works as, and "All companies" cleared the saved company, as the History filter once did.
+    abUpdateCompanyNote();
     await loadAnswerBank();
   });
 
@@ -27748,48 +27774,24 @@ async function previewUserDocument(docId, profileId = null, filename = "") {
   }
 }
 
-async function populateUserDocsCompanyFilter() {
+// Fills the Documents company box from `profiles` in one go (client feedback R3.4: it was cleared, then filled after a network
+// wait, so two loads close together listed every company twice). One option per company id, whatever is passed in.
+function populateUserDocsCompanyFilter(profiles) {
   const filter = $("userDocsCompanyFilter");
   if (!filter) return;
-
   const currentVal = filter.value || "";
-  filter.innerHTML = `
-    <option value="all">📁 All Documents</option>
-  `;
+  const seen = new Set();
+  const list = (profiles || []).filter((p) => p && p.id != null && !seen.has(String(p.id)) && seen.add(String(p.id)));
+  const opts = [new Option("📁 All Documents", "all"), new Option("Global", "global")];
+  list.forEach((p) => opts.push(new Option(p.is_default ? `${p.name} (Default)` : p.name, String(p.id))));
+  filter.replaceChildren(...opts);
 
-  try {
-    const res = await fetch("/api/company-profiles");
-    if (!res.ok) return;
-    const data = await res.json();
-    if (data.ok && Array.isArray(data.profiles)) {
-      state.companyProfiles = data.profiles;
-      const defProfile = data.profiles.find(p => p.is_default) || data.profiles[0];
-      if (defProfile && !state.defaultProfileId) {
-        state.defaultProfileId = String(defProfile.id);
-      }
-      data.profiles.forEach(p => {
-        const opt = document.createElement("option");
-        opt.value = String(p.id);
-        opt.textContent = p.is_default ? `${p.name} (Default)` : p.name;
-        filter.appendChild(opt);
-      });
-    }
-
-    const defProfile = (state.companyProfiles || []).find(p => p.is_default) ||
-                       (state.companyProfiles || []).find(p => String(p.id) === String(state.defaultProfileId || state.activeProfileId));
-    const targetId = defProfile ? String(defProfile.id) : (state.activeProfileId || state.defaultProfileId);
-
-    const wanted = state.docsProfileWanted;
-    state.docsProfileWanted = "";
-    if (wanted && (state.companyProfiles || []).some(p => String(p.id) === String(wanted))) {
-      filter.value = String(wanted);
-    } else if (currentVal && currentVal !== "all" && (state.companyProfiles || []).some(p => String(p.id) === String(currentVal))) {
-      filter.value = String(currentVal);
-    } else {
-      // Open on "All Documents": a company filter would hide documents that belong to no company (the list looked empty)
-      filter.value = "all";
-    }
-  } catch {/* ignore */ }
+  const wanted = state.docsProfileWanted;
+  state.docsProfileWanted = "";
+  const has = (v) => list.some((p) => String(p.id) === String(v));
+  if (wanted && has(wanted)) filter.value = String(wanted);
+  else if (currentVal === "global" || (currentVal && currentVal !== "all" && has(currentVal))) filter.value = currentVal;
+  else filter.value = "all"; // a company filter would hide documents that belong to no company (the list looked empty)
 }
 
 function filterAndRenderUserDocuments() {
@@ -27814,12 +27816,6 @@ function renderDocFilterChips() {
   const sel = $("userDocsCompanyFilter");
   if (!box || !sel) return;
   const all = state.userDocuments || [];
-  if (![...sel.options].some(o => o.value === "global")) {
-    const o = document.createElement("option");
-    o.value = "global";
-    o.textContent = "Global";
-    sel.insertBefore(o, sel.options[1] || null);
-  }
   const countFor = (v) => v === "all" ? all.length
     : v === "global" ? all.filter(d => d.type !== "profile").length
     : all.filter(d => d.type === "profile" && String(d.profile_id) === v).length;
@@ -27838,17 +27834,34 @@ function renderDocFilterChips() {
   });
 }
 
+let _userDocsLoadSeq = 0;
 async function loadUserDocuments() {
   const list = $("profileDocsList");
   if (!list) return;
+  const seq = ++_userDocsLoadSeq; // only the newest load draws: an older one finishing late must not add to it (R3.4)
 
-  list.innerHTML = `<div class="profile-doc-loading"><span class="fit-card__spinner" style="margin-right:8px; vertical-align: middle;"></span>Loading documents…</div>`;
+  // Companies already known are listed at once; the list and the documents are then fetched together, not one after the other.
+  if (Array.isArray(state.companyProfiles) && state.companyProfiles.length) populateUserDocsCompanyFilter(state.companyProfiles);
+  if (!(state.userDocuments || []).length) {
+    list.innerHTML = `<div class="profile-doc-loading"><span class="fit-card__spinner" style="margin-right:8px; vertical-align: middle;"></span>Loading documents…</div>`;
+  } else {
+    filterAndRenderUserDocuments();
+  }
   try {
-    await populateUserDocsCompanyFilter();
-
-    const res = await fetch(`/api/user-documents`);
-    if (!res.ok) throw new Error("Failed to load documents");
-    const data = await res.json();
+    const [profRes, docsRes] = await Promise.all([
+      fetch("/api/company-profiles").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch("/api/user-documents"),
+    ]);
+    if (seq !== _userDocsLoadSeq) return;
+    if (profRes && profRes.ok && Array.isArray(profRes.profiles)) {
+      state.companyProfiles = profRes.profiles;
+      const defProfile = profRes.profiles.find((p) => p.is_default) || profRes.profiles[0];
+      if (defProfile && !state.defaultProfileId) state.defaultProfileId = String(defProfile.id);
+    }
+    populateUserDocsCompanyFilter(state.companyProfiles);
+    if (!docsRes.ok) throw new Error("Failed to load documents");
+    const data = await docsRes.json();
+    if (seq !== _userDocsLoadSeq) return;
     if (data.ok) {
       state.userDocuments = data.documents || [];
       filterAndRenderUserDocuments();
@@ -27856,7 +27869,7 @@ async function loadUserDocuments() {
       list.innerHTML = `<div class="profile-doc-error">Error: ${esc(data.error)}</div>`;
     }
   } catch (err) {
-    list.innerHTML = `<div class="profile-doc-error">Error: ${esc(err.message)}</div>`;
+    if (seq === _userDocsLoadSeq) list.innerHTML = `<div class="profile-doc-error">Error: ${esc(err.message)}</div>`;
   }
 }
 

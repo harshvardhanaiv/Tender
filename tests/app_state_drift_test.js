@@ -322,7 +322,8 @@ test("every picker outside the filter bar asks for makeDefault: false", () => {
   );
   // Release 5 (QA new defect 5): the bid picker is for THIS bid and no longer routes through the shared handler.
   // Release 7 re-test: a filter on History only filters History and no longer calls the shared handler.
-  assert.equal(callers.length - keepsDefault.length, 3, "analysis, answer bank and buyer recommendations each pass makeDefault: false");
+  // Client feedback R3.1/R3.8: the Answer Bank's company box only chooses whose answers are listed, and no longer calls it either.
+  assert.equal(callers.length - keepsDefault.length, 2, "analysis and buyer recommendations each pass makeDefault: false");
 });
 
 test("saving a profile auto-selects it only when it is becoming the default", () => {
@@ -333,7 +334,9 @@ test("saving a profile auto-selects it only when it is becoming the default", ()
     const indent = (s) => s.match(/^\s*/)[0].length;
     let j = i - 1;
     while (j > 0 && !(/^\s*if \(/.test(appLines[j]) && indent(appLines[j]) < indent(appLines[i]))) j -= 1;
-    assert.ok(/isDefaultChecked \|\| result\.is_default \|\| !state\.activeProfileId/.test(appLines[j]),
+    // R3.8: only a company that is becoming the default (not the default saved again) or the first company is switched to
+    assert.ok(/\(result\.is_default && String\(result\.id\) !== wasDefaultId\) \|\| !state\.activeProfileId/.test(appLines[j])
+      || /^\s*if \(result\.is_default \|\| !state\.activeProfileId\)/.test(appLines[j]),
       `line ${i + 1}: autoSelectFitProfile(result.id) must sit inside the "becoming the default" check, found: ${appLines[j].trim()}`);
   }
 });

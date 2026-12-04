@@ -97,6 +97,15 @@
   function profileOf() {
     const sel = document.getElementById("userDocsCompanyFilter");
     const st = typeof state !== "undefined" ? state : null; // app.js keeps its state in a top-level const, not on window
+    // Starter packs go to the company shown in the Answer Bank ("All companies" there: shared by all), not to the company
+    // the rest of the app is working as (client feedback R3.2)
+    const ab = document.getElementById("abProfileFilter");
+    const abOpen = ab && !document.getElementById("abModal")?.classList.contains("hidden");
+    if (ctl.mode === "starters" && abOpen) {
+      const lst = (st && st.companyProfiles) || [];
+      const hit = lst.find((x) => String(x.id) === String(ab.value));
+      return { id: hit ? String(hit.id) : null, name: hit ? hit.name : "" };
+    }
     const v = ctl.mode === "policies" && sel && /^\d+$/.test(sel.value) ? sel.value : (st && (st.activeProfileId || st.defaultProfileId)) || "";
     const list = (st && st.companyProfiles) || [];
     const p = list.find((x) => String(x.id) === String(v));
@@ -161,7 +170,7 @@
     show("Answer Bank starter packs", `<p class="pl-hint">Loading…</p>`);
     try {
       if (!ctl.packs) ctl.packs = (await api2("GET", "/api/answer-starters")).packs;
-      show("Answer Bank starter packs", `<p class="pl-hint">Standard tender questions with an editable first answer, to add to your Answer Bank in one click.</p>${packsHtml(ctl.packs)}<div id="plNote" class="pl-note" role="status"></div>`);
+      show("Answer Bank starter packs", `<p class="pl-hint">Standard tender questions with an editable first answer, to add to your Answer Bank in one click.</p>${companyPickHtml()}${packsHtml(ctl.packs)}<div id="plNote" class="pl-note" role="status"></div>`);
     } catch (e) { show("Answer Bank starter packs", `<p class="pl-error" role="alert">${esc(e.message)}</p>`); }
   }
 
@@ -188,12 +197,22 @@
     ctl.busy = false;
   }
 
+  // Which company the starter answers are added for, named and changeable before adding (R3.2).
+  function companyPickHtml() {
+    const st = typeof state !== "undefined" ? state : null;
+    const lst = (st && st.companyProfiles) || [];
+    if (!lst.length) return "";
+    const opts = [`<option value=""${ctl.profileId ? "" : " selected"}>Shared by all companies</option>`]
+      .concat(lst.map((p) => `<option value="${esc(String(p.id))}"${String(p.id) === String(ctl.profileId) ? " selected" : ""}>${esc(p.name)}${p.is_default ? " (Default)" : ""}</option>`));
+    return `<label class="pl-company"><span>Add the answers for</span><select data-pl-company>${opts.join("")}</select></label>`;
+  }
+
   async function addPack(key, btn) {
     btn.disabled = true;
     const note = ctl.el.querySelector("#plNote");
     try {
       const r = await api2("POST", "/api/answer-starters/" + encodeURIComponent(key) + "/add", { profile_id: ctl.profileId });
-      if (note) note.textContent = r.added + " added" + (r.skipped ? ", " + r.skipped + " already in your bank" : "") + ". Open the Answer Bank to edit them.";
+      if (note) note.textContent = r.added + " added" + (ctl.company ? " for " + ctl.company : " as shared answers") + (r.skipped ? ", " + r.skipped + " already in your bank" : "") + ". Open the Answer Bank to edit them.";
       if (typeof window.loadAnswerBank === "function") window.loadAnswerBank();
     } catch (e) {
       if (note) note.textContent = e.message;
@@ -239,6 +258,10 @@
         const w = e.target.closest("[data-pl-write]");
         if (w) return write(w.getAttribute("data-pl-write"), w);
         const pk = e.target.closest("[data-pl-pack]");
+        if (pk) {
+          const cs = ctl.el.querySelector("[data-pl-company]");
+          if (cs) { ctl.profileId = cs.value || null; ctl.company = cs.value ? cs.selectedOptions[0].textContent.replace(/ \(Default\)$/, "") : ""; }
+        }
         if (pk) addPack(pk.getAttribute("data-pl-pack"), pk);
       });
       document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !ctl.el.classList.contains("hidden")) ctl.el.classList.add("hidden"); });

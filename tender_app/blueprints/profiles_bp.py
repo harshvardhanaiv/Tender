@@ -85,6 +85,13 @@ def api_save_company_profile():
         existing_count = cursor.fetchone()[0]
         if existing_count == 0 or (profile_id and existing_count == 1):
             is_default = True
+        if profile_id and not is_default:
+            # Saving the default company with the box unticked keeps it the default (client feedback R3.8): the default
+            # changes only when another company is made the default. It used to fall to the oldest company instead.
+            cursor.execute("SELECT COALESCE(is_default, FALSE) FROM company_profiles WHERE id = %s AND username = %s", (profile_id, username))
+            row = cursor.fetchone()
+            if row and row[0]:
+                is_default = True
 
         if is_default:
             cursor.execute("UPDATE company_profiles SET is_default = FALSE WHERE username = %s", (username,))

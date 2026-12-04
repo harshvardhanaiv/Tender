@@ -51,7 +51,7 @@
   <link rel="stylesheet" href="/mobile.css?v=4" />
   <link rel="stylesheet" href="/responsive-fixes.css?v=21" />
   <link rel="stylesheet" href="/growth-studio.css?v=20" />
-  <link rel="stylesheet" href="/pages.css?v=44" />
+  <link rel="stylesheet" href="/pages.css?v=45" />
   <link rel="stylesheet" href="/workspace.css?v=12" />
   <link rel="stylesheet" href="/funding.css?v=25" />
   <link rel="stylesheet" href="/tooltips.css?v=1" />
@@ -1888,6 +1888,12 @@
         <div class="ab-header__left">
           <h2 class="ab-header__title" id="abModalTitle">Answer Bank</h2>
           <span class="ab-header__sub">Pre-written answers that auto-fill your bid responses</span>
+          <!-- whose answers are shown, at the top where it is seen (client feedback R3.1; it was a "Profile" box in the footer) -->
+          <div class="ab-company">
+            <label for="abProfileFilter" class="ab-company__label">Company</label>
+            <select id="abProfileFilter" class="ab-company__select"></select>
+            <span id="abCompanyNote" class="ab-company__note"></span>
+          </div>
         </div>
         <button type="button" id="abClose" class="ab-close-btn" aria-label="Close">✕</button>
       </div>
@@ -1921,10 +1927,6 @@
           <span class="ab-legend__item"><span class="ab-legend__dot ab-legend__dot--green"></span>Has answers</span>
           <span class="ab-legend__item"><span class="ab-legend__dot ab-legend__dot--dashed"></span>Empty — click to add</span>
         </div>
-        <div class="ab-footer__profile">
-          <label for="abProfileFilter">Profile:</label>
-          <select id="abProfileFilter" class="ab-footer__profile-select"></select>
-        </div>
       </div>
     </div>
   </div>
@@ -1952,9 +1954,9 @@
             </div>
           </div>
           <div class="ab-form__field">
-            <label class="ab-form__label" for="abFldProfile">Company Profile</label>
+            <label class="ab-form__label" for="abFldProfile">Used for which company</label>
             <select class="ab-form__select" id="abFldProfile">
-              <option value="">Shared / All Profiles</option>
+              <option value="">Shared by all companies</option>
             </select>
           </div>
           <div class="ab-form__field">
@@ -2470,7 +2472,7 @@
           <div class="ct-main">
             <section class="pg-card ct-panel is-active" data-ct-panel="1">
               <h2>Tender details</h2>
-              <label class="pg-field" id="ctProfileField" hidden><span>Company bidding for this tender</span><select id="ctInProfile"></select></label>
+              <label class="pg-field" id="ctProfileField" hidden><span>Company bidding for this tender</span><select id="ctInProfile"></select><small class="ct-hint">Its company profile, documents and Answer Bank answers are used to write the bid .</small></label>
               <label class="pg-field"><span>Tender title</span><input type="text" id="ctInTitle" maxlength="300" placeholder="e.g. Digital records management service" autocomplete="off"></label>
               <div class="pg-row">
                 <label class="pg-field"><span>Buyer</span><input type="text" id="ctInBuyer" maxlength="200" placeholder="e.g. Sample Council" autocomplete="off"></label>
@@ -3648,12 +3650,12 @@
   <script src="/answer-bank-assist.js?v=2"></script>
   <script src="/location-pin.js?v=4"></script>
   <script src="/place-suggest.js?v=1"></script>
-  <script src="/app.js?v=351"></script>
+  <script src="/app.js?v=352"></script>
   <script src="/planning.js?v=26"></script>
   <script src="/funding.js?v=12"></script>
   <script src="/grants-board.js?v=1"></script>
   <script src="/funding-ai.js?v=8"></script>
-  <script src="/policy-lib.js?v=3"></script>
+  <script src="/policy-lib.js?v=4"></script>
   <script src="/responsive-fixes.js?v=1" defer></script>
   <script src="/tooltips.js?v=5"></script>
   <script src="/connections.js?v=28"></script>
@@ -3663,7 +3665,7 @@
   <script src="/growth-inbox.js?v=5"></script>
   <script src="/growth-studio.js?v=27"></script>
   <script src="/email-outreach.js?v=5"></script>
-  <script src="/pages.js?v=12" defer></script>
+  <script src="/pages.js?v=13" defer></script>
   <script src="/shell.js?v=8"></script>
   <script src="/search-filters.js?v=16"></script>
   <script src="/getting-started.js?v=1"></script>
