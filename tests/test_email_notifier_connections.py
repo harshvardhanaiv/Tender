@@ -54,6 +54,8 @@ class FakeCursor:
         s = " ".join(sql.split())
         if re.search(r"SELECT id FROM saved_searches", s):
             self._rows = [(7,)]
+        elif re.search(r"SELECT id, query FROM recent_searches", s):
+            self._rows = [(9, "zzprobe")]  # the query comes back too, to leave out searches muted in Saved searches
         elif re.search(r"SELECT id FROM recent_searches", s):
             self._rows = [(9,)]
         elif re.search(r"SELECT query, scope FROM (saved|recent)_searches", s):

@@ -50,9 +50,9 @@ test("the banner counts rows, shows 'Changed N times' and dismisses a whole grou
   assert.ok(app.includes('data-deep-alert-dismiss="${g.ids.join(",")}"') && app.includes("for (const id of ids) await fetch(\"/api/deep-alerts/dismiss\""));
 });
 
-test("the AIV dashboard menu entry starts hidden and only an admin gets it back", () => {
-  assert.ok(/<button id="btnAivDashboard" class="tf-nav hidden"/.test(index));
-  assert.ok(app.includes('document.getElementById("btnAivDashboard")?.classList.toggle("hidden", !state.isAdmin)'));
+test("the AIV dashboard menu entry is shown to every signed-in user (since f09bae9; it was admin-only)", () => {
+  assert.ok(/<button id="btnAivDashboard" class="tf-nav"/.test(index), "the menu entry is not hidden by default");
+  assert.ok(!app.includes('document.getElementById("btnAivDashboard")?.classList.toggle("hidden", !state.isAdmin)'), "it is no longer hidden from non-admins");
 });
 
 test("the answer plan shows the buyer's limit beside the target, and the learned panel shows the past-bid advice", () => {
