@@ -262,8 +262,9 @@ const state = {
   valueMin: null, // number | null — min estimated value filter
   valueMax: null, // number | null — max estimated value filter
   valueIncludeUnstated: true, // a value range keeps notices that state no value, and labels them
-  distanceIncludeUnknown: true,
-  distanceStrict: false,
+  // R2.4: a distance limit keeps only notices known to be inside it; the bar above the results offers the rest back
+  distanceIncludeUnknown: false,
+  distanceStrict: true,
   distanceFromManual: false,
   view: "table", // "table" | "card"
   currentPage: 1,
@@ -3758,7 +3759,8 @@ async function applyDistanceControls() {
   }
   if (origin) {
     if (state.distanceFromManual) lsSet(LS_DISTANCE_FROM, text);
-    const unknownNote = state.distanceIncludeUnknown ? " Notices with no known place stay in the list." : " Notices with no known place are hidden.";
+    const unknownNote = (state.distanceIncludeUnknown ? " Notices with no known place stay in the list." : " Notices with no known place are hidden.")
+      + (state.distanceStrict ? " So are areas that only partly reach the limit." : " Areas that partly reach the limit stay in.");
     setDistanceStatus(`Within ${miles} miles of ${text}${distanceFromWhose(text)}, in a straight line.${unknownNote}`);
   } else if (!(miles > 0)) {
     setDistanceStatus(text ? `Measuring from ${text}${distanceFromWhose(text)}. Now choose a distance under Within.` : "");
@@ -3820,12 +3822,12 @@ function initDistanceFilter() {
 function resetDistanceFilter() {
   _distanceAsk = (_distanceAsk || 0) + 1;
   state.distanceMiles = 0;
-  state.distanceIncludeUnknown = true;
-  state.distanceStrict = false;
+  state.distanceIncludeUnknown = false;
+  state.distanceStrict = true;
   state.distanceFromManual = false;
   if ($("rmDistanceMiles")) $("rmDistanceMiles").value = "0";
-  if ($("rmDistanceIncludeUnknown")) $("rmDistanceIncludeUnknown").checked = true;
-  if ($("rmDistanceStrict")) $("rmDistanceStrict").checked = false;
+  if ($("rmDistanceIncludeUnknown")) $("rmDistanceIncludeUnknown").checked = false;
+  if ($("rmDistanceStrict")) $("rmDistanceStrict").checked = true;
   setDistanceStatus("");
 }
 
@@ -6765,13 +6767,23 @@ function filteredAndSortedRows() {
 
   // Within N miles of the reader's own place.
   if (typeof distanceFilterOn === "function" && distanceFilterOn()) {
+    const hidden = { unknown: 0, partly: 0 };
     rows = rows.filter((row) => {
       row._distance = TenderDistance.evaluate(tenderLocator.get(row), state.distanceOrigin, state.distanceMiles);
-      return row._distance.state !== "out"
-        && (state.distanceIncludeUnknown !== false || row._distance.state !== "unknown" || !tenderLocator.asked(row))
-        && (!state.distanceStrict || !row._distance.partly);
+      if (row._distance.state === "out") return false;
+      if (state.distanceIncludeUnknown === false && row._distance.state === "unknown" && tenderLocator.asked(row)) {
+        hidden.unknown += 1;
+        return false;
+      }
+      if (state.distanceStrict && row._distance.partly) {
+        hidden.partly += 1;
+        return false;
+      }
+      return true;
     });
+    state.distanceHidden = hidden;
   } else {
+    state.distanceHidden = null;
     for (const r of rows) {
       if (r && r._distance) delete r._distance;
     }
@@ -7838,6 +7850,13 @@ function hiddenByFilters() {
 function relaxFilter(key) {
   const keys = key === "all" ? ["value", "date", "status", "fit", "distance"] : [key];
   if (keys.includes("distance")) resetDistanceFilter();
+  if (keys.includes("distance-unknown") || keys.includes("distance-partly")) {
+    if (keys.includes("distance-unknown")) state.distanceIncludeUnknown = true;
+    if (keys.includes("distance-partly")) state.distanceStrict = false;
+    if ($("rmDistanceIncludeUnknown")) $("rmDistanceIncludeUnknown").checked = state.distanceIncludeUnknown !== false;
+    if ($("rmDistanceStrict")) $("rmDistanceStrict").checked = !!state.distanceStrict;
+    if (typeof applyDistanceControls === "function") applyDistanceControls();
+  }
   if (keys.includes("valuemax")) {
     ["rmValueMax", "valueMax"].forEach((id) => { if ($(id)) $(id).value = ""; });
     state.valueMax = null;
@@ -7882,6 +7901,7 @@ function renderRows() {
 
   const allRows = filteredAndSortedRows();
   if (typeof renderValueHiddenHint === "function") renderValueHiddenHint(allRows.length);
+  if (typeof renderDistanceHiddenHint === "function") renderDistanceHiddenHint();
   const totalCount = allRows.length;
 
   if (!state.currentPage) state.currentPage = 1;
@@ -12759,6 +12779,31 @@ function renderValueHiddenHint(shownCount) {
   }
   el.innerHTML = `<span><strong>${hidden.toLocaleString()}</strong> more tender${hidden === 1 ? "" : "s"} above your maximum value</span>`
     + `<button type="button" class="btn btn--small btn--secondary" data-relax-filter="valuemax">Show ${hidden === 1 ? "it" : "them"}</button>`;
+}
+
+// What the distance limit left out besides the notices beyond it (R2.4): those with no known place, and areas whose centre
+// is beyond the limit although part of them reaches inside it. Each can be shown again with one click.
+function renderDistanceHiddenHint() {
+  let el = document.getElementById("distanceHiddenHint");
+  const h = state.distanceHidden || { unknown: 0, partly: 0 };
+  if (!h.unknown && !h.partly) {
+    if (el) el.remove();
+    return;
+  }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "distanceHiddenHint";
+    el.className = "value-hidden-hint";
+    const anchor = $("resultsGrid");
+    if (anchor) anchor.insertAdjacentElement("beforebegin", el);
+  }
+  const n = (k) => k.toLocaleString();
+  const bits = [];
+  if (h.unknown) bits.push(`<span><strong>${n(h.unknown)}</strong> with no known place</span>`
+    + `<button type="button" class="btn btn--small btn--secondary" data-relax-filter="distance-unknown">Show ${h.unknown === 1 ? "it" : "them"}</button>`);
+  if (h.partly) bits.push(`<span><strong>${n(h.partly)}</strong> only partly in range (the area's centre is further away)</span>`
+    + `<button type="button" class="btn btn--small btn--secondary" data-relax-filter="distance-partly">Show ${h.partly === 1 ? "it" : "them"}</button>`);
+  el.innerHTML = `<span>Hidden by the distance limit:</span> ${bits.join(" ")}`;
 }
 
 function initStatusPills() {

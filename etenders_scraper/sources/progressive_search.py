@@ -40,16 +40,28 @@ FULL_LIST_BUDGET_SEC = float(os.environ.get("SEARCH_PORTAL_FULL_TIMEOUT_SEC", "1
 # Find a Tender answers in a few seconds when healthy, but every request this server makes to it waits its turn
 # (one a second, more after an HTTP 429), so under load 45 s ran out while the search was still queueing.
 _FIRST_PAGE_BUDGET_OVERRIDES = {"etenders_ni": 100.0, "pcs": 180.0}
-# The portals the client searches for England must be finished with inside 30 s (client feedback, 3 Dec: R1.1, R1.6),
-# however many phrases: what has arrived by then is shown, otherwise the saved results with their time, and Retry
-# asks again. No longer wait for these. A late answer's rows are still kept.
-QUICK_PORTALS = frozenset({"find_tender", "contracts_finder", "procontract", "gca_agreements"})
+# Every portal must be finished with inside 30 s (client feedback, 3 Dec: R1.1, R1.6), however many phrases: what has
+# arrived by then is shown, otherwise the saved results with their time, and Retry asks again. No extra wait either.
+# The portal's request is not cancelled: a late answer's rows are still kept and saved, so the next search starts from
+# them. The longer limits below are what a portal would get if it were taken out of the 30 s rule with
+# SEARCH_UNCAPPED_PORTALS (comma-separated portal ids), e.g. Public Contracts Scotland, which needs 2.5 to 3 minutes.
+class _CappedPortals:
+    """Every portal id, except those listed in SEARCH_UNCAPPED_PORTALS. Tests may swap in a plain set."""
+
+    def __init__(self, uncapped: str = ""):
+        self.uncapped = frozenset(s.strip() for s in uncapped.split(",") if s.strip())
+
+    def __contains__(self, source_id: object) -> bool:
+        return source_id not in self.uncapped
+
+
+QUICK_PORTALS = _CappedPortals(os.environ.get("SEARCH_UNCAPPED_PORTALS", ""))
 QUICK_PORTAL_SEC = float(os.environ.get("SEARCH_QUICK_PORTAL_SEC", "30"))
 # Find a Tender stops asking for more pages this long before its limit, so it ends with its own rows and reason
 _STOP_EARLY_SEC = 4.0
 # Public Contracts Scotland answers slowly (2.5 to 3 minutes for a broad word on live, ~2 MB of page state per result page),
-# so it gets 3 minutes for its first page and 10 minutes to finish listing (every other portal has 150 s), and keeps the rows
-# it had if it still runs out.
+# so, when it is taken out of the 30 s rule, it gets 3 minutes for its first page and 10 minutes to finish listing (every other
+# portal has 150 s), and keeps the rows it had if it still runs out.
 # Contracts Finder has no keyword filter, so a cold search downloads its whole 180-day feed (about 400 pages) in three
 # parallel windows, roughly 3 to 4 minutes, streaming matches into the results as they arrive.
 _FULL_LIST_BUDGET_OVERRIDES = {"pcs": 600.0, "contracts_finder": 420.0}

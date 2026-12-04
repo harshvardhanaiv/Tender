@@ -1,8 +1,8 @@
 """How long a search waits for each portal.
 
-Public Contracts Scotland answers slowly: 2.5 to 3 minutes for a broad word on live ("construction", "balfour beatty"), so the 45 s / 150 s every portal
-gets marked it "timed out" or kept the search waiting. It now has 3 minutes for its first page and 10 minutes to finish listing; the other portals
-keep their limits.
+Every portal is finished with inside 30 s, however many phrases (client feedback R1.1, R1.6). A portal taken out of that rule with
+SEARCH_UNCAPPED_PORTALS gets its longer limits back: Public Contracts Scotland answers slowly (2.5 to 3 minutes for a broad word on live),
+so it then has 3 minutes for its first page and 10 minutes to finish listing.
 Run: python tests/test_portal_time_budgets.py
 """
 import os
@@ -10,34 +10,69 @@ import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
+from etenders_scraper.sources import progressive_search as ps
 from etenders_scraper.sources.progressive_search import first_page_budget, full_list_budget
 
+ALL_PORTALS = ("find_tender", "contracts_finder", "procontract", "gca_agreements", "pcs", "sell2wales", "etenders_ie",
+               "etenders_ni", "eu_supply_ctm", "bravo", "nepo_open", "unknown_portal")
 
+
+def uncapped(fn):
+    """Runs a check with every portal taken out of the 30 s rule, as SEARCH_UNCAPPED_PORTALS would."""
+    def run():
+        capped, ps.QUICK_PORTALS = ps.QUICK_PORTALS, ps._CappedPortals(",".join(ALL_PORTALS))
+        try:
+            fn()
+        finally:
+            ps.QUICK_PORTALS = capped
+    run.__name__ = fn.__name__
+    return run
+
+
+def test_every_portal_is_done_within_30_seconds():
+    for sid in ALL_PORTALS:
+        for phrases in (1, 3, 5):
+            assert first_page_budget(sid, phrases) == 30 and full_list_budget(sid, phrases) == 30, (sid, phrases)
+    print("ok    test_every_portal_is_done_within_30_seconds")
+
+
+def test_a_portal_can_be_taken_out_of_the_30_second_rule():
+    capped, ps.QUICK_PORTALS = ps.QUICK_PORTALS, ps._CappedPortals(" pcs , ")
+    try:
+        assert first_page_budget("pcs") == 180 and full_list_budget("pcs") == 600
+        assert first_page_budget("sell2wales") == 30 and full_list_budget("find_tender") == 30
+    finally:
+        ps.QUICK_PORTALS = capped
+    print("ok    test_a_portal_can_be_taken_out_of_the_30_second_rule")
+
+
+@uncapped
 def test_public_contracts_scotland_gets_longer():
     assert first_page_budget("pcs") >= 180
     assert full_list_budget("pcs") >= 600
     print("ok    test_public_contracts_scotland_gets_longer")
 
 
+@uncapped
 def test_other_portals_keep_their_limits():
     assert first_page_budget("sell2wales") == 45 and full_list_budget("sell2wales") == 150
     assert first_page_budget("etenders_ni") == 100
     print("ok    test_other_portals_keep_their_limits")
 
 
-def test_the_england_portals_are_done_within_30_seconds():
-    for sid in ("find_tender", "contracts_finder", "procontract", "gca_agreements"):
-        for phrases in (1, 5):
-            assert first_page_budget(sid, phrases) == 30 and full_list_budget(sid, phrases) == 30, sid
-    print("ok    test_the_england_portals_are_done_within_30_seconds")
-
-
 def test_listing_never_gets_less_time_than_the_first_page():
-    for sid in ("pcs", "find_tender", "sell2wales", "procontract", "etenders_ni", "contracts_finder", "etenders_ie", "gca_agreements", "unknown_portal"):
+    for sid in ALL_PORTALS:
         assert full_list_budget(sid) >= first_page_budget(sid), sid
+
+    def longer_limits():
+        for sid in ALL_PORTALS:
+            for phrases in (1, 3):
+                assert full_list_budget(sid, phrases) >= first_page_budget(sid, phrases), (sid, phrases)
+    uncapped(longer_limits)()
     print("ok    test_listing_never_gets_less_time_than_the_first_page")
 
 
+@uncapped
 def test_several_phrases_get_longer():
     assert first_page_budget("sell2wales", 3) >= 105 and full_list_budget("sell2wales", 3) == 300
     assert first_page_budget("pcs", 3) == 360 and full_list_budget("pcs", 3) == 600
@@ -80,10 +115,12 @@ def test_ireland_reads_each_phrase():
 
 
 if __name__ == "__main__":
+    test_every_portal_is_done_within_30_seconds()
+    test_a_portal_can_be_taken_out_of_the_30_second_rule()
     test_several_phrases_get_longer()
     test_comma_phrases_are_alternatives_on_loose_portals()
     test_ireland_reads_each_phrase()
     test_public_contracts_scotland_gets_longer()
     test_other_portals_keep_their_limits()
     test_listing_never_gets_less_time_than_the_first_page()
-    print("6 passed, 0 skipped, 0 failed")
+    print("8 passed, 0 skipped, 0 failed")
