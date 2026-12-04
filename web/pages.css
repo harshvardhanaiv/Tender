@@ -912,9 +912,9 @@ body.tf-shell .app-layout .tf-tabs .search-progress-text { white-space: nowrap; 
   body.tf-shell .app-layout .tf-tabs > #portalSummary .portal-summary__chip { flex: 0 0 auto; }
 }
 
-/* "Find tenders for <company>": a note beside the keywords says they come from the company profile */
-body.tf-shell .app-layout #focusPillBar .tf-profile-note { flex: none; max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 3px 10px; border-radius: 999px; background: var(--pg-gold-soft, #FDF3D7); color: var(--pg-ink, #0f172a); font-size: 11.5px; font-weight: 600; }
-body.tf-shell .app-layout #focusPillBar .tf-profile-note.hidden { display: none; }
+/* "Find tenders for <company>": a note beside the keyword chips says the keywords come from the company profile */
+.results-profile-note { flex: 0 0 auto; align-self: center; margin-left: 4px; padding: 3px 10px; border-radius: 999px; background: var(--pg-gold-soft, #FDF3D7); color: var(--pg-ink, #0f172a); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.results-total > .results-profile-note { align-self: baseline; }
 
 /* Opportunities / Awarded / All sit after the value filter, before Clear all */
 @media (min-width: 761px) {

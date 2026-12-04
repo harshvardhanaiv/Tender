@@ -5056,6 +5056,7 @@ function updateResultsTotal(rowsNow) {
   const shownQ = (state.searchedQ || state.q || "").trim();
   const searchTerms = typeof SearchCache !== "undefined" && shownQ
     ? SearchCache.splitTerms(parseKeywordQuery(shownQ, state.keywordScope || "all").query) : [];
+  const profileNote = typeof profileSearchNoteHtml === "function" ? profileSearchNoteHtml() : "";
   if (searchTerms.length > 1) {
     const picked = state.termFilter;
     state.termFilter = null;
@@ -5064,7 +5065,10 @@ function updateResultsTotal(rowsNow) {
     const counts = SearchCache.termCounts(base, searchTerms, rowHasTerm);
     html += `<div class="results-terms" role="group" aria-label="Filter by search term">`
       + counts.map((c) => `<button type="button" class="term-chip${picked === c.term ? " is-active" : ""}" data-term="${esc(c.term)}" aria-pressed="${picked === c.term}" title="${esc(c.term)}"><span>${esc(c.term)}</span> <b>${c.count.toLocaleString()}</b></button>`).join("")
+      + profileNote
       + `</div>`;
+  } else {
+    html += profileNote;
   }
   // Only the first five phrases are searched, and a phrase with no commas needs every one of its words: say so
   if (typeof SearchCache !== "undefined" && SearchCache.queryAdvice) {
@@ -5099,18 +5103,26 @@ function setProfileSearch(q, name) {
   } catch (_) { /* storage blocked */ }
   updateProfileSearchNote();
 }
-function updateProfileSearchNote() {
-  const el = $("rmProfileSearchNote");
-  if (!el) return;
+function profileSearchFor(q) {
   if (state.profileSearch === undefined) {
     try { state.profileSearch = JSON.parse(sessionStorage.getItem(SS_PROFILE_SEARCH) || "null"); } catch (_) { state.profileSearch = null; }
   }
   const ps = state.profileSearch;
-  const boxQ = ($("rmSearchKeywordInput")?.value || "").trim();
-  const show = !!(ps && boxQ && sameSearchText(boxQ, ps.q));
-  el.classList.toggle("hidden", !show);
-  el.textContent = show ? `From ${ps.name} profile` : "";
-  el.title = show ? `These keywords come from the ${ps.name} company profile` : "";
+  return ps && ps.name && q && sameSearchText(q, ps.q) ? ps : null;
+}
+// The note sits beside the keyword chips (or the summary, for a one-word search): it is about the results on screen.
+function profileSearchNoteHtml() {
+  const ps = profileSearchFor((state.searchedQ || "").trim());
+  return ps ? `<span class="results-profile-note" title="These keywords were taken from the ${esc(ps.name)} company profile">These keywords are from the ${esc(ps.name)} profile</span>` : "";
+}
+function updateProfileSearchNote() {
+  const box = $("resultsTotal");
+  if (!box) return;
+  const html = profileSearchNoteHtml();
+  const el = box.querySelector(".results-profile-note");
+  if (!html) { el?.remove(); return; }
+  if (el) return;
+  (box.querySelector(".results-terms") || box).insertAdjacentHTML("beforeend", html);
 }
 
 function updateActiveSearchKeywordBadge() {
@@ -21935,7 +21947,7 @@ function resetDefaultThemeColor() {
   if ($("hexInput")) $("hexInput").value = DEFAULT_ACCENT_COLOR;
 }
 
-async function saveProfileColor() {
+async function saveProfileColor({ quiet = false } = {}) {
   if (!selectedProfileColor) return;
   savedProfileColor = selectedProfileColor;
   // Clear legacy unscoped global key to prevent color leaking across accounts
@@ -21952,7 +21964,8 @@ async function saveProfileColor() {
   } catch (e) {
     console.error("Failed to save profile color to server", e);
   }
-  _showToast("Profile colour saved successfully!", "success");
+  // the page's main Save also saves the colour and says "Profile settings saved" itself
+  if (!quiet) _showToast("Profile colour saved successfully!", "success");
 }
 
 async function loadSavedProfileColor() {
@@ -22033,7 +22046,7 @@ function initProfileColorSection() {
     }
   });
 
-  $("btnSaveProfileColor")?.addEventListener("click", saveProfileColor);
+  $("btnSaveProfileColor")?.addEventListener("click", () => saveProfileColor());
 }
 
 let _initialProfileState = {};
@@ -22530,7 +22543,7 @@ function initProfile() {
         </svg>
         Saving...`;
       try {
-        saveProfileColor();
+        saveProfileColor({ quiet: true });
         saveAiSettings();
         await saveEmailSettings();
         saveProfileCountries();
