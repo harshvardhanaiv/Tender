@@ -349,6 +349,15 @@ def _fetch_source_batch(
     return _fetch_source_batch_one(source_id, cfg, keyword, notes, on_progress=on_progress, should_stop=should_stop)
 
 
+def _stopped_early_message(source_id: str, total: Any) -> str:
+    """What the reader sees when a portal stopped reading because its time ran out (it was not a failure).
+    A search the user cancelled or replaced is thrown away before this is shown, so time is the only cause left."""
+    from .progressive_search import QUICK_PORTAL_SEC, QUICK_PORTALS  # here: progressive_search imports this module
+    limit = f"the {int(QUICK_PORTAL_SEC)}-second limit" if source_id in QUICK_PORTALS else "its time limit"
+    of_all = f" all {int(total):,} results" if isinstance(total, int) and total > 0 else " every result"
+    return f"Stopped at {limit} before{of_all} could be read, so these results are incomplete. Press Retry to search it again."
+
+
 def _fetch_source_batch_one(
     source_id: str,
     cfg: dict[str, str],
@@ -382,7 +391,9 @@ def _fetch_source_batch_one(
         # A page that failed part-way still leaves the earlier ones: say so rather than present the
         # rows as the whole answer (same idea as the Contracts Finder partial-scan warning below).
         err = (
-            f"Only part of the Find a Tender results could be read ({info['note']}), so these results are incomplete."
+            _stopped_early_message(source_id, info.get("total"))
+            if info.get("stopped")
+            else f"Only part of the Find a Tender results could be read ({info['note']}), so these results are incomplete."
             if info.get("note")
             else None
         )
