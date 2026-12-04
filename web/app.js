@@ -21935,7 +21935,7 @@ function resetDefaultThemeColor() {
   if ($("hexInput")) $("hexInput").value = DEFAULT_ACCENT_COLOR;
 }
 
-async function saveProfileColor() {
+async function saveProfileColor({ quiet = false } = {}) {
   if (!selectedProfileColor) return;
   savedProfileColor = selectedProfileColor;
   // Clear legacy unscoped global key to prevent color leaking across accounts
@@ -21952,7 +21952,8 @@ async function saveProfileColor() {
   } catch (e) {
     console.error("Failed to save profile color to server", e);
   }
-  _showToast("Profile colour saved successfully!", "success");
+  // the page's main Save also saves the colour and says "Profile settings saved" itself
+  if (!quiet) _showToast("Profile colour saved successfully!", "success");
 }
 
 async function loadSavedProfileColor() {
@@ -22033,7 +22034,7 @@ function initProfileColorSection() {
     }
   });
 
-  $("btnSaveProfileColor")?.addEventListener("click", saveProfileColor);
+  $("btnSaveProfileColor")?.addEventListener("click", () => saveProfileColor());
 }
 
 let _initialProfileState = {};
@@ -22530,7 +22531,7 @@ function initProfile() {
         </svg>
         Saving...`;
       try {
-        saveProfileColor();
+        saveProfileColor({ quiet: true });
         saveAiSettings();
         await saveEmailSettings();
         saveProfileCountries();
