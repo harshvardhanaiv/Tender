@@ -1369,7 +1369,10 @@ function renderRightmoveFocusFilters() {
     const pickerOpen = !!$("popPortals") && !$("popPortals").classList.contains("hidden");
     const isOn = (p) => !_selectedPortals || _selectedPortals.has(p.id);
     if (!pickerOpen || !_portalPickerOrder) {
-      _portalPickerOrder = [...activePortals.filter(isOn), ...activePortals.filter((p) => !isOn(p))].map((p) => p.id);
+      // chosen first; within each group the five main portals (DEFAULT_PORTAL_IDS) lead, in that order, then the rest
+      const main = (p) => { const i = DEFAULT_PORTAL_IDS.indexOf(p.id); return i < 0 ? DEFAULT_PORTAL_IDS.length : i; };
+      const group = (list) => list.map((p, i) => [p, i]).sort((a, b) => main(a[0]) - main(b[0]) || a[1] - b[1]).map(([p]) => p);
+      _portalPickerOrder = [...group(activePortals.filter(isOn)), ...group(activePortals.filter((p) => !isOn(p)))].map((p) => p.id);
     }
     const rank = new Map(_portalPickerOrder.map((id, i) => [id, i]));
     activePortals = activePortals.slice().sort((a, b) => (rank.has(a.id) ? rank.get(a.id) : 1e3) - (rank.has(b.id) ? rank.get(b.id) : 1e3));
