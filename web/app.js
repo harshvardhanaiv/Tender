@@ -4072,6 +4072,7 @@ $("portalSummary")?.addEventListener("click", (e) => {
   e.preventDefault();
   if (btn.dataset.portalAction === "retry") retryPortalSearch(btn.dataset.portal);
   else if (btn.dataset.portalAction === "resume") resumePortalSearch(btn.dataset.portal);
+  else if (btn.dataset.portalAction === "pause") pausePortalSearch(btn.dataset.portal);
 });
 
 function updateActiveChipHighlight() {
@@ -5113,7 +5114,7 @@ function profileSearchFor(q) {
 // The note sits beside the keyword chips (or the summary, for a one-word search): it is about the results on screen.
 function profileSearchNoteHtml() {
   const ps = profileSearchFor((state.searchedQ || "").trim());
-  return ps ? `<span class="results-profile-note" title="These keywords were taken from the ${esc(ps.name)} company profile">These keywords are from the ${esc(ps.name)} profile</span>` : "";
+  return ps ? `<span class="results-profile-note" title="These keywords were taken from the ${esc(ps.name)} company profile">Suggested keywords based on ${esc(ps.name)} company profile</span>` : "";
 }
 function updateProfileSearchNote() {
   const box = $("resultsTotal");
@@ -9867,6 +9868,21 @@ async function resumeSearch() {
     }
   } catch (err) {
     console.error("Failed to resume search:", err);
+  }
+}
+
+// Pause one portal of the running search; the others carry on. Resume on its chip searches it again.
+async function pausePortalSearch(sourceId) {
+  if (!state.jobId) return;
+  try {
+    const res = await fetch("/api/search/stop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jobId: state.jobId, sourceId: sourceId })
+    });
+    if (res.ok) await loadPage(false, true);
+  } catch (err) {
+    console.error(`Failed to pause search for source ${sourceId}:`, err);
   }
 }
 
