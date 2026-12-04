@@ -851,3 +851,25 @@ body.tf-shell #analyseModal .modal__body :is(button, .btn):not(:disabled) { bord
   body.tf-shell .app-layout #focusPillBar .tf-keyword #btnRmSearchSubmit { flex: 0 0 auto; padding: 0 16px; justify-content: center; }
 }
 .value-hidden-hint { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 7px 12px; margin: 0 0 8px; background: var(--pg-card, #fff); border: 1px solid var(--pg-line, #e2e8f0); border-radius: 10px; font-size: 13px; }
+
+/* Pipeline: the company a tender is tracked for, and its filter (client feedback R3.6) */
+#pipelineCompanyFilter[hidden] { display: none !important; }
+.dash-card__company { font-size: 9.5px; font-weight: 600; color: #5b21b6; background: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 4px; padding: 1px 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+
+/* Undo after removing a tender from the Pipeline (client feedback R3.7) */
+.pipeline-undo-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 999999; display: flex; align-items: center; gap: 14px;
+  background: #1f2937; color: #fff; padding: 10px 12px 10px 16px; border-radius: 10px; font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,.25); max-width: min(560px, calc(100vw - 32px)); }
+.pipeline-undo-toast__btn { background: transparent; color: #93c5fd; border: 1px solid #93c5fd; border-radius: 6px; padding: 4px 12px; font-weight: 700; font-size: 13px; cursor: pointer; flex: none; }
+.pipeline-undo-toast__btn:hover { background: rgba(147,197,253,.15); }
+
+/* Answer Bank: whose answers are shown, in the header (client feedback R3.1) */
+.ab-company { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.ab-company__label { font-size: 12px; font-weight: 700; color: #334155; }
+.ab-company__select { height: 32px; padding: 0 28px 0 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; font-weight: 600; background-color: #fff; max-width: 260px; }
+.ab-company__note { font-size: 12px; color: #64748b; }
+/* Starter packs: which company the answers are added for (R3.2) */
+.pl-company { display: flex; align-items: center; gap: 8px; margin: 8px 0 14px; font-size: 13px; font-weight: 600; }
+.pl-company select { height: 32px; padding: 0 8px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; max-width: 260px; }
+/* Bid on custom tender: who is bidding (R3.3) */
+.ct-hint { display: block; margin-top: 4px; font-size: 12px; color: #64748b; font-weight: 400; }
+#ctInProfile:disabled { opacity: 1; background: #f8fafc; color: #0f172a; }

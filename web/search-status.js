@@ -40,6 +40,7 @@
           count: r.count || 0,
           shown: r.shown == null ? null : r.shown,
           stored: r.stored || 0,
+          storedAt: r.storedAt || null,
           hiddenByCounty: r.hidden_by_county || 0,
           droppedInvalid: r.dropped_invalid || 0,
           droppedDuplicate: r.dropped_duplicate || 0,
@@ -187,7 +188,7 @@
     switch (p.status) {
       case "ok":
         bits.push(p.available && p.available > p.count ? `${fmtInt(p.count)} of ${fmtInt(p.available)}` : fmtInt(p.count));
-        if (p.partial && /results are from/i.test(String(p.message || ""))) bits.push("saved copy (portal did not answer)");
+        if (p.partial && /results are from/i.test(String(p.message || ""))) bits.push(p.savedAt ? `saved copy from ${savedLabel(p.savedAt)} (portal did not answer)` : "saved copy (portal did not answer)");
         else if (p.partial) bits.push("incomplete");
         break;
       case "empty": bits.push("0 · no results"); break;
@@ -195,7 +196,10 @@
         bits.push(p.count ? `${fmtInt(p.count)} shown · timed out` : "timed out");
         if (p.savedAt) bits.push(`saved results from ${savedLabel(p.savedAt)}`);
         break;
-      case "error": bits.push(shortReason(p.message)); break;
+      case "error":
+        bits.push(shortReason(p.message));
+        if (p.savedAt && p.count > 0) bits.push(`saved results from ${savedLabel(p.savedAt)}`);
+        break;
       case "stopped": bits.push("stopped"); break;
       case "running":
         if (p.savedAt) bits.push(`saved results from ${savedLabel(p.savedAt)} · checking…`);
@@ -203,7 +207,8 @@
         break;
       default: bits.push("waiting");
     }
-    if (p.stored > 0) bits.push(`+${fmtInt(p.stored)} saved earlier`);
+    // every saved result says from when (client feedback R1.2): the newest time one of them was read
+    if (p.stored > 0) bits.push(`+${fmtInt(p.stored)} saved earlier${p.storedAt ? `, last read ${savedLabel(p.storedAt)}` : ""}`);
     if (p.updated) bits.push("Updated");
     return bits.join(" · ");
   }

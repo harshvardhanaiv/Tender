@@ -191,7 +191,9 @@
         sel.appendChild(o);
       });
       if (info && info.selected) sel.value = String(info.selected);
-      $("ctProfileField").hidden = sel.options.length < 2;
+      // shown whenever there is a company, so it is always plain who is bidding (R3.3); with one there is nothing to choose
+      $("ctProfileField").hidden = sel.options.length < 1;
+      sel.disabled = sel.options.length < 2;
     }
     function open() {
       ["ctInTitle", "ctInBuyer", "ctInDeadline", "ctInValue", "ctInLink", "ctInText"].forEach((id) => { $(id).value = ""; });

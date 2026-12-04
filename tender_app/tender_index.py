@@ -477,6 +477,7 @@ def search_notices(cursor, terms: list[str], sources: list[str] | None = None, l
     for raw, seen_at in cursor.fetchall():
         row = raw if isinstance(raw, dict) else json.loads(raw)
         row["indexed_at"] = seen_at.isoformat() if seen_at else None
+        row["from_saved"] = True  # read from the stored list, not live: the portal chip says from when (client feedback R1.2)
         out.append(row)
     return out
 

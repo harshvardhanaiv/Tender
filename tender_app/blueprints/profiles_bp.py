@@ -85,6 +85,13 @@ def api_save_company_profile():
         existing_count = cursor.fetchone()[0]
         if existing_count == 0 or (profile_id and existing_count == 1):
             is_default = True
+        if profile_id and not is_default:
+            # Saving the default company with the box unticked keeps it the default (client feedback R3.8): the default
+            # changes only when another company is made the default. It used to fall to the oldest company instead.
+            cursor.execute("SELECT COALESCE(is_default, FALSE) FROM company_profiles WHERE id = %s AND username = %s", (profile_id, username))
+            row = cursor.fetchone()
+            if row and row[0]:
+                is_default = True
 
         if is_default:
             cursor.execute("UPDATE company_profiles SET is_default = FALSE WHERE username = %s", (username,))
@@ -191,7 +198,7 @@ def api_saved_searches():
         conn = _get_db()
         cur = conn.cursor()
         cur.execute(
-            "SELECT id, name, query, scope, filters_json, created_at, COALESCE(email_alerts_enabled, FALSE) FROM saved_searches WHERE username=%s ORDER BY created_at DESC",
+            "SELECT id, name, query, scope, filters_json, created_at, COALESCE(alerts_enabled, TRUE) FROM saved_searches WHERE username=%s ORDER BY created_at DESC",
             (username,),
         )
         rows = cur.fetchall()
@@ -285,7 +292,7 @@ def api_update_saved_search(search_id):
         updates.append("name = %s")
         params.append(name)
     if "email_alerts_enabled" in body:
-        updates.append("email_alerts_enabled = %s")
+        updates.append("alerts_enabled = %s")  # the column the alert emails read (tender_app/email_notifier.py)
         params.append(bool(body.get("email_alerts_enabled")))
     if not updates:
         return jsonify({"error": "Nothing to update"}), 400
@@ -294,7 +301,7 @@ def api_update_saved_search(search_id):
     try:
         params.extend([search_id, username])
         cur.execute(
-            f"UPDATE saved_searches SET {', '.join(updates)} WHERE id = %s AND username = %s RETURNING id, name, COALESCE(email_alerts_enabled, FALSE)",
+            f"UPDATE saved_searches SET {', '.join(updates)} WHERE id = %s AND username = %s RETURNING id, name, COALESCE(alerts_enabled, TRUE)",
             tuple(params),
         )
         row = cur.fetchone()
@@ -1170,7 +1177,7 @@ def api_pipeline():
         cur = conn.cursor()
         cur.execute(
             """SELECT tender_key, title, source, contracting_authority, submission_deadline,
-               estimated_value, stage, notes, fit_score, fit_band, updated_at, added_from
+               estimated_value, stage, notes, fit_score, fit_band, updated_at, added_from, company
                FROM pipeline WHERE username=%s ORDER BY updated_at DESC""",
             (username,),
         )
@@ -1190,6 +1197,7 @@ def api_pipeline():
                 "contracting_authority": r[3], "submission_deadline": r[4],
                 "estimated_value": r[5], "stage": r[6], "notes": r[7] or "",
                 "fit_score": r[8], "fit_band": r[9], "updated_at": str(r[10]), "added_from": r[11] or "",
+                "company": r[12] or "",
             })
         return jsonify({"items": items})
     body = request.get_json(silent=True) or {}
@@ -1221,11 +1229,12 @@ def api_pipeline():
         body.get("estimated_value", ""), stage, body.get("notes", ""),
         body.get("fit_score"), body.get("fit_band", ""),
         str(body.get("added_from") or "").strip().lower()[:40] or None,
+        str(body.get("company") or "").strip()[:200] or None,
     )
     cur.execute(
         """INSERT INTO pipeline (username, tender_key, title, source, contracting_authority,
-           submission_deadline, estimated_value, stage, notes, fit_score, fit_band, added_from, updated_at)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,CURRENT_TIMESTAMP)
+           submission_deadline, estimated_value, stage, notes, fit_score, fit_band, added_from, company, updated_at)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,CURRENT_TIMESTAMP)
            ON CONFLICT(username, tender_key) DO UPDATE SET
            title=EXCLUDED.title, source=EXCLUDED.source,
            contracting_authority=EXCLUDED.contracting_authority,
@@ -1235,6 +1244,7 @@ def api_pipeline():
            fit_score=COALESCE(EXCLUDED.fit_score, pipeline.fit_score),
            fit_band=CASE WHEN COALESCE(EXCLUDED.fit_band, '') <> '' THEN EXCLUDED.fit_band ELSE pipeline.fit_band END,
            added_from=COALESCE(pipeline.added_from, EXCLUDED.added_from),
+           company=COALESCE(NULLIF(pipeline.company, ''), EXCLUDED.company),
            updated_at=CURRENT_TIMESTAMP""",
         (username, tender_key, *fields),
     )

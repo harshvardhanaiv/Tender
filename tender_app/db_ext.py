@@ -735,6 +735,8 @@ def create_entity_watchlist(cursor) -> None:
         """
     )
     cursor.execute("ALTER TABLE IF EXISTS pipeline ADD COLUMN IF NOT EXISTS added_from VARCHAR(40)")
+    # the company the tender was tracked for, so the Pipeline can be filtered by company (client feedback R3.6)
+    cursor.execute("ALTER TABLE IF EXISTS pipeline ADD COLUMN IF NOT EXISTS company VARCHAR(200)")
 
 
 def create_grant_awards(cursor) -> None:
