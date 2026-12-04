@@ -30,10 +30,27 @@ def uncapped(fn):
 
 
 def test_every_portal_is_done_within_30_seconds():
-    for sid in ALL_PORTALS:
-        for phrases in (1, 3, 5):
-            assert first_page_budget(sid, phrases) == 30 and full_list_budget(sid, phrases) == 30, (sid, phrases)
+    """The 30 s rule itself, with no portal taken out of it (SEARCH_UNCAPPED_PORTALS set empty)."""
+    capped, ps.QUICK_PORTALS = ps.QUICK_PORTALS, ps._CappedPortals("")
+    try:
+        for sid in ALL_PORTALS:
+            for phrases in (1, 3, 5):
+                assert first_page_budget(sid, phrases) == 30 and full_list_budget(sid, phrases) == 30, (sid, phrases)
+    finally:
+        ps.QUICK_PORTALS = capped
     print("ok    test_every_portal_is_done_within_30_seconds")
+
+
+def test_find_tender_and_scotland_are_out_of_the_30_second_rule_by_default():
+    """A broad search needs longer to read them in full, so they keep their longer limits unless SEARCH_UNCAPPED_PORTALS says otherwise."""
+    assert ps.DEFAULT_UNCAPPED_PORTALS == "find_tender,pcs"
+    default = ps._CappedPortals(ps.DEFAULT_UNCAPPED_PORTALS)
+    assert "find_tender" not in default and "pcs" not in default
+    assert all(sid in default for sid in ALL_PORTALS if sid not in ("find_tender", "pcs"))
+    if "SEARCH_UNCAPPED_PORTALS" not in os.environ:
+        assert first_page_budget("pcs", 1) > 30 and first_page_budget("find_tender", 1) > 30
+        assert first_page_budget("contracts_finder", 1) == 30
+    print("ok    test_find_tender_and_scotland_are_out_of_the_30_second_rule_by_default")
 
 
 def test_a_portal_can_be_taken_out_of_the_30_second_rule():
@@ -116,6 +133,7 @@ def test_ireland_reads_each_phrase():
 
 if __name__ == "__main__":
     test_every_portal_is_done_within_30_seconds()
+    test_find_tender_and_scotland_are_out_of_the_30_second_rule_by_default()
     test_a_portal_can_be_taken_out_of_the_30_second_rule()
     test_several_phrases_get_longer()
     test_comma_phrases_are_alternatives_on_loose_portals()

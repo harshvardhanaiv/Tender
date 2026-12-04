@@ -55,7 +55,10 @@ class _CappedPortals:
         return source_id not in self.uncapped
 
 
-QUICK_PORTALS = _CappedPortals(os.environ.get("SEARCH_UNCAPPED_PORTALS", ""))
+# Find a Tender and Public Contracts Scotland are out of the 30 s rule by default: a broad search needs longer to read them in full
+# (Find a Tender's one-request-a-second pace; Scotland's 2.5 to 3 minutes). SEARCH_UNCAPPED_PORTALS= (empty) caps every portal again.
+DEFAULT_UNCAPPED_PORTALS = "find_tender,pcs"
+QUICK_PORTALS = _CappedPortals(os.environ.get("SEARCH_UNCAPPED_PORTALS", DEFAULT_UNCAPPED_PORTALS))
 QUICK_PORTAL_SEC = float(os.environ.get("SEARCH_QUICK_PORTAL_SEC", "30"))
 # Find a Tender stops asking for more pages this long before its limit, so it ends with its own rows and reason
 _STOP_EARLY_SEC = 4.0

@@ -157,10 +157,13 @@ def test_stopped_at_the_time_limit_says_so_plainly():
         return [_row("p1")]
 
     fat.search_find_tender = fake
+    capped = ps.QUICK_PORTALS
+    ps.QUICK_PORTALS = ps._CappedPortals("")  # every portal under the 30-second rule
     try:
         _sid, rows, err = registry._fetch_source_batch_one("find_tender", registry.SOURCES["find_tender"], "analytics")
     finally:
         fat.search_find_tender = real
+        ps.QUICK_PORTALS = capped
     assert len(rows) == 1
     assert err == ("Stopped at the 30-second limit before all 6,358 results could be read, so these results are incomplete. "
                    "Press Retry to search it again."), err
