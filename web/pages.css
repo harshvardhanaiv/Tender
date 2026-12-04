@@ -879,3 +879,35 @@ body.tf-shell #analyseModal .modal__body :is(button, .btn):not(:disabled) { bord
   body.tf-shell .app-layout #focusPillBar > .tf-filterbar__actions { order: -1; }
   body.tf-shell .app-layout #focusPillBar > .tf-keyword:has(~ .tf-chip-wrap #chipRecent) { flex-basis: calc(100% - 430px) !important; }
 }
+
+/* Buyer intelligence: the show/hide buyers control is a button, not a text link */
+#buyerHiddenNote .buyer-note-btn { margin-left: 6px; padding: 2px 10px; font-size: 11px; line-height: 1.6; vertical-align: middle; }
+
+/* Tender search: the portal chips and the search progress share one row, so the table keeps the height */
+body.tf-shell .app-layout .tf-tabs:has(#portalSummary:not(.hidden)) { display: flex !important; }
+body.tf-shell .app-layout .tf-tabs { align-items: center !important; gap: 12px !important; flex-wrap: nowrap; }
+body.tf-shell .app-layout .tf-tabs > #portalSummary { order: 1; flex: 1 1 0; min-width: 0; padding: 0 !important; border: 0 !important; background: none !important; }
+body.tf-shell .app-layout .tf-tabs > .search-progress-track { order: 2; flex: 0 1 auto; max-width: 40%; padding: 0 !important; }
+body.tf-shell .app-layout .tf-tabs:has(#portalSummary.hidden) > .search-progress-track { max-width: none; flex: 1 1 auto; }
+body.tf-shell .app-layout .tf-tabs .search-progress-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 760px) {
+  body.tf-shell .app-layout .tf-tabs { flex-wrap: wrap; }
+  body.tf-shell .app-layout .tf-tabs > :is(#portalSummary, .search-progress-track) { flex: 1 1 100%; max-width: none; }
+}
+/* the query is already in the search box and the progress row shows the search is running, so the
+   "Searching: …" badge only pushed the result summary onto more lines */
+@media (min-width: 761px) {
+  body.tf-shell .app-layout .tf-cardhead > #activeSearchKeywordBadge { display: none !important; }
+}
+/* the result count and its summary share a line; the summary's own buttons are text-height */
+@media (min-width: 761px) {
+  body.tf-shell .app-layout .tf-cardhead .results-total { flex-wrap: wrap !important; align-items: baseline; column-gap: 10px; row-gap: 0; }
+  body.tf-shell .app-layout .tf-cardhead .results-total__main { flex: none; }
+  body.tf-shell .app-layout .tf-cardhead .results-total__sub { flex: 1 1 0; min-width: 240px; margin: 0; font-weight: 400; }
+  body.tf-shell .app-layout .tf-cardhead .results-total__sub :is(button, .btn) { height: auto !important; min-height: 0 !important; padding: 0 8px !important; font-size: 11px !important; line-height: 18px !important; vertical-align: baseline; }
+  body.tf-shell .app-layout .tf-cardhead .results-terms { margin-top: 4px; }
+}
+@media (min-width: 761px) {
+  body.tf-shell .app-layout .tf-tabs > #portalSummary .portal-summary__chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+  body.tf-shell .app-layout .tf-tabs > #portalSummary .portal-summary__chip { flex: 0 0 auto; }
+}

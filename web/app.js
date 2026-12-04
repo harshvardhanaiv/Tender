@@ -26496,11 +26496,11 @@ function renderOpportunityFeed(data) {
   if (hiddenNote) {
     const n = Number(data.hidden_no_sector || 0);
     hiddenNote.innerHTML = n && !_buyerFilterState.showAll
-      ? `${n.toLocaleString()} buyers with no spend in your sector are hidden. <a href="#" id="buyerShowAll">Show them</a>`
-      : (_buyerFilterState.showAll ? `Showing every buyer. <a href="#" id="buyerHideNoSector">Hide buyers with no spend in your sector</a>` : "");
+      ? `${n.toLocaleString()} buyers with no spend in your sector are hidden. <button type="button" class="btn btn--small btn--secondary buyer-note-btn" id="buyerShowAll">Show them</button>`
+      : (_buyerFilterState.showAll ? `Showing every buyer. <button type="button" class="btn btn--small btn--secondary buyer-note-btn" id="buyerHideNoSector">Hide buyers with no spend in your sector</button>` : "");
     const noLoc = Number(data.hidden_no_location || 0);
     if (noLoc) hiddenNote.innerHTML += `${hiddenNote.innerHTML ? "<br>" : ""}${noLoc.toLocaleString()} buyers are not shown because their location is not known, so the distance filter cannot place them. Set the distance to "Any" to see them.`;
-    hiddenNote.querySelectorAll("a").forEach((a) => a.addEventListener("click", (e) => {
+    hiddenNote.querySelectorAll("button").forEach((a) => a.addEventListener("click", (e) => {
       e.preventDefault();
       _buyerFilterState.showAll = a.id === "buyerShowAll";
       refreshBuyerIntelligenceView();
