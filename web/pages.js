@@ -400,9 +400,14 @@
   function initResults() {
     const head = document.querySelector(".card--main .tf-cardhead");
     const toggle = document.querySelector(".card--main .view-toggle");
-    if (!head || !toggle || head.contains(toggle)) return;
-    toggle.classList.add("pg-viewtoggle-inline");
-    head.appendChild(toggle);
+    if (head && toggle && !head.contains(toggle)) {
+      toggle.classList.add("pg-viewtoggle-inline");
+      head.appendChild(toggle);
+    }
+    // The portal chips share the search progress row instead of taking a row of their own above the table
+    const tabs = document.querySelector(".card--main .tf-tabs");
+    const portals = document.getElementById("portalSummary");
+    if (tabs && portals && !tabs.contains(portals)) tabs.insertBefore(portals, tabs.firstChild);
   }
 
   function init() { initResults(); initShell(); initPipeline(); initSupplier(); initProfile(); initCustomTender(); initDocuments(); initPlanning(); initBuyer(); }
