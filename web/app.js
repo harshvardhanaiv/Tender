@@ -1366,8 +1366,15 @@ function renderRightmoveFocusFilters() {
       activePortals = PORTALS.filter(p => state.managedCountries.includes(p.country));
       if (activePortals.length === 0) activePortals = PORTALS;
     }
+    const pickerOpen = !!$("popPortals") && !$("popPortals").classList.contains("hidden");
+    const isOn = (p) => !_selectedPortals || _selectedPortals.has(p.id);
+    if (!pickerOpen || !_portalPickerOrder) {
+      _portalPickerOrder = [...activePortals.filter(isOn), ...activePortals.filter((p) => !isOn(p))].map((p) => p.id);
+    }
+    const rank = new Map(_portalPickerOrder.map((id, i) => [id, i]));
+    activePortals = activePortals.slice().sort((a, b) => (rank.has(a.id) ? rank.get(a.id) : 1e3) - (rank.has(b.id) ? rank.get(b.id) : 1e3));
     for (const p of activePortals) {
-      const isSelected = !_selectedPortals || _selectedPortals.has(p.id);
+      const isSelected = isOn(p);
       const flagHtml = typeof getPortalFlagImgHtml === "function" ? getPortalFlagImgHtml(p) : (p.flag || "🌐");
       const displayLabel = p.label || p.id;
       portalHtml += `
@@ -2266,6 +2273,19 @@ const SOURCES_LABEL = Object.fromEntries(PORTALS.map((p) => [p.id, p.label]));
 // switches them on; the user turns one on from the Portals chip, which then keeps it.
 const NEW_PORTAL_IDS = PORTALS.filter((p) => p.isNew).map((p) => p.id);
 
+// What a new account searches until it chooses for itself: the UK-wide portals plus ProContract and NEPO.
+const DEFAULT_PORTAL_IDS = ["find_tender", "contracts_finder", "procontract", "nepo_open", "gca_agreements"];
+
+// The portal picker lists the chosen portals first. The order is fixed while the picker is open, so a pill does
+// not jump away from under the pointer when it is switched on or off; it is worked out again on the next opening.
+let _portalPickerOrder = null;
+document.addEventListener("click", (e) => {
+  if (!e.target.closest || !e.target.closest("#chipPortals")) return;
+  if (!$("popPortals")?.classList.contains("hidden")) return; // closing
+  _portalPickerOrder = null;
+  if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
+}, true);
+
 // ── Portal selection state ──────────────────────────────────────────────
 let _selectedPortals = null; // null means ALL
 
@@ -2852,6 +2872,7 @@ function reconcilePortalCatalogue() {
     known,
     selected: current,
     hasSavedPrefs: "selected_portals" in state.userPrefs || "managed_countries" in state.userPrefs,
+    defaultIds: typeof DEFAULT_PORTAL_IDS !== "undefined" ? DEFAULT_PORTAL_IDS : [],
   });
   if (!out.changed) return;
   if (JSON.stringify(out.selected) !== JSON.stringify(current) && !(typeof location !== "undefined" && /[?&]portals=/.test(location.search))) {
@@ -5028,8 +5049,10 @@ function updateResultsTotal(rowsNow) {
   html += `<div class="results-total__sub">${esc(sub)}${indexHint}${newHint}${partialHint}${hiddenHint}${looseHint}</div>`;
 
   // Comma search: one chip per term with how many of the shown tenders it accounts for
-  const searchTerms = typeof SearchCache !== "undefined" && (state.q || "").trim()
-    ? SearchCache.splitTerms(parseKeywordQuery(state.q, state.keywordScope || "all").query) : [];
+  // the search the rows are for: typing in the box (or clearing it) changes state.q before anything is searched
+  const shownQ = (state.searchedQ || state.q || "").trim();
+  const searchTerms = typeof SearchCache !== "undefined" && shownQ
+    ? SearchCache.splitTerms(parseKeywordQuery(shownQ, state.keywordScope || "all").query) : [];
   if (searchTerms.length > 1) {
     const picked = state.termFilter;
     state.termFilter = null;
@@ -5057,11 +5080,47 @@ function updateResultsTotal(rowsNow) {
   } catch (e) {}
 }
 
+function sameSearchText(a, b) {
+  const norm = (v) => String(v || "").toLowerCase().split(/[,;]+/).map((t) => t.trim().replace(/\s+/g, " ")).filter(Boolean).join(",");
+  return norm(a) === norm(b);
+}
+
+// "Find tenders for <company>" searches the company profile's own words; the note beside the box says so while
+// the box still shows those words. Kept for the tab, so a reload of the same search keeps it.
+const SS_PROFILE_SEARCH = "tf_profile_search";
+function setProfileSearch(q, name) {
+  state.profileSearch = q && name ? { q, name } : null;
+  try {
+    if (state.profileSearch) sessionStorage.setItem(SS_PROFILE_SEARCH, JSON.stringify(state.profileSearch));
+    else sessionStorage.removeItem(SS_PROFILE_SEARCH);
+  } catch (_) { /* storage blocked */ }
+  updateProfileSearchNote();
+}
+function updateProfileSearchNote() {
+  const el = $("rmProfileSearchNote");
+  if (!el) return;
+  if (state.profileSearch === undefined) {
+    try { state.profileSearch = JSON.parse(sessionStorage.getItem(SS_PROFILE_SEARCH) || "null"); } catch (_) { state.profileSearch = null; }
+  }
+  const ps = state.profileSearch;
+  const boxQ = ($("rmSearchKeywordInput")?.value || "").trim();
+  const show = !!(ps && boxQ && sameSearchText(boxQ, ps.q));
+  el.classList.toggle("hidden", !show);
+  el.textContent = show ? `From ${ps.name} profile` : "";
+  el.title = show ? `These keywords come from the ${ps.name} company profile` : "";
+}
+
 function updateActiveSearchKeywordBadge() {
   const badge = $("activeSearchKeywordBadge");
   if (!badge) return;
 
-  const q = (state.q || $("q")?.value || $("rmSearchKeywordInput")?.value || "").trim();
+  // The keywords the results on screen are for. The box can be edited or emptied after a search; the badge then still
+  // says what was searched. While the box shows the same words the badge only repeats it (hidden on wide screens).
+  const q = (state.searchedQ || state.q || $("q")?.value || $("rmSearchKeywordInput")?.value || "").trim();
+  const boxQ = ($("rmSearchKeywordInput")?.value || "").trim();
+  const dup = !!q && (typeof sameSearchText === "function" ? sameSearchText(boxQ, q) : boxQ === q);
+  if (dup) badge.classList.add("is-dup"); else badge.classList.remove("is-dup");
+  if (typeof updateProfileSearchNote === "function") updateProfileSearchNote();
   if (!q) {
     badge.classList.add("hidden");
     badge.style.display = "none";
@@ -7684,6 +7743,7 @@ document.addEventListener("click", (e) => {
   const box = $("rmSearchKeywordInput") || $("q");
   if (box) box.value = chip.dataset.suggestedSearch;
   state.q = chip.dataset.suggestedSearch;
+  setProfileSearch(chip.dataset.suggestedSearch, chip.dataset.profileName || "");
   search();
 });
 
@@ -7748,10 +7808,10 @@ function renderEmptyState(container, asCard) {
   // from one button instead of having to guess which single word to try first.
   const allTerms = suggested.slice(0, 3).join(", ");
   const profileCta = suggested.length > 1
-    ? `<button type="button" class="btn btn--primary" style="margin:16px 0 4px;padding:10px 22px;font-size:14px" data-suggested-search="${esc(allTerms)}">Find tenders for ${esc((getActiveProfile() || {}).name || "my profile")}</button><div style="font-size:12px;color:var(--muted,#64748b)">Searches ${esc(allTerms)} across your selected portals. Results appear as each portal answers.</div>`
+    ? `<button type="button" class="btn btn--primary" style="margin:16px 0 4px;padding:10px 22px;font-size:14px" data-suggested-search="${esc(allTerms)}" data-profile-name="${esc((getActiveProfile() || {}).name || "")}">Find tenders for ${esc((getActiveProfile() || {}).name || "my profile")}</button><div style="font-size:12px;color:var(--muted,#64748b)">Searches ${esc(allTerms)} across your selected portals. Results appear as each portal answers.</div>`
     : "";
   const suggestedHtml = suggested.length
-    ? `${profileCta}<div class="empty-state__suggest" style="margin-top:16px"><div style="font-size:12px;color:var(--muted,#64748b);margin-bottom:8px">${suggested.length > 1 ? "Or try one word" : `Tenders for ${esc((getActiveProfile() || {}).name || "your profile")}: start with`}</div>${suggested.map((w) => `<button type="button" class="btn btn--sm" style="margin:0 4px 4px 0" data-suggested-search="${esc(w)}">${esc(w)}</button>`).join("")}</div>`
+    ? `${profileCta}<div class="empty-state__suggest" style="margin-top:16px"><div style="font-size:12px;color:var(--muted,#64748b);margin-bottom:8px">${suggested.length > 1 ? "Or try one word" : `Tenders for ${esc((getActiveProfile() || {}).name || "your profile")}: start with`}</div>${suggested.map((w) => `<button type="button" class="btn btn--sm" style="margin:0 4px 4px 0" data-suggested-search="${esc(w)}" data-profile-name="${esc((getActiveProfile() || {}).name || "")}">${esc(w)}</button>`).join("")}</div>`
     : "";
 
   const html = `
@@ -7830,6 +7890,7 @@ async function quickStartSubmit(container) {
     const box = $("rmSearchKeywordInput") || $("q");
     if (box) box.value = terms;
     state.q = terms;
+    setProfileSearch(terms, result.name || name || "");
     search();
   } catch (e) {
     if (err) err.textContent = (e && e.message) || "Something went wrong. Please try again.";
@@ -9641,6 +9702,7 @@ async function search() {
 
   state.q = q;
   state.searchedQ = q;
+  if (state.profileSearch && !sameSearchText(q, state.profileSearch.q)) setProfileSearch(null);
   state._leftOut = capped.dropped.length ? { q, terms: capped.dropped } : null;
   if (capped.dropped.length) { _termLimitSaidAt = 0; sayTermLimit(capped.dropped); }
   syncKeywordScopeFromInput(q);
@@ -10719,6 +10781,7 @@ $("q")?.addEventListener("input", (e) => {
 });
 $("rmSearchKeywordInput")?.addEventListener("input", (e) => {
   if (_isUpdatingSearchInputs) return; // Prevent circular trigger
+  setTimeout(() => { if (typeof updateActiveSearchKeywordBadge === "function") updateActiveSearchKeywordBadge(); }, 0);
   _isUpdatingSearchInputs = true;
   
   state.q = e.target.value;

@@ -40,6 +40,18 @@ test("a brand-new account gets every portal", () => {
   assert.equal(r.changed, true);
 });
 
+test("a brand-new account starts on the default portals when there are some", () => {
+  const DEF = ["find_tender", "contracts_finder", "procontract", "nepo_open", "gca_agreements"];
+  const r = P.reconcileCatalogue({ allIds: ALL, newIds: NEW, known: null, selected: null, hasSavedPrefs: false, defaultIds: DEF });
+  assert.deepEqual(r.selected, ["find_tender", "contracts_finder", "procontract", "gca_agreements"], "only portals in the catalogue");
+  assert.deepEqual(r.known, ALL);
+  assert.equal(r.changed, true);
+  const existing = P.reconcileCatalogue({ allIds: ALL, newIds: NEW, known: ALL, selected: null, hasSavedPrefs: false, defaultIds: DEF });
+  assert.equal(existing.selected, null, "an account that has seen the catalogue keeps 'all'");
+  const chosen = P.reconcileCatalogue({ allIds: ALL, newIds: NEW, known: null, selected: THREE, hasSavedPrefs: true, defaultIds: DEF });
+  assert.deepEqual(chosen.selected, THREE, "a saved choice is never replaced");
+});
+
 test("once the catalogue is known nothing changes on later visits", () => {
   for (const selected of [null, THREE, ALL]) {
     const r = P.reconcileCatalogue({ allIds: ALL, newIds: NEW, known: ALL, selected, hasSavedPrefs: true });
