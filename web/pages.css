@@ -879,3 +879,6 @@ body.tf-shell #analyseModal .modal__body :is(button, .btn):not(:disabled) { bord
   body.tf-shell .app-layout #focusPillBar > .tf-filterbar__actions { order: -1; }
   body.tf-shell .app-layout #focusPillBar > .tf-keyword:has(~ .tf-chip-wrap #chipRecent) { flex-basis: calc(100% - 430px) !important; }
 }
+
+/* Buyer intelligence: the show/hide buyers control is a button, not a text link */
+#buyerHiddenNote .buyer-note-btn { margin-left: 6px; padding: 2px 10px; font-size: 11px; line-height: 1.6; vertical-align: middle; }
