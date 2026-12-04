@@ -1,6 +1,7 @@
 /* "Within N miles" in Tender search. The server says where each result is (/api/tender-locations: points, how they
    were found, and for an area how far it reaches); this file measures them against the reader's own place, so changing
-   the limit needs no new search. A notice whose place is not known is always kept, and says so. */
+   the limit needs no new search. A notice whose place is not known is "unknown", never "out"; app.js hides those, and areas
+   that only partly reach the limit, unless the reader ticks them back in (R2.4). */
 (function (root) {
   "use strict";
   const KM_PER_MILE = 1.609344;

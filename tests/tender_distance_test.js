@@ -63,7 +63,7 @@ test("the hidden-by-filters message names the distance limit and offers to remov
 });
 
 test("the search screen filters, labels, relaxes and clears by distance", () => {
-  assert.match(app, /row\._distance = TenderDistance\.evaluate[^]{0,200}state !== "out"/);
+  assert.match(app, /row\._distance = TenderDistance\.evaluate[^]{0,200}state === "out"\) return false/);
   assert.match(app, /filters\.push\(\{ key: "distance", off: \{ distanceMiles: 0 \} \}\)/);
   assert.match(app, /keys\.includes\("distance"\)\) resetDistanceFilter\(\)/);
   assert.strictEqual((app.match(/resetDistanceFilter\(\);/g) || []).length >= 2, true, "clear all resets it");
@@ -71,4 +71,29 @@ test("the search screen filters, labels, relaxes and clears by distance", () => 
   const html = read("index.html");
   for (const id of ["chipDistance", "popDistance", "rmDistanceFrom", "rmDistanceMiles", "rmDistanceStatus"]) assert.ok(html.includes(`id="${id}"`), id);
   assert.ok(html.indexOf("/tender-distance.js") < html.indexOf("/app.js?"), "loaded before app.js");
+});
+
+test("a distance limit hides unknown places and partly-in-range areas by default, and offers them back (R2.4)", () => {
+  const html = read("index.html");
+  assert.match(html, /<input type="checkbox" id="rmDistanceIncludeUnknown">/, "unknown places are not ticked in");
+  assert.match(html, /<input type="checkbox" id="rmDistanceStrict" checked>/, "rough area matches are left out");
+  assert.match(app, /distanceIncludeUnknown: false,\n  distanceStrict: true,/, "the page starts strict");
+  assert.match(app, /state\.distanceIncludeUnknown = false;\n  state\.distanceStrict = true;/, "clearing the filter returns to strict");
+  assert.match(app, /hidden\.unknown \+= 1/);
+  assert.match(app, /hidden\.partly \+= 1/);
+  assert.match(app, /data-relax-filter="distance-unknown"/);
+  assert.match(app, /data-relax-filter="distance-partly"/);
+  assert.match(app, /renderDistanceHiddenHint\(\);/, "the bar is drawn with the results");
+
+  // the filter itself, run on three rows: one inside, one partly inside, one that nothing places
+  const maldon = { lat: 51.7312, lon: 0.6773 };
+  const where = { a: { points: [[51.7356, 0.4685, 0]] }, b: { points: [[51.23, 0.72, 45]], approx: true }, c: null };
+  const keep = (strict, unknownIn) => Object.keys(where).filter((k) => {
+    const ev = D.evaluate(where[k], maldon, 10);
+    if (ev.state === "out") return false;
+    if (!unknownIn && ev.state === "unknown") return false;
+    return !(strict && ev.partly);
+  });
+  assert.deepStrictEqual(keep(true, false), ["a"], "the default keeps only what is known to be inside");
+  assert.deepStrictEqual(keep(false, true), ["a", "b", "c"], "both boxes ticked back in gives the old list");
 });
