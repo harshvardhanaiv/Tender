@@ -29,7 +29,7 @@ test("portalList reads the server's typed results in the order it sent them", ()
     find_tender: { status: "empty" },
   } }, labelOf);
   assert.deepEqual(list.map((p) => p.id), ["procontract", "find_tender"]);
-  assert.deepEqual(list[0], { id: "procontract", label: "ProContract (UK Councils)", status: "timeout", count: 2, shown: 4, stored: 2, hiddenByCounty: 1, droppedInvalid: 0, droppedDuplicate: 0,
+  assert.deepEqual(list[0], { id: "procontract", label: "ProContract (UK Councils)", status: "timeout", count: 2, shown: 4, stored: 2, storedAt: null, hiddenByCounty: 1, droppedInvalid: 0, droppedDuplicate: 0,
     durationMs: 60000, message: "slow", partial: true, available: 90, late: false, savedAt: null, updated: false });
   assert.equal(list[1].label, "Find a Tender (UK)", "a portal without a label is named from the page's own list");
   assert.equal(list[1].count, 0);
@@ -45,6 +45,18 @@ test("saved results say from when, then Updated once the live answer lands (clie
   assert.match(S.chipText(done), /Updated/);
   assert.match(S.timesHtml([done]), /Find a Tender \(UK\) 6\.4 s · Updated/);
   assert.equal(S.timesHtml([running]), "");
+});
+
+test("every saved result says from when: older stored results, a failed portal's saved copy (client feedback R1.2)", () => {
+  const at = new Date(2026, 11, 3, 14, 5).getTime() / 1000;
+  const stored = S.portalList({ portal_results: { pcs: { status: "ok", count: 3, stored: 12, storedAt: at } } }, labelOf)[0];
+  assert.match(S.chipText(stored), /\+12 saved earlier, last read (3 Dec )?14:05/);
+  const noTime = S.portalList({ portal_results: { pcs: { status: "ok", count: 3, stored: 12 } } }, labelOf)[0];
+  assert.match(S.chipText(noTime), /\+12 saved earlier$/);
+  const failed = S.portalList({ portal_results: { pcs: { status: "error", count: 5, savedAt: at, message: "NameResolutionError" } } }, labelOf)[0];
+  assert.match(S.chipText(failed), /saved results from (3 Dec )?14:05/);
+  const copy = S.portalList({ portal_results: { pcs: { status: "ok", count: 5, partial: true, savedAt: at, message: "These results are from 14:05" } } }, labelOf)[0];
+  assert.match(S.chipText(copy), /saved copy from (3 Dec )?14:05 \(portal did not answer\)/);
 });
 
 test("portalList works the same statuses out from older responses", () => {

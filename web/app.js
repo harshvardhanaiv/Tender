@@ -1833,6 +1833,8 @@ async function trackTender(row, stage, existingKey) {
     fit_score: fit?.score ?? null,
     fit_band: fit?.band ?? null,
     added_from: state.pipeline[key]?.added_from || (state.activeKey === key ? "open_opportunity" : "tender_search"),
+    // the company it is tracked for (the one its fit was scored against), kept once set, so the Pipeline can be filtered by company (R3.6)
+    company: state.pipeline[key]?.company || (typeof getActiveProfile === "function" && getActiveProfile()?.name) || "",
   };
   const res = await fetch("/api/pipeline", {
     method: "POST",
@@ -1850,12 +1852,55 @@ async function trackTender(row, stage, existingKey) {
 }
 
 async function untrackTender(key) {
+  const removed = state.pipeline[key] ? { ...state.pipeline[key] } : null;
   const res = await fetch(`/api/pipeline/${encodeURIComponent(key)}`, { method: "DELETE" });
   if (res.ok) {
     delete state.pipeline[key];
     renderRows();
     renderPipelineBoard();
     if (state.activeKey === key && window._detailRow) refreshTrackPanel(window._detailRow);
+    if (removed) showPipelineUndo(key, removed);
+  }
+}
+
+// Removing a tender from the Pipeline can be undone for a few seconds (client feedback R3.7): Undo puts it back with its
+// stage, notes, score, company and where it was added from.
+let _pipelineUndoTimer = null;
+function showPipelineUndo(key, item) {
+  document.getElementById("pipelineUndoToast")?.remove();
+  clearTimeout(_pipelineUndoTimer);
+  const el = document.createElement("div");
+  el.id = "pipelineUndoToast";
+  el.className = "pipeline-undo-toast";
+  el.setAttribute("role", "status");
+  const title = String(item.title || "").trim();
+  el.innerHTML = `<span>Removed${title ? ` <strong>${esc(title.length > 60 ? title.slice(0, 57) + "…" : title)}</strong>` : ""} from your pipeline</span>`
+    + `<button type="button" class="pipeline-undo-toast__btn">Undo</button>`;
+  el.querySelector("button").addEventListener("click", async () => {
+    clearTimeout(_pipelineUndoTimer);
+    el.remove();
+    await restorePipelineItem(key, item);
+  });
+  document.body.appendChild(el);
+  _pipelineUndoTimer = setTimeout(() => el.remove(), 8000);
+}
+
+async function restorePipelineItem(key, item) {
+  const body = {
+    tender_key: key, stage: item.stage || "watching", title: item.title || "", source: item.source || "",
+    contracting_authority: item.contracting_authority || "", submission_deadline: item.submission_deadline || "",
+    estimated_value: item.estimated_value || "", notes: item.notes || "", fit_score: item.fit_score ?? null,
+    fit_band: item.fit_band || "", added_from: item.added_from || "", company: item.company || "",
+  };
+  try {
+    const res = await fetch("/api/pipeline", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!res.ok) throw new Error();
+    state.pipeline[key] = { ...item };
+    renderRows();
+    renderPipelineBoard();
+    if (state.activeKey === key && window._detailRow) refreshTrackPanel(window._detailRow);
+  } catch {
+    _showToast("Could not put it back. Please track it again.", "error");
   }
 }
 
@@ -8548,6 +8593,30 @@ function dashDaysLeft(deadline, now = Date.now()) {
   return Math.ceil((d - now) / 86400000);
 }
 
+// "All companies" plus each company a tracked tender is for (R3.6). Hidden while every tender is for the same company.
+function populatePipelineCompanyFilter() {
+  const select = $("pipelineCompanyFilter");
+  if (!select) return;
+  const currentVal = select.value || "";
+  const allItems = Object.values(state.pipeline);
+  const counts = {};
+  allItems.forEach((i) => { const c = String(i.company || "").trim(); counts[c] = (counts[c] || 0) + 1; });
+  const named = Object.keys(counts).filter(Boolean).sort((a, b) => a.localeCompare(b));
+  let optionsHtml = `<option value="">All companies (${allItems.length})</option>`;
+  named.forEach((c) => { optionsHtml += `<option value="${esc(c)}">${esc(c)} (${counts[c]})</option>`; });
+  if (counts[""] && named.length) optionsHtml += `<option value="__none__">No company set (${counts[""]})</option>`;
+  if (select.dataset.lastOptions !== optionsHtml) {
+    select.dataset.lastOptions = optionsHtml;
+    select.innerHTML = optionsHtml;
+    select.value = currentVal;
+    if (select.value !== currentVal) select.value = "";
+  }
+  const show = named.length > 1 || (named.length === 1 && counts[""] > 0);
+  select.hidden = !show;
+  if (!show) select.value = "";
+  select.classList.toggle("is-set", Boolean(select.value));
+}
+
 function populatePipelinePortalFilter() {
   const select = $("pipelinePortalFilter");
   if (!select) return;
@@ -8663,6 +8732,7 @@ function renderPipelineBoard() {
   }
 
   populatePipelinePortalFilter();
+  populatePipelineCompanyFilter();
   updatePipelineKindCounts();
 
   const searchQuery = ($("pipelineSearchInput")?.value || "").toLowerCase().trim();
@@ -8677,6 +8747,10 @@ function renderPipelineBoard() {
 
   if (portalFilter) {
     items = items.filter(item => (item.source || "") === portalFilter);
+  }
+  const companyFilter = ($("pipelineCompanyFilter")?.value || "").trim();
+  if (companyFilter) {
+    items = items.filter(item => (companyFilter === "__none__" ? !String(item.company || "").trim() : String(item.company || "").trim() === companyFilter));
   }
 
   if (searchQuery) {
@@ -8802,9 +8876,11 @@ function renderPipelineBoard() {
       const stageSelectOptions = PIPELINE_STAGES.map(s => `<option value="${s}" ${s === stage ? "selected" : ""}>${STAGE_LABEL[s]}</option>`).join("");
       const addedFromBadge = item.added_from && window.TFWatch
         ? `<span class="dash-card__from" title="Where you added this lead">+ ${esc(window.TFWatch.sourceLabel(item.added_from))}</span>` : "";
+      const companyBadge = item.company && !($("pipelineCompanyFilter")?.hidden)
+        ? `<span class="dash-card__company" title="Tracked for ${esc(item.company)}">${esc(item.company)}</span>` : "";
       return `
         <div class="dash-card" data-key="${esc(key)}" data-stage="${esc(stage)}" draggable="true">
-          <div class="dash-card__top" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">${sourceBadge}${addedFromBadge}${fitHtml}${daysHtml}${deepProgressChip(key)}<button class="dash-card__remove dash-card__remove--top" data-key="${esc(key)}" title="Remove from pipeline" aria-label="Remove from pipeline">✕</button></div>
+          <div class="dash-card__top" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">${sourceBadge}${companyBadge}${addedFromBadge}${fitHtml}${daysHtml}${deepProgressChip(key)}<button class="dash-card__remove dash-card__remove--top" data-key="${esc(key)}" title="Remove from pipeline" aria-label="Remove from pipeline">✕</button></div>
           <div class="dash-card__title">${esc(item.title || key)}</div>
           ${item.contracting_authority ? `<div class="dash-card__auth">${esc(item.contracting_authority)}</div>` : ""}
           ${item.notes ? `<div class="dash-card__notes">${esc(item.notes)}</div>` : ""}
@@ -8965,6 +9041,7 @@ function openDashboard() {
   $("pipelineKindPills")?.querySelectorAll("button").forEach((x) => { const on = x.dataset.kind === "all"; x.classList.toggle("active", on); x.setAttribute("aria-pressed", String(on)); });
   if ($("pipelineSearchInput")) $("pipelineSearchInput").value = "";
   if ($("pipelinePortalFilter")) $("pipelinePortalFilter").value = "";
+  if ($("pipelineCompanyFilter")) $("pipelineCompanyFilter").value = "";
   $("dashboardModal")?.classList.remove("hidden");
   renderPipelineBoard();
   document.body.classList.add("modal-open");
@@ -8986,6 +9063,7 @@ $("pipelineKindPills")?.addEventListener("click", (e) => {
   renderPipelineBoard();
 });
 $("pipelinePortalFilter")?.addEventListener("change", renderPipelineBoard);
+$("pipelineCompanyFilter")?.addEventListener("change", renderPipelineBoard);
 $("dashboardModal")?.addEventListener("click", (e) => {
   if (e.target === $("dashboardModal")) closeDashboard();
 });

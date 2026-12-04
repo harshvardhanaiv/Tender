@@ -163,6 +163,22 @@ def test_planning_notices_are_early_signals_and_an_older_release_never_overwrite
         conn.close()
 
 
+def test_stored_pcs_notices_are_marked_saved_with_their_time():
+    """A notice read from the stored list says so, and when it was read, so the portal chip shows "saved results from ..." (R1.2)."""
+    seen = datetime(2026, 12, 3, 14, 5)
+
+    class Cur:
+        def execute(self, sql, params):
+            self.sql = sql
+
+        def fetchall(self):
+            return [({"title": "Cleaning", "source": "pcs"}, seen)]
+
+    rows = ti.search_notices(Cur(), ["cleaning"], ["pcs"])
+    assert rows[0]["from_saved"] is True
+    assert rows[0]["indexed_at"] == seen.isoformat()
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):

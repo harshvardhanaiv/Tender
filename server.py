@@ -759,7 +759,7 @@ def search_tenders_db(q="", limit=500):
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        query_sql = "SELECT raw_json FROM tenders_master"
+        query_sql = "SELECT raw_json, COALESCE(updated_at, created_at) FROM tenders_master"
         params = []
         where_clauses = []
 
@@ -793,6 +793,8 @@ def search_tenders_db(q="", limit=500):
             if raw_str:
                 try:
                     r_obj = json.loads(raw_str)
+                    if len(item) > 1 and item[1]:
+                        r_obj["stored_at"] = item[1].isoformat()  # when it was last stored: the chip says "saved earlier, last read ..." (R1.2)
                     if q_clean:
                         sup = (r_obj.get("supplier_name") or r_obj.get("awarded_supplier") or r_obj.get("supplier") or "").lower()
                         auth = (r_obj.get("contracting_authority") or r_obj.get("authority_name") or "").lower()
@@ -5482,14 +5484,24 @@ def create_app() -> Flask:
         portal_results = meta.get("portal_results")
         if use_progressive and isinstance(portal_results, dict):
             stored_by_source: dict[str, int] = {}
+            stored_at_by_source: dict[str, str] = {}
             for r in rows:
                 src = r.get("source")
                 if src and generate_tender_id(r) not in live_tender_ids:
                     stored_by_source[src] = stored_by_source.get(src, 0) + 1
+                    at = str(r.get("stored_at") or r.get("indexed_at") or "")
+                    if at and at > stored_at_by_source.get(src, ""):
+                        stored_at_by_source[src] = at
             hidden_by_county = (county_filter_info or {}).get("hidden_by_source", {})
             for sid, pr in portal_results.items():
                 pr["shown"] = source_counts.get(sid, 0)
                 pr["stored"] = stored_by_source.get(sid, 0)
+                pr["storedAt"] = None
+                if stored_at_by_source.get(sid):
+                    try:
+                        pr["storedAt"] = datetime.fromisoformat(stored_at_by_source[sid]).timestamp()
+                    except ValueError:
+                        pass
                 if not pr.get("savedAt"):
                     # saved notices from the index shown for this portal: the newest time one was read from it
                     seen = [str(r.get("indexed_at")) for r in rows if r.get("source") == sid and r.get("from_saved") and r.get("indexed_at")]
