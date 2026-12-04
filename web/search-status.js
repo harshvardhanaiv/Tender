@@ -258,8 +258,10 @@
     const action = FAILED.has(p.status) || cutShort
       ?`<button type="button" class="portal-summary__action" data-portal-action="retry" data-portal="${e(p.id)}">Retry</button>`
       : p.status === "stopped"
-        ? `<button type="button" class="portal-summary__action" data-portal-action="resume" data-portal="${e(p.id)}">Resume</button>`
-        : "";
+        ? `<button type="button" class="portal-summary__action" data-portal-action="resume" data-portal="${e(p.id)}" title="Search ${e(p.label)} again">Resume</button>`
+        : WAITING.has(p.status)
+          ? `<button type="button" class="portal-summary__action portal-summary__action--pause" data-portal-action="pause" data-portal="${e(p.id)}" title="Pause ${e(p.label)}; the other portals carry on">Pause</button>`
+          : "";
     // A portal that refuses automated searches can still be searched by hand: link to its own search page.
     const site = FAILED.has(p.status) && OWN_SITE[p.id]
       ? `<a class="portal-summary__action" href="${e(OWN_SITE[p.id])}" target="_blank" rel="noopener noreferrer">Open site</a>`
@@ -270,12 +272,23 @@
       + `<span class="portal-summary__text">${e(chipText(p))}</span>${action}${site}</span>`;
   }
 
+  /* The order the portal chips are shown in: still searching first, then the ones to act on (Retry, Resume, or
+     answered only in part), and the ones that finished last. Within each group the search's own order is kept. */
+  function chipRank(p) {
+    if (WAITING.has(p.status)) return 0;
+    if (needsAttention(p)) return 1;
+    return 2;
+  }
+  function byChipRank(list) {
+    return list.map((p, i) => [p, i]).sort((a, b) => chipRank(a[0]) - chipRank(b[0]) || a[1] - b[1]).map(([p]) => p);
+  }
+
   /* While the search runs: every portal in it, from the moment Search is pressed, each saying whether it is still
-     searching or what it returned. The order stays the same so chips do not jump as portals answer. */
+     searching or what it returned (with Pause on the ones still searching), in the order of byChipRank. */
   function liveHtml(list, esc) {
     const e = esc || defaultEsc;
     if (!list.length) return "";
-    return `<div class="portal-summary__chips portal-summary__chips--live">${list.map((p) => chipHtml(p, e)).join("")}</div>`;
+    return `<div class="portal-summary__chips portal-summary__chips--live">${byChipRank(list).map((p) => chipHtml(p, e)).join("")}</div>`;
   }
 
   /* The portals of a search the server has not answered about yet: all of them are being searched. */
@@ -291,7 +304,7 @@
      the line (nothing else is on screen). */
   function summaryHtml(list, esc, opts) {
     const e = esc || defaultEsc;
-    const shown = list.filter(needsAttention);
+    const shown = byChipRank(list.filter(needsAttention));
     if (!shown.length) return "";
     const chips = shown.map((p) => chipHtml(p, e)).join("");
     const reasons = shown

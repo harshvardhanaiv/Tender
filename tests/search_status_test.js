@@ -334,6 +334,23 @@ test("the page header no longer builds its own 'sample' text from the row counts
   assert.ok(app.includes("SearchStatus.resultsHeadline"), "the header must use SearchStatus.resultsHeadline");
 });
 
+test("live chips: still searching first, then the ones to act on, finished ones last; Pause on the running ones", () => {
+  const list = [
+    { id: "a", label: "Alpha", status: "ok", count: 3 },
+    { id: "b", label: "Bravo", status: "timeout", count: 0 },
+    { id: "c", label: "Charlie", status: "running", count: 0 },
+    { id: "d", label: "Delta", status: "empty", count: 0 },
+    { id: "e", label: "Echo", status: "pending", count: 0 },
+    { id: "f", label: "Foxtrot", status: "stopped", count: 0 },
+  ];
+  const html = S.liveHtml(list);
+  const order = [...html.matchAll(/portal-summary__chip portal-summary__chip--[a-z]+" data-portal="([a-z])"/g)].map((m) => m[1]).join("");
+  assert.equal(order, "cebfad");
+  has(html, 'data-portal-action="pause" data-portal="c"', 'data-portal-action="pause" data-portal="e"',
+    'data-portal-action="retry" data-portal="b"', 'data-portal-action="resume" data-portal="f"');
+  lacks(html, 'data-portal-action="pause" data-portal="a"', 'data-portal-action="pause" data-portal="f"');
+});
+
 (async () => {
   let failed = 0;
   for (const [name, fn] of tests) {
