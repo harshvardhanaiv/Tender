@@ -873,3 +873,9 @@ body.tf-shell #analyseModal .modal__body :is(button, .btn):not(:disabled) { bord
 /* Bid on custom tender: who is bidding (R3.3) */
 .ct-hint { display: block; margin-top: 4px; font-size: 12px; color: #64748b; font-weight: 400; }
 #ctInProfile:disabled { opacity: 1; background: #f8fafc; color: #0f172a; }
+
+/* Save and Saved searches sit on the search line beside Recent searches, not on a line of their own (saves a row) */
+@media (min-width: 761px) {
+  body.tf-shell .app-layout #focusPillBar > .tf-filterbar__actions { order: -1; }
+  body.tf-shell .app-layout #focusPillBar > .tf-keyword:has(~ .tf-chip-wrap #chipRecent) { flex-basis: calc(100% - 430px) !important; }
+}
