@@ -266,7 +266,7 @@ def _rows_from_blocks(soup: BeautifulSoup, source_id: str, source_label: str) ->
                 deadline=_fat_datetime(deadline) if deadline else "",
                 published=_fat_datetime(entries["Publication date"]) if entries.get("Publication date") else "",
                 suppliers=entries.get("Suppliers", "")[:300],
-                location=location[:200],
+                location=location[:600],
                 notice_type=notice_type,
                 status=_status_for(notice_type),
             )
@@ -356,18 +356,37 @@ def _search_form(token: str, keyword: str) -> dict[str, Any]:
     return form
 
 
+# Find a Tender reads "heat pump" as either word (8,153 notices, so the Kent school's heat pump project was far past the
+# pages read) and the quoted phrase as written (402, and it is among them). The either-word search is used when the
+# phrase finds too little to be the whole answer.
+_PHRASE_MIN_TOTAL = 20
+
+
+def _phrase_forms(keyword: str) -> list[str]:
+    words = keyword.strip()
+    if '"' in words or not 2 <= len(words.split()) <= 4:
+        return [keyword]
+    return [f'"{words}"', keyword]
+
+
 def _open_search(keyword: str, source_id: str, source_label: str) -> tuple[requests.Session, str, int | None, str, list[dict[str, Any]]]:
     """Start a search in a fresh session. An error page means that session's search did not start, so
     one more attempt is made from scratch; a second error page is raised, never returned as no results."""
-    for _attempt in range(2):
-        session = _make_session()
-        token = _fetch_form_token(session)
-        resp = _request(session, "POST", _SEARCH_URL, retries=3, timeout=25, data=_search_form(token, keyword))
-        _check_status(resp, "the search")
-        kind, total, title, rows = _parse_page(resp.text, source_id, source_label)
-        if kind != "error":
+    forms = _phrase_forms(keyword)
+    for index, form in enumerate(forms):
+        for _attempt in range(2):
+            session = _make_session()
+            token = _fetch_form_token(session)
+            resp = _request(session, "POST", _SEARCH_URL, retries=3, timeout=25, data=_search_form(token, form))
+            _check_status(resp, "the search")
+            kind, total, title, rows = _parse_page(resp.text, source_id, source_label)
+            if kind != "error":
+                break
+        else:
+            raise FindTenderError('Find a Tender answered the search with its "Something went wrong" page twice in a row')
+        too_few = kind == "empty" or (total is not None and total < _PHRASE_MIN_TOTAL)
+        if index + 1 == len(forms) or not too_few:
             return session, kind, total, title, rows
-    raise FindTenderError('Find a Tender answered the search with its "Something went wrong" page twice in a row')
 
 
 # ---------------------------------------------------------------------------
@@ -490,6 +509,63 @@ def search_find_tender_first_page(
         max_pages=2,
         info=info,
     )
+
+
+# ---------------------------------------------------------------------------
+# Buyer addresses of notices that say the work can be anywhere
+# ---------------------------------------------------------------------------
+_BUYER_PLACES: dict[str, dict[str, str]] = {}
+_BUYER_PLACES_MAX = 5000
+_BUYER_FIELDS = (("buyer_locality", "locality"), ("buyer_postcode", "postalCode"), ("buyer_region_code", "region"))
+
+
+def _still_open(row: dict[str, Any]) -> bool:
+    try:
+        return datetime.strptime(str(row.get("submission_deadline") or "")[:10], "%d/%m/%Y").date() >= datetime.now().date()
+    except ValueError:
+        return False
+
+
+def _read_buyer_address(session: requests.Session, rid: str) -> dict[str, str] | None:
+    try:
+        _throttle()
+        resp = session.get(f"{_OCDS_BASE}/{rid}", timeout=5, headers={"Accept": "application/json"})
+        resp.raise_for_status()
+        for party in resp.json()["releases"][0].get("parties", []):
+            if "buyer" in (party.get("roles") or []):
+                address = party.get("address") or {}
+                return {field: str(address.get(key) or "") for field, key in _BUYER_FIELDS}
+        return {}
+    except Exception:  # noqa: BLE001 - placing the notice is a refinement; asked again next time
+        return None
+
+
+def attach_buyer_places(rows: list[dict[str, Any]], *, max_lookups: int = 8, budget_sec: float = 6.0) -> int:
+    """Set buyer_locality / buyer_postcode / buyer_region_code on open notices whose location covers the whole country
+    (Sir Roger Manwood's School lists every UK region; only its address says Kent). Returns how many pages were read."""
+    from tender_app.county_match import is_nationwide
+
+    started = time.monotonic()
+    session = None
+    read = 0
+    for row in rows:
+        rid = str(row.get("resource_id") or "")
+        if not re.fullmatch(r"\d{6}-\d{4}", rid) or not is_nationwide(row.get("location")) or not _still_open(row):
+            continue
+        found = _BUYER_PLACES.get(rid)
+        if found is None:
+            if read >= max_lookups or time.monotonic() - started >= budget_sec or recently_rate_limited():
+                continue
+            session = session or _make_session()
+            read += 1
+            found = _read_buyer_address(session, rid)
+            if found is None:
+                continue
+            if len(_BUYER_PLACES) >= _BUYER_PLACES_MAX:
+                _BUYER_PLACES.clear()
+            _BUYER_PLACES[rid] = found
+        row.update({k: v for k, v in found.items() if v})
+    return read
 
 
 # ---------------------------------------------------------------------------

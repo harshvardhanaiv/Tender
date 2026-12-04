@@ -568,7 +568,13 @@ body.tf-shell .app-layout #focusPillBar #chipProfile { background: var(--pg-gold
 body.tf-shell .app-layout #focusPillBar .tf-clearall { font-size: 13px; }
 body.tf-shell .app-layout #focusPillBar .tf-filterbar__actions { margin-left: auto; }
 body.tf-shell .app-layout #focusPillBar #btnRmSaveSearch { height: 36px; padding: 0 14px; border-radius: 10px !important; border: 1px solid var(--pg-line) !important; background: var(--pg-card) !important; color: var(--pg-ink) !important; font-size: 13px; font-weight: 600; }
-body.tf-shell .app-layout #focusPillBar #btnRmSaveSearch::after { content: " Saved searches"; }
+body.tf-shell .app-layout #focusPillBar #btnRmSaveSearch::after { content: " Save"; }
+body.tf-shell .app-layout #focusPillBar #btnRmSaveSearch.active::after { content: " Saved"; }
+body.tf-shell .app-layout #focusPillBar .tf-filterbar__actions { display: flex; gap: 8px; align-items: center; }
+body.tf-shell .app-layout #focusPillBar #btnManageSavedSearches { height: 36px; padding: 0 14px; border-radius: 10px !important; border: 1px solid var(--pg-line) !important; background: var(--pg-card) !important; color: var(--pg-ink) !important; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.saved-search-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--border, #e2e8f0); }
+.saved-search-row__text { min-width: 0; flex: 1 1 220px; word-break: break-word; }
+.saved-search-row__actions { display: flex; flex-wrap: wrap; gap: 6px; }
 body.tf-shell .app-layout #focusPillBar .tf-popover { border-radius: 12px; border: 1px solid var(--pg-line); box-shadow: 0 12px 32px rgba(15, 23, 42, .14); }
 body.tf-shell .app-layout .main-content { padding: 0 !important; gap: 0; }
 body.tf-shell .app-layout .main-content > .grid, body.tf-shell .app-layout #resultsGrid { margin: 0 !important; }
@@ -663,7 +669,7 @@ body.tf-shell .app-layout #focusPillBar .tf-keyword { height: auto !important; }
 body.tf-shell .app-layout #focusPillBar #rmSearchKeywordInput { height: 40px !important; }
 body.tf-shell .app-layout #focusPillBar :is(.search-scope-segment, #btnRmSearchSubmit) { height: 40px !important; }
 body.tf-shell .app-layout #focusPillBar .tf-filterbar__actions { width: auto !important; flex: none; }
-body.tf-shell .app-layout #focusPillBar #btnRmSaveSearch { width: auto !important; min-width: 150px; overflow: visible !important; }
+body.tf-shell .app-layout #focusPillBar #btnRmSaveSearch { width: auto !important; min-width: 80px; overflow: visible !important; }
 body.tf-shell .app-layout .table col.col-source, body.tf-shell .app-layout .table th.col-source { width: 110px !important; }
 body.tf-shell .app-layout .table col.col-fit, body.tf-shell .app-layout .table th.col-fit { width: 104px !important; }
 body.tf-shell .app-layout .table col.col-title, body.tf-shell .app-layout .table th.col-title { width: 260px !important; }
@@ -731,7 +737,7 @@ body.tf-shell .app-layout #focusPillBar.tf-filterbar { padding: 8px 12px !import
 body.tf-shell .app-layout #focusPillBar #rmSearchKeywordInput { height: 34px !important; }
 body.tf-shell .app-layout #focusPillBar :is(.search-scope-segment, #btnRmSearchSubmit) { height: 34px !important; }
 body.tf-shell .app-layout #focusPillBar .tf-chip--icon { height: 34px; width: 34px; }
-body.tf-shell .app-layout #focusPillBar .tf-chip-wrap > .tf-chip, body.tf-shell .app-layout #focusPillBar #btnRmSaveSearch { height: 32px; }
+body.tf-shell .app-layout #focusPillBar .tf-chip-wrap > .tf-chip, body.tf-shell .app-layout #focusPillBar :is(#btnRmSaveSearch, #btnManageSavedSearches) { height: 32px; }
 body.tf-shell .app-layout #focusPillBar .rm-pill { padding: 4px 14px !important; }
 body.tf-shell .app-layout .tf-cardhead { padding: 7px 14px !important; display: flex !important; align-items: center; gap: 12px; }
 body.tf-shell .app-layout .tf-cardhead .results-total { margin-right: auto; }
@@ -844,3 +850,4 @@ body.tf-shell #analyseModal .modal__body :is(button, .btn):not(:disabled) { bord
   body.tf-shell .app-layout #focusPillBar .tf-keyword .search-scope-segment { flex: 1 1 0; max-width: none; }
   body.tf-shell .app-layout #focusPillBar .tf-keyword #btnRmSearchSubmit { flex: 0 0 auto; padding: 0 16px; justify-content: center; }
 }
+.value-hidden-hint { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 7px 12px; margin: 0 0 8px; background: var(--pg-card, #fff); border: 1px solid var(--pg-line, #e2e8f0); border-radius: 10px; font-size: 13px; }

@@ -39,7 +39,14 @@ FIRST_PAGE_BUDGET_SEC = float(os.environ.get("SEARCH_PORTAL_TIMEOUT_SEC", "45"))
 FULL_LIST_BUDGET_SEC = float(os.environ.get("SEARCH_PORTAL_FULL_TIMEOUT_SEC", "150"))
 # Find a Tender answers in a few seconds when healthy, but every request this server makes to it waits its turn
 # (one a second, more after an HTTP 429), so under load 45 s ran out while the search was still queueing.
-_FIRST_PAGE_BUDGET_OVERRIDES = {"find_tender": 75.0, "procontract": 75.0, "etenders_ni": 100.0, "contracts_finder": 60.0, "pcs": 180.0}
+_FIRST_PAGE_BUDGET_OVERRIDES = {"etenders_ni": 100.0, "pcs": 180.0}
+# The portals the client searches for England must be finished with inside 30 s (client feedback, 3 Dec: R1.1, R1.6),
+# however many phrases: what has arrived by then is shown, otherwise the saved results with their time, and Retry
+# asks again. No longer wait for these. A late answer's rows are still kept.
+QUICK_PORTALS = frozenset({"find_tender", "contracts_finder", "procontract", "gca_agreements"})
+QUICK_PORTAL_SEC = float(os.environ.get("SEARCH_QUICK_PORTAL_SEC", "30"))
+# Find a Tender stops asking for more pages this long before its limit, so it ends with its own rows and reason
+_STOP_EARLY_SEC = 4.0
 # Public Contracts Scotland answers slowly (2.5 to 3 minutes for a broad word on live, ~2 MB of page state per result page),
 # so it gets 3 minutes for its first page and 10 minutes to finish listing (every other portal has 150 s), and keeps the rows
 # it had if it still runs out.
@@ -70,6 +77,8 @@ _SEVERAL_FULL_FACTOR, _SEVERAL_FULL_CAP = 2.0, 600.0
 
 def first_page_budget(source_id: str, phrases: int = 1) -> float:
     base = max(FIRST_PAGE_BUDGET_SEC, _FIRST_PAGE_BUDGET_OVERRIDES.get(source_id, 0.0))
+    if source_id in QUICK_PORTALS:
+        return min(base, QUICK_PORTAL_SEC)
     if phrases > 1 and source_id != "contracts_finder":
         return max(base, min(base * _SEVERAL_FIRST_FACTOR, _SEVERAL_FIRST_CAP))
     return base
@@ -77,6 +86,8 @@ def first_page_budget(source_id: str, phrases: int = 1) -> float:
 
 def full_list_budget(source_id: str, phrases: int = 1) -> float:
     base = max(FULL_LIST_BUDGET_SEC, _FULL_LIST_BUDGET_OVERRIDES.get(source_id, 0.0))
+    if source_id in QUICK_PORTALS:
+        return min(base, QUICK_PORTAL_SEC)
     if phrases > 1 and source_id != "contracts_finder":
         base = max(base, min(base * _SEVERAL_FULL_FACTOR, _SEVERAL_FULL_CAP))
     return max(base, first_page_budget(source_id, phrases))
@@ -627,6 +638,15 @@ def _portal_worker(
     def unwanted() -> bool:
         return replaced() or job.cancelled or source_id in job.cancelled_sources
 
+    began = time.monotonic()
+
+    def time_left() -> float:
+        return full_list_budget(source_id, len(split_terms(keyword))) - (time.monotonic() - began)
+
+    def stop_reading() -> bool:
+        limit = full_list_budget(source_id, len(split_terms(keyword)))
+        return unwanted() or (source_id in QUICK_PORTALS and time_left() <= min(_STOP_EARLY_SEC, limit * 0.15))
+
     with job.lock:
         # the watchdog times a portal from here, not from when the search was submitted
         job.meta.setdefault("_portal_times", {})[source_id] = {"start": time.monotonic()}
@@ -669,6 +689,7 @@ def _portal_worker(
                 rows_now = _rows_by_source(job.rows, sources)
                 rows_now[source_id] = seeded_rows
                 job.meta.setdefault("_seeded", {})[source_id] = seed[1]
+                job.meta.setdefault("_saved_at", {})[source_id] = seed[1]
                 _finalize_job_meta(job, sources, rows_now)
 
         # Stagger requests going to the same family of gov.uk domains (Find a Tender and Contracts Finder)
@@ -707,6 +728,8 @@ def _portal_worker(
         if err and not preview:
             stale = _stale_answer(keyword, source_id)
             if stale:
+                with job.lock:
+                    job.meta.setdefault("_saved_at", {})[source_id] = stale[1]
                 _update_job_portal(job, sources, source_id, stale[0], progress="complete",
                                    err=_stale_message(cfg.get("label", source_id), stale[1], str(err)))
                 return
@@ -784,13 +807,19 @@ def _portal_worker(
                 several = len(split_terms(keyword)) > 1
                 sid, full_batch, full_err = _fetch_source_batch(source_id, cfg, keyword, full_notes,
                                                                 on_progress=_push_full if several else None,
-                                                                should_stop=unwanted)
+                                                                should_stop=stop_reading)
                 if replaced():
                     return
                 if unwanted():
                     return  # stopped part-way: keep the rows already shown, don't cache a partial list
-                if several:  # a phrase whose full read failed still has the rows its first page gave
+                read_something = bool(full_batch)  # a full read that got nothing is not an answer worth reusing
+                if several or full_err:  # a read cut short still has the rows the first page gave
                     full_batch = _keeping(full_batch, preview)
+                if time_left() > _STOP_EARLY_SEC:
+                    try:  # nationwide notices are placed by the buyer's address, for the county filter
+                        find_tender.attach_buyer_places(full_batch, budget_sec=min(6.0, time_left() - _STOP_EARLY_SEC))
+                    except Exception as exc:  # noqa: BLE001 - a refinement: never cost the search its rows
+                        _log(job, f"buyer addresses skipped: {exc}")
             else:
                 sid, full_batch, full_err = _fetch_source_batch(source_id, cfg, keyword, full_notes)
             if full_notes:
@@ -798,7 +827,7 @@ def _portal_worker(
                     job.meta.setdefault("portal_notes", {}).setdefault(source_id, {}).update(full_notes)
         if full_err:
             full_batch = _keeping(full_batch, (job.meta.get("_kept") or {}).get(source_id) or [])
-        if full_batch or not full_err:
+        if (full_batch or not full_err) and not (full_err and cfg.get("type") == "find_tender" and not read_something):
             _PORTAL_RESULTS_CACHE[cache_key] =(full_batch, full_err, time.time(), {**notes, **full_notes})
         full_sec = round(time.monotonic() - t1, 1)
         _update_job_portal(
@@ -818,6 +847,8 @@ def _portal_worker(
         stale = _stale_answer(keyword, source_id)
         if stale:
             try:
+                with job.lock:
+                    job.meta.setdefault("_saved_at", {})[source_id] = stale[1]
                 _update_job_portal(job, sources, source_id, stale[0], progress="complete",
                                    err=_stale_message(cfg.get("label", source_id), stale[1], str(exc)))
                 return
@@ -1067,6 +1098,7 @@ def _give_up_on_portal(job: SearchJob, sources: dict[str, dict[str, str]], sourc
     if stale:
         # Timed out with nothing new: keep the tenders this portal gave for the same query earlier.
         rows_now[source_id] = [dict(r) for r in stale[0]]
+        job.meta.setdefault("_saved_at", {})[source_id] = stale[1]
         job.meta.setdefault("source_progress", {})[source_id] = "complete"
         job.meta.setdefault("errors", {})[source_id] = _stale_message(label, stale[1], f"{label} {why} just now")
         job.meta.setdefault("_portal_times", {}).setdefault(source_id, {}).setdefault("end", time.monotonic())
@@ -1098,7 +1130,7 @@ def _check_time_limits(job: SearchJob, sources: dict[str, dict[str, str]], now: 
         grace = job.meta.setdefault("_grace", {})
         if waited <= budget + grace.get(sid, 0.0):
             continue
-        if AUTO_RETRY and AUTO_GRACE_CAP_SEC > 0 and sid not in grace:
+        if AUTO_RETRY and AUTO_GRACE_CAP_SEC > 0 and sid not in grace and sid not in QUICK_PORTALS:
             grace[sid] = min(budget, AUTO_GRACE_CAP_SEC)
             _log(job, f"{sid} has taken {int(waited)}s; waiting up to {int(grace[sid])}s more")
             continue
@@ -1259,6 +1291,10 @@ def build_portal_results(
             "partial": partial,
             "available": notes.get(sid, {}).get("available"),
             "late": bool(late.get(sid)) and state == "complete",
+            # saved rows of this search were shown (from this time); "updated" once the live answer replaced them
+            "savedAt": (meta.get("_saved_at") or {}).get(sid),
+            "updated": bool((meta.get("_saved_at") or {}).get(sid)) and status in ("ok", "empty") and not partial
+            and sid not in (meta.get("_seeded") or {}),
         }
     return out
 

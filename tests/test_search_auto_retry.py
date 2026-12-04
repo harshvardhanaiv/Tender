@@ -83,6 +83,19 @@ def test_a_rate_limited_find_a_tender_keeps_its_rows_while_it_waits():
     assert (ft["count"], ft["partial"], len(fulls)) == (6, False, 2), ft
 
 
+def with_the_extra_wait(fn):
+    """ProContract itself now has a fixed 30 s limit with no extra wait: these two check the wait other portals get."""
+    def run():
+        quick, ps.QUICK_PORTALS = ps.QUICK_PORTALS, frozenset()
+        try:
+            fn()
+        finally:
+            ps.QUICK_PORTALS = quick
+    run.__name__ = fn.__name__
+    return run
+
+
+@with_the_extra_wait
 def test_a_slow_portal_is_waited_for_not_started_again():
     fk = setup(grace=5.0)
     gate = threading.Event()
@@ -95,6 +108,7 @@ def test_a_slow_portal_is_waited_for_not_started_again():
     assert base.result(job, "procontract")["status"] == "ok" and fk.count("first", "procontract") == 1
 
 
+@with_the_extra_wait
 def test_the_extra_wait_ends():
     fk = setup(grace=0.4)
     stall = threading.Event()

@@ -191,7 +191,7 @@ def api_saved_searches():
         conn = _get_db()
         cur = conn.cursor()
         cur.execute(
-            "SELECT id, name, query, scope, filters_json, created_at FROM saved_searches WHERE username=%s ORDER BY created_at DESC",
+            "SELECT id, name, query, scope, filters_json, created_at, COALESCE(email_alerts_enabled, FALSE) FROM saved_searches WHERE username=%s ORDER BY created_at DESC",
             (username,),
         )
         rows = cur.fetchall()
@@ -200,7 +200,8 @@ def api_saved_searches():
 
         result = [
             {"id": r[0], "name": r[1], "query": r[2], "scope": r[3],
-             "filters": json.loads(r[4]) if r[4] else {}, "created_at": _format_iso(r[5])}
+             "filters": json.loads(r[4]) if r[4] else {}, "created_at": _format_iso(r[5]),
+             "emailAlertsEnabled": bool(r[6])}
             for r in rows
         ]
         return jsonify({"searches": result})
@@ -266,6 +267,50 @@ def api_delete_saved_search(search_id):
     cur.close()
     conn.close()
     return jsonify({"ok": True})
+
+
+@profiles_bp.route("/api/saved-searches/<int:search_id>", methods=["PATCH"])
+def api_update_saved_search(search_id):
+    """Rename a saved search and/or toggle its email alerts."""
+    username = session.get("username", "")
+    if not username:
+        return jsonify({"error": "Unauthorized"}), 401
+    body = request.get_json(silent=True) or {}
+    updates = []
+    params = []
+    if "name" in body:
+        name = (body.get("name") or "").strip()[:200]
+        if not name:
+            return jsonify({"error": "name cannot be empty"}), 400
+        updates.append("name = %s")
+        params.append(name)
+    if "email_alerts_enabled" in body:
+        updates.append("email_alerts_enabled = %s")
+        params.append(bool(body.get("email_alerts_enabled")))
+    if not updates:
+        return jsonify({"error": "Nothing to update"}), 400
+    conn = _get_db()
+    cur = conn.cursor()
+    try:
+        params.extend([search_id, username])
+        cur.execute(
+            f"UPDATE saved_searches SET {', '.join(updates)} WHERE id = %s AND username = %s RETURNING id, name, COALESCE(email_alerts_enabled, FALSE)",
+            tuple(params),
+        )
+        row = cur.fetchone()
+        if not row:
+            conn.rollback()
+            return jsonify({"error": "Saved search not found"}), 404
+        conn.commit()
+        return jsonify({"ok": True, "id": row[0], "name": row[1], "emailAlertsEnabled": bool(row[2])})
+    except Exception as e:
+        conn.rollback()
+        if "unique" in str(e).lower() or "duplicate" in str(e).lower():
+            return jsonify({"error": "A saved search with that name already exists"}), 409
+        return jsonify({"error": str(e)}), 500
+    finally:
+        cur.close()
+        conn.close()
 
 
 @profiles_bp.route("/api/saved-searches/<int:search_id>/results", methods=["GET"])

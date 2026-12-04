@@ -129,11 +129,16 @@ PORTAL_COUNTRY: dict[str, tuple[str, tuple[float, float, float]]] = {
 # Their buyers are all in that country, central government included
 _ONE_COUNTRY_PORTALS = {"etenders_ie", "etenders_ni"}
 
-# The UK's regions by the first letters of their notice codes ("UKM - Scotland"): wide, so a long reach
-REGION_CODES: dict[str, tuple[float, float, float]] = {
-    "UKC": (55.00, -1.80, 110), "UKD": (54.00, -2.70, 140), "UKE": (53.85, -1.10, 110), "UKF": (52.95, -0.80, 120),
-    "UKG": (52.55, -2.10, 100), "UKH": (52.25, 0.45, 110), "UKI": (51.51, -0.12, 25), "UKJ": (51.20, -0.70, 130),
-    "UKK": (51.00, -3.00, 200), "UKL": (52.30, -3.70, 135), "UKM": (56.80, -4.20, 290), "UKN": (54.65, -6.70, 90),
+# The UK's regions by the first letters of their notice codes ("UKM - Scotland"): centre, reach, and the box
+# (south, west, north, east) the page measures to, because a circle covering a region reaches far beyond its edges
+# (the South West's came within 50 miles of Maldon).
+REGION_CODES: dict[str, tuple[float, float, float, tuple[float, float, float, float]]] = {
+    "UKC": (55.00, -1.80, 110, (54.45, -2.69, 55.81, -0.79)), "UKD": (54.00, -2.70, 140, (52.95, -3.64, 55.19, -1.91)),
+    "UKE": (53.85, -1.10, 110, (53.30, -2.57, 54.56, 0.15)), "UKF": (52.95, -0.80, 120, (51.98, -2.04, 53.62, 0.36)),
+    "UKG": (52.55, -2.10, 100, (51.83, -3.24, 53.23, -1.17)), "UKH": (52.25, 0.45, 110, (51.45, -0.75, 52.99, 1.77)),
+    "UKI": (51.51, -0.12, 25, (51.28, -0.51, 51.70, 0.34)), "UKJ": (51.20, -0.70, 130, (50.57, -1.96, 52.20, 1.45)),
+    "UKK": (51.00, -3.00, 200, (49.95, -5.72, 52.11, -1.49)), "UKL": (52.30, -3.70, 135, (51.37, -5.35, 53.44, -2.65)),
+    "UKM": (56.80, -4.20, 290, (54.63, -7.66, 60.86, -0.73)), "UKN": (54.65, -6.70, 90, (54.02, -8.18, 55.31, -5.43)),
 }
 _REGION_CODE = re.compile(r"^\s*(UK[C-N])[0-9A-Z]{0,2}\b")
 _AREA_PATTERN = re.compile(

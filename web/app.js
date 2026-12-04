@@ -262,6 +262,9 @@ const state = {
   valueMin: null, // number | null — min estimated value filter
   valueMax: null, // number | null — max estimated value filter
   valueIncludeUnstated: true, // a value range keeps notices that state no value, and labels them
+  distanceIncludeUnknown: true,
+  distanceStrict: false,
+  distanceFromManual: false,
   view: "table", // "table" | "card"
   currentPage: 1,
   pageSize: 25,
@@ -1463,6 +1466,7 @@ function resetAllFilters() {
   const hadSearch = !!(state.q || "").trim() || !!state.jobId;
   // 1. Search keyword & scope
   state.q = "";
+  state.searchedQ = "";
   state.keywordScope = "all";
   lsSet(LS_KEYWORD_SCOPE, "all");
   if ($("keywordScopeSelect")) $("keywordScopeSelect").value = "all";
@@ -2017,14 +2021,17 @@ async function loadServerSavedSearches() {
     if (Array.isArray(data.searches)) {
       state.savedSearches = data.searches.map(s => ({
         id: s.id,
+        name: s.name || s.query,
         q: s.query,
         scope: s.scope,
         filters: s.filters || {},
+        emailAlertsEnabled: !!s.emailAlertsEnabled,
         savedAt: new Date(s.created_at).getTime(),
       }));
       lsSet(LS_SAVED, state.savedSearches);
       renderSearchChips();
       if (typeof syncSaveSearchButtonStates === "function") syncSaveSearchButtonStates();
+      if (typeof renderSavedSearchesModal === "function") renderSavedSearchesModal();
     }
   } catch {/* ignore */ }
 }
@@ -2114,7 +2121,7 @@ async function saveCurrentSearch() {
       fetch(`/api/saved-searches/${toRemove.id}`, { method: "DELETE" }).catch(() => { });
     }
   } else {
-    const entry = { q, scope, filters, savedAt: Date.now() };
+    const entry = { q, name, scope, filters, savedAt: Date.now(), emailAlertsEnabled: true }; // alerts are on unless switched off
     state.savedSearches = [entry, ...state.savedSearches].slice(0, 30);
     lsSet(LS_SAVED, state.savedSearches);
     renderSearchChips();
@@ -2129,6 +2136,8 @@ async function saveCurrentSearch() {
         const idx = state.savedSearches.findIndex(s => s.q === q && s.scope === scope);
         if (idx !== -1) state.savedSearches[idx].id = data.id;
         lsSet(LS_SAVED, state.savedSearches);
+        renderSearchChips(); // rename and alerts need the id
+        renderSavedSearchesModal();
       }
     }).catch(() => { });
   }
@@ -3748,37 +3757,75 @@ async function applyDistanceControls() {
     }
   }
   if (origin) {
-    lsSet(LS_DISTANCE_FROM, text);
-    setDistanceStatus(`Within ${miles} miles of ${text}, in a straight line. Notices with no known place stay in the list.`);
+    if (state.distanceFromManual) lsSet(LS_DISTANCE_FROM, text);
+    const unknownNote = state.distanceIncludeUnknown ? " Notices with no known place stay in the list." : " Notices with no known place are hidden.";
+    setDistanceStatus(`Within ${miles} miles of ${text}${distanceFromWhose(text)}, in a straight line.${unknownNote}`);
   } else if (!(miles > 0)) {
-    setDistanceStatus(text ? "Now choose a distance under Within." : "");
+    setDistanceStatus(text ? `Measuring from ${text}${distanceFromWhose(text)}. Now choose a distance under Within.` : "");
   }
   state.distanceMiles = origin ? miles : 0;
-  state.distanceOrigin = origin || state.distanceOrigin || null;
+  state.distanceOrigin = origin || (text ? state.distanceOrigin : null) || null;
   state.currentPage = 1;
   redrawForDistance();
 }
 
 var LS_DISTANCE_FROM = "tf_distance_from";
 
-// The starting place: what the reader typed last time, else the active company profile's postcode
+function profilePostcode() {
+  const meta = typeof getActiveProfileMeta === "function" ? getActiveProfileMeta() : null;
+  return String((meta && meta.postcode) || "").trim();
+}
+
+// Says whose postcode is being measured from (R2.3), or that the chosen company has none to offer
+function distanceFromWhose(text) {
+  const meta = typeof getActiveProfileMeta === "function" ? getActiveProfileMeta() : null;
+  if (!meta || !meta._name) return "";
+  const pc = String(meta.postcode || "").trim();
+  if (!pc) return state.distanceFromManual ? "" : ` (${meta._name} has no postcode in its company profile)`;
+  return pc.toLowerCase() === String(text || "").trim().toLowerCase() ? ` (from ${meta._name})` : "";
+}
+
+// The starting place: the active "Bidding as" company's postcode, unless the reader typed another place
 function prefillDistanceFrom() {
   const box = $("rmDistanceFrom");
-  if (!box || box.value.trim()) return;
-  const meta = typeof getActiveProfileMeta === "function" ? getActiveProfileMeta() : null;
-  box.value = lsGet(LS_DISTANCE_FROM, "") || String((meta && meta.postcode) || "").trim();
+  if (!box || state.distanceFromManual) return;
+  const pc = profilePostcode();
+  box.value = pc || box.value.trim() || lsGet(LS_DISTANCE_FROM, "");
+  if (state.distanceMiles > 0) return;
+  if (box.value) setDistanceStatus(`Measuring from ${box.value}${distanceFromWhose(box.value)}. Now choose a distance under Within.`);
+  else if (distanceFromWhose("")) setDistanceStatus(`Type a postcode or town${distanceFromWhose("")}.`);
 }
 
 function initDistanceFilter() {
   $("chipDistance")?.addEventListener("click", prefillDistanceFrom);
   $("rmDistanceMiles")?.addEventListener("change", () => { prefillDistanceFrom(); applyDistanceControls(); });
-  $("rmDistanceFrom")?.addEventListener("change", applyDistanceControls);
+  $("rmDistanceFrom")?.addEventListener("input", () => {
+    state.distanceFromManual = Boolean(($("rmDistanceFrom")?.value || "").trim());
+  });
+  $("rmDistanceFrom")?.addEventListener("change", () => {
+    state.distanceFromManual = Boolean(($("rmDistanceFrom")?.value || "").trim());
+    applyDistanceControls();
+  });
+  $("rmDistanceIncludeUnknown")?.addEventListener("change", (e) => {
+    state.distanceIncludeUnknown = !!e.target.checked;
+    applyDistanceControls();
+  });
+  $("rmDistanceStrict")?.addEventListener("change", (e) => {
+    state.distanceStrict = !!e.target.checked;
+    state.currentPage = 1;
+    redrawForDistance();
+  });
 }
 
 function resetDistanceFilter() {
   _distanceAsk = (_distanceAsk || 0) + 1;
   state.distanceMiles = 0;
+  state.distanceIncludeUnknown = true;
+  state.distanceStrict = false;
+  state.distanceFromManual = false;
   if ($("rmDistanceMiles")) $("rmDistanceMiles").value = "0";
+  if ($("rmDistanceIncludeUnknown")) $("rmDistanceIncludeUnknown").checked = true;
+  if ($("rmDistanceStrict")) $("rmDistanceStrict").checked = false;
   setDistanceStatus("");
 }
 
@@ -3924,7 +3971,7 @@ function renderPortalSummary() {
   const live = state.searchPhase === "loading";
   const chips = live
     ? SearchStatus.liveHtml(list, esc)
-    : SearchStatus.summaryHtml(list, esc, { open: !state.rows.length });
+    : SearchStatus.summaryHtml(list, esc, { open: !state.rows.length }) + SearchStatus.timesHtml(list, esc);
   if (chipsEl._html !== chips) { // unchanged chips keep spinning smoothly
     const at = chipsEl.firstElementChild?.scrollLeft || 0; // a redraw must not jump the portal line back to its start
     chipsEl.innerHTML = chips;
@@ -3998,16 +4045,23 @@ function renderSearchChips() {
     html += `<span class="chip-row__label">${t("chip_saved")}</span>`;
     for (const s of saved) {
       const scopeLabel = s.scope && s.scope !== "all" ? SOURCES_LABEL[s.scope] || s.scope : "All";
-      const displayQ = translateKeyword(s.q, state.lang);
+      const displayLabel = s.name && s.name !== s.q ? s.name : translateKeyword(s.q, state.lang);
       const sKey = _chipKey("saved", s.q);
+      const alertOn = !!s.emailAlertsEnabled;
+      const alertBtn = s.id != null
+        ? `<button class="search-chip__alert${alertOn ? " search-chip__alert--on" : ""}" data-toggle-saved-alert="1" data-id="${esc(s.id)}" title="${alertOn ? "Email alerts on — click to turn off" : "Turn on email alerts for this saved search"}" aria-label="Toggle saved search email alerts">${alertOn ? "🔔" : "🔕"}</button>`
+        : "";
       html += `<span class="search-chip search-chip--saved${_chipSelected(sKey) ? " search-chip--selected" : ""}" data-skey="${esc(sKey)}" data-kind="saved" data-id="${esc(s.id ?? "")}" data-q="${esc(s.q)}" data-scope="${esc(s.scope || "all")}" data-scope-label="${esc(scopeLabel)}">`
-        + `<button class="search-chip__select" data-select="1" aria-pressed="${_chipSelected(sKey)}" title="Add to this search" aria-label="Select ${esc(displayQ)}">${_chipSelected(sKey) ? "✓" : "+"}</button>`
-        + `<span class="search-chip__text">${esc(displayQ)}</span>`
+        + `<button class="search-chip__select" data-select="1" aria-pressed="${_chipSelected(sKey)}" title="Add to this search" aria-label="Select ${esc(displayLabel)}">${_chipSelected(sKey) ? "✓" : "+"}</button>`
+        + `<span class="search-chip__text">${esc(displayLabel)}</span>`
+        + alertBtn
         + `<button class="search-chip__remove" data-remove="1" data-q="${esc(s.q)}" data-scope="${esc(s.scope || "all")}" title="Remove saved search" aria-label="Remove">×</button>`
         + `</span>`;
     }
     html += `</div>`;
   }
+  const manageBtn = $("btnManageSavedSearches");
+  if (manageBtn) manageBtn.textContent = saved.length ? `Saved searches (${saved.length})` : "Saved searches";
 
   if (recent.length) {
     html += `<div class="chip-row chip-row--recent" ${saved.length ? 'style="margin-top: 6px;"' : ''}>`;
@@ -4275,6 +4329,7 @@ async function _searchSelectedChips() {
 function _primeSearchInputsForChip(q, scope) {
   const displayQ = translateKeyword(q, state.lang);
   state.q = displayQ;
+  state.searchedQ = displayQ;
   if ($("q")) $("q").value = displayQ;
   if ($("rmSearchKeywordInput")) $("rmSearchKeywordInput").value = displayQ;
   if ($("rmSearchInput")) $("rmSearchInput").value = displayQ;
@@ -4455,6 +4510,13 @@ function handleSearchChipsClick(e) {
     _toggleChipSelection(modChip.dataset.skey);
     return;
   }
+  const savedAlertBtn = e.target.closest("[data-toggle-saved-alert]");
+  if (savedAlertBtn) {
+    e.stopPropagation();
+    const id = savedAlertBtn.dataset.id;
+    if (id) toggleSavedSearchAlert(id);
+    return;
+  }
   const alertToggleBtn = e.target.closest("[data-toggle-alert]");
   if (alertToggleBtn) {
     e.stopPropagation();
@@ -4510,6 +4572,131 @@ function handleSearchChipsClick(e) {
 $("searchChips")?.addEventListener("click", handleSearchChipsClick);
 $("rmSearchChips")?.addEventListener("click", handleSearchChipsClick);
 $("btnRmSaveSearch")?.addEventListener("click", saveCurrentSearch);
+
+async function toggleSavedSearchAlert(searchId, explicitState) {
+  const entry = state.savedSearches.find(s => String(s.id) === String(searchId));
+  const next = explicitState !== undefined ? !!explicitState : !(entry && entry.emailAlertsEnabled);
+  try {
+    const res = await fetch(`/api/saved-searches/${encodeURIComponent(searchId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email_alerts_enabled: next }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      _showToast(data.error || "Could not update alert setting", "error");
+      return;
+    }
+    if (entry) entry.emailAlertsEnabled = !!data.emailAlertsEnabled;
+    lsSet(LS_SAVED, state.savedSearches);
+    renderSearchChips();
+    renderSavedSearchesModal();
+    _showToast(data.emailAlertsEnabled ? "Email alerts enabled for saved search." : "Email alerts turned off.", "success");
+  } catch {
+    _showToast("Failed to update saved search alert.", "error");
+  }
+}
+
+async function renameSavedSearch(searchId, newName) {
+  const trimmed = String(newName || "").trim();
+  if (!trimmed) return;
+  try {
+    const res = await fetch(`/api/saved-searches/${encodeURIComponent(searchId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: trimmed }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      _showToast(data.error || "Could not rename saved search", "error");
+      return;
+    }
+    const entry = state.savedSearches.find(s => String(s.id) === String(searchId));
+    if (entry) entry.name = data.name || trimmed;
+    lsSet(LS_SAVED, state.savedSearches);
+    renderSearchChips();
+    renderSavedSearchesModal();
+    _showToast(`Renamed to "${trimmed}".`, "success");
+  } catch {
+    _showToast("Failed to rename saved search.", "error");
+  }
+}
+
+function renderSavedSearchesModal() {
+  const body = $("savedSearchesModalBody");
+  if (!body) return;
+  const saved = state.savedSearches || [];
+  if (!saved.length) {
+    body.innerHTML = `<p class="muted" style="margin:12px 0;">No saved searches yet. Run a search and click <strong>☆</strong> to save it here.</p>`;
+    return;
+  }
+  body.innerHTML = saved.map(s => {
+    const label = s.name || s.q;
+    const alertOn = !!s.emailAlertsEnabled;
+    const scopeText = s.scope && s.scope !== "all" ? (SOURCES_LABEL[s.scope] || s.scope) : "All portals";
+    return `<div class="saved-search-row" data-id="${esc(s.id ?? "")}">
+      <div class="saved-search-row__text">
+        <div style="font-weight:600;">${esc(label)}</div>
+        <div class="muted" style="font-size:12px;">Search: <code>${esc(s.q)}</code> · ${esc(scopeText)}</div>
+      </div>
+      <div class="saved-search-row__actions">
+        <button type="button" class="btn btn--small btn--primary" data-saved-run="${esc(s.id ?? "")}" data-q="${esc(s.q)}" data-scope="${esc(s.scope || "all")}">Run</button>
+        ${s.id != null ? `<button type="button" class="btn btn--small btn--secondary" data-saved-rename="${esc(s.id)}">Rename</button>` : ""}
+        ${s.id != null ? `<button type="button" class="btn btn--small ${alertOn ? "btn--primary" : "btn--secondary"}" data-saved-alert="${esc(s.id)}" title="Toggle email alerts">${alertOn ? "🔔 Alerts on" : "🔕 Alerts off"}</button>` : ""}
+        <button type="button" class="btn btn--small btn--secondary" data-saved-delete="1" data-q="${esc(s.q)}" data-scope="${esc(s.scope || "all")}" aria-label="Delete">Delete</button>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+function openSavedSearchesModal() {
+  renderSavedSearchesModal();
+  $("savedSearchesModal")?.classList.remove("hidden");
+}
+
+function closeSavedSearchesModal() {
+  $("savedSearchesModal")?.classList.add("hidden");
+}
+
+$("btnManageSavedSearches")?.addEventListener("click", openSavedSearchesModal);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("savedSearchesModal") && !$("savedSearchesModal").classList.contains("hidden")) closeSavedSearchesModal();
+});
+$("savedSearchesModal")?.addEventListener("click", async (e) => {
+  if (e.target === e.currentTarget || e.target.closest("[data-close-saved-modal]")) {
+    closeSavedSearchesModal();
+    return;
+  }
+  const runBtn = e.target.closest("[data-saved-run]");
+  if (runBtn) {
+    closeSavedSearchesModal();
+    const id = runBtn.dataset.savedRun;
+    if (id) openSavedSearch(id, runBtn.dataset.q, runBtn.dataset.scope);
+    else runChipSearch(runBtn.dataset.q, runBtn.dataset.scope);
+    return;
+  }
+  const renameBtn = e.target.closest("[data-saved-rename]");
+  if (renameBtn) {
+    const id = renameBtn.dataset.savedRename;
+    const entry = state.savedSearches.find(s => String(s.id) === String(id));
+    const current = (entry && (entry.name || entry.q)) || "";
+    const next = typeof window.prompt === "function" ? window.prompt("Rename saved search:", current) : null;
+    if (next && next.trim() && next.trim() !== current) {
+      await renameSavedSearch(id, next.trim());
+    }
+    return;
+  }
+  const alertBtn = e.target.closest("[data-saved-alert]");
+  if (alertBtn) {
+    await toggleSavedSearchAlert(alertBtn.dataset.savedAlert);
+    return;
+  }
+  const delBtn = e.target.closest("[data-saved-delete]");
+  if (delBtn) {
+    removeSavedSearch(delBtn.dataset.q, delBtn.dataset.scope);
+    renderSavedSearchesModal();
+  }
+});
 
 const PORTAL_CHIP_STATE = {
   pending: { cls: "is-pending", icon: "○", text: "Waiting" },
@@ -4868,6 +5055,7 @@ function updateActiveSearchKeywordBadge() {
 
 async function clearActiveKeywordSearch() {
   state.q = "";
+  state.searchedQ = "";
   if ($("q")) $("q").value = "";
   if ($("rmSearchKeywordInput")) $("rmSearchKeywordInput").value = "";
   if ($("rmSearchInput")) $("rmSearchInput").value = "";
@@ -5385,14 +5573,27 @@ function fitBandFor(score) {
   return score >= 80 ? "strong" : score >= 50 ? "possible" : "weak";
 }
 
+// Whether a result of the current search has all the words of one search term in its title. null when there is nothing to
+// judge: no search, a buyer or supplier search, or a tender that is not one of the results (pipeline, saved).
+function searchInTitle(row) {
+  const query = String(state.searchedQ || "").trim();
+  if (!query || state.keywordScope === "supplier" || state.keywordScope === "buyer") return null;
+  if (!(state.rows || []).includes(row)) return null;
+  const alternatives = queryAlternatives(query).filter((words) => words.length);
+  if (!alternatives.length) return null;
+  const title = String(row.title || row.tender_title || row.name || "").toLowerCase();
+  return alternatives.some((words) => words.every((w) => stemInText(title, w) || fuzzyTitleWords(title, [w])));
+}
+
 function computeQuickFit(row, meta) {
   if (!meta) return null;
   const reasons = [];
   const gaps = [];
 
-  const hay = `${row.title || ""} ${row.description || ""} ${row.contracting_authority || ""}`.toLowerCase();
+  const cpvText = `${row.cpv_codes || ""} ${row.cpv_codes_text || ""} ${row.cpv_description || ""}`;
+  const hay = `${row.title || ""} ${row.description || ""} ${row.contracting_authority || ""} ${cpvText}`.toLowerCase();
 
-  // 1) Sector / capability keyword overlap (0–45)
+  // 1) Sector / capability keyword & CPV overlap (0–45)
   const kws = profileKeywords(meta);
   let hits = 0;
   const matched = [];
@@ -5402,12 +5603,26 @@ function computeQuickFit(row, meta) {
       if (matched.length < 4) matched.push(kw);
     }
   }
+  const profileCpvs = String(meta.cpv_codes || meta.cpv || "")
+    .split(/[\s,;]+/)
+    .map(c => c.replace(/\D/g, "").replace(/0+$/, ""))
+    .filter(c => c.length >= 2);
+  const rowCpvCodes = cpvText.match(/\b\d{4,8}\b/g) || [];
+  let cpvHits = 0;
+  for (const pc of profileCpvs) {
+    if (rowCpvCodes.some(rc => rc.startsWith(pc) || pc.startsWith(rc.replace(/0+$/, "")))) {
+      cpvHits++;
+    }
+  }
   let kwScore = 0;
   if (kws.size > 0) {
-    kwScore = Math.min(45, hits * 6);
+    kwScore = Math.min(45, hits * 6 + cpvHits * 12);
+  } else if (cpvHits > 0) {
+    kwScore = Math.min(45, cpvHits * 15);
   }
+  if (cpvHits >= 1) reasons.push("Matches your CPV sector codes");
   if (hits >= 1) reasons.push(`Matches your focus: ${matched.join(", ")}`);
-  else gaps.push("No obvious sector/keyword overlap with your profile");
+  else if (cpvHits === 0) gaps.push("No obvious sector/keyword or CPV overlap with your profile");
 
   // 2) Geography (0–20)
   let geoScore = 10;
@@ -5454,7 +5669,21 @@ function computeQuickFit(row, meta) {
     else { dlScore = 6; gaps.push(`Tight deadline (${days} day${days === 1 ? "" : "s"} left)`); }
   }
 
-  let score = Math.round(kwScore + geoScore + valScore + dlScore);
+  // 5) The search itself (R2.2): the title says what is being bought. A result that only mentions the searched words further
+  // down ("General Office Supplies" on a heating search) stays below 50, whatever else it shares with the profile.
+  const inTitle = searchInTitle(row);
+  let titleScore = 0;
+  if (inTitle === true) { titleScore = 10; reasons.unshift("Your search words are in the title"); }
+
+  let score = Math.round(kwScore + geoScore + valScore + dlScore + titleScore);
+  if (inTitle === false && cpvHits === 0) {
+    score = Math.min(score, 45);
+    gaps.unshift("Your search words are not in the title");
+  }
+  // nothing in common with the profile at all: weak
+  if ((kws.size > 0 || profileCpvs.length > 0) && hits === 0 && cpvHits === 0) {
+    score = Math.min(score, inTitle === true ? 45 : 25);
+  }
   score = Math.max(0, Math.min(100, score));
   const band = fitBandFor(score);
   return { score, band, reasons: reasons.slice(0, 4), gaps: gaps.slice(0, 4), tier: "quick" };
@@ -5464,22 +5693,18 @@ function getRowFit(row) {
   const key = rowKey(row);
   const cached = state.fitCache[key];
   if (cached?.deep) return cached.deep;
-  if (cached?.quick) return cached.quick;
-  const meta = getActiveProfileMeta();
-  if (!meta) return null;
-  const quick = computeQuickFit(row, meta);
-  state.fitCache[key] = { ...(state.fitCache[key] || {}), quick };
-  return quick;
+  return getQuickFit(row);
 }
 
 function getQuickFit(row) {
   const key = rowKey(row);
   const cached = state.fitCache[key];
-  if (cached?.quick) return cached.quick;
+  const asked = state.searchedQ || "";
+  if (cached?.quick && (cached.quickFor || "") === asked) return cached.quick;
   const meta = getActiveProfileMeta();
   if (!meta) return null;
   const quick = computeQuickFit(row, meta);
-  state.fitCache[key] = { ...(state.fitCache[key] || {}), quick };
+  state.fitCache[key] = { ...(state.fitCache[key] || {}), quick, quickFor: asked };
   return quick;
 }
 
@@ -6538,11 +6763,13 @@ function filteredAndSortedRows() {
     rows = rows.filter((row) => matchRowToCounties(row, activeCountySelection()));
   }
 
-  // Within N miles of the reader's own place. A notice nothing places is kept and labelled, never dropped.
+  // Within N miles of the reader's own place.
   if (typeof distanceFilterOn === "function" && distanceFilterOn()) {
     rows = rows.filter((row) => {
       row._distance = TenderDistance.evaluate(tenderLocator.get(row), state.distanceOrigin, state.distanceMiles);
-      return row._distance.state !== "out";
+      return row._distance.state !== "out"
+        && (state.distanceIncludeUnknown !== false || row._distance.state !== "unknown" || !tenderLocator.asked(row))
+        && (!state.distanceStrict || !row._distance.partly);
     });
   } else {
     for (const r of rows) {
@@ -7116,6 +7343,14 @@ function buildResultRow(row) {
     } else {
       cellHtml += `<span class="td--not-available">Not available</span>`;
     }
+    const placeText = typeof placeLabel === "function" && !(typeof isLocationUnstated === "function" && isLocationUnstated(row)) ? placeLabel(row) : "";
+    if (placeText) {
+      // where the notice says the work is, which is what the county filter matched on (client feedback R1.5)
+      const from = row.location_source ? ` (${row.location_source})` : "";
+      cellHtml += `<div class="td--place" title="Notice location: ${esc(row.location || placeText)}">📍 ${esc(placeText + from)}</div>`;
+    } else {
+      cellHtml += `<div class="td--place">📍 Location not stated</div>`;
+    }
     cellHtml += `</div>`;
     authTd.innerHTML = cellHtml;
     tr.appendChild(authTd);
@@ -7261,6 +7496,9 @@ function buildResultCard(row) {
     bits.push(`<span class="result-card__meta-item badge" style="padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600;" title="The notice does not state where the work is; this is the buyer's area">📍 ${esc(_buyerPlace)} (buyer's area)</span>`);
   } else if (row.location_source && row.location) {
     bits.push(`<span class="result-card__meta-item badge" style="padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600;" title="The notice does not state where the work is; this comes from its ${esc(row.location_source)}">📍 ${esc(row.location)} (${esc(row.location_source)})</span>`);
+  } else if (typeof placeLabel === "function" && !(typeof isLocationUnstated === "function" && isLocationUnstated(row)) && placeLabel(row)) {
+    // the place the county filter matched on, so it is plain why a notice is in the list (client feedback R1.5)
+    bits.push(`<span class="result-card__meta-item result-card__meta-item--place" title="Notice location: ${esc(row.location)}">📍 ${esc(placeLabel(row))}</span>`);
   } else if (row.location_not_stated || (typeof isLocationUnstated === "function" && isLocationUnstated(row))) {
     bits.push(`<span class="result-card__meta-item badge badge--unstated-location" style="background:#fff7ed; color:#c2410c; border:1px solid #ffedd5; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600;" title="Notice does not state a specific UK county or region">📍 Location not stated</span>`);
   }
@@ -7600,6 +7838,10 @@ function hiddenByFilters() {
 function relaxFilter(key) {
   const keys = key === "all" ? ["value", "date", "status", "fit", "distance"] : [key];
   if (keys.includes("distance")) resetDistanceFilter();
+  if (keys.includes("valuemax")) {
+    ["rmValueMax", "valueMax"].forEach((id) => { if ($(id)) $(id).value = ""; });
+    state.valueMax = null;
+  }
   if (keys.includes("value")) {
     ["rmValueMin", "rmValueMax", "valueMin", "valueMax"].forEach((id) => { if ($(id)) $(id).value = ""; });
     state.valueMin = null;
@@ -7639,6 +7881,7 @@ function renderRows() {
   updateFitColumnVisibility();
 
   const allRows = filteredAndSortedRows();
+  if (typeof renderValueHiddenHint === "function") renderValueHiddenHint(allRows.length);
   const totalCount = allRows.length;
 
   if (!state.currentPage) state.currentPage = 1;
@@ -9077,6 +9320,8 @@ function renderSnippetDetails(row) {
   const desc = row.description || "No description available.";
   html += `<div class="kv">`;
   html += `<div class="item"><div class="k">Source</div><div class="v">${esc(row.source_label || "")}</div></div>`;
+  const snippetPlace = typeof placeLabel === "function" ? placeLabel(row) : "";
+  html += `<div class="item"><div class="k">Location</div><div class="v">${snippetPlace ? esc(snippetPlace) : "Not stated in the notice"}</div></div>`;
   const snippetAuth = (row.contracting_authority || "").trim();
   if (snippetAuth && snippetAuth !== "Not available") {
     html += `
@@ -9181,6 +9426,9 @@ function renderDetailsHtml(d, row) {
   const rawDeadline = row.submission_deadline || merged.submission_deadline || "";
   html += `<div class="item"><div class="k">Days Left</div><div class="v">${daysHtml}${rawDeadline ? `<span class="detail-deadline-raw"> — ${esc(noticeDate(rawDeadline))}</span>` : ""}</div></div>`;
 
+  const place = typeof placeLabel === "function" ? placeLabel(merged) || placeLabel(row) : "";
+  html += `<div class="item"><div class="k">Location</div><div class="v"${merged.location ? ` title="${esc(merged.location)}"` : ""}>${place ? esc(place) : "Not stated in the notice"}</div></div>`;
+
   let nonEmpty = 0;
   const shownLabelValues = new Set();   // supplier_name and awarded_supplier hold the same name: list it once (re-test T7)
   for (const [k, label] of keys) {
@@ -9254,10 +9502,17 @@ function renderDetailsHtml(d, row) {
 function syncSearchUrl() {
   try {
     if (!(location.pathname === "/" || /^\/index\.html$/.test(location.pathname)) || typeof SearchUrl === "undefined") return;
-    if (!(state.q || "").trim()) return;
+    // the words that were searched, not what is half typed in the box when the list redraws
+    const asked = String(state.searchedQ || state.q || "").trim();
+    if (!asked) return;
     const u = new URL(location.href);
     for (const k of ["q", "mode", "portals", "scope"]) u.searchParams.delete(k);
-    const want = SearchUrl.toParams(state, _selectedPortals ? [..._selectedPortals] : null, true);
+    // only the portals ticked among those on offer; "all" only when every portal there is gets searched
+    const countries = state.managedCountries || [];
+    const matching = PORTALS.filter((p) => countries.includes(p.country));
+    const offered = matching.length ? matching : PORTALS;
+    const ticked = offered.filter((p) => !_selectedPortals || _selectedPortals.has(p.id)).map((p) => p.id);
+    const want = SearchUrl.toParams({ ...state, q: asked }, ticked.length && ticked.length < PORTALS.length ? ticked : null, true);
     want.forEach((v, k) => u.searchParams.set(k, v));
     const next = u.pathname + u.search + u.hash;
     if (next !== location.pathname + location.search + location.hash) history.replaceState(null, "", next);
@@ -9281,6 +9536,7 @@ async function search() {
   }
 
   state.q = q;
+  state.searchedQ = q;
   state._leftOut = capped.dropped.length ? { q, terms: capped.dropped } : null;
   if (capped.dropped.length) { _termLimitSaidAt = 0; sayTermLimit(capped.dropped); }
   syncKeywordScopeFromInput(q);
@@ -10120,8 +10376,10 @@ function updateSearchProgressUI() {
     track.classList.toggle("search-progress-track--background", !!background);
     // Once the results are usable this is one quiet line; which portals are still out is in its tooltip.
     const stillOut = portalList.filter((p) => loadingSources.includes(p.id)).map((p) => p.label).join(", ");
+    const savedShown = portalList.filter((p) => loadingSources.includes(p.id) && p.savedAt)
+      .map((p) => `${p.label} results saved at ${SearchStatus.savedLabel(p.savedAt)}`).join(", ");
     textEl.innerHTML = background
-      ? `<span title="${esc(stillOut)}"><strong>Results ready to use</strong> — still checking ${loadingSources.length} portal${loadingSources.length === 1 ? "" : "s"}</span>`
+      ? `<span title="${esc(stillOut)}"><strong>Results ready to use</strong> — still checking ${loadingSources.length} portal${loadingSources.length === 1 ? "" : "s"}${savedShown ? ` (showing ${esc(savedShown)})` : ""}</span>`
       : `<span class="search-progress-spinner"></span> Searching portals: ${completedCount} of ${allPortals} finished${waitNote}...${searchProgressDetailHtml(portalList)}`;
   }
   if (typeof updateActiveSearchKeywordBadge === "function") {
@@ -12474,6 +12732,35 @@ function renderClosedHiddenHint(n) {
   el.textContent = `${n} closed match${n === 1 ? "" : "es"} hidden - show`;
 }
 
+// "n more tenders above your maximum value" beside the results, also when other results remain (R2.1).
+function renderValueHiddenHint(shownCount) {
+  let el = document.getElementById("valueHiddenHint");
+  let hidden = 0;
+  if (state.valueMax != null && shownCount && state.rows && state.rows.length) {
+    const max = state.valueMax;
+    state.valueMax = null;
+    try {
+      hidden = filteredAndSortedRows().filter((r) => parseValueNum(r) > max).length;
+    } finally {
+      state.valueMax = max;
+    }
+    filteredAndSortedRows(); // restore the per-row match labels for the real filters
+  }
+  if (!hidden) {
+    if (el) el.remove();
+    return;
+  }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "valueHiddenHint";
+    el.className = "value-hidden-hint";
+    const anchor = $("resultsGrid");
+    if (anchor) anchor.insertAdjacentElement("beforebegin", el);
+  }
+  el.innerHTML = `<span><strong>${hidden.toLocaleString()}</strong> more tender${hidden === 1 ? "" : "s"} above your maximum value</span>`
+    + `<button type="button" class="btn btn--small btn--secondary" data-relax-filter="valuemax">Show ${hidden === 1 ? "it" : "them"}</button>`;
+}
+
 function initStatusPills() {
   const chkOpp = $("chkOpportunities");
   const chkAwarded = $("chkAwarded");
@@ -12638,6 +12925,16 @@ function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccou
   // distances and the buyer feed follow the chosen profile's postcode and sector
   setTimeout(async () => {
     try {
+      if (!state.distanceFromManual) {
+        const meta = typeof getActiveProfileMeta === "function" ? getActiveProfileMeta() : null;
+        const pc = String((meta && meta.postcode) || "").trim();
+        const box = $("rmDistanceFrom");
+        if (box) box.value = pc;
+        state.distanceOrigin = null;
+        if (state.distanceMiles > 0 && typeof applyDistanceControls === "function") {
+          await applyDistanceControls();
+        }
+      }
       await seedOriginFromProfile();
       if ($("buyerIntelligenceModal") && !$("buyerIntelligenceModal").classList.contains("hidden")) refreshBuyerIntelligenceView();
     } catch (_) { /* the old place stays */ }
@@ -27989,6 +28286,9 @@ function initAll() {
       syncStatusFilterUI();
       if (want.portals) _selectedPortals = new Set(want.portals);
       else if (want.all) _selectedPortals = null;
+      syncNativeScope();
+      if (typeof renderPortalChips === "function") renderPortalChips();
+      if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
       if (want.scope) {
         state.keywordScope = want.scope;
         if ($("keywordScopeSelect")) $("keywordScopeSelect").value = want.scope;

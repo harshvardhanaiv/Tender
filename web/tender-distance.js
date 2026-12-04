@@ -14,16 +14,19 @@
     return 12742 * Math.asin(Math.min(1, Math.sqrt(h)));
   }
 
+  const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
+
   /* where: the server's answer for one row (null/undefined when unknown). origin: {lat, lon}.
      Returns {state: "in" | "out" | "unknown", miles, approx, basis}. */
   function evaluate(where, origin, miles) {
     if (!where || !Array.isArray(where.points) || !where.points.length || !origin) return { state: "unknown" };
     let nearest = Infinity;
     let reach = Infinity;
-    for (const [lat, lon, slack] of where.points) {
+    for (const [lat, lon, slack, box] of where.points) {
       const d = distanceKm(origin.lat, origin.lon, lat, lon);
       nearest = Math.min(nearest, d);
-      reach = Math.min(reach, d - (slack || 0));
+      // a whole region comes as a box [south, west, north, east]: a circle that covers it reaches far beyond its edges
+      reach = Math.min(reach, box ? distanceKm(origin.lat, origin.lon, clamp(origin.lat, box[0], box[2]), clamp(origin.lon, box[1], box[3])) : d - (slack || 0));
     }
     return {
       // kept because the area reaches inside the limit, although its centre is beyond it

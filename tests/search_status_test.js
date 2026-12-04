@@ -30,11 +30,21 @@ test("portalList reads the server's typed results in the order it sent them", ()
   } }, labelOf);
   assert.deepEqual(list.map((p) => p.id), ["procontract", "find_tender"]);
   assert.deepEqual(list[0], { id: "procontract", label: "ProContract (UK Councils)", status: "timeout", count: 2, shown: 4, stored: 2, hiddenByCounty: 1, droppedInvalid: 0, droppedDuplicate: 0,
-    durationMs: 60000, message: "slow", partial: true, available: 90, late: false });
+    durationMs: 60000, message: "slow", partial: true, available: 90, late: false, savedAt: null, updated: false });
   assert.equal(list[1].label, "Find a Tender (UK)", "a portal without a label is named from the page's own list");
   assert.equal(list[1].count, 0);
   assert.deepEqual(S.portalList({}, labelOf), []);
   assert.deepEqual(S.portalList(null, labelOf), []);
+});
+
+test("saved results say from when, then Updated once the live answer lands (client feedback R1.2)", () => {
+  const savedAt = Date.now() / 1000;
+  const running = S.portalList({ portal_results: { find_tender: { status: "running", count: 4, savedAt } } }, labelOf)[0];
+  assert.match(S.chipText(running), /saved results from \d\d:\d\d · checking…/);
+  const done = S.portalList({ portal_results: { find_tender: { status: "ok", count: 4, savedAt, updated: true, durationMs: 6400 } } }, labelOf)[0];
+  assert.match(S.chipText(done), /Updated/);
+  assert.match(S.timesHtml([done]), /Find a Tender \(UK\) 6\.4 s · Updated/);
+  assert.equal(S.timesHtml([running]), "");
 });
 
 test("portalList works the same statuses out from older responses", () => {

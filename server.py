@@ -320,10 +320,13 @@ def init_db():
                 query VARCHAR(500) NOT NULL,
                 scope VARCHAR(500) NOT NULL DEFAULT 'all',
                 filters_json TEXT,
+                alerts_enabled BOOLEAN NOT NULL DEFAULT TRUE,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE(username, name)
             );
         """)
+        # on by default: saved searches have always fed the alert emails, and the switch lets one be left out (R2.5)
+        cursor.execute("ALTER TABLE saved_searches ADD COLUMN IF NOT EXISTS alerts_enabled BOOLEAN NOT NULL DEFAULT TRUE;")
 
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS recent_searches (
@@ -5002,23 +5005,21 @@ def create_app() -> Flask:
         total["balanced"] = all(e["balanced"] for e in out.values())
         return {"by_source": out, "total": total}
 
+    from tender_app.county_match import CountyPlaces, decide as decide_county
+    _county_places = CountyPlaces(COUNTY_ALIASES_MAP, SPECIAL_COUNTY_WORDS)
+
     def match_tender_counties(r, county_list, nations=()):
         if not county_list:
             return True, False
         source_str = (r.get("source") or "").lower()
         if source_str and source_str not in UK_IE_SOURCE_IDS:
             return False, False
-        text_to_search = " ".join([
-            r.get("title") or "",
-            r.get("contracting_authority") or "",
-            r.get("location") or "",
-            r.get("description") or "",
-            r.get("region") or ""
-        ])
-        for c in county_list:
-            reg = get_server_county_regex(c)
-            if reg and reg.search(text_to_search):
-                return True, False
+        wording = " ".join([r.get("title") or "", r.get("contracting_authority") or "", r.get("description") or ""])
+        mentioned = any(reg and reg.search(wording) for reg in map(get_server_county_regex, county_list))
+        # the places the notice names decide first; its wording only counts when they do not (R1.3, R1.4)
+        verdict = decide_county(r.get("place") or _county_places.place_of(r), county_list, mentioned)
+        if verdict is not None:
+            return verdict, False
         where = f"{r.get('location') or ''} {r.get('region') or ''}"
         if where.strip():
             for nation in nations:
@@ -5401,6 +5402,11 @@ def create_app() -> Flask:
                 if found:
                     r["location"], r["location_source"] = found
 
+        # Where each UK / Ireland notice is, for the county filter here and in the page
+        for r in rows:
+            if (r.get("source") or "").lower() in UK_IE_SOURCE_IDS:
+                r["place"] = _county_places.place_of(r)
+
         # Filter by Counties if specified
         counties_raw = request.args.get("counties", "").strip()
         whole_nations = [n.strip() for n in request.args.get("nations", "").split(",") if n.strip() in NATION_HINTS]
@@ -5484,6 +5490,16 @@ def create_app() -> Flask:
             for sid, pr in portal_results.items():
                 pr["shown"] = source_counts.get(sid, 0)
                 pr["stored"] = stored_by_source.get(sid, 0)
+                if not pr.get("savedAt"):
+                    # saved notices from the index shown for this portal: the newest time one was read from it
+                    seen = [str(r.get("indexed_at")) for r in rows if r.get("source") == sid and r.get("from_saved") and r.get("indexed_at")]
+                    if seen:
+                        try:
+                            pr["savedAt"] = datetime.fromisoformat(max(seen)).timestamp()
+                        except ValueError:
+                            pass
+                    if pr.get("savedAt") and pr.get("status") == "ok" and not pr.get("partial"):
+                        pr["savedAt"] = None  # the live answer is in
                 pr["hidden_by_county"] = hidden_by_county.get(sid, 0)
                 rec = meta["reconciliation"]["by_source"].get(sid) or {}
                 pr["dropped_invalid"] = rec.get("dropped_invalid", 0)

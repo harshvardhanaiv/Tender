@@ -2,6 +2,7 @@
 returns to live-only when SEARCH_USE_INDEX=0. Run: python tests/test_search_reads_pcs_index.py (dev database; own rows, cleaned up)."""
 import os
 import sys
+import threading
 import time
 import types
 from datetime import datetime, timezone
@@ -28,7 +29,7 @@ def _client():
 
 
 def _search(c, q):
-    job = types.SimpleNamespace(job_id="zz-job", upserted_ids=set())
+    job = types.SimpleNamespace(job_id="zz-job", upserted_ids=set(), lock=threading.Lock(), meta={})
     server.start_progressive_search = lambda q_, scope: job
     server.get_job = lambda jid: job
     server.job_snapshot = lambda j: ([], {"total": 0, "source_progress": {}}, "complete")

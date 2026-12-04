@@ -45,6 +45,18 @@ STOPWORDS = {
 GENERIC_SEARCH_WORDS = {"services", "service", "tender", "tenders", "contract", "contracts", "support", "supply"}
 
 
+def muted_saved_queries(cursor, username: str) -> set:
+    """The searches whose alerts the user switched off in Saved searches (R2.5), lower-cased. They are left out of the alert
+    emails even when the same words are also among the recent searches. A search saved twice stays on while one copy is on."""
+    try:
+        cursor.execute("SELECT LOWER(TRIM(query)), COALESCE(alerts_enabled, TRUE) FROM saved_searches WHERE username = %s", (username,))
+        rows = cursor.fetchall()
+        return {r[0] for r in rows if not r[1]} - {r[0] for r in rows if r[1]}
+    except Exception as e:
+        print(f"[EmailNotifier] Error reading alert switches for {username}: {e}")
+        return set()
+
+
 def extract_user_search_and_profile_context(
     cursor, username: str, target_profile_id: Optional[str] = None
 ) -> Dict[str, Any]:
@@ -57,6 +69,7 @@ def extract_user_search_and_profile_context(
     # 1. Fetch search history from recent_searches (only last 4 most recent searches for email alerts)
     recent_queries = []
     preferred_portals = set()
+    muted = muted_saved_queries(cursor, username)
     try:
         cursor.execute(
             f"SELECT query, scope FROM recent_searches WHERE username = {ph} ORDER BY searched_at DESC, id DESC LIMIT 4",
@@ -65,7 +78,7 @@ def extract_user_search_and_profile_context(
         for row in cursor.fetchall():
             q = (row[0] or "").strip()
             sc = (row[1] or "").strip()
-            if q and len(q) >= 2 and q.lower() not in [rq.lower() for rq in recent_queries]:
+            if q and len(q) >= 2 and q.lower() not in muted and q.lower() not in [rq.lower() for rq in recent_queries]:
                 recent_queries.append(q)
             if sc and sc != "all":
                 for p in sc.split(","):
@@ -79,7 +92,7 @@ def extract_user_search_and_profile_context(
     saved_queries = []
     try:
         cursor.execute(
-            f"SELECT query, scope FROM saved_searches WHERE username = {ph} ORDER BY id DESC LIMIT 15",
+            f"SELECT query, scope FROM saved_searches WHERE username = {ph} AND COALESCE(alerts_enabled, TRUE) ORDER BY id DESC LIMIT 15",
             (username,)
         )
         for row in cursor.fetchall():
@@ -445,7 +458,7 @@ def find_best_fit_tenders_for_user(
     try:
         from tender_app.saved_search_cache import refresh_saved_search_cache, get_cached_saved_search_results
         from tender_app.db import get_db_connection
-        cursor.execute("SELECT id FROM saved_searches WHERE username = %s ORDER BY id DESC LIMIT 10", (username,))
+        cursor.execute("SELECT id FROM saved_searches WHERE username = %s AND COALESCE(alerts_enabled, TRUE) ORDER BY id DESC LIMIT 10", (username,))
         ss_ids = [r[0] for r in cursor.fetchall()]
         for ssid in ss_ids:
             try:
@@ -473,11 +486,14 @@ def find_best_fit_tenders_for_user(
         from tender_app.saved_search_cache import refresh_recent_search_cache, get_cached_recent_search_results
         from tender_app.db import get_db_connection
         cursor.execute(
-            "SELECT id FROM recent_searches WHERE username = %s ORDER BY searched_at DESC, id DESC LIMIT 4",
+            "SELECT id, query FROM recent_searches WHERE username = %s ORDER BY searched_at DESC, id DESC LIMIT 4",
             (username,)
         )
         recent_rows = cursor.fetchall()
-        for (rsid,) in recent_rows:
+        muted = muted_saved_queries(cursor, username)
+        for rsid, *words in recent_rows:
+            if words and str(words[0] or "").strip().lower() in muted:
+                continue
             try:
                 # refresh_recent_search_cache/get_cached_recent_search_results each open and
                 # close their own connection (the standard get_db_conn_fn contract) -- they must

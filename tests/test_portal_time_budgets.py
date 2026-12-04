@@ -20,10 +20,16 @@ def test_public_contracts_scotland_gets_longer():
 
 
 def test_other_portals_keep_their_limits():
-    assert first_page_budget("find_tender") == 75 and full_list_budget("find_tender") == 150
     assert first_page_budget("sell2wales") == 45 and full_list_budget("sell2wales") == 150
-    assert first_page_budget("procontract") == 75 and first_page_budget("etenders_ni") == 100 and first_page_budget("contracts_finder") == 60
+    assert first_page_budget("etenders_ni") == 100
     print("ok    test_other_portals_keep_their_limits")
+
+
+def test_the_england_portals_are_done_within_30_seconds():
+    for sid in ("find_tender", "contracts_finder", "procontract", "gca_agreements"):
+        for phrases in (1, 5):
+            assert first_page_budget(sid, phrases) == 30 and full_list_budget(sid, phrases) == 30, sid
+    print("ok    test_the_england_portals_are_done_within_30_seconds")
 
 
 def test_listing_never_gets_less_time_than_the_first_page():
@@ -35,7 +41,7 @@ def test_listing_never_gets_less_time_than_the_first_page():
 def test_several_phrases_get_longer():
     assert first_page_budget("sell2wales", 3) >= 105 and full_list_budget("sell2wales", 3) == 300
     assert first_page_budget("pcs", 3) == 360 and full_list_budget("pcs", 3) == 600
-    assert first_page_budget("contracts_finder", 3) == 60 and first_page_budget("sell2wales", 1) == 45
+    assert first_page_budget("sell2wales", 1) == 45
     print("ok    test_several_phrases_get_longer")
 
 

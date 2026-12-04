@@ -51,6 +51,27 @@ test("it is not kept for a nation that is not fully selected, or a different nat
   assert.equal(matchRowToCounties(row({ location: "UKM - Scotland" }), [...england, ...scotland]), true);
 });
 
+test("the server's places decide before the wording does (client feedback R1.3, R1.4)", () => {
+  const south = ["Essex", "Kent", "Suffolk"];
+  const place = (over) => ({ at: [], wide: false, own: [], public: false, buyer: [], ...over });
+  const norfolk = row({ description: "bordering Suffolk", location: "Norwich", place: place({ at: ["Norfolk"], own: ["Norfolk"], public: true }) });
+  assert.equal(matchRowToCounties(norfolk, south), false);
+  assert.equal(matchRowToCounties(norfolk, ["Norfolk"]), true);
+  assert.equal(matchRowToCounties(row({ location: "UKJ41 - Medway", place: place({ at: ["Kent"] }) }), ["Kent"]), true);
+  assert.equal(matchRowToCounties(row({ location: "UK - United Kingdom", place: place({ wide: true, buyer: ["Kent"] }) }), ["Kent"]), true);
+  assert.equal(matchRowToCounties(row({ description: "work in Essex", location: "UKH - East of England", place: place({ wide: true }) }), south), true);
+});
+
+test("the row shows the place in a few words (client feedback R1.5)", () => {
+  const { placeLabel } = ctx.window;
+  assert.equal(placeLabel({ location: "UKJ44 - East Kent" }), "East Kent");
+  assert.equal(placeLabel({ location: "UKJ4 - Kent; UKJ2 - Surrey; UKH21 - Luton" }), "Kent, Surrey +1 more");
+  assert.equal(placeLabel({ location: "UK - United Kingdom", buyer_locality: "Sandwich", buyer_postcode: "CT13 9JX" }), "UK-wide · buyer in Sandwich CT13");
+  const all = ["C", "D", "E", "F", "G", "H"].map((c) => `UK${c} - Somewhere ${c}`).join("; ");
+  assert.equal(placeLabel({ location: all }), "UK-wide");
+  assert.equal(placeLabel({}), "");
+});
+
 test("only the location and region fields place a notice by nation", () => {
   assert.equal(matchRowToCounties(row({ title: "North West framework for England" }), england), true, "a notice with no location stated is kept in Location not stated group");
   assert.equal(matchRowToCounties(row({ description: "delivered across London", location: "Fife" }), england.filter((n) => n !== "Greater London")), false);

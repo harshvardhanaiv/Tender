@@ -388,20 +388,26 @@
       return false; // County filter specifically filters to selected counties
     }
 
-    const textToSearch = [
-      row.title || "",
-      row.contracting_authority || "",
-      row.location || "",
-      row.description || "",
-      row.region || ""
-    ].join(" ");
-
-    for (const county of selectedCounties) {
+    // The server says which places the notice names (row.place, tender_app/county_match.py): keep this rule in step
+    // with decide() there. A row without it (saved before) is matched on all its wording, as before.
+    const place = row.place;
+    const textToSearch = [row.title, row.contracting_authority, row.description]
+      .concat(place ? [] : [row.location, row.region]).map((v) => v || "").join(" ");
+    const mentioned = selectedCounties.some((county) => {
       const re = getCountyRegex(county);
-      if (re && re.test(textToSearch)) {
-        return true;
+      return Boolean(re && re.test(textToSearch));
+    });
+    if (place) {
+      const chosen = new Set(selectedCounties.map((c) => c.toLowerCase()));
+      const hit = (list) => (list || []).some((c) => chosen.has(c.toLowerCase()));
+      if (hit(place.at) || hit(place.buyer)) return true;
+      if ((place.at || []).length && !place.wide) return false;
+      if ((place.own || []).length) {
+        if (hit(place.own)) return true;
+        if (place.public) return false;
       }
     }
+    if (mentioned) return true;
 
     const where = `${row.location || ""} ${row.region || ""}`;
     if (where.trim()) {
@@ -418,6 +424,26 @@
     return false;
   }
 
+  // The place a result is matched on, short enough for a row: "East Kent", "Kent, Medway +2 more",
+  // "UK-wide · buyer in Sandwich CT13". Empty when the notice says nothing.
+  function placeLabel(row) {
+    if (!row) return "";
+    const raw = String(row.location || "").split(";")
+      .map((p) => p.replace(/^\s*UK[A-Z0-9]{0,3}\s*-\s*/i, "").replace(/\s*\(England\)\s*$/i, "").trim())
+      .filter((p) => p && !/^(location )?not (stated|specified|available)$/i.test(p));
+    const parts = [...new Set(raw)];
+    const codes = new Set(String(row.location || "").toUpperCase().match(/\bUK[C-N](?=\s*-)/g) || []);
+    const nationwide = parts.some((p) => /^united kingdom$/i.test(p)) || codes.size >= 6;
+    const postcode = String(row.buyer_postcode || "").trim().toUpperCase().replace(/\s*\d[A-Z]{2}$/, "");
+    const buyer = [row.buyer_locality, postcode].map((v) => String(v || "").trim()).filter(Boolean).join(" ");
+    let where = "";
+    if (nationwide) where = "UK-wide";
+    else if (parts.length) where = parts.slice(0, 2).join(", ") + (parts.length > 2 ? ` +${parts.length - 2} more` : "");
+    if (buyer) return where ? `${where} · buyer in ${buyer}` : `Buyer in ${buyer}`;
+    return where;
+  }
+
+  window.placeLabel = placeLabel;
   window.UK_COUNTIES = UK_COUNTIES;
   window.fullySelectedNations = fullySelectedNations;
   window.COUNTY_ALIASES = COUNTY_ALIASES;

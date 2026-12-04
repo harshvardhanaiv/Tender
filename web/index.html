@@ -47,11 +47,11 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
   <link rel="stylesheet" href="/styles.css?v=151" />
-  <link rel="stylesheet" href="/theme.css?v=59" />
+  <link rel="stylesheet" href="/theme.css?v=60" />
   <link rel="stylesheet" href="/mobile.css?v=4" />
   <link rel="stylesheet" href="/responsive-fixes.css?v=21" />
   <link rel="stylesheet" href="/growth-studio.css?v=20" />
-  <link rel="stylesheet" href="/pages.css?v=42" />
+  <link rel="stylesheet" href="/pages.css?v=43" />
   <link rel="stylesheet" href="/workspace.css?v=12" />
   <link rel="stylesheet" href="/funding.css?v=25" />
   <link rel="stylesheet" href="/tooltips.css?v=1" />
@@ -712,7 +712,8 @@
                 <option value="150">150 miles</option>
               </select>
               <div id="rmDistanceStatus" class="tf-distance__status" role="status"></div>
-            </div>
+              <label class="tf-unstated"><input type="checkbox" id="rmDistanceIncludeUnknown" checked> Include notices with unknown distance</label>
+              <label class="tf-unstated"><input type="checkbox" id="rmDistanceStrict"> Exclude rough area matches (&ldquo;Partly in range&rdquo;)</label>            </div>
           </div>
         </div>
 
@@ -756,6 +757,7 @@
 
         <div class="tf-filterbar__actions">
           <button type="button" id="btnRmSaveSearch" class="btn btn--save-search tf-btn--icon" data-compact="true" title="Save this search" aria-label="Save search">☆</button>
+          <button type="button" id="btnManageSavedSearches" class="btn btn--secondary btn--small" title="Manage saved searches, rename, or toggle email alerts" aria-label="Manage saved searches">Saved searches</button>
         </div>
       </div>
 
@@ -3618,19 +3620,32 @@
 
   <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
-  <script src="/uk_counties.js?v=122"></script>
+  <script src="/uk_counties.js?v=123"></script>
   <script src="/name-format.js?v=2"></script>
   <script src="/search-url.js?v=2"></script>
-  <script src="/search-status.js?v=17"></script>
+  <script src="/search-status.js?v=18"></script>
   <script src="/portal-prefs.js?v=1"></script>
   <script src="/search-cache.js?v=6"></script>
-  <script src="/tender-distance.js?v=2"></script>
+  <script src="/tender-distance.js?v=3"></script>
   <script src="/watchlist.js?v=2"></script>
   <script src="/recent-views.js?v=1"></script>
+  <div id="savedSearchesModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="savedSearchesModalTitle">
+    <div class="modal" style="max-width: 640px; width: 95%;">
+      <div class="modal__header">
+        <div>
+          <h2 id="savedSearchesModalTitle" class="modal__title">Saved searches</h2>
+          <p class="modal__subtitle">Run, rename or delete a search, and choose which ones feed your alert emails.</p>
+        </div>
+        <button type="button" id="btnCloseSavedSearchesModal" class="btn btn--icon" aria-label="Close saved searches" data-close-saved-modal="1">×</button>
+      </div>
+      <div class="modal__body" id="savedSearchesModalBody" style="max-height: 65vh; overflow-y: auto; padding: 4px 20px 20px;"></div>
+    </div>
+  </div>
+
   <script src="/answer-bank-assist.js?v=2"></script>
   <script src="/location-pin.js?v=4"></script>
   <script src="/place-suggest.js?v=1"></script>
-  <script src="/app.js?v=349"></script>
+  <script src="/app.js?v=350"></script>
   <script src="/planning.js?v=26"></script>
   <script src="/funding.js?v=12"></script>
   <script src="/grants-board.js?v=1"></script>

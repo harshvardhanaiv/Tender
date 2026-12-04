@@ -59,7 +59,7 @@ def test_answered_phrases_show_while_another_stalls():
         assert job.meta["source_progress"]["find_tender"] == "first_page"
         # past the first-page budget but inside the full-list one: not timed out, the portal is answering
         with job.lock:
-            ps._check_time_limits(job, SOURCES, time.monotonic() + ps.first_page_budget("find_tender", 5) + 1)
+            ps._check_time_limits(job, SOURCES, time.monotonic() + ps.full_list_budget("find_tender", 5) - 1)
             assert job.meta["source_progress"]["find_tender"] == "first_page"
         release.set()
         t.join(5)

@@ -48,6 +48,8 @@
           partial: Boolean(r.partial),
           available: r.available == null ? null : r.available,
           late: Boolean(r.late),
+          savedAt: r.savedAt || null,
+          updated: Boolean(r.updated),
         };
       });
     }
@@ -163,6 +165,23 @@
 
   function seconds(ms) { return ms == null ? "" : `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)} s`; }
 
+  /* "14:05" today, "3 Dec 14:05" before, for the time saved results were read from the portal. */
+  function savedLabel(savedAt, now) {
+    if (!savedAt) return "";
+    const at = new Date(savedAt * 1000);
+    const clock = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    return at.toDateString() === new Date(now || Date.now()).toDateString()
+      ? clock : `${at.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${clock}`;
+  }
+
+  /* One quiet line once a search is over: how long each portal took. */
+  function timesHtml(list, esc) {
+    const e = esc || defaultEsc;
+    const bits = list.filter((p) => p.durationMs != null && p.status !== "running" && p.status !== "pending")
+      .map((p) => `${e(p.label)} ${p.durationMs < 100 ? "saved" : seconds(p.durationMs)}${p.updated ? " · Updated" : ""}`);
+    return bits.length ? `<div class="portal-summary__times">${bits.join(" &nbsp;|&nbsp; ")}</div>` : "";
+  }
+
   function chipText(p) {
     const bits = [];
     switch (p.status) {
@@ -172,13 +191,20 @@
         else if (p.partial) bits.push("incomplete");
         break;
       case "empty": bits.push("0 · no results"); break;
-      case "timeout": bits.push(p.count ? `${fmtInt(p.count)} shown · timed out` : "timed out"); break;
+      case "timeout":
+        bits.push(p.count ? `${fmtInt(p.count)} shown · timed out` : "timed out");
+        if (p.savedAt) bits.push(`saved results from ${savedLabel(p.savedAt)}`);
+        break;
       case "error": bits.push(shortReason(p.message)); break;
       case "stopped": bits.push("stopped"); break;
-      case "running": bits.push(p.count > 0 ? `${fmtInt(p.count)} shown · refreshing…` : "searching…"); break;
+      case "running":
+        if (p.savedAt) bits.push(`saved results from ${savedLabel(p.savedAt)} · checking…`);
+        else bits.push(p.count > 0 ? `${fmtInt(p.count)} shown · refreshing…` : "searching…");
+        break;
       default: bits.push("waiting");
     }
     if (p.stored > 0) bits.push(`+${fmtInt(p.stored)} saved earlier`);
+    if (p.updated) bits.push("Updated");
     return bits.join(" · ");
   }
 
@@ -332,7 +358,7 @@
     };
   }
 
-  const api = { portalList, progress, waitingNote, failedPortals, headerSub, resultsHeadline, reconciliationText, supplyChainLabel, shortReason, chipText, summaryHtml, liveHtml, startingList, countyNoteHtml, emptyState, fmtInt, plural };
+  const api = { portalList, progress, waitingNote, failedPortals, headerSub, resultsHeadline, reconciliationText, supplyChainLabel, shortReason, chipText, summaryHtml, liveHtml, startingList, timesHtml, savedLabel, countyNoteHtml, emptyState, fmtInt, plural };
   root.SearchStatus = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

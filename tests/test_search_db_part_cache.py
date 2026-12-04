@@ -3,6 +3,7 @@ CPV reads repeated on each poll. They are now read once per search and reused by
 afresh. Run: python tests/test_search_db_part_cache.py (no database: the index is switched off and the stored-notice read is a stub)."""
 import os
 import sys
+import threading
 import time
 import types
 
@@ -27,7 +28,7 @@ def _client():
 
 
 def _setup():
-    job = types.SimpleNamespace(job_id="zz-job", upserted_ids=set())
+    job = types.SimpleNamespace(job_id="zz-job", upserted_ids=set(), lock=threading.Lock(), meta={})
     server.start_progressive_search = lambda q_, scope: job
     server.get_job = lambda jid: job
     server.job_snapshot = lambda j: ([], {"total": 0, "source_progress": {}}, "loading")
