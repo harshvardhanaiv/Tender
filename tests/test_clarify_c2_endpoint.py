@@ -1,0 +1,127 @@
+"""Batch C2 through /api/analyse: the fact sheet, the window, the answered check and assumptions reach the result.
+The tender pack download and the AI are stubs; the database is real (credits are charged and the analysis is saved).
+Run: python tests/test_clarify_c2_endpoint.py"""
+import json
+import os
+import re
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ.setdefault("ENABLE_SCHEDULERS", "0")
+os.environ.setdefault("ENABLE_EMAIL_SCHEDULER", "0")
+
+import server  # noqa: E402
+from tender_app.credits import grant_credits  # noqa: E402
+from tender_app.db import get_db_connection  # noqa: E402
+
+U = "zz_clarify_c2_probe"
+DOCS = [{"name": "ITT", "unit": "pages", "kind": "document", "status": "read", "chunks": [
+    (3, "1.4.2", "The network upgrade is to be installed (by others) prior to electrical installation."),
+    (8, "2.5", "Clarification questions must be emailed to contracts@reenergisegroup.com by 17:00 on 2 December 2026."),
+]}]
+FACTS = {"buyer": "Sir Roger Manwood's School", "contact_email": "D.Bowles@SRMS.kent.sch.uk",
+         "clarification_deadline": "2026-12-02T23:59:00Z", "tender_deadline": "2026-12-13T23:59:00Z",
+         "award_criteria": "Price 40; Quality 60", "value": 178000}
+
+
+def fake_fetch(source, resource_id, detail_url, max_chars=120000, uploads=None, report=None):
+    if report is not None:
+        report.update({"status": "documents", "label": "", "documents": [{"name": "ITT", "status": "read", "pages": 20}],
+                       "_documents": DOCS, "_facts": FACTS})
+    return "[ITT | page 8 | section 2.5]\nClarification questions must be emailed ...", ["ITT"], []
+
+
+def fake_ai(system="", user="", **kw):
+    if "Extract and return this JSON" in user:  # stage 1
+        assert "fact_sheet" in user and "SOURCES" not in user
+        return json.dumps({"verified_authority": "Sir Roger Manwood's School", "fact_sheet": {
+            "clarification_deadline": [{"value": "2026-12-02T17:00", "source": "ITT 2.5"}],
+            "clarification_channel": [{"value": "email: contracts@reenergisegroup.com", "source": "ITT 2.5"}],
+            "clarification_addressee": [{"value": "Clare Slightam", "source": "ITT 2.5"}],
+            "payment_terms": [{"value": "30 days", "source": "ITT 3.6"}],
+            "buyer_reference": [{"value": "25/1250", "source": "ITT"}]}})
+    if "QUESTIONS AND PASSAGES" in user:  # the answered check
+        ids = [int(x) for x in re.findall(r"### Question id (\d+)", user)]
+        texts = dict(zip(ids, re.findall(r"### Question id \d+: (.*)", user)))
+        return json.dumps({"results": [
+            {"id": i, "verdict": "ANSWERED", "quote": "installed (by others)", "where": "ITT 1.4.2"} if "network" in texts[i]
+            else {"id": i, "verdict": "NOT_ANSWERED", "assumption": f"We assume item {i}."} for i in ids]})
+    if "RAW QUESTIONS" in user:  # merge
+        assert "KNOWN FACTS" in user, "the writers are told what is already known"
+        return json.dumps({"executive_summary": "x", "questions_table": [
+            {"category": "Commercial", "question": "Please confirm the payment terms.", "priority": "High"},
+            {"category": "Technical", "question": "Who installs the network upgrade?", "priority": "High"},
+            {"category": "Legal", "question": "Please confirm the liquidated damages rate and cap.", "priority": "Critical"},
+        ]})
+    return json.dumps({"questions": []})  # specialists
+
+
+def sql(q, a=()):
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute(q, a)
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
+def main():
+    for t in ("analyses", "credit_lots", "credit_ledger", "credit_wallet", "users"):
+        try:
+            sql(f"DELETE FROM {t} WHERE username = %s", (U,))
+        except Exception:
+            pass
+    sql("INSERT INTO users (username, email, role) VALUES (%s, %s, 'member')", (U, U + "@example.test"))
+    conn = get_db_connection()
+    grant_credits(conn, U, 50, "test", "c2")
+    conn.close()
+
+    server.fetch_tender_documents_and_extract = fake_fetch
+    server.call_chat_api = fake_ai
+    server._get_tender_details_dict = lambda *a, **k: {}
+    app = server.create_app()
+    c = app.test_client()
+    with c.session_transaction() as s:
+        s["logged_in"] = True
+        s["username"] = U
+        s["last_activity"] = time.time()
+    token = c.get("/api/me").get_json()["csrf_token"]
+    try:
+        r = c.post("/api/analyse", headers={"X-CSRF-Token": token}, json={
+            "tender": {"title": "Sir Roger Manwood's School PSDS4 ASHP Project", "source": "find_tender",
+                       "resource_id": "ocds-h6vhtk-07bbf2", "contracting_authority": "Sir Roger Manwood's School"},
+            "company": "Acme Heat Ltd", "refresh": True})
+        body = r.get_json()
+        assert r.status_code == 200 and body.get("ok"), (r.status_code, body)
+        a = body["analysis"]
+        assert a["fact_sheet"]["clarification_deadline"]["conflict"], a["fact_sheet"]["clarification_deadline"]
+        w = a["clarification_window"]
+        assert w["status"] == "closed" and w["deadline"] == "2 Dec 2026, 17:00", w  # today is after 2 Dec 2026
+        assert w["channel"]["addresses"] == ["contracts@reenergisegroup.com"]
+        qs = [q["question"] for q in a["questions_table"]]
+        assert qs == ["Please confirm the liquidated damages rate and cap."], qs
+        assert [q["no"] for q in a["questions_table"]] == [1]
+        avoid = {x["question"]: x for x in a["questions_to_avoid"]}
+        assert "Please confirm the payment terms." in avoid and "Who installs the network upgrade?" in avoid, avoid
+        assert a["answered_check"] == {"checked": 3, "dropped": 2, "against_documents": True}
+        assert a["priority_questions"]["critical"] == qs and not a["priority_questions"]["high"], "counts match the list"
+        assert a["final_draft"].startswith("To: contracts@reenergisegroup.com"), a["final_draft"][:120]
+        assert "Dear Clare Slightam," in a["final_draft"] and "[Legal]" not in a["final_draft"]
+        assert a["mode"] == "assumptions" and "A1 (ref 1). We assume item" in a["assumptions_draft"], a.get("assumptions_draft")
+        assert "Ref 25/1250" in a["assumptions_draft"]
+        assert "_documents" not in a["pack"] and "_facts" not in a["pack"], "the pack text is not saved"
+        assert "contracts@reenergisegroup.com" in a["submission_instructions"]["where_to_submit"]
+        print("ok: /api/analyse returns the fact sheet, the closed window, assumptions, the ITT address, "
+              "and drops what the pack answers")
+    finally:
+        for t in ("analyses", "credit_lots", "credit_ledger", "credit_wallet", "users"):
+            try:
+                sql(f"DELETE FROM {t} WHERE username = %s", (U,))
+            except Exception:
+                pass
+    print("ALL PASSED")
+
+
+if __name__ == "__main__":
+    main()

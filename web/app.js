@@ -11772,6 +11772,8 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
   } else {
     html += `<div class="analysis-doc-badge analysis-doc-badge--none">ℹ️ No tender documents found on portal — analysis based on tender description</div>`;
   }
+  html += clarificationWindowHtml(a);
+  html += factSheetHtml(a.fact_sheet);
 
   if (a.submission_instructions) {
     const where = a.submission_instructions.where_to_submit || "Not specified in the tender documents";
@@ -11835,7 +11837,8 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
   // Clarification Questions Table
   if (a.questions_table && a.questions_table.length) {
     html += `<div class="analysis-section">
-      <h3>Clarification Questions (${a.questions_table.length})</h3>
+      <h3>${a.mode === "assumptions" ? "Questions, kept as assumptions" : "Clarification Questions"} (${a.questions_table.length})</h3>
+      ${a.answered_check && a.answered_check.dropped ? `<p class="clar-answered-note">${a.answered_check.dropped} question${a.answered_check.dropped === 1 ? " was" : "s were"} dropped because the ${a.answered_check.against_documents ? "tender pack" : "notice"} already answers ${a.answered_check.dropped === 1 ? "it" : "them"}: see "Already answered in the documents" below.</p>` : ""}
       <div style="overflow-x: auto;">
         <table class="clarification-table">
           <thead>
@@ -11877,7 +11880,7 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
         </td>
         <td style="font-style: italic; color: #475569;">${esc(q.reference)}</td>
         <td>${esc(q.issue)}</td>
-        <td style="font-weight: 600; color: #1e3a8a;">${esc(q.question)}</td>
+        <td style="font-weight: 600; color: #1e3a8a;">${esc(q.question)}${q.check ? `<div class="clar-check" title="${esc(q.original_question || "")}">Reworded: the pack partly answers this</div>` : ""}${a.mode === "assumptions" && q.assumption_if_unanswered ? `<div class="clar-assume">Assumption: ${esc(q.assumption_if_unanswered)}</div>` : ""}</td>
         <td style="font-size: 11px; color: #334155;">${esc(rationaleText)}</td>
       </tr>`;
     });
@@ -11928,7 +11931,7 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
   // Questions to Avoid
   if (a.questions_to_avoid && a.questions_to_avoid.length) {
     html += `<div class="analysis-section">
-      <h3>Questions to Avoid (Already Answered in Documents)</h3>
+      <h3>Already answered in the documents (${a.questions_to_avoid.length}): not sent</h3>
       <div class="avoid-box">`;
     a.questions_to_avoid.forEach(q => {
       html += `<div class="avoid-item">
@@ -11942,6 +11945,17 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
     html += `</div></div>`;
   }
 
+  // The window has closed: the assumptions for the tender come first; the email stays one click away
+  if (a.mode === "assumptions") {
+    html += `<div class="analysis-section">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+        <h3 style="margin: 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted);">Tender assumptions</h3>
+        <button type="button" id="btnCopyAssumptions" class="btn btn--small" style="padding: 4px 8px; font-size: 11px; border-radius: 6px; font-weight: 600;">📋 Copy assumptions</button>
+      </div>
+      ${a.assumptions_draft ? `<div class="draft-box" id="assumptionsBox">${esc(a.assumptions_draft)}</div>`
+        : `<p class="clar-answered-note">No assumptions could be written for this run. Run the analysis again to get them.</p>`}
+      <details class="clar-email-anyway"><summary>Show the clarification email anyway</summary>`;
+  }
   // Final Recommended Clarification Document (Draft Letter)
   if (a.final_draft) {
     html += `<div class="analysis-section">
@@ -11955,13 +11969,56 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
       <div class="draft-box" id="draftBox">${esc(a.final_draft)}</div>
     </div>`;
   }
+  if (a.mode === "assumptions") html += `</details></div>`;
 
   return html;
+}
+
+// Batch C2: the clarification deadline with a countdown, where to send questions and to whom (stage 7)
+function clarificationWindowHtml(a) {
+  const w = a && a.clarification_window;
+  if (!w) return "";
+  const ch = w.channel;
+  const where = !ch ? "Not stated in the notice or the documents: check the ITT's communications section."
+    : ch.kind === "email" ? `Email ${ch.addresses.map(esc).join(", ")}` : esc(ch.text);
+  let when = "";
+  if (w.status === "closed") when = `<strong>Clarification window closed on ${esc(w.deadline)}.</strong> The questions are shown as assumptions for your tender.`;
+  else if (w.deadline) {
+    const h = Number(w.hours_left);
+    const left = h >= 48 ? `${Math.floor(h / 24)} days left` : `${Math.max(0, Math.floor(h))} hours left`;
+    when = `Send questions by <strong>${esc(w.deadline)}</strong> (${left})${w.status === "closing" ? ": send the most important ones first" : ""}.`;
+  } else when = "The clarification deadline is not stated in the notice or the documents.";
+  const conflict = w.deadline_conflict
+    ? `<div class="clar-window__conflict">⚠ The sources give different deadlines: ${w.deadlines.map(d => `${esc(d.when)} (${esc(d.source)})`).join(" and ")}. The earliest is used.</div>` : "";
+  const chConflict = w.channel_conflict ? `<div class="clar-window__conflict">⚠ The notice and the documents name different places to send questions: the documents' one is used.</div>` : "";
+  return `<div class="clar-window clar-window--${esc(w.status)}">
+    <div>${when}</div>
+    <div>Send to: ${where}${ch && ch.source ? ` <span class="clar-src">(${esc(ch.source)})</span>` : ""}${w.addressee ? ` · Addressed to ${esc(w.addressee)}` : ""}</div>
+    ${conflict}${chConflict}
+  </div>`;
+}
+
+// Batch C2: the fact sheet at the top of the Clarifications screen (stage 2). Disagreeing sources are shown side by side.
+function factSheetHtml(sheet) {
+  if (!sheet || !Object.keys(sheet).length) return "";
+  const rows = Object.values(sheet).map(f => {
+    const vals = (f.values || []).map(v => `<div>${esc(v.shown || v.value)} <span class="clar-src">(${esc(v.source)})</span></div>`).join("");
+    return `<tr class="${f.conflict ? "fact--conflict" : ""}"><th>${esc(f.label)}${f.conflict ? " ⚠" : ""}</th><td>${vals}</td></tr>`;
+  }).join("");
+  return `<details class="analysis-section fact-sheet" open><summary><h3 style="display:inline">Fact sheet</h3>
+    <span class="clar-src">what the notice and the documents state; ⚠ where they disagree</span></summary>
+    <table class="fact-sheet__table">${rows}</table></details>`;
 }
 
 function wireQuestionnaireButtons() {
   $("btnCopyQuestionnaire")?.addEventListener("click", () => {
     copyQuestionnaireToClipboard();
+  });
+  $("btnCopyAssumptions")?.addEventListener("click", async () => {
+    const text = state.lastAnalysis?.assumptions_draft || "";
+    if (!text) return;
+    try { await navigator.clipboard.writeText(text); _showToast("Assumptions copied.", "success"); }
+    catch { _showToast("Could not copy: select the text and copy it instead.", "error"); }
   });
   $("btnDownloadQuestionnaire")?.addEventListener("click", () => {
     downloadQuestionnaireDoc();

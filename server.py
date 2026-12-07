@@ -99,6 +99,7 @@ from tender_app.email_notifier import init_email_scheduler
 from tender_app.security import ensure_csrf_token, rate_limit, validate_csrf
 from tender_app.search_terms import split_terms
 from tender_app.tender_pack import notice_url as tender_pack_notice_url
+from tender_app import clarify_facts
 from tender_app.text_fix import clean_history_title, fix_row_text
 
 HISTORY_TITLE_FALLBACK = "Untitled tender"   # saved when the title is a placeholder such as "Analyzing Pasted Details..."
@@ -2171,10 +2172,16 @@ def fetch_tender_documents_and_extract(source: str, resource_id: str, detail_url
             names.append(crawl_label)
         if report is not None:
             report.update(tender_pack.view(documents, pack))
+            # for the fact sheet and the "already answered?" check (Clarification spec, batch C2); never saved
+            report["_documents"] = documents
+            report["_facts"] = (pack or {}).get("facts") or {}
         return f"{crawl_block}\n\n{body}".strip(), names, []
 
     uploaded_text = tender_pack.render(uploaded, budget=150_000)
     uploaded_names = [d["name"] for d in uploaded if d["status"] != "not_read"]
+    cfg = SOURCES.get(source) if source else None
+    if report is not None and uploaded:
+        report["_documents"] = uploaded  # the user's own pack: checked for answers like a downloaded one
     if not cfg or not resource_id:
         return uploaded_text, uploaded_names, []
 
@@ -6695,10 +6702,12 @@ Extract and return this JSON:
   "deliverables": ["list", "of", "deliverables"],
   "budget": "Budget / estimated value details",
   "technology_stack": ["technologies", "platforms", "tools explicitly mentioned in text"],
-  "gaps": ["list", "of", "missing", "or", "unclear", "information"]
-}}"""
+  "gaps": ["list", "of", "missing", "or", "unclear", "information"],
+  "fact_sheet": {json.dumps(clarify_facts.EXTRACT_SCHEMA)}
+}}
+{clarify_facts.EXTRACT_RULES}"""
             try:
-                stage1_response = call_chat_api(system="", user=stage1_prompt, max_tokens=2000, temperature=0.0)
+                stage1_response = call_chat_api(system="", user=stage1_prompt, max_tokens=4000, temperature=0.0)
                 stage1_data = _parse_json_robust(stage1_response) if stage1_response else {}
             except Exception as st1_err:
                 print(f"[Stage 1 Error]: {st1_err}")
@@ -6710,11 +6719,17 @@ Extract and return this JSON:
             prime_name = stage1_data.get("prime_contractor_name")
             tech_stack_str = ", ".join(stage1_data.get("technology_stack", [])) if stage1_data.get("technology_stack") else "None explicitly listed"
 
+            # Batch C2: the fact sheet (notice data first, then the documents; disagreements kept with both sources)
+            fact_sheet = clarify_facts.build_fact_sheet(pack_view.get("_facts"), stage1_data.get("fact_sheet"), tender)
+            clar_window = clarify_facts.clarification_window(fact_sheet)
+
             ground_truth_header = f"""VERIFIED GROUND TRUTH (STAGE 1 FACT BASE):
 - Contracting Authority: {verified_auth}
 - Notice Status: {notice_status}
 - Contractual Structure: {contract_struct} (Prime Contractor: {prime_name or 'N/A'})
-- Explicit Technology Mentioned: {tech_stack_str}"""
+- Explicit Technology Mentioned: {tech_stack_str}
+
+{clarify_facts.known_facts_block(fact_sheet)}"""
 
             # ── STAGE 2: 8 Specialist Agents ──────────────────────────────────────────
             specialist_agents = [
@@ -7058,17 +7073,34 @@ Return this JSON structure:
                         deduped_q.append(q)
 
                 deduped_q = deduped_q[:pm_total]
+                # Batch C2: drop what the pack already answers, reword what it partly answers (stage 5)
+                checked = clarify_facts.check_answered(
+                    [q for q in deduped_q if isinstance(q, dict)], pack_view.get("_documents"), fact_sheet,
+                    lambda prompt: call_chat_api(system="", user=prompt, max_tokens=3500, temperature=0.0))
+                deduped_q = checked["kept"]
+                answered_list = [a for a in (analysis.get("questions_to_avoid") or []) if isinstance(a, dict)]
+                analysis["questions_to_avoid"] = answered_list + checked["answered"]
+                analysis["answered_check"] = {"checked": checked["checked"], "dropped": len(checked["answered"]),
+                                              "against_documents": checked["by_model"]}
                 for idx, q in enumerate(deduped_q, 1):
-                    if isinstance(q, dict):
-                        q["no"] = idx
+                    q["no"] = idx
                 analysis["questions_table"] = deduped_q
                 analysis["total_questions"] = len(deduped_q)
+                # the overview lists only what is in the table, so the counts agree
+                analysis["priority_questions"] = {
+                    p: [q.get("question", "") for q in deduped_q if str(q.get("priority", "Medium")).lower() == p]
+                    for p in ("critical", "high", "medium", "low")}
+                analysis["questions_by_category"] = {}
+                for q in deduped_q:
+                    analysis["questions_by_category"].setdefault(q.get("category") or "General", []).append(q["no"])
 
                 # Programmatically generate full final_draft clarification document
                 auth_name = verified_auth if verified_auth and verified_auth != "Unknown Authority" else (authority or "Contracting Authority")
                 comp_name = company or "[NEEDS INPUT: legal company name]"
-                letter_lines = [
-                    f"Dear {auth_name},",
+                # To the address the ITT names for questions (spec 6, rule 1), and to its named contact
+                head_lines, greeting = clarify_facts.email_lines(clar_window, auth_name)
+                letter_lines = head_lines + ([""] if head_lines else []) + [
+                    greeting if not pre_market else f"Dear {auth_name},",
                     "",
                     (f"Following the market engagement notice for '{title}', {comp_name} would like to raise the following questions at the briefing, or in writing beforehand if you prefer:"
                      if pre_market else
@@ -7084,9 +7116,8 @@ Return this JSON structure:
                 for q in deduped_q:
                     if isinstance(q, dict):
                         q_no = q.get("no", "")
-                        q_cat = q.get("category", "General")
                         q_txt = q.get("question", "")
-                        letter_lines.append(f"{q_no}. [{q_cat}] {q_txt}")
+                        letter_lines.append(f"{q_no}. {q_txt}")
                         letter_lines.append("")
                 letter_lines.append("We look forward to your response.")
                 letter_lines.append("")
@@ -7142,7 +7173,21 @@ Return this JSON structure:
 
             # What was read travels with the result, so a cached or reopened analysis still shows it
             if pack_view:
-                analysis["pack"] = pack_view
+                analysis["pack"] = clarify_facts.strip_private(pack_view)
+            analysis["fact_sheet"] = fact_sheet
+            analysis["clarification_window"] = clar_window
+            ch = clar_window.get("channel") or {}
+            if ch and not pre_market:
+                sub_inst["where_to_submit"] = (
+                    f"By email to {', '.join(ch['addresses'])}" if ch["kind"] == "email" else f"Through {ch['text']}"
+                ) + f" (from {ch['source']})" + (f", before {clar_window['deadline']}" if clar_window.get("deadline") else "") + "."
+            # The window has closed: the questions become assumptions for the tender itself (stage 7)
+            if clar_window.get("status") == "closed" and not pre_market:
+                analysis["mode"] = "assumptions"
+                analysis["assumptions_draft"] = clarify_facts.assumptions_text(
+                    analysis.get("questions_table") or [], title,
+                    ((fact_sheet.get("buyer_reference") or {}).get("values") or [{}])[0].get("value", ""),
+                    clar_window["deadline"])
 
             # Save to database cache
             try:
