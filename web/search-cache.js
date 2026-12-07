@@ -264,5 +264,6 @@
   };
   root.SearchCache = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
-  if (typeof document !== "undefined") init();
+  // resolves once the saved results are read back from storage (a reload's search waits for it)
+  api.ready = typeof document !== "undefined" ? init() : Promise.resolve();
 })(typeof window !== "undefined" ? window : globalThis);

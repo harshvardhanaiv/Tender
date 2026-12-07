@@ -10248,7 +10248,9 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
   }
   updateStopButton();
 
-  const refresh = isNewSearch ? "&refresh=1" : "";
+  // A search started by opening the page (reload or link) joins the same search on the server if it is running or recent.
+  const refresh = isNewSearch ? (state._resumeOnLoad ? "&resume=1" : "&refresh=1") : "";
+  state._resumeOnLoad = false;
   const jobParam = state.jobId && !isNewSearch ? `&jobId=${encodeURIComponent(state.jobId)}` : "";
   const langParam = state.lang ? `&lang=${state.lang}` : "";
   const parsedKeyword = parseKeywordQuery(state.q, state.keywordScope || "all");
@@ -28933,7 +28935,10 @@ function initAll() {
       const qInput = document.getElementById("q") || document.getElementById("rmSearchKeywordInput");
       if (qInput) {
         qInput.value = qVal;
-        setTimeout(() => {
+        setTimeout(async () => {
+          state._resumeOnLoad = true;
+          // the results saved in this browser are read from storage first, so they show at once
+          if (typeof SearchCache !== "undefined" && SearchCache.ready) await Promise.race([SearchCache.ready, new Promise((r) => setTimeout(r, 1500))]);
           if (typeof search === "function") search();
           // The tab buttons and ticks are redrawn by later start-up code; show the link's own tab (a mode=all link opened on Opportunities).
           syncStatusFilterUI();
