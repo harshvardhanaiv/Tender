@@ -26,5 +26,5 @@ assert.ok(lines[1].startsWith('"Boiler ""A""","Kent CC"'), "the title is plain t
 assert.ok(lines[1].endsWith('"https://www.find-tender.service.gov.uk/Notice/071856-2026"'), "the link is written out in full");
 assert.ok(lines[2].startsWith(`"'=SUM(1)","'-Buyer"`), "a title or buyer is never read as a formula");
 assert.ok(lines[3].endsWith(',""'), "a link back into the app is not a link to the notice");
-assert.ok(html.includes('id="btnExportResults"') && html.includes('data-export="starred"'));
+assert.ok(html.includes('id="btnExportResults"') && html.includes('data-export="selected"'));
 console.log("results_export_test: passed");

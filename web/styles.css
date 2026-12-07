@@ -14706,3 +14706,14 @@ body.focus-mode-active.rm-drawer-expanded #resultsTotal {
 
 /* the Admin link in the side menu is for admins only */
 #navAdmin.hidden { display: none !important; }
+
+/* Tick-boxes in the results list: they choose what Export writes (the star beside them is the watchlist) */
+.col-select { width: 34px; min-width: 34px; text-align: center !important; vertical-align: middle !important; }
+.td--select { text-align: center !important; vertical-align: middle !important; padding: 8px 4px !important; }
+th.col-select input, .result-select {
+  margin: 0; width: 16px; height: 16px; cursor: pointer; vertical-align: middle;
+  accent-color: var(--primary, #2563eb);
+}
+.result-card__top .result-select { flex: 0 0 auto; margin-right: 2px; }
+.table tr.tr--selected td { background: color-mix(in srgb, var(--primary, #2563eb) 7%, transparent); }
+.result-card.result-card--selected { box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary, #2563eb) 45%, transparent); }
