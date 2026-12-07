@@ -140,7 +140,39 @@ REGION_CODES: dict[str, tuple[float, float, float, tuple[float, float, float, fl
     "UKK": (51.00, -3.00, 200, (49.95, -5.72, 52.11, -1.49)), "UKL": (52.30, -3.70, 135, (51.37, -5.35, 53.44, -2.65)),
     "UKM": (56.80, -4.20, 290, (54.63, -7.66, 60.86, -0.73)), "UKN": (54.65, -6.70, 90, (54.02, -8.18, 55.31, -5.43)),
 }
-_REGION_CODE = re.compile(r"^\s*(UK[C-N])[0-9A-Z]{0,2}\b")
+_REGION_CODE = re.compile(r"^\s*(UK[C-N])([0-9A-Z]{0,3})\b")
+
+
+def _load_itl() -> dict[str, list]:
+    """The smaller region codes ("UKJ44" East Kent, "UKJ22" East Sussex) with their centres, from the table the page also
+    uses for their names (web/itl-regions.js). Without it every code counted as its whole region: anything coded in the
+    South East was "about 35 mi" from north London (client re-test 4 Dec, C1)."""
+    import os
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "itl-regions.js")
+    try:
+        text = open(path, encoding="utf-8").read()
+        return json.loads(text.split("/*ITL-JSON*/", 1)[1].split("/*ITL-JSON-END*/", 1)[0])
+    except Exception as exc:  # noqa: BLE001 - the whole regions still place a notice
+        print(f"[distance] region table not read: {exc}", flush=True)
+        return {}
+
+
+ITL = _load_itl()
+
+
+def region_of(part: str) -> tuple[list[float], str, bool] | None:
+    """A region code at the start of one location entry: (point, name, whole_region). The smallest code the table knows
+    is used; a code it only knows by its first letters is the whole region (a box)."""
+    m = _REGION_CODE.match(str(part or "").upper())
+    if not m:
+        return None
+    code = m.group(1) + m.group(2)
+    for size in range(len(code), 3, -1):
+        hit = ITL.get(code[:size])
+        if hit and len(hit) >= 4:
+            return [float(hit[1]), float(hit[2]), float(hit[3])], hit[0], False
+    name = (ITL.get(m.group(1)) or [m.group(1)])[0]
+    return list(REGION_CODES[m.group(1)]), name, True
 _AREA_PATTERN = re.compile(
     r"(?<![a-z])(" + "|".join(re.escape(n) for n in sorted(AREAS, key=len, reverse=True)) + r")(?![a-z])")
 _TOWN_PATTERN = re.compile(
@@ -205,8 +237,8 @@ def places_in_location(part: str) -> list[list[float]]:
     named = areas_in(part, towns=True)
     if named:
         return named
-    code = _REGION_CODE.match(str(part or "").upper())
-    return [list(REGION_CODES[code.group(1)])] if code else []
+    found = region_of(part)
+    return [found[0]] if found else []
 
 
 def locate(row: dict[str, Any], buyer_position: Position, buyer_place: Position | None = None) -> dict[str, Any] | None:
@@ -223,7 +255,16 @@ def locate(row: dict[str, Any], buyer_position: Position, buyer_place: Position 
         parts = [p for p in place.split(";") if p.strip()]
         found = [places_in_location(p) for p in parts]
         if parts and all(found):
-            return {"points": [pt for hits in found for pt in hits], "basis": "area named in the notice", "approx": True}
+            out = {"points": [pt for hits in found for pt in hits], "basis": "area named in the notice", "approx": True}
+            codes = [region_of(p) for p in parts if not areas_in(p, towns=True)]
+            whole = [c[1] for c in codes if c and c[2]]
+            if whole:
+                # only a whole region is named: the work could be anywhere in it, so it is never "about N mi" (C1)
+                out["basis"] = "the notice names only " + " and ".join(dict.fromkeys(whole))
+                out["region"] = True
+            elif codes and len(codes) == len(parts):
+                out["basis"] = "region in the notice: " + ", ".join(dict.fromkeys(c[1] for c in codes if c))
+            return out
         if len(parts) > 1:  # one of the entries cannot be placed ("the whole UK"): the work could be anywhere
             return None
 

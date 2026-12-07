@@ -145,6 +145,19 @@ def test_the_endpoint():
     assert c.post("/api/tender-locations", json={"rows": "x"}, headers=headers).status_code == 400
 
 
+def test_smaller_region_codes_have_their_own_centre_and_a_whole_region_is_marked():
+    """Client re-test 4 Dec, C1: Thanet (UKJ44, East Kent) and Rother (UKJ22, East Sussex) were both "about 35 mi" from
+    N3 2JX, the centre of the whole South East."""
+    kent = nd.locate({"location": "UKJ44"}, lambda n: None)
+    assert kent["points"] == [[51.22, 1.2, 22.0]] and kent["basis"] == "region in the notice: East Kent" and not kent.get("region"), kent
+    sussex = nd.locate({"location": "UKJ22"}, lambda n: None)
+    assert sussex["basis"] == "region in the notice: East Sussex", sussex
+    whole = nd.locate({"location": "UKJ"}, lambda n: None)
+    assert whole["region"] is True and whole["basis"] == "the notice names only South East England", whole
+    assert len(whole["points"][0]) == 4, "a whole region keeps its box"
+    assert nd.locate({"location": "UKJ4 - Kent"}, lambda n: None)["points"] == [list(nd.AREAS["kent"])], "a named county still wins"
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in list(globals().items()):

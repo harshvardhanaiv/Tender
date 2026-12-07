@@ -410,6 +410,15 @@ function loadPrefs() {
   // (?mode=awards, see SearchUrl; no mode means Opportunities), so a shared link shows what the sender saw, not the reader's saved tab.
   const savedStatus = lsGet(LS_STATUS_FILTER, "opportunities");
   state.statusFilter = ["opportunities", "awards", "all"].includes(savedStatus) ? savedStatus : "opportunities";
+  // These saved choices are read once the account is known, after the link was: the link's own tab and counties win
+  // (re-test C3: a shared "All" link opened on Opportunities, and a Kent link on the reader's own counties).
+  if (typeof SearchUrl !== "undefined" && /[?&]q=/.test(location.search)) {
+    state.statusFilter = SearchUrl.fromSearch(location.search).mode;
+    const linked = SearchUrl.filtersFromSearch ? SearchUrl.filtersFromSearch(location.search).counties : null;
+    const known = typeof UK_COUNTIES !== "undefined" ? new Set(UK_COUNTIES.map((c) => (typeof c === "object" ? c.name : c))) : null;
+    const names = linked && known ? linked.filter((c) => known.has(c)) : [];
+    if (names.length) state.selectedUkCounties = names;
+  }
   syncStatusFilterUI();
 
   // Restore keyword scope selection (persisted so it survives refresh)
@@ -434,7 +443,8 @@ function loadPrefs() {
   } else {
     state.view = v === "card" ? "card" : "table";
   }
-  state.activeProfileId = lsGet(LS_PROFILE, "") || "";
+  // a company already picked on this visit (or by a shared link, re-test C3) is not replaced by the saved one
+  if (!state.profileChosenThisVisit) state.activeProfileId = lsGet(LS_PROFILE, "") || "";
 
   const cachedBalance = lsGet("tf_credit_balance", null);
   if (cachedBalance != null) {
@@ -1583,7 +1593,7 @@ function resetAllFilters() {
     state.searchPhase = "complete";
     try {
       const u = new URL(location.href);
-      for (const k of ["q", "mode", "portals", "scope"]) u.searchParams.delete(k);
+      for (const k of ["q", "mode", "portals", "scope", ...(SearchUrl.FILTER_KEYS || [])]) u.searchParams.delete(k);
       history.replaceState(null, "", u.pathname + u.search + u.hash);
     } catch (_) { /* no history */ }
     try { renderPortalSummary(); updateStopButton(); updateSearchProgressUI(); } catch (_) { /* nothing to summarise */ }
@@ -9737,7 +9747,7 @@ function syncSearchUrl() {
     const asked = String(state.searchedQ || state.q || "").trim();
     if (!asked) return;
     const u = new URL(location.href);
-    for (const k of ["q", "mode", "portals", "scope"]) u.searchParams.delete(k);
+    for (const k of ["q", "mode", "portals", "scope", ...((typeof SearchUrl !== "undefined" && SearchUrl.FILTER_KEYS) || [])]) u.searchParams.delete(k);
     // only the portals ticked among those on offer; "all" only when every portal there is gets searched
     const countries = state.managedCountries || [];
     const matching = PORTALS.filter((p) => countries.includes(p.country));
@@ -9745,6 +9755,20 @@ function syncSearchUrl() {
     const ticked = offered.filter((p) => !_selectedPortals || _selectedPortals.has(p.id)).map((p) => p.id);
     const want = SearchUrl.toParams({ ...state, q: asked }, ticked.length && ticked.length < PORTALS.length ? ticked : null, true);
     want.forEach((v, k) => u.searchParams.set(k, v));
+    // and the filters, so a shared link shows the same search (re-test C3). Not written while a link's own filters are
+    // still being applied, or they would be wiped by the first redraw.
+    if (SearchUrl.filtersToParams && !state._linkFilters) {
+      SearchUrl.filtersToParams({
+        counties: typeof activeCountySelection === "function" ? activeCountySelection() : [],
+        days: state.dateFilterPreset,
+        valueMin: state.valueMin, valueMax: state.valueMax, valueUnstated: state.valueIncludeUnstated !== false,
+        miles: state.distanceMiles, from: state.distanceOrigin && state.distanceOrigin.label,
+        distanceUnknown: !!state.distanceIncludeUnknown, distancePartly: state.distanceStrict === false,
+        company: state.activeProfileId,
+      }).forEach((v, k) => u.searchParams.set(k, v));
+    } else if (state._linkFilters) {
+      return;
+    }
     const next = u.pathname + u.search + u.hash;
     if (next !== location.pathname + location.search + location.hash) history.replaceState(null, "", next);
   } catch (_) { /* no history */ }
@@ -13117,6 +13141,10 @@ function populateFitProfileSelect() {
   const defaultId = defaultProf ? String(defaultProf.id) : "";
   // The saved default decides what a visit starts with (the remembered "active" profile can be stale);
   // once the user picks a profile during the visit, that pick stands.
+  // a shared link's company, when this account has it (re-test C3); then it is the pick of this visit
+  const fromLink = state._linkCompany && (state.companyProfiles || []).some((p) => String(p.id) === String(state._linkCompany)) ? String(state._linkCompany) : "";
+  if (fromLink) { state.profileChosenThisVisit = true; state.activeProfileId = fromLink; }
+  if (state._linkCompany && (state.companyProfiles || []).length) state._linkCompany = null;
   const prev = (state.profileChosenThisVisit ? state.activeProfileId : "") || defaultId || state.activeProfileId || "";
   const hasProfiles = state.companyProfiles && state.companyProfiles.length > 0;
   selects.forEach(s => {
@@ -28666,6 +28694,7 @@ function initAll() {
       syncNativeScope();
       if (typeof renderPortalChips === "function") renderPortalChips();
       if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
+      if (typeof applyLinkFilters === "function") applyLinkFilters(SearchUrl.filtersFromSearch ? SearchUrl.filtersFromSearch(location.search) : {});
       if (want.scope) {
         state.keywordScope = want.scope;
         if ($("keywordScopeSelect")) $("keywordScopeSelect").value = want.scope;
@@ -31366,3 +31395,61 @@ function setResultsFullscreen(on) {
     if (!document.fullscreenElement && document.body.classList.contains("results-fullscreen")) setResultsFullscreen(false);
   });
 })();
+
+
+// ── A shared search link's filters (client re-test 4 Dec, C3): counties, date, value, distance and company, applied once
+// when the page opens on a link that has them. The link is not rewritten until they are all in place.
+function applyLinkFilters(f) {
+  if (!f || !Object.keys(f).length) return;
+  state._linkFilters = true;
+  try {
+    if (f.counties && typeof UK_COUNTIES !== "undefined") {
+      const known = new Set(UK_COUNTIES.map((c) => (typeof c === "object" ? c.name : c)));
+      const names = f.counties.filter((c) => known.has(c));
+      if (names.length) {
+        state.selectedUkCounties = names;
+        if (typeof onCountySelectionChanged === "function") onCountySelectionChanged();
+      }
+    }
+    if (f.days) {
+      if (typeof syncAllDatePills === "function") syncAllDatePills(f.days);
+      ["rmDateAddedSelect", "rmQuickDate"].forEach((id) => { if ($(id)) $(id).value = f.days; });
+    }
+    if (f.valueMin != null || f.valueMax != null) {
+      const ok = typeof checkValueRange === "function" ? checkValueRange(f.valueMin ?? null, f.valueMax ?? null) : true;
+      state.valueMin = ok ? (f.valueMin ?? null) : null;
+      state.valueMax = ok ? (f.valueMax ?? null) : null;
+      state.valueIncludeUnstated = f.valueUnstated !== false;
+      [["rmValueMin", "valueMin", f.valueMin], ["rmValueMax", "valueMax", f.valueMax]].forEach(([a, b, v]) => {
+        [a, b].forEach((id) => { const el = $(id); if (!el) return; el.value = v != null ? String(v) : ""; });
+      });
+      if ($("rmValueUnstated")) $("rmValueUnstated").checked = state.valueIncludeUnstated;
+      if ($("btnClearValue")) $("btnClearValue").disabled = state.valueMin == null && state.valueMax == null;
+    }
+    if (f.company) {
+      state._linkCompany = f.company;
+      if ((state.companyProfiles || []).length && typeof populateFitProfileSelect === "function") populateFitProfileSelect();
+    }
+  } catch (err) {
+    console.warn("A filter in the link could not be applied:", err);
+  }
+  const done = () => { state._linkFilters = false; if (typeof renderRows === "function") renderRows(); };
+  if (f.miles && f.from && typeof applyDistanceControls === "function") {
+    state.distanceFromManual = true;
+    state.distanceIncludeUnknown = !!f.distanceUnknown;
+    state.distanceStrict = !f.distancePartly;
+    if ($("rmDistanceFrom")) $("rmDistanceFrom").value = f.from;
+    if ($("rmDistanceMiles")) {
+      const sel = $("rmDistanceMiles");
+      if (![...sel.options].some((o) => o.value === String(f.miles))) sel.add(new Option(`${f.miles} mi`, String(f.miles)));
+      sel.value = String(f.miles);
+    }
+    if ($("rmDistanceIncludeUnknown")) $("rmDistanceIncludeUnknown").checked = state.distanceIncludeUnknown;
+    if ($("rmDistanceStrict")) $("rmDistanceStrict").checked = state.distanceStrict;
+    Promise.resolve(applyDistanceControls()).catch(() => { /* the status line says why */ }).then(done);
+  } else {
+    done();
+  }
+  if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
+  if (typeof updateRightmoveResultsCount === "function") updateRightmoveResultsCount();
+}

@@ -428,8 +428,10 @@
   // "UK-wide · buyer in Sandwich CT13". Empty when the notice says nothing.
   function placeLabel(row) {
     if (!row) return "";
+    // a bare region code ("UKJ44") becomes its name ("East Kent"); "UKJ4 - Kent" keeps the notice's own name (re-test E2)
+    const named = (p) => (typeof window.itlName === "function" ? window.itlName(p) : p.replace(/^\s*UK[A-Z0-9]{0,3}\s*-\s*/i, ""));
     const raw = String(row.location || "").split(";")
-      .map((p) => p.replace(/^\s*UK[A-Z0-9]{0,3}\s*-\s*/i, "").replace(/\s*\(England\)\s*$/i, "").trim())
+      .map((p) => named(p).replace(/\s*\(England\)\s*$/i, "").trim())
       .filter((p) => p && !/^(location )?not (stated|specified|available)$/i.test(p));
     const parts = [...new Set(raw)];
     const codes = new Set(String(row.location || "").toUpperCase().match(/\bUK[C-N](?=\s*-)/g) || []);
