@@ -117,11 +117,52 @@ def endpoints():
     print("ok: a list as the body is a 400")
 
     for path in ("/api/analyses/999999999", "/api/saved-searches/999999999",
-                 "/api/tender-clarifications/999999999", "/api/company-profiles/999999999"):
+                 "/api/tender-clarifications/999999999", "/api/company-profiles/999999999",
+                 "/api/answer-bank/999999999"):
         got = client.delete(path, headers=headers)
         assert got.status_code == 404, (path, got.status_code)
     assert sql("SELECT COUNT(*) FROM company_profiles WHERE username = %s", (U,))[0][0] == 1
+    got = client.put("/api/answer-bank/999999999", headers=headers, json={"question": "q", "answer": "a"})
+    assert got.status_code == 404, got.status_code
     print("ok: deleting what is not yours is not found")
+
+
+def stripe_product_name():
+    """Checkout shows the product's name: it is set to the plan name the app uses (QA #19)."""
+    from tender_app import billing
+
+    class Fake:
+        renamed = []
+        names = {"prod_T": "TenderFlow Professional"}
+
+        class Price:
+            @staticmethod
+            def retrieve(pid):
+                return {"product": "prod_T"}
+
+        class Product:
+            @staticmethod
+            def retrieve(pid):
+                return {"name": Fake.names[pid]}
+
+            @staticmethod
+            def modify(pid, name):
+                Fake.renamed.append((pid, name))
+                Fake.names[pid] = name
+
+    billing._NAMED_PRICES.clear()
+    billing._sync_product_name(Fake, "price_T", "Teams")
+    billing._sync_product_name(Fake, "price_T", "Teams")  # once per price: no second Stripe call
+    assert Fake.renamed == [("prod_T", "TenderFlow Teams")], Fake.renamed
+
+    class Down(Fake):
+        class Price:
+            @staticmethod
+            def retrieve(pid):
+                raise RuntimeError("Stripe is down")
+
+    billing._sync_product_name(Down, "price_X", "Solo")  # never stops a checkout
+    print("ok: the Stripe product carries the plan name")
 
 
 def main():
@@ -130,6 +171,7 @@ def main():
         dropped_line()
         scottish_notice()
         endpoints()
+        stripe_product_name()
     finally:
         clean()
     print("ALL PASSED")

@@ -1481,9 +1481,12 @@ def api_answer_bank_item(item_id):
             "UPDATE answer_bank SET category=%s, question=%s, answer=%s, profile_id=%s, file_name=%s, file_content=%s, updated_at=CURRENT_TIMESTAMP WHERE id=%s AND username=%s",
             (category, question, answer, profile_id, file_name, file_content, item_id, username),
         )
+    found = cur.rowcount  # 0: not this account's answer (or already gone)
     conn.commit()
     cur.close()
     conn.close()
+    if not found:
+        return jsonify({"ok": False, "error": "Answer not found"}), 404
     return jsonify({"ok": True})
 
 
