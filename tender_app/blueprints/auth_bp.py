@@ -154,7 +154,8 @@ def api_me():
     username = session.get("username", "")
     from tender_app.credits import get_balance
     from tender_app.billing import get_billing_status
-    from tender_app.config import LOW_CREDIT_THRESHOLD, ADMIN_EMAILS, CREDIT_COST_PROPOSAL, CREDIT_COST_AI_DOWNLOAD
+    from tender_app.config import (LOW_CREDIT_THRESHOLD, ADMIN_EMAILS, CREDIT_COST_PROPOSAL, CREDIT_COST_AI_DOWNLOAD,
+                                   CREDIT_COST_ANALYSE, CREDIT_COST_ANALYSE_NOTICE)
 
     conn = _get_db()
     try:
@@ -182,7 +183,8 @@ def api_me():
         "balance": balance,
         "low_credit": balance <= LOW_CREDIT_THRESHOLD,
         # What the bid actions cost, so the buttons can say so before credits are spent (fix plan R6).
-        "costs": {"proposal": CREDIT_COST_PROPOSAL, "download": CREDIT_COST_AI_DOWNLOAD},
+        "costs": {"proposal": CREDIT_COST_PROPOSAL, "download": CREDIT_COST_AI_DOWNLOAD,
+                  "analyse": CREDIT_COST_ANALYSE, "analyse_notice": CREDIT_COST_ANALYSE_NOTICE},
         "plan": billing.get("plan", "free"),
         "subscription_status": billing.get("status", "trialing"),
         "has_stripe_customer": billing.get("has_stripe_customer", False),

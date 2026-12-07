@@ -59,6 +59,7 @@ from tender_app.firebase_auth import init_firebase
 from tender_app.config import (
     CREDIT_COST_AI_DOWNLOAD,
     CREDIT_COST_ANALYSE,
+    CREDIT_COST_ANALYSE_NOTICE,
     CREDIT_COST_DEEP_ANALYSIS,
     CREDIT_COST_FORM_ANSWERS,
     CREDIT_COST_FIT_SCORE,
@@ -3819,6 +3820,23 @@ _SEARCH_DB_PART: dict = {}
 SEARCH_DB_PART_TTL_SEC = float(os.environ.get("SEARCH_DB_PART_TTL_SEC", "600"))
 
 
+def _credit_back(username: str, amount: int, reason: str) -> bool:
+    """Give back part or all of a charge already taken by @require_credits (batch C5). Never more than was charged."""
+    from tender_app.credits import refund_credits
+    if amount <= 0 or not username:
+        return False
+    try:
+        conn = get_db_connection()
+        try:
+            refund_credits(conn, username, int(amount), f"refund_{reason}")
+        finally:
+            conn.close()
+        return True
+    except Exception as e:  # noqa: BLE001
+        print(f"[credits] refund {reason} for {username} failed: {e}")
+        return False
+
+
 def _our_clarification_answers(username: str, source: str, resource_id: str) -> list[dict]:
     """The buyer's answers to this bidder's own clarification questions, for the Bid response (spec stage 7)."""
     if not source or not resource_id:
@@ -6785,7 +6803,9 @@ Include every question, in the form's order."""
 
                     if cached_row:
                         analysis = json.loads(cached_row[0])
+                        _credit_back(username, CREDIT_COST_ANALYSE, "analyse_cached")  # nothing new was produced
                         return jsonify({
+                            "credits_used": 0,
                             "ok": True,
                             "analysis": analysis,
                             "analysis_id": cached_row[1],
@@ -6809,6 +6829,9 @@ Include every question, in the form's order."""
                 source, resource_id, detail_url, max_chars=120000, uploads=uploads, report=pack_view
             )
 
+            # Notice only: no tender documents were read (no pack, no uploads, nothing downloaded from the portal)
+            _visible = {k: v for k, v in pack_view.items() if not k.startswith("_")}
+            notice_only = not (_visible.get("status") == "documents" or uploads or (not _visible and doc_names))
             company_ctx = f"The company considering this tender is: {company}.\n" if company else ""
             doc_ctx = (f"\n\nTENDER DOCUMENTS CONTENT (a tag like [document | page 4 | section 2.1] says where a passage "
                        f"comes from):\n{doc_text[:TENDER_TEXT_LIMIT]}\n") if doc_text else ""
@@ -6983,7 +7006,8 @@ Extract and return this JSON:
                     packs=packs, documents_received=[d.get("name", "") for d in (pack_view.get("documents") or [])] or list(doc_names or []),
                     sheet=fact_sheet, lang_instruction=lang_instruction, extra_rules=closed_rule)
                 if pack_run["failed"] == pack_run["calls"] and not pack_run["questions"]:
-                    raise AIServiceError("The AI service did not answer. Please try again in a minute.", 503)
+                    # every call failed: say why (a refused key reads differently from a busy service)
+                    raise pack_run["error"] or AIServiceError("The AI service did not answer. Please try again in a minute.", 503)
                 analysis = {"executive_summary": "", "questions_table": pack_run["questions"],
                             "questions_to_avoid": [], "submission_instructions": {}}
             else:
@@ -7261,13 +7285,15 @@ Extract and return this JSON:
                     analysis["dropped"] = pre_dropped + fin["dropped"]
                     analysis["send_first"] = [q["ref"] for q in deduped_q if q.get("send_first")]
                     analysis["executive_summary"] = clarify_packs.summary_text(
-                        deduped_q, cov, packs, notice_only=pack_view.get("status") != "documents")
+                        deduped_q, cov, packs, notice_only=notice_only)
                     analysis.pop("checklist", None)
                 else:
                     for idx, q in enumerate(deduped_q, 1):
                         q["no"] = idx
                 analysis["questions_table"] = deduped_q
                 analysis["total_questions"] = len(deduped_q)
+                # Batch C5: the summary's count is the list's count
+                analysis["executive_summary"] = clarify_packs.align_count(analysis.get("executive_summary") or "", len(deduped_q))
                 # the overview lists only what is in the table, so the counts agree
                 analysis["priority_questions"] = {
                     p: [q.get("question", "") for q in deduped_q if str(q.get("priority", "Medium")).lower() == p]
@@ -7372,6 +7398,14 @@ Extract and return this JSON:
                     ((fact_sheet.get("buyer_reference") or {}).get("values") or [{}])[0].get("value", ""),
                     clar_window["deadline"])
 
+            # Batch C5: a run on the notice alone costs less (spec: reduced charge for notice-only runs)
+            credits_used = CREDIT_COST_ANALYSE
+            if notice_only and CREDIT_COST_ANALYSE_NOTICE < CREDIT_COST_ANALYSE:
+                if _credit_back(username, CREDIT_COST_ANALYSE - CREDIT_COST_ANALYSE_NOTICE, "analyse_notice_only"):
+                    credits_used = CREDIT_COST_ANALYSE_NOTICE
+            analysis["credits_used"] = credits_used
+            analysis["notice_only"] = notice_only
+
             # Batch C4: the notice number for the email, and the tracking fields of every question
             _nid = (pack_view.get("_facts") or {}).get("notice_id") or (
                 str(resource_id) if re.match(r"^\d{6}-\d{4}$", str(resource_id or "")) else "")
@@ -7401,11 +7435,16 @@ Extract and return this JSON:
                 "analysis_id": analysis_id,
                 "docs_used": doc_names,
                 "docs_found": len(doc_names),
+                "credits_used": credits_used,
             })
         except Exception as exc:  # noqa: BLE001
-            if isinstance(exc, AIServiceError):
-                return jsonify({"ok": False, "error": str(exc)}), exc.status_code
-            return jsonify({"ok": False, "error": str(exc)}), 500
+            # Batch C5: a plain-English message, and always a 5xx so the charge is refunded (a 401 or 429 from the AI
+            # provider used to keep the credits)
+            from tender_app.run_errors import friendly, status_for
+            message, hint = friendly(exc, "The analysis")
+            print(f"[analyse] failed for {resource_id}: {type(exc).__name__}: {exc}")
+            return jsonify({"ok": False, "error": message, "hint": hint, "detail": str(exc)[:300],
+                            "credits_used": 0}), status_for(exc)
 
     @app.post("/api/summary")
     @rate_limit(40, 3600)

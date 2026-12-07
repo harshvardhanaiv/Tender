@@ -526,9 +526,11 @@ Return ONLY JSON.{lang_instruction}
             data = _parse(ask(prompt))
         except Exception as exc:  # noqa: BLE001
             print(f"[clarify] {kind} call failed: {exc}")
+            errors.append(exc)
             return kind, None
         return kind, data
 
+    errors: list[BaseException] = []
     questions: list[dict] = fact_conflict_questions(sheet)
     nothing: list[str] = []
     failed = 0
@@ -542,7 +544,8 @@ Return ONLY JSON.{lang_instruction}
                     q["origin"] = "contradiction" if kind == "contradiction" else q.get("origin") or "pack_prompt"
                     questions.append(q)
             nothing += [h for h in data.get("nothing_to_ask") or [] if isinstance(h, str)]
-    return {"questions": questions, "nothing_to_ask": nothing, "headings": headings, "failed": failed, "calls": len(calls)}
+    return {"questions": questions, "nothing_to_ask": nothing, "headings": headings, "failed": failed, "calls": len(calls),
+            "error": errors[0] if errors else None}
 
 
 # ---------------------------------------------------------------------------
@@ -713,6 +716,21 @@ def summary_text(questions: list[dict], cov: list[dict], packs: list[str], notic
         text += (" Only the notice could be read, so there are fewer questions than the full tender pack would give: "
                  "upload the pack for a full analysis.")
     return text
+
+
+_COUNT = re.compile(r"\b(\d+|(?:twenty|thirty|forty|fifty)(?:-[a-z]+)?|one|two|three|four|five|six|seven|eight|nine|ten|"
+                    r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)"
+                    r"(\s+(?:[A-Za-z-]+\s+){0,2})(questions?)\b", re.I)
+
+
+def align_count(text: str, n: int) -> str:
+    """The executive summary says how many questions there are; the number must be the number listed (spec C5.5).
+    The first count of questions is corrected; a summary with no count gets one."""
+    text = str(text or "").strip()
+    word = "question" if n == 1 else "questions"
+    if _COUNT.search(text):
+        return _COUNT.sub(lambda m: f"{n}{m.group(2)}{word}", text, count=1)
+    return (f"{n} {word} listed. " + text).strip()
 
 
 def letter_body(questions: list[dict]) -> list[str]:

@@ -747,7 +747,7 @@ async function loadCurrentUser() {
 
     state.creditBalance = data.balance ?? state.creditBalance;
     state.plan = data.plan || state.plan || "free";
-    if (data.costs && typeof data.costs === "object") state.creditCosts = data.costs;
+    if (data.costs && typeof data.costs === "object") { state.creditCosts = data.costs; refreshAnalyseButtons(); }
     if (state.creditBalance != null) {
       lsSet("tf_credit_balance", state.creditBalance);
     }
@@ -11255,7 +11255,7 @@ function openAnalyseModal(row) {
   const btnRun = $("btnRunAnalysis");
   if (btnRun) {
     btnRun.disabled = false;
-    btnRun.textContent = "🔍 Run Clarification Analysis";
+    btnRun.textContent = analyseRunLabel();
     btnRun.classList.remove("hidden");
   }
   $("btnReRunSummary")?.classList.add("hidden");
@@ -11344,7 +11344,7 @@ function closeAnalyseModal() {
   const btnRun = $("btnRunAnalysis");
   if (btnRun) {
     btnRun.disabled = false;
-    btnRun.textContent = "🔍 Run Clarification Analysis";
+    btnRun.textContent = analyseRunLabel();
     btnRun.classList.remove("hidden");
   }
   _analyseRow = null;
@@ -11431,7 +11431,7 @@ async function openSummaryModal(row, isRefresh = false) {
     const res = await fetch(`/api/summary${langParam}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tender: activeRow, refresh: isRefresh, company: (getActiveProfile()?.name || "").trim() }),
+      body: JSON.stringify({ tender: activeRow, refresh: isRefresh, company: (($("companyName")?.value || "") || getActiveProfile()?.name || "").trim() }),
     });
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || "Failed to generate summary");
@@ -11513,7 +11513,7 @@ function renderSummary(s, row) {
 
 async function runAnalysis() {
   if (!_analyseRow) return;
-  if (!(await confirmFitBeforeSpend(_analyseRow, "The clarification analysis"))) return;
+  if (!(await confirmFitBeforeSpend(_analyseRow, "The clarification analysis", $("analyseCompanyProfileSelect")?.value || ""))) return;
   const company = ($("companyName")?.value || "").trim();
   const files = state.uploadedFiles || [];
 
@@ -11616,7 +11616,7 @@ async function executeAnalysisTask(task) {
       body: JSON.stringify({ tender: task.row, company: task.company, files: task.files }),
     });
     const data = await res.json();
-    if (!data.ok) throw new Error(data.error || "Analysis failed");
+    if (!data.ok) throw analyseError(data, res.status);
 
     task.analysis = data.analysis;
     if (data.analysis_id) task.analysis._id = data.analysis_id;  // batch C4: the cards save to this run
@@ -11636,7 +11636,7 @@ async function executeAnalysisTask(task) {
       if (btnReRun) {
         btnReRun.classList.remove("hidden");
         btnReRun.disabled = false;
-        btnReRun.textContent = "🔄 Re-run Analysis";
+        btnReRun.textContent = analyseRunLabel(true);
         btnReRun.onclick = () => {
           reRunAnalysis(task.row, task.company, task.files);
         };
@@ -11647,11 +11647,13 @@ async function executeAnalysisTask(task) {
     task.elapsedSeconds = (Date.now() - task.startTime) / 1000;
     task.status = "failed";
     task.error = String(err.message || err);
+    task.errorHint = err.hint || "";
+    task.errorKind = err.kind || "";
     updateTasksUI();
     if (_activeModalTaskId === task.id) {
       $("modalBody").innerHTML = `
         <div style="background:#fef2f2;border:1px solid #fca5a5;padding:16px;border-radius:8px;margin-top:10px;">
-          <p style="color:#b91c1c;margin:0 0 12px 0;font-weight:600;font-size:14px;line-height:1.5;">Error: ${esc(task.error)}</p>
+          ${analyseErrorHtml(task)}
           <button id="btnRetryAnalysis" class="btn btn--primary" style="display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:6px 14px;">🔄 Retry Analysis</button>
         </div>`;
       $("btnRetryAnalysis")?.addEventListener("click", () => {
@@ -11660,7 +11662,7 @@ async function executeAnalysisTask(task) {
       const btn = $("btnRunAnalysis");
       if (btn) {
         btn.disabled = false;
-        btn.textContent = "🔍 Run Clarification Analysis";
+        btn.textContent = analyseRunLabel();
       }
     }
   } finally {
@@ -15616,7 +15618,7 @@ function viewTask(taskId) {
       if (btnReRun) {
         btnReRun.classList.remove("hidden");
         btnReRun.disabled = false;
-        btnReRun.textContent = "🔄 Re-run Analysis";
+        btnReRun.textContent = analyseRunLabel(true);
         btnReRun.onclick = () => {
           reRunAnalysis(task.row, task.company, task.files);
         };
@@ -15629,10 +15631,10 @@ function viewTask(taskId) {
       if (btnRun) {
         btnRun.classList.remove("hidden");
         btnRun.disabled = false;
-        btnRun.textContent = "🔍 Run Clarification Analysis";
+        btnRun.textContent = analyseRunLabel();
       }
       if (btnReRun) btnReRun.classList.add("hidden");
-      $("modalBody").innerHTML = `<p style="color:#b91c1c;padding:10px 0">Error: ${esc(task.error)}</p>`;
+      $("modalBody").innerHTML = `<div style="background:#fef2f2;border:1px solid #fca5a5;padding:16px;border-radius:8px;margin-top:10px;">${analyseErrorHtml(task)}</div>`;
     }
   }
 }
@@ -16562,16 +16564,19 @@ async function fetchBidCheck(row, profileId, text) {
 
 // Before a tab spends credits (clarification analysis, AI briefing): if the free fit check says No-bid, ask first.
 // Any failure, no profile or no verdict just lets the action go ahead; it never blocks on its own error.
-async function confirmFitBeforeSpend(row, what) {
+async function confirmFitBeforeSpend(row, what, profileId) {
   try {
-    const pid = String((typeof getActiveProfile === "function" && getActiveProfile()?.id) || $("bidCompanyProfileSelect")?.value || "");
+    // Batch C5: the company shown on the screen (the bidding company), not the search profile
+    const pid = String(profileId != null ? profileId
+      : ((typeof getActiveProfile === "function" && getActiveProfile()?.id) || $("bidCompanyProfileSelect")?.value || ""));
     if (!row || !pid) return true;
     const fit = await fetchBidCheck(row, pid, "");
     if (!fit || fit.verdict !== "No-bid") return true;
     const score = fit.fit_score != null ? ` (fit ${fit.fit_score}/100)` : "";
     const brief = (String(fit.summary || "").match(/[^.!?]+[.!?]+/g) || [String(fit.summary || "")]).slice(0, 2).join("").trim();
     const note = fit.notice_kind === "pre_market" ? " This is also a notice, not a tender: nothing can be submitted yet." : "";
-    const msg = "The fit check advises NOT to bid" + score + ". " + brief + note + "\n\n" + what + " uses credits. Run it anyway?";
+    const who = (state.companyProfiles || []).find(p => String(p.id) === pid)?.name;
+    const msg = "The fit check" + (who ? ` for ${who}` : "") + " advises NOT to bid" + score + ". " + brief + note + "\n\n" + what + " uses credits. Run it anyway?";
     return window.showConfirm
       ? await window.showConfirm(msg, "Advice: do not bid", { okText: "Run anyway", cancelText: "Don't run", danger: true })
       : window.confirm(msg);
@@ -16715,6 +16720,71 @@ async function downloadFinancialModel() {
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = label; }
   }
+}
+
+// No capitals for names (spec section 6, rule 9): "SIR ROGER MANWOOD'S SCHOOL" -> "Sir Roger Manwood's School".
+// Text already in mixed case is left alone; known acronyms stay in capitals.
+const _KEEP_UPPER = new Set(["NHS", "UK", "DC", "CC", "BC", "MBC", "CIC", "PLC", "LLP", "ICB", "PSDS", "ASHP", "HVAC", "CDM", "ITT",
+  "ICT", "IT", "EV", "LED", "PV", "II", "III", "IV", "NEC", "JCT", "CCS", "TFL", "MOD", "DWP", "HMRC"]);
+function tidyName(text) {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  const letters = t.replace(/[^A-Za-z]/g, "");
+  if (letters.length < 4 || letters.replace(/[^A-Z]/g, "").length / letters.length < 0.8) return t;
+  const small = new Set(["and", "of", "the", "for", "in", "on", "at", "to"]);
+  return t.split(" ").map((w, i) => {
+    const core = w.replace(/[^A-Za-z]/g, "").toUpperCase();
+    if (_KEEP_UPPER.has(core) || /^[A-Z]*\d[\dA-Z/-]*$/.test(w)) return w;
+    if (core === "LTD") return w.replace("LTD", "Ltd");
+    const low = w.toLowerCase();
+    if (i && small.has(low)) return low;
+    return low.replace(/^([^a-z]*)([a-z])/, (m, a, b) => a + b.toUpperCase());
+  }).join(" ");
+}
+
+// Batch C5: the clarification run says what it costs, and a failed run says plainly that nothing was charged.
+function analyseRunLabel(rerun) {
+  const cost = creditCostText("analyse");
+  return (rerun ? "🔄 Re-run Clarification Analysis" : "🔍 Run Clarification Analysis") + (cost ? ` (${cost})` : "");
+}
+
+function analyseCostTitle() {
+  const full = creditCostText("analyse"), notice = creditCostText("analyse_notice");
+  if (!full) return "";
+  return `${full}` + (notice && notice !== full ? `; ${notice} if only the notice can be read` : "")
+    + ". Not charged if the run fails, or when an earlier run of the same tender is shown again.";
+}
+
+function refreshAnalyseButtons() {
+  const run = $("btnRunAnalysis"), re = $("btnReRunAnalysis");
+  if (run && !run.disabled) run.textContent = analyseRunLabel();
+  if (re && !re.disabled && /Re-run (Clarification )?Analysis/.test(re.textContent)) re.textContent = analyseRunLabel(true);
+  [run, re].forEach(b => { if (b) b.title = analyseCostTitle(); });
+}
+
+function analyseError(data, status) {
+  const d = data || {};
+  if (d.code === "INSUFFICIENT_CREDITS") {
+    return Object.assign(new Error(`This analysis needs ${d.required} credits and you have ${d.balance}.`),
+      { hint: "Top up under Billing & credits, then run it again. No credits were used.", kind: "credits" });
+  }
+  if (status === 403 && d.code === "ROLE_FORBIDDEN") {
+    return Object.assign(new Error("Your role can view analyses but not run them."), { hint: "Ask an admin of your team to run it, or to change your role.", kind: "role" });
+  }
+  return Object.assign(new Error(d.error || "The analysis couldn't finish. No credits were used."), { hint: d.hint || "", kind: "failed" });
+}
+
+function analyseErrorHtml(task) {
+  let msg = String(task.error || "");
+  let hint = task.errorHint || "";
+  // a network failure or an old server's raw error: still plain English
+  if (!task.errorKind) {
+    const offline = /Failed to fetch|NetworkError|Load failed/i.test(msg);
+    hint = offline ? "The connection to TenderFlow was lost. Check your connection and try again; a run that finished is in History."
+      : "Please try again; if it keeps happening, tell us the tender's name.";
+    msg = offline ? "The analysis couldn't finish." : "The analysis couldn't finish. No credits were used.";
+  }
+  return `<p style="color:#b91c1c;margin:0 0 6px 0;font-weight:600;font-size:14px;line-height:1.5;">${esc(msg)}</p>
+    ${hint ? `<p style="color:#7f1d1d;margin:0 0 12px 0;font-size:13px;line-height:1.5;">${esc(hint)}</p>` : ""}`;
 }
 
 // Every bid download is charged (fix plan R6: 521 -> 518 with no warning), so each button says what it costs.
@@ -21342,7 +21412,7 @@ async function loadHistoryItem(id) {
       if (btnReRunAnalyse) {
         btnReRunAnalyse.classList.remove("hidden");
         btnReRunAnalyse.disabled = isRunning;
-        btnReRunAnalyse.textContent = isRunning ? "Running Clarification Analysis…" : "🔄 Re-run Clarification Analysis";
+        btnReRunAnalyse.textContent = isRunning ? "Running Clarification Analysis…" : analyseRunLabel(true);
         btnReRunAnalyse.onclick = () => {
           reRunAnalysis(_analyseRow, d.company, d.files_json);
         };
@@ -21441,6 +21511,10 @@ async function loadHistoryItem(id) {
 }
 
 async function reRunAnalysis(row, company, files) {
+  // Batch C5: the company shown on the screen now, and its fit check, not the one from the last run
+  const shown = ($("companyName")?.value || "").trim();
+  if (shown) company = shown;
+  if (!(await confirmFitBeforeSpend(row, "The clarification analysis", $("analyseCompanyProfileSelect")?.value || ""))) return;
   let activeRow = { ...row };
   try {
     const source = row.source;
@@ -21557,7 +21631,7 @@ async function reRunAnalysis(row, company, files) {
       body: JSON.stringify({ tender: activeRow, company: company || "", files: files || [], refresh: true }),
     });
     const data = await res.json();
-    if (!data.ok) throw new Error(data.error || "Analysis failed");
+    if (!data.ok) throw analyseError(data, res.status);
 
     task.analysis = data.analysis;
     if (data.analysis_id) task.analysis._id = data.analysis_id;  // batch C4: the cards save to this run
@@ -21576,10 +21650,12 @@ async function reRunAnalysis(row, company, files) {
   } catch (err) {
     task.elapsedSeconds = (Date.now() - task.startTime) / 1000;
     task.status = "failed";
-    task.error = String(err);
+    task.error = String(err.message || err);
+    task.errorHint = err.hint || "";
+    task.errorKind = err.kind || "";
     updateTasksUI();
     if (_activeModalTaskId === task.id) {
-      $("modalBody").innerHTML = `<p style="color:#b91c1c;padding:10px 0">Error: ${esc(String(err))}</p>`;
+      $("modalBody").innerHTML = `<div style="background:#fef2f2;border:1px solid #fca5a5;padding:16px;border-radius:8px;margin-top:10px;">${analyseErrorHtml(task)}</div>`;
     }
   } finally {
     clearInterval(rotateInterval);
@@ -21588,7 +21664,7 @@ async function reRunAnalysis(row, company, files) {
     if (_activeModalTaskId === task.id && btnReRun) {
       btnReRun.classList.remove("hidden");
       btnReRun.disabled = false;
-      btnReRun.textContent = "🔄 Re-run Analysis";
+      btnReRun.textContent = analyseRunLabel(true);
     }
   }
 }
@@ -31879,11 +31955,13 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
     const overlay = $("analyseModal");
     if (!body || !overlay || overlay.classList.contains("hidden")) return;
     const view = activeView("analyseModal");
+    // Batch C5: the tender this page is for (the Clarifications row), not the last tender opened elsewhere
+    const row = (typeof _analyseRow !== "undefined" && _analyseRow) || currentRow() || {};
+    const key = rowKey(row) || String(row.title || "");
     const have = body.querySelector(":scope > .ws-extra");
-    if (have && have.dataset.view === view) return;
+    if (have && have.dataset.view === view && have.dataset.key === key) return;
     body.querySelectorAll(":scope > .ws-extra").forEach(e => e.remove());
     if (body.querySelector(".modal-placeholder, .analysis-loading")) return;
-    const row = currentRow() || {};
     let html = "";
     const noticeBanner = isPreMarketNotice(row) ? preMarketBannerHtml(row, view !== "summary", view) : "";
     if (view === "summary") {
@@ -31895,11 +31973,16 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
         factRow("Reference", row.reference || row.resource_id),
       ].join("");
       if (!rows && !noticeBanner) return;
-      html = noticeBanner + (rows ? `<div class="ws-extra ws-extra--facts" data-view="summary"><h3 class="ws-extra__h">Key facts</h3><div class="ws-facts">${rows}</div></div>` : "");
+      html = noticeBanner + (rows ? `<div class="ws-extra ws-extra--facts" data-view="summary" data-key="${esc(key)}"><h3 class="ws-extra__h">Key facts</h3><div class="ws-facts">${rows}</div></div>` : "");
     } else if (view === "clarifications") {
-      const ref = row.reference || row.resource_id || "";
-      const draft = `Dear ${row.contracting_authority || row.authority_name || "Sir or Madam"},\n\nRegarding "${row.title || "the tender"}"${ref ? " (" + ref + ")" : ""}: could you please clarify the following?\n\n1. \n\nKind regards`;
-      html = noticeBanner + `<div class="ws-extra ws-extra--ask" data-view="clarifications"><h3 class="ws-extra__h">Ask the buyer</h3>
+      // the analysis of this tender, when it is on screen, knows the named contact and the buyer's own reference
+      const a = state.lastAnalysis && body.querySelector(".analysis-section") ? state.lastAnalysis : null;
+      const w = (a && a.clarification_window) || {};
+      const sheetRef = a && a.fact_sheet && a.fact_sheet.buyer_reference && (a.fact_sheet.buyer_reference.values || [])[0];
+      const ref = (sheetRef && sheetRef.value) || row.reference || "";
+      const to = tidyName(w.addressee && !/@/.test(w.addressee) ? w.addressee : (row.contracting_authority || row.authority_name || ""));
+      const draft = `Dear ${to || "Procurement Team"},\n\nRegarding "${tidyName(row.title || "the tender")}"${ref ? " (Ref " + ref + ")" : ""}: could you please clarify the following?\n\n1. \n\nKind regards`;
+      html = noticeBanner + `<div class="ws-extra ws-extra--ask" data-view="clarifications" data-key="${esc(key)}"><h3 class="ws-extra__h">Ask the buyer</h3>
         <p class="ws-extra__p">Write your question here, copy it, and send it through the buyer's portal message area. TenderFlow does not send messages to buyers.</p>
         <textarea class="ws-ask__text" rows="6" aria-label="Question for the buyer">${esc(draft)}</textarea>
         <button type="button" class="btn btn--secondary ws-ask__copy">Copy question</button> <span class="ws-ask__done" aria-live="polite"></span></div>`;
@@ -31908,7 +31991,7 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
       if (!all.length && !noticeBanner) return;
       if (!all.length) { body.insertAdjacentHTML("afterbegin", noticeBanner); return; }
       const done = Array.from(all).filter(b => b.checked).length;
-      html = noticeBanner + `<div class="ws-extra ws-extra--kpis" data-view="analysis"><div class="ws-kpi"><b>${all.length}</b><span>steps found</span></div>
+      html = noticeBanner + `<div class="ws-extra ws-extra--kpis" data-view="analysis" data-key="${esc(key)}"><div class="ws-kpi"><b>${all.length}</b><span>steps found</span></div>
         <div class="ws-kpi"><b class="ws-kpi__done">${done}</b><span>done</span></div><div class="ws-kpi"><b class="ws-kpi__left">${all.length - done}</b><span>left</span></div></div>`;
     }
     if (html) body.insertAdjacentHTML("afterbegin", html);
