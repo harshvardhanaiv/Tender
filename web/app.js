@@ -11808,8 +11808,11 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
     </div>`;
   }
 
+  // Batch C3: what the sector packs checked, heading by heading (replaces the old checklist)
+  if (a.coverage && a.coverage.length) html += coverageHtml(a);
+
   // Validation Checklist Matrix
-  if (a.checklist && Object.keys(a.checklist).length > 0) {
+  if (!a.coverage && a.checklist && Object.keys(a.checklist).length > 0) {
     html += `<div class="analysis-section">
       <h3>📋 Tender Validation Checklist</h3>
       <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin-top: 8px;">`;
@@ -11845,7 +11848,7 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
             <tr>
               <th style="width: 40px; text-align: center;">No.</th>
               <th style="width: 85px; text-align: center;">Priority</th>
-              <th style="width: 140px;">Category & Agent</th>
+              <th style="width: 140px;">${a.coverage ? "Heading" : "Category & Agent"}</th>
               <th style="width: 140px;">Reference</th>
               <th>Issue / Gap Identified</th>
               <th>Clarification Question</th>
@@ -11869,7 +11872,7 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
       const rationaleText = q.bid_impact || q.priority_reason || "";
 
       html += `<tr>
-        <td style="font-weight: 700; text-align: center;">${esc(q.no)}</td>
+        <td style="font-weight: 700; text-align: center;">${esc(q.ref || q.no)}${q.send_first ? `<div class="clar-send-first" title="One of the ten that matter most">Send first</div>` : ""}</td>
         <td style="text-align: center;">
           <span style="display:inline-block;padding:2px 6px;border-radius:4px;font-size:9.5px;font-weight:800;text-transform:uppercase;${priorityStyle}">${esc(q.priority || "Medium")}</span>
         </td>
@@ -11879,7 +11882,7 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
           ${agentBadge}
         </td>
         <td style="font-style: italic; color: #475569;">${esc(q.reference)}</td>
-        <td>${esc(q.issue)}</td>
+        <td>${q.origin === "contradiction" ? `<span class="clar-contra">Contradiction</span> ` : ""}${esc(q.issue)}${q.quote ? `<div class="clar-quote">“${esc(q.quote)}”</div>` : ""}</td>
         <td style="font-weight: 600; color: #1e3a8a;">${esc(q.question)}${q.check ? `<div class="clar-check" title="${esc(q.original_question || "")}">Reworded: the pack partly answers this</div>` : ""}${a.mode === "assumptions" && q.assumption_if_unanswered ? `<div class="clar-assume">Assumption: ${esc(q.assumption_if_unanswered)}</div>` : ""}</td>
         <td style="font-size: 11px; color: #334155;">${esc(rationaleText)}</td>
       </tr>`;
@@ -11887,6 +11890,7 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
     html += `</tbody>
         </table>
       </div>
+      ${a.dropped && a.dropped.length ? `<details class="clar-dropped"><summary>Not sent (${a.dropped.length}): no source in the documents, or outside this tender's sector</summary><ul>${a.dropped.map(d => `<li>${esc(d.question)} <span class="muted">(${esc(d.reason)})</span></li>`).join("")}</ul></details>` : ""}
     </div>`;
   }
 
@@ -11975,6 +11979,20 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
 }
 
 // Batch C2: the clarification deadline with a countdown, where to send questions and to whom (stage 7)
+function coverageHtml(a) {
+  const packs = (a.packs || []).map(p => esc(p.label)).join(" and ");
+  const cells = a.coverage.map(c => {
+    const cls = c.count ? "has" : (c.status === "nothing to ask" ? "none" : "open");
+    const what = c.count ? `${c.count} question${c.count === 1 ? "" : "s"}` : (c.status === "nothing to ask" ? "Nothing to ask" : "No questions");
+    return `<div class="clar-cov clar-cov--${cls}"><strong>${esc(c.heading)}</strong><span>${what}</span></div>`;
+  }).join("");
+  return `<div class="analysis-section">
+    <h3>What was checked</h3>
+    ${packs ? `<p class="clar-packs">Checked against the ${packs} question pack${(a.packs || []).length > 1 ? "s" : ""}.</p>` : ""}
+    <div class="clar-cov-grid">${cells}</div>
+  </div>`;
+}
+
 function clarificationWindowHtml(a) {
   const w = a && a.clarification_window;
   if (!w) return "";

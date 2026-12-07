@@ -451,7 +451,7 @@ def assumptions_text(questions: list[dict], title: str, reference: str, closed_o
         if not a:
             continue
         n += 1
-        lines.append(f"A{n} (ref {q.get('no', '')}). {a}")
+        lines.append(f"A{n} (ref {q.get('ref') or q.get('no', '')}). {a}")
     return "\n".join(lines) if n else ""
 
 

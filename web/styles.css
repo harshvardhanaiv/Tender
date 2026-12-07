@@ -14743,3 +14743,17 @@ th.col-select input, .result-select {
 .clar-assume { margin-top: 4px; font-size: 11px; font-weight: 400; color: #334155; }
 .clar-email-anyway { margin-top: 10px; }
 .clar-email-anyway summary { cursor: pointer; font-size: 12px; color: var(--primary, #2563eb); }
+
+/* Batch C3: coverage of the 12 headings, Send first, contradictions */
+.clar-packs { font-size: 12px; color: #475569; margin: 2px 0 8px; }
+.clar-cov-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+.clar-cov { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 6px; font-size: 11.5px; border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; }
+.clar-cov span { font-size: 10.5px; font-weight: 600; white-space: nowrap; }
+.clar-cov--has { background: #fff7ed; border-color: #fed7aa; color: #9a3412; }
+.clar-cov--none { background: #f0fdf4; border-color: #bbf7d0; color: #166534; }
+.clar-send-first { display: inline-block; margin-top: 4px; padding: 1px 5px; border-radius: 4px; font-size: 9px; font-weight: 800; text-transform: uppercase; background: #1e3a8a; color: #fff; white-space: nowrap; }
+.clar-contra { display: inline-block; padding: 1px 5px; border-radius: 4px; font-size: 9px; font-weight: 800; text-transform: uppercase; background: #fef2f2; color: #991b1b; border: 1px solid #fca5a5; }
+.clar-quote { margin-top: 4px; font-size: 10.5px; color: #64748b; font-style: italic; }
+.clar-dropped { margin-top: 10px; font-size: 12px; color: #475569; }
+.clar-dropped summary { cursor: pointer; font-weight: 600; }
+.clar-dropped ul { margin: 6px 0 0 18px; }

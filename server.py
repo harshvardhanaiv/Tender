@@ -99,7 +99,7 @@ from tender_app.email_notifier import init_email_scheduler
 from tender_app.security import ensure_csrf_token, rate_limit, validate_csrf
 from tender_app.search_terms import split_terms
 from tender_app.tender_pack import notice_url as tender_pack_notice_url
-from tender_app import clarify_facts
+from tender_app import clarify_facts, clarify_packs
 from tender_app.text_fix import clean_history_title, fix_row_text
 
 HISTORY_TITLE_FALLBACK = "Untitled tender"   # saved when the title is a placeholder such as "Analyzing Pasted Details..."
@@ -6822,232 +6822,250 @@ Extract and return this JSON:
             closed_rule = ("\n8. The stored submission deadline has passed. Only raise a question if the documents show the deadline was extended."
                            if deadline_passed else "")
 
-            all_raw_questions = []
+            # Batch C3: with a tender pack (or any full notice), the sector packs and the contradiction scan
+            # replace the specialist "agents"; a market-engagement notice with nothing to read keeps the short path.
+            use_packs = (not pre_market) or pack_view.get("status") == "documents"
+            packs = clarify_packs.choose_packs(str(cpv or ""), title, description, doc_text or "") if use_packs else []
+            pack_run = None
+            if use_packs:
+                _prov, _key, _model = get_ai_credentials()  # read here: the worker threads have no request
+                pack_run = clarify_packs.generate(
+                    lambda prompt: call_chat_api(system="", user=prompt, max_tokens=6000, temperature=0.2,
+                                                 provider=_prov, api_key=_key, model=_model),
+                    tender_context=tender_context, known_facts=clarify_facts.known_facts_block(fact_sheet),
+                    packs=packs, documents_received=[d.get("name", "") for d in (pack_view.get("documents") or [])] or list(doc_names or []),
+                    sheet=fact_sheet, lang_instruction=lang_instruction, extra_rules=closed_rule)
+                if pack_run["failed"] == pack_run["calls"] and not pack_run["questions"]:
+                    raise AIServiceError("The AI service did not answer. Please try again in a minute.", 503)
+                analysis = {"executive_summary": "", "questions_table": pack_run["questions"],
+                            "questions_to_avoid": [], "submission_instructions": {}}
+            else:
+                all_raw_questions = []
 
-            def _run_specialist(agent):
-                agent_prompt = f"""You are an expert {agent["name"]} reviewing a tender on behalf of a bidding company. Your job is to identify every assumption, gap, ambiguity, or missing piece of information that a {agent["name"]} MUST know before they can accurately estimate cost, confirm deliverability, or write a compliant bid response.
+                def _run_specialist(agent):
+                    agent_prompt = f"""You are an expert {agent["name"]} reviewing a tender on behalf of a bidding company. Your job is to identify every assumption, gap, ambiguity, or missing piece of information that a {agent["name"]} MUST know before they can accurately estimate cost, confirm deliverability, or write a compliant bid response.
 
-Your specialist domain: {agent["focus"]}
-Guidance: {agent["questions_hint"]}
+    Your specialist domain: {agent["focus"]}
+    Guidance: {agent["questions_hint"]}
 
-{ground_truth_header}
+    {ground_truth_header}
 
-{tender_context}
+    {tender_context}
 
-RULES:
-1. Only raise questions about genuinely missing, ambiguous, or unclear information.
-2. If information is clearly stated in the tender, do NOT ask about it.
-3. SCOPE GROUNDING: Focus on questions relevant to your domain. For generic service/staffing tenders, focus on operational governance, commercial risks, contract terms, and deliverables rather than hallucinating un-mentioned deep data engineering.
-4. Be specific — reference the exact document section, clause, or page if available.
-5. Think commercially: if you cannot price it, you must ask.
-6. Think about risk: if it could cause a major delivery or compliance problem, you must ask.
-7. Return ONLY valid JSON. Escape all newlines as \\n inside string values.
-9. If the documents contain answers the buyer has already published (a clarification log, Q&A, update note or portal message), do NOT ask those questions again; cite the published answer instead.
-10. Priority: Critical only when the gap could make the bid non-compliant or impossible to price; most questions are High or Medium.
-11. Do not raise questions about topics this tender does not involve.{closed_rule}{pm_rule}
-{lang_instruction}
+    RULES:
+    1. Only raise questions about genuinely missing, ambiguous, or unclear information.
+    2. If information is clearly stated in the tender, do NOT ask about it.
+    3. SCOPE GROUNDING: Focus on questions relevant to your domain. For generic service/staffing tenders, focus on operational governance, commercial risks, contract terms, and deliverables rather than hallucinating un-mentioned deep data engineering.
+    4. Be specific — reference the exact document section, clause, or page if available.
+    5. Think commercially: if you cannot price it, you must ask.
+    6. Think about risk: if it could cause a major delivery or compliance problem, you must ask.
+    7. Return ONLY valid JSON. Escape all newlines as \\n inside string values.
+    9. If the documents contain answers the buyer has already published (a clarification log, Q&A, update note or portal message), do NOT ask those questions again; cite the published answer instead.
+    10. Priority: Critical only when the gap could make the bid non-compliant or impossible to price; most questions are High or Medium.
+    11. Do not raise questions about topics this tender does not involve.{closed_rule}{pm_rule}
+    {lang_instruction}
 
-Return this JSON:
-{{
-  "agent": "{agent["name"]}",
-  "questions": [
+    Return this JSON:
     {{
-      "category": "General | Technical | Data | Security | Commercial | Legal | Delivery | Reporting | Future / Support",
-      "sub_category": "specific sub-topic e.g. Azure Licensing | GDPR | Payment Terms | KPIs",
-      "reference": "Document name + section/clause/page reference, or 'Not mentioned in documents'",
-      "issue": "The specific gap, ambiguity, or missing assumption",
-      "question": "Professional clarification question suitable for submission to the buyer",
-      "priority": "Critical | High | Medium | Low",
-      "priority_reason": "Why this priority level — what risk does it represent?",
-      "bid_impact": "Business rationale: how this affects pricing, delivery, compliance, or bid strategy"
-    }}
-  ]
-}}"""
-                try:
-                    agent_response = call_chat_api(system="", user=agent_prompt, max_tokens=3000, temperature=0.1)
-                    agent_data = _parse_json_robust(agent_response)
-                    questions = agent_data.get("questions", [])
-                    for q in questions:
-                        q["agent"] = agent["name"]
-                    return agent["name"], questions
-
-                except Exception as agent_err:
-                    print(f"[Stage 2 Error] Agent {agent['name']} failed: {agent_err}")
-                    return agent["name"], []
-
-            agent_map = {}
-            with ThreadPoolExecutor(max_workers=len(specialist_agents)) as executor:
-                futures = [executor.submit(_run_specialist, agent) for agent in specialist_agents]
-                for future in as_completed(futures):
+      "agent": "{agent["name"]}",
+      "questions": [
+        {{
+          "category": "General | Technical | Data | Security | Commercial | Legal | Delivery | Reporting | Future / Support",
+          "sub_category": "specific sub-topic e.g. Azure Licensing | GDPR | Payment Terms | KPIs",
+          "reference": "Document name + section/clause/page reference, or 'Not mentioned in documents'",
+          "issue": "The specific gap, ambiguity, or missing assumption",
+          "question": "Professional clarification question suitable for submission to the buyer",
+          "priority": "Critical | High | Medium | Low",
+          "priority_reason": "Why this priority level — what risk does it represent?",
+          "bid_impact": "Business rationale: how this affects pricing, delivery, compliance, or bid strategy"
+        }}
+      ]
+    }}"""
                     try:
-                        aname, qs = future.result()
-                        agent_map[aname] = qs
-                    except Exception as err:
-                        print(f"[Stage 2 Error] Specialist thread execution error: {err}")
+                        agent_response = call_chat_api(system="", user=agent_prompt, max_tokens=3000, temperature=0.1)
+                        agent_data = _parse_json_robust(agent_response)
+                        questions = agent_data.get("questions", [])
+                        for q in questions:
+                            q["agent"] = agent["name"]
+                        return agent["name"], questions
 
-            # Stage 2 Per-Agent Diagnostics Logging
-            diag_summary = ", ".join([f"{name}: {len(qs)} Qs" for name, qs in agent_map.items()])
-            print(f"[Stage 2 Diagnostics] Specialist Yields -> {diag_summary} (Total Raw: {sum(len(qs) for qs in agent_map.values())})")
+                    except Exception as agent_err:
+                        print(f"[Stage 2 Error] Agent {agent['name']} failed: {agent_err}")
+                        return agent["name"], []
 
-            # Interleave questions round-robin across all 8 specialist agents (max 4 per agent to keep total <= 32)
-            agent_map_trimmed = {}
-            for aname, q_list in agent_map.items():
-                agent_map_trimmed[aname] = q_list[:pm_cap]
+                agent_map = {}
+                with ThreadPoolExecutor(max_workers=len(specialist_agents)) as executor:
+                    futures = [executor.submit(_run_specialist, agent) for agent in specialist_agents]
+                    for future in as_completed(futures):
+                        try:
+                            aname, qs = future.result()
+                            agent_map[aname] = qs
+                        except Exception as err:
+                            print(f"[Stage 2 Error] Specialist thread execution error: {err}")
 
-            all_raw_questions = []
-            max_len = max((len(q_list) for q_list in agent_map_trimmed.values()), default=0)
-            for i in range(max_len):
-                for aname, q_list in agent_map_trimmed.items():
-                    if i < len(q_list):
-                        all_raw_questions.append(q_list[i])
+                # Stage 2 Per-Agent Diagnostics Logging
+                diag_summary = ", ".join([f"{name}: {len(qs)} Qs" for name, qs in agent_map.items()])
+                print(f"[Stage 2 Diagnostics] Specialist Yields -> {diag_summary} (Total Raw: {sum(len(qs) for qs in agent_map.values())})")
 
-            # ── STAGE 3: Merge, Deduplicate & Finalise ──────────────────────────────
-            questions_for_merge = all_raw_questions[:32]
-            all_questions_json_trimmed = json.dumps(questions_for_merge, ensure_ascii=False)
+                # Interleave questions round-robin across all 8 specialist agents (max 4 per agent to keep total <= 32)
+                agent_map_trimmed = {}
+                for aname, q_list in agent_map.items():
+                    agent_map_trimmed[aname] = q_list[:pm_cap]
 
-            merge_prompt = f"""You are a senior Bid Manager reviewing clarification questions generated by a team of specialist consultants for this tender:
+                all_raw_questions = []
+                max_len = max((len(q_list) for q_list in agent_map_trimmed.values()), default=0)
+                for i in range(max_len):
+                    for aname, q_list in agent_map_trimmed.items():
+                        if i < len(q_list):
+                            all_raw_questions.append(q_list[i])
 
-{ground_truth_header}
-Tender: {title}
-Authority: {verified_auth}
-{company_ctx}
-{doc_ctx[:3000]}
+                # ── STAGE 3: Merge, Deduplicate & Finalise ──────────────────────────────
+                questions_for_merge = all_raw_questions[:32]
+                all_questions_json_trimmed = json.dumps(questions_for_merge, ensure_ascii=False)
 
-Below are {len(all_raw_questions)} raw questions from 8 specialist reviewers (Technical Architect, Data Engineer, Security Consultant, Commercial Consultant, Delivery Manager, Business Analyst, Legal Consultant, Procurement Specialist).
+                merge_prompt = f"""You are a senior Bid Manager reviewing clarification questions generated by a team of specialist consultants for this tender:
 
-RAW QUESTIONS:
-{all_questions_json_trimmed}
+    {ground_truth_header}
+    Tender: {title}
+    Authority: {verified_auth}
+    {company_ctx}
+    {doc_ctx[:3000]}
 
-YOUR TASKS:
-1. STRICT DEDUPLICATION: You MUST aggressively merge exact duplicates and near-duplicates. Never include multiple questions on the same underlying topic (e.g. payment milestones, contract extensions, VAT, pricing models, or security clearances must be asked EXACTLY ONCE).
-2. REAL SCOPE VERIFICATION: Verify each question against the actual tender description. If a question makes specialized domain assumptions not grounded in the tender (e.g. asking about ETL pipelines for a generic PM staffing role), DISCARD IT.
-{coverage_task}
-4. GROUP all questions into standardized categories: General, Technical, Data, Security, Commercial, Legal, Delivery, Reporting, Future / Support.
-5. PRIORITISE: within each group, Critical first, then High, Medium, Low. Explain why each question is prioritized.
-6. RENUMBER sequentially starting from 1.
-7. Write an executive summary of the key areas needing clarification.
-8. Evaluate the Tender Validation Checklist across all operational areas.
-9. Write a brief cover email/letter intro to the buyer.
-10. Extract exact submission instructions: where to submit (email/portal) and how to submit (format/deadline).
-11. Return ONLY valid JSON. Escape all newlines as \\n inside string values.
-{lang_instruction}
+    Below are {len(all_raw_questions)} raw questions from 8 specialist reviewers (Technical Architect, Data Engineer, Security Consultant, Commercial Consultant, Delivery Manager, Business Analyst, Legal Consultant, Procurement Specialist).
 
-Return this JSON structure:
-{{
-  "executive_summary": "Concise summary of main areas needing clarification and why they are critical to an accurate bid",
-  "total_questions": <number>,
-  "questions_table": [
+    RAW QUESTIONS:
+    {all_questions_json_trimmed}
+
+    YOUR TASKS:
+    1. STRICT DEDUPLICATION: You MUST aggressively merge exact duplicates and near-duplicates. Never include multiple questions on the same underlying topic (e.g. payment milestones, contract extensions, VAT, pricing models, or security clearances must be asked EXACTLY ONCE).
+    2. REAL SCOPE VERIFICATION: Verify each question against the actual tender description. If a question makes specialized domain assumptions not grounded in the tender (e.g. asking about ETL pipelines for a generic PM staffing role), DISCARD IT.
+    {coverage_task}
+    4. GROUP all questions into standardized categories: General, Technical, Data, Security, Commercial, Legal, Delivery, Reporting, Future / Support.
+    5. PRIORITISE: within each group, Critical first, then High, Medium, Low. Explain why each question is prioritized.
+    6. RENUMBER sequentially starting from 1.
+    7. Write an executive summary of the key areas needing clarification.
+    8. Evaluate the Tender Validation Checklist across all operational areas.
+    9. Write a brief cover email/letter intro to the buyer.
+    10. Extract exact submission instructions: where to submit (email/portal) and how to submit (format/deadline).
+    11. Return ONLY valid JSON. Escape all newlines as \\n inside string values.
+    {lang_instruction}
+
+    Return this JSON structure:
     {{
-      "no": 1,
-      "category": "General | Technical | Data | Security | Commercial | Legal | Delivery | Reporting | Future / Support",
-      "sub_category": "specific sub-topic",
-      "reference": "document + section reference",
-      "issue": "gap or ambiguity",
-      "question": "professional question for the buyer",
-      "priority": "Critical | High | Medium | Low",
-      "priority_reason": "why this priority and what risk it represents",
-      "bid_impact": "business rationale: impact on pricing/delivery/compliance/strategy",
-      "agent": "which specialist raised this"
-    }}
-  ],
-  "priority_questions": {{
-    "critical": ["question text 1", "question text 2"],
-    "high": ["question text 1", "question text 2"],
-    "medium": ["question text 1"],
-    "low": ["question text 1"]
-  }},
-  "questions_by_category": {{
-    "General": [1, 2],
-    "Technical": [],
-    "Data": [],
-    "Security": [],
-    "Commercial": [],
-    "Legal": [],
-    "Delivery": [],
-    "Reporting": [],
-    "Future / Support": []
-  }},
-  "checklist": {{
-    "Scope": "Fully defined | Partially defined | Not defined",
-    "Deliverables": "Measurable | Partially measurable | Not measurable",
-    "Data": "Formats/quality/ownership clear | Partially clear | Not clear",
-    "Hosting": "Infrastructure ownership clear | Partially clear | Not clear",
-    "Security": "GDPR/audit/access defined | Partially defined | Not defined",
-    "Commercial": "Budget/pricing/payment clear | Partially clear | Not clear",
-    "Legal": "Contract/liability available | Partially available | Not available",
-    "Delivery": "Governance/milestones defined | Partially defined | Not defined",
-    "Training": "Knowledge transfer specified | Partially specified | Not specified",
-    "Support": "Post-project support defined | Partially defined | Not defined",
-    "Procurement": "Evaluation/submission rules clear | Partially clear | Not clear"
-  }},
-  "questions_to_avoid": [],
-  "final_draft": "Dear Buyer, Please find enclosed our clarification questions regarding the tender.",
-  "submission_instructions": {{
-    "where_to_submit": "Specific details from documents on where to submit.",
-    "how_to_submit": "Specific format/template/method."
-  }}
-}}"""
+      "executive_summary": "Concise summary of main areas needing clarification and why they are critical to an accurate bid",
+      "total_questions": <number>,
+      "questions_table": [
+        {{
+          "no": 1,
+          "category": "General | Technical | Data | Security | Commercial | Legal | Delivery | Reporting | Future / Support",
+          "sub_category": "specific sub-topic",
+          "reference": "document + section reference",
+          "issue": "gap or ambiguity",
+          "question": "professional question for the buyer",
+          "priority": "Critical | High | Medium | Low",
+          "priority_reason": "why this priority and what risk it represents",
+          "bid_impact": "business rationale: impact on pricing/delivery/compliance/strategy",
+          "agent": "which specialist raised this"
+        }}
+      ],
+      "priority_questions": {{
+        "critical": ["question text 1", "question text 2"],
+        "high": ["question text 1", "question text 2"],
+        "medium": ["question text 1"],
+        "low": ["question text 1"]
+      }},
+      "questions_by_category": {{
+        "General": [1, 2],
+        "Technical": [],
+        "Data": [],
+        "Security": [],
+        "Commercial": [],
+        "Legal": [],
+        "Delivery": [],
+        "Reporting": [],
+        "Future / Support": []
+      }},
+      "checklist": {{
+        "Scope": "Fully defined | Partially defined | Not defined",
+        "Deliverables": "Measurable | Partially measurable | Not measurable",
+        "Data": "Formats/quality/ownership clear | Partially clear | Not clear",
+        "Hosting": "Infrastructure ownership clear | Partially clear | Not clear",
+        "Security": "GDPR/audit/access defined | Partially defined | Not defined",
+        "Commercial": "Budget/pricing/payment clear | Partially clear | Not clear",
+        "Legal": "Contract/liability available | Partially available | Not available",
+        "Delivery": "Governance/milestones defined | Partially defined | Not defined",
+        "Training": "Knowledge transfer specified | Partially specified | Not specified",
+        "Support": "Post-project support defined | Partially defined | Not defined",
+        "Procurement": "Evaluation/submission rules clear | Partially clear | Not clear"
+      }},
+      "questions_to_avoid": [],
+      "final_draft": "Dear Buyer, Please find enclosed our clarification questions regarding the tender.",
+      "submission_instructions": {{
+        "where_to_submit": "Specific details from documents on where to submit.",
+        "how_to_submit": "Specific format/template/method."
+      }}
+    }}"""
 
-            try:
-                merge_response = call_chat_api(system="", user=merge_prompt, max_tokens=4000, temperature=0.0)
-                analysis = _parse_json_robust(merge_response)
-                if isinstance(analysis, list) and len(analysis) > 0:
-                    analysis = {"questions_table": analysis}
+                try:
+                    merge_response = call_chat_api(system="", user=merge_prompt, max_tokens=4000, temperature=0.0)
+                    analysis = _parse_json_robust(merge_response)
+                    if isinstance(analysis, list) and len(analysis) > 0:
+                        analysis = {"questions_table": analysis}
 
-                if isinstance(analysis, dict):
-                    if not analysis.get("questions_table"):
-                        for alt_key in ["questions", "items", "clarifications", "questions_list", "table"]:
-                            if analysis.get(alt_key) and isinstance(analysis[alt_key], list):
-                                analysis["questions_table"] = analysis[alt_key]
-                                break
-                    if analysis.get("questions_table"):
-                        analysis["total_questions"] = len(analysis["questions_table"])
+                    if isinstance(analysis, dict):
+                        if not analysis.get("questions_table"):
+                            for alt_key in ["questions", "items", "clarifications", "questions_list", "table"]:
+                                if analysis.get(alt_key) and isinstance(analysis[alt_key], list):
+                                    analysis["questions_table"] = analysis[alt_key]
+                                    break
+                        if analysis.get("questions_table"):
+                            analysis["total_questions"] = len(analysis["questions_table"])
 
-                if not isinstance(analysis, dict) or not analysis.get("questions_table") or len(analysis["questions_table"]) < 1:
-                    raise ValueError(f"Merge returned invalid JSON or empty questions table")
-            except Exception as merge_err:
-                print(f"[Merge Stage] Note: {merge_err}. Assembling directly from {len(all_raw_questions)} raw agent questions.")
-                priority_order = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3}
-                all_raw_questions.sort(key=lambda q: priority_order.get(q.get("priority", "Medium"), 2))
-                for i, q in enumerate(all_raw_questions, 1):
-                    q["no"] = i
-                by_cat = {}
-                for q in all_raw_questions:
-                    cat = q.get("category", "General")
-                    by_cat.setdefault(cat, [])
-                    by_cat[cat].append(q["no"])
-                pq = {"critical": [], "high": [], "medium": [], "low": []}
-                for q in all_raw_questions:
-                    p = q.get("priority", "Medium").lower()
-                    if p in pq:
-                        pq[p].append(q.get("question", ""))
-                analysis = {
-                    "executive_summary": f"Multi-agent advisory analysis generated {len(all_raw_questions)} clarification questions across {len(by_cat)} categories.",
-                    "total_questions": len(all_raw_questions),
-                    "questions_table": all_raw_questions,
-                    "priority_questions": pq,
-                    "questions_by_category": by_cat,
-                    "checklist": {
-                        "Scope": "Partially defined",
-                        "Deliverables": "Partially measurable",
-                        "Data": "Partially clear",
-                        "Hosting": "Partially clear",
-                        "Security": "Partially defined",
-                        "Commercial": "Partially clear",
-                        "Legal": "Partially available",
-                        "Delivery": "Partially defined"
-                    },
-                    "questions_to_avoid": [],
-                    "final_draft": f"Dear {authority},\n\nFollowing our review of the tender documents for '{title}', we wish to submit the following clarification questions:\n\n" + "\n".join([f"{q['no']}. [{q.get('category','General')}] {q.get('question','')}" for q in all_raw_questions]) + "\n\nWe look forward to your response.\n\nYours sincerely,\n" + (company or "[NEEDS INPUT: legal company name]"),
-                    "submission_instructions": {
-                        "where_to_submit": "Not specified in tender documents",
-                        "how_to_submit": "Not specified in tender documents"
+                    if not isinstance(analysis, dict) or not analysis.get("questions_table") or len(analysis["questions_table"]) < 1:
+                        raise ValueError(f"Merge returned invalid JSON or empty questions table")
+                except Exception as merge_err:
+                    print(f"[Merge Stage] Note: {merge_err}. Assembling directly from {len(all_raw_questions)} raw agent questions.")
+                    priority_order = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3}
+                    all_raw_questions.sort(key=lambda q: priority_order.get(q.get("priority", "Medium"), 2))
+                    for i, q in enumerate(all_raw_questions, 1):
+                        q["no"] = i
+                    by_cat = {}
+                    for q in all_raw_questions:
+                        cat = q.get("category", "General")
+                        by_cat.setdefault(cat, [])
+                        by_cat[cat].append(q["no"])
+                    pq = {"critical": [], "high": [], "medium": [], "low": []}
+                    for q in all_raw_questions:
+                        p = q.get("priority", "Medium").lower()
+                        if p in pq:
+                            pq[p].append(q.get("question", ""))
+                    analysis = {
+                        "executive_summary": f"Multi-agent advisory analysis generated {len(all_raw_questions)} clarification questions across {len(by_cat)} categories.",
+                        "total_questions": len(all_raw_questions),
+                        "questions_table": all_raw_questions,
+                        "priority_questions": pq,
+                        "questions_by_category": by_cat,
+                        "checklist": {
+                            "Scope": "Partially defined",
+                            "Deliverables": "Partially measurable",
+                            "Data": "Partially clear",
+                            "Hosting": "Partially clear",
+                            "Security": "Partially defined",
+                            "Commercial": "Partially clear",
+                            "Legal": "Partially available",
+                            "Delivery": "Partially defined"
+                        },
+                        "questions_to_avoid": [],
+                        "final_draft": f"Dear {authority},\n\nFollowing our review of the tender documents for '{title}', we wish to submit the following clarification questions:\n\n" + "\n".join([f"{q['no']}. [{q.get('category','General')}] {q.get('question','')}" for q in all_raw_questions]) + "\n\nWe look forward to your response.\n\nYours sincerely,\n" + (company or "[NEEDS INPUT: legal company name]"),
+                        "submission_instructions": {
+                            "where_to_submit": "Not specified in tender documents",
+                            "how_to_submit": "Not specified in tender documents"
+                        }
                     }
-                }
 
             # Python-level post-processing: Enforce hard deduplication and 30-item hard cap
-            if isinstance(analysis, dict) and analysis.get("questions_table"):
-                q_table = analysis["questions_table"]
+            if isinstance(analysis, dict) and (analysis.get("questions_table") or pack_run is not None):
+                q_table = analysis.get("questions_table") or []
                 seen_texts = set()
                 deduped_q = []
                 for q in q_table:
@@ -7072,7 +7090,12 @@ Return this JSON structure:
                     else:
                         deduped_q.append(q)
 
-                deduped_q = deduped_q[:pm_total]
+                if pack_run is None:
+                    deduped_q = deduped_q[:pm_total]  # the packs have no cap (spec stage 6)
+                pre_dropped = []
+                if pack_run is not None:
+                    deduped_q, pre_dropped = clarify_packs.screen(
+                        [q for q in deduped_q if isinstance(q, dict)], packs, doc_text or "")
                 # Batch C2: drop what the pack already answers, reword what it partly answers (stage 5)
                 checked = clarify_facts.check_answered(
                     [q for q in deduped_q if isinstance(q, dict)], pack_view.get("_documents"), fact_sheet,
@@ -7082,8 +7105,20 @@ Return this JSON structure:
                 analysis["questions_to_avoid"] = answered_list + checked["answered"]
                 analysis["answered_check"] = {"checked": checked["checked"], "dropped": len(checked["answered"]),
                                               "against_documents": checked["by_model"]}
-                for idx, q in enumerate(deduped_q, 1):
-                    q["no"] = idx
+                if pack_run is not None:
+                    fin = clarify_packs.finalise(deduped_q, packs, doc_text or "")
+                    deduped_q = fin["questions"]
+                    cov = clarify_packs.coverage(deduped_q, pack_run["nothing_to_ask"], pack_run["headings"])
+                    analysis["coverage"] = cov
+                    analysis["packs"] = [{"id": p, "label": clarify_packs.PACKS[p]["label"]} for p in packs]
+                    analysis["dropped"] = pre_dropped + fin["dropped"]
+                    analysis["send_first"] = [q["ref"] for q in deduped_q if q.get("send_first")]
+                    analysis["executive_summary"] = clarify_packs.summary_text(
+                        deduped_q, cov, packs, notice_only=pack_view.get("status") != "documents")
+                    analysis.pop("checklist", None)
+                else:
+                    for idx, q in enumerate(deduped_q, 1):
+                        q["no"] = idx
                 analysis["questions_table"] = deduped_q
                 analysis["total_questions"] = len(deduped_q)
                 # the overview lists only what is in the table, so the counts agree
@@ -7113,12 +7148,13 @@ Return this JSON structure:
                         analysis["submission_instructions"] = {
                             "where_to_submit": "At the market briefing, or by email to the contacts named in the notice. The buyer does not administer a notice through the portal.",
                             "how_to_submit": "Short written questions by email, or ask them live at the briefing."}
-                for q in deduped_q:
-                    if isinstance(q, dict):
-                        q_no = q.get("no", "")
-                        q_txt = q.get("question", "")
-                        letter_lines.append(f"{q_no}. {q_txt}")
-                        letter_lines.append("")
+                if pack_run is not None:
+                    letter_lines += clarify_packs.letter_body(deduped_q)
+                else:
+                    for q in deduped_q:
+                        if isinstance(q, dict):
+                            letter_lines.append(f"{q.get('no', '')}. {q.get('question', '')}")
+                            letter_lines.append("")
                 letter_lines.append("We look forward to your response.")
                 letter_lines.append("")
                 letter_lines.append("Yours sincerely,")
