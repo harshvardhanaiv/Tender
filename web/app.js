@@ -290,6 +290,8 @@ const state = {
   creditBalance: null,
   creditCosts: { proposal: 10, download: 3 },
   plan: "free",
+  pendingChange: null,  // { plan, date } for a downgrade that has not started yet
+  periodEnd: "",        // yyyy-mm-dd the current billing period ends
   lowCredit: false,
   lang: "en", // loaded from user-scoped storage after identity resolves
   focusMode: false,
@@ -855,8 +857,17 @@ async function refreshCredits() {
     state.creditBalance = data.balance ?? state.creditBalance;
     state.lowCredit = !!data.low_credit;
     state.plan = data.plan || state.plan;
+    state.pendingChange = data.pending_change || null;
+    state.periodEnd = String(data.current_period_end || "").slice(0, 10);
     updateCreditDisplay();
   } catch {/* ignore */ }
+}
+
+function billingDay(isoDay) {
+  const d = new Date(`${isoDay}T12:00:00`);
+  return isoDay && !Number.isNaN(d.getTime())
+    ? d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })
+    : "";
 }
 
 function updateFilterSidebarSummary() {
@@ -1499,6 +1510,7 @@ function resetAllFilters() {
   if (qInput) qInput.value = "";
   if ($("rmSearchInput")) $("rmSearchInput").value = "";
   if ($("rmSearchKeywordInput")) $("rmSearchKeywordInput").value = "";
+  updateTermCount();
   if (typeof updateActiveSearchKeywordBadge === "function") updateActiveSearchKeywordBadge();
 
   // 2. Portals/Countries picker selection
@@ -1660,7 +1672,13 @@ function maybeOpenBillingFromReturn() {
   } else if (params.get("billing_downgraded") === "1") {
     const plan = params.get("plan") || "";
     history.replaceState({}, "", window.location.pathname);
-    cpShowToast(`Your plan will switch to ${plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : "the new plan"} at the end of your current billing period.`, "success");
+    cpShowToast(`Your plan will switch to ${plan ? planDisplayName(plan) : "the new plan"} at the end of your current billing period.`, "success");
+    refreshCredits();
+    if (typeof openPricingModal === "function") openPricingModal();
+  } else if (params.get("billing_kept") === "1") {
+    const plan = params.get("plan") || "";
+    history.replaceState({}, "", window.location.pathname);
+    cpShowToast(`You are staying on ${planDisplayName(plan)}. The scheduled change is cancelled.`, "success");
     refreshCredits();
     if (typeof openPricingModal === "function") openPricingModal();
   }
@@ -13684,6 +13702,11 @@ function openBidModal(row) {
           _ganttUnit = data.proposal.gantt.unit || 'weeks';
         }
         showProposalResultInModal({ id: "proposal-" + rkey, row: row, proposal: data.proposal });
+        // The draft exists and is paid for: offer "Re-run", not "Generate", and bring it into view.
+        $("btnRunBidAssistant")?.classList.add("hidden");
+        $("btnReRunBidAssistant")?.classList.remove("hidden");
+        $("bidModalBody").scrollIntoView({ block: "start" });
+        _showToast("Your saved draft is shown below.", "success");
       }
     })
     .catch(err => { console.warn("Could not load saved proposal:", err); if (_bidRow && rowKey(_bidRow) === rkey) askBiddingCompany(row); });
@@ -13738,13 +13761,15 @@ function askBiddingCompany(row) {
 async function saveProposalToServer(proposalData, tenderKey) {
   if (!proposalData || !tenderKey) return;
   try {
-    await fetch('/api/proposals/save', {
+    const res = await fetch('/api/proposals/save', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tender_key: tenderKey, proposal: proposalData })
     });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
   } catch (e) {
     console.warn("Failed to save proposal to server:", e);
+    _showToast("This draft could not be saved. Download it before you leave the page.", "error");
   }
 }
 
@@ -29761,6 +29786,9 @@ async function renderPricingModalContent() {
   const planBadge = $("pricingModalPlanBadge");
   const btnPortal = $("btnPricingPortal");
 
+  // Read the account first: opened by address or straight after paying, state is empty or old.
+  await refreshCredits();
+
   const currentPlan = state.plan || "free";
   // "Advance"/"Standard" are the internal plan keys billing/config code uses; every user-facing
   // label on this modal must show the marketing names ("Teams"/"Solo") instead, or the balance
@@ -29824,6 +29852,21 @@ async function renderPricingModalContent() {
   const userPlanNorm = norm(currentPlan);
   const subs = catalog.subscriptions || [];
 
+  const expiryDays = Number(catalog.credit_expiry_days) || 90;
+  const expiryNote = $("pricingModalExpiryNote");
+  if (expiryNote) expiryNote.textContent = `One-off packs. Credits expire ${expiryDays} days after they are added.`;
+
+  const pending = state.pendingChange;
+  const pendingNorm = pending ? norm(pending.plan) : "";
+  const pendingNote = $("pricingModalPending");
+  if (pendingNote) {
+    pendingNote.hidden = !pending;
+    pendingNote.textContent = pending
+      ? `Your plan changes to ${planDisplayName(pending.plan)} on ${billingDay(pending.date)}. You keep ${planDisplayName(currentPlan)} until then.`
+      : "";
+  }
+  const planWeight = { free: 0, standard: 1, advance: 2 };
+
   // Monthly allowance meter: the current plan's credits per month against what is left
   const meter = $("pricingModalMeter");
   const curSub = subs.find((p) => userPlanNorm !== "free" && norm(p.plan) === userPlanNorm);
@@ -29849,13 +29892,22 @@ async function renderPricingModalContent() {
       let btnLabel = "Subscribe";
       let btnDisabled = false;
       let action = "checkout";
+      let change = "";
 
-      if (isCurrent) {
+      if (pending && isCurrent) {
+        btnLabel = `Keep ${p.label}`;
+        change = "keep";
+      } else if (isCurrent) {
         btnLabel = "Current plan";
+        btnDisabled = true;
+        action = "none";
+      } else if (pending && cardPlanNorm === pendingNorm) {
+        btnLabel = `Starts ${billingDay(pending.date)}`;
         btnDisabled = true;
         action = "none";
       } else if (hasActiveSub && p.mode === "subscription") {
         btnLabel = `Switch to ${p.label}`;
+        if (planWeight[cardPlanNorm] < planWeight[userPlanNorm]) change = "downgrade";
       }
 
       // p.amount_gbp comes from /api/billing/catalog, which reads the live Stripe price by
@@ -29892,7 +29944,7 @@ async function renderPricingModalContent() {
         </div>
         <div class="bl-price"><b>£${priceVal}</b> <span>per month + taxes</span></div>
         <ul>${featuresList.map(f => `<li>${esc(f)}</li>`).join("")}</ul>
-        <button type="button" class="bl-btn ${isCurrent ? "bl-btn--muted" : (isFeatured ? "bl-btn--gold" : "bl-btn--dark")} btn-pricing-action" data-plan="${esc(p.id)}" data-action="${action}" ${btnDisabled ? "disabled" : ""}>${esc(btnLabel)}</button>
+        <button type="button" class="bl-btn ${isCurrent && !change ? "bl-btn--muted" : (isFeatured ? "bl-btn--gold" : "bl-btn--dark")} btn-pricing-action" data-plan="${esc(p.id)}" data-action="${action}" data-change="${change}" data-label="${esc(p.label)}" data-price="${esc(String(priceVal))}" data-credits="${esc(String(p.credits))}" ${btnDisabled ? "disabled" : ""}>${esc(btnLabel)}</button>
       `;
       planGrid.appendChild(div);
     });
@@ -29940,6 +29992,15 @@ async function renderPricingModalContent() {
       const planId = btn.dataset.plan;
       const action = btn.dataset.action;
       if (action === "checkout" && planId) {
+        if (btn.dataset.change === "downgrade") {
+          const now = planDisplayName(state.plan);
+          const until = billingDay(state.periodEnd) || "the end of this billing period";
+          const ok = await window.showConfirm(
+            `You keep ${now} until ${until}. From then you pay £${btn.dataset.price} + taxes a month and get ${btn.dataset.credits} credits a month. Credits you already have are not removed.`,
+            `Switch to ${btn.dataset.label}?`,
+            { okText: `Switch to ${btn.dataset.label}`, cancelText: `Keep ${now}`, danger: false });
+          if (!ok) return;
+        }
         btn.disabled = true;
         btn.textContent = "⏳ Redirecting to Checkout...";
         try {

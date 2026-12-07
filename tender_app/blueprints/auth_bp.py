@@ -189,6 +189,8 @@ def api_me():
         "subscription_legacy": billing.get("subscription_legacy", False),
         "billing_interval": billing.get("billing_interval"),
         "monthly_credits": billing.get("monthly_credits", 0),
+        "pending_change": billing.get("pending_change"),
+        "current_period_end": billing.get("current_period_end"),
         "role": role,
         "is_admin": role == "admin",
         "csrf_token": ensure_csrf_token(),

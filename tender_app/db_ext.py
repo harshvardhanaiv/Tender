@@ -124,7 +124,7 @@ def create_saas_tables(cursor) -> None:
         CREATE TABLE IF NOT EXISTS generated_proposals (
             id SERIAL PRIMARY KEY,
             username VARCHAR(100) NOT NULL,
-            tender_key VARCHAR(255) NOT NULL,
+            tender_key TEXT NOT NULL,
             title TEXT,
             company_name TEXT,
             proposal_json TEXT NOT NULL,
@@ -132,10 +132,22 @@ def create_saas_tables(cursor) -> None:
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
     """)
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_gen_prop_user_key
-        ON generated_proposals(username, tender_key);
-    """)
+    migrate_generated_proposals_key(cursor)
+
+
+def migrate_generated_proposals_key(cursor) -> None:
+    """One draft per user and tender. /api/proposals/save upserts on that pair, which needs a
+    unique index; without it every save failed. tender_key can be a long title, hence TEXT."""
+    cursor.execute("SELECT 1 FROM pg_indexes WHERE indexname = 'uq_gen_prop_user_key'")
+    if cursor.fetchone():
+        return
+    cursor.execute("ALTER TABLE generated_proposals ALTER COLUMN tender_key TYPE TEXT")
+    cursor.execute(
+        "DELETE FROM generated_proposals a USING generated_proposals b "
+        "WHERE a.username = b.username AND a.tender_key = b.tender_key AND a.id < b.id"
+    )
+    cursor.execute("CREATE UNIQUE INDEX uq_gen_prop_user_key ON generated_proposals (username, tender_key)")
+    cursor.execute("DROP INDEX IF EXISTS idx_gen_prop_user_key")
 
 
 def migrate_suppliers_table(cursor) -> None:

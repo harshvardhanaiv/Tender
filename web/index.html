@@ -2100,6 +2100,7 @@
             <div class="bl-eyebrow">Credits remaining</div>
             <div class="bl-balance__num" id="pricingModalBalanceAmt">—</div>
             <div class="bl-balance__sub">Plan: <span id="pricingModalPlanName">—</span> <span id="pricingModalPlanBadge" class="plan-badge plan-badge--free" hidden>Free</span></div>
+            <div class="bl-balance__sub" id="pricingModalPending" role="status" hidden></div>
           </div>
           <div class="bl-meter" id="pricingModalMeter" hidden>
             <div class="bl-meter__row"><span>Remaining of monthly allowance</span><b id="pricingModalMeterText"></b></div>
@@ -2113,7 +2114,7 @@
         </div>
 
         <h3 class="bl-h">Top up credits</h3>
-        <p class="bl-sub">One-off packs. Credits never expire.</p>
+        <p class="bl-sub" id="pricingModalExpiryNote">One-off packs. Credits expire 90 days after they are added.</p>
         <div id="pricingModalPackGrid" class="bl-packs"></div>
         <div class="bl-buy">
           <button type="button" id="btnBuySelectedPack" class="pg-btn pg-btn--gold btn-pricing-action" data-action="checkout" disabled>Buy credits</button>
@@ -3662,7 +3663,7 @@
   <script src="/answer-bank-assist.js?v=2"></script>
   <script src="/location-pin.js?v=4"></script>
   <script src="/place-suggest.js?v=1"></script>
-  <script src="/app.js?v=366"></script>
+  <script src="/app.js?v=369"></script>
   <script src="/planning.js?v=26"></script>
   <script src="/funding.js?v=12"></script>
   <script src="/grants-board.js?v=1"></script>

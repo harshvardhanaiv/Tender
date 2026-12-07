@@ -334,6 +334,15 @@
   }
 
   async function checkout(planId) {
+    const plans = (catalogData && catalogData.subscriptions) || [];
+    const target = plans.find((p) => p.id === planId);
+    const weight = { free: 0, standard: 1, advance: 2 };
+    if (target && weight[normalizePlanName(target.plan)] < weight[normalizePlanName(userPlan)]) {
+      const ok = await showConfirm(
+        `You keep ${planLabel(userPlan)} until the end of this billing period. From then you pay £${target.amount_gbp} + taxes a month and get ${target.credits} credits a month.`,
+        `Switch to ${target.label}?`);
+      if (!ok) return;
+    }
     const data = await api("/api/billing/checkout", {
       method: "POST",
       body: JSON.stringify({ plan: planId }),
