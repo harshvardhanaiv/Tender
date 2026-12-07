@@ -22005,7 +22005,7 @@ async function abDeleteItem(id) {
   try {
     const res = await fetch(`/api/answer-bank/${id}`, { method: "DELETE" });
     const data = await res.json();
-    if (!data.ok) throw new Error(data.error || "Delete failed");
+    if (!data.ok && res.status !== 404) throw new Error(data.error || "Delete failed"); // 404: already gone, the list catches up
     await loadAnswerBank();
   } catch (e) {
     await showAlert("Error: " + e.message);
@@ -31543,8 +31543,8 @@ function resultsExportCsv(rows) {
   for (const r of rows) {
     const link = noticeLinkOf(r);
     const title = String(r.title || "").trim();
-    // the title opens the notice too; the link is also written out in full in the last column
-    const titleCell = link ? `"=HYPERLINK(""${link}"",""${title.replace(/"/g, "''").slice(0, 240)}"")"` : exportCell(title);
+    // plain text: a formula reads as code in a text editor and other tools; the link has its own column
+    const titleCell = exportCell(title);
     let score = "";
     try { score = typeof fitActive === "function" && fitActive() && typeof getRowFit === "function" ? (getRowFit(r)?.score ?? "") : ""; } catch (_) { /* no company chosen */ }
     const value = typeof formatValue === "function" && (r.estimated_value_eur || r.estimated_value)

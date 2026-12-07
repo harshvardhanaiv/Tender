@@ -112,6 +112,27 @@ def _stripe_dict(obj) -> dict:
     return dict(obj)
 
 
+_NAMED_PRICES: set[str] = set()  # prices whose product already carries the plan's name
+
+
+def _sync_product_name(stripe, price_id: str, label: str) -> None:
+    """Checkout shows the Stripe product's name. Keep it the plan name the app shows ("TenderFlow Teams"),
+    so a product first created as "Professional" is not what the buyer sees. Best effort: never blocks a checkout."""
+    if not price_id or price_id in _NAMED_PRICES:
+        return
+    want = f"TenderFlow {label}"
+    try:
+        product = _stripe_get(stripe.Price.retrieve(price_id), "product")
+        product_id = product if isinstance(product, str) else _stripe_get(product, "id")
+        if product_id:
+            if _stripe_get(stripe.Product.retrieve(product_id), "name") != want:
+                stripe.Product.modify(product_id, name=want)
+                logger.info("billing: Stripe product %s renamed to %r", product_id, want)
+        _NAMED_PRICES.add(price_id)
+    except Exception:
+        logger.warning("billing: could not set the Stripe product name for %s", price_id, exc_info=True)
+
+
 _PRICE_CACHE: dict[str, tuple[float, float]] = {}  # price_id -> (amount_gbp, fetched_at)
 _PRICE_CACHE_TTL_SECS = 600  # 10 min — long enough to spare Stripe a call per page view,
                              # short enough that a price change in Stripe shows up same-session
@@ -429,6 +450,8 @@ def create_checkout_session(
                 return f"{base_url}/?billing_downgraded=1&plan={item['plan']}"
 
     # UPGRADE or NEW SUBSCRIPTION LOGIC: Immediate redirect to Stripe Checkout
+    if mode == "subscription":
+        _sync_product_name(stripe, price_id, item["label"])
     has_details = _customer_has_details(stripe, customer_id)
 
     session_params: dict[str, Any] = {

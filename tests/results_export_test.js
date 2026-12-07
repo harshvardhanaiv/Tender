@@ -22,7 +22,7 @@ const out = csv([
 const lines = out.replace(/^﻿/, "").split("\r\n");
 assert.equal(lines.length, 4);
 assert.ok(lines[0].endsWith('"Link to the notice"'));
-assert.ok(lines[1].startsWith('"=HYPERLINK(""https://www.find-tender.service.gov.uk/Notice/071856-2026"",""Boiler \'\'A\'\'"")"'), lines[1]);
+assert.ok(lines[1].startsWith('"Boiler ""A""","Kent CC"'), "the title is plain text, not a formula: " + lines[1]);
 assert.ok(lines[1].endsWith('"https://www.find-tender.service.gov.uk/Notice/071856-2026"'), "the link is written out in full");
 assert.ok(lines[2].startsWith(`"'=SUM(1)","'-Buyer"`), "a title or buyer is never read as a formula");
 assert.ok(lines[3].endsWith(',""'), "a link back into the app is not a link to the notice");
