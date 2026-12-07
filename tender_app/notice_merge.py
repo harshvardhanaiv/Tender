@@ -12,7 +12,7 @@ _FAT_NOTICE = re.compile(r"(?<![0-9])(\d{6}-\d{4})(?![0-9])")
 _VAGUE_PLACES = {"", "uk", "united kingdom", "gb", "great britain", "not specified", "n/a", "-"}
 _FILL = ("contracting_authority", "description", "location", "location_text", "region", "postcode", "submission_deadline",
          "date_published", "estimated_value_eur", "estimated_value", "value", "cpv_codes", "notice_type", "procedure",
-         "procurement_type", "detail_url")
+         "procurement_type", "detail_url", "value_vat")
 _PLACE_FIELDS = ("location", "location_text", "region")
 
 
@@ -47,6 +47,8 @@ def _ids(row: dict) -> list[str]:
 def _fill_from(kept: dict, other: dict) -> dict:
     """`kept`, with the fields it lacks taken from `other`. Returns a copy when anything changes: rows are shared between polls."""
     changes = {f: other[f] for f in _FILL if f in other and _blank(f, kept.get(f)) and not _blank(f, other.get(f))}
+    if "value_vat" in changes and not {"estimated_value_eur", "estimated_value", "value"} & set(changes):
+        del changes["value_vat"]  # it describes the other copy's figure, not the one kept
     terms = list(kept.get("matched_terms") or [])
     more = [t for t in (other.get("matched_terms") or []) if t not in terms]
     if more:

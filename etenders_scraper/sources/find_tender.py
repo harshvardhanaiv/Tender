@@ -193,11 +193,17 @@ _VALUE_LABELS = (
 
 def _best_value(entries: dict[str, str]) -> str:
     """One figure for the value column: the largest amount (a framework's range reads as its ceiling)."""
+    return _best_value_vat(entries)[0]
+
+
+def _best_value_vat(entries: dict[str, str]) -> tuple[str, str]:
+    """The figure and whether it includes VAT ("excl" / "incl"). An amount without VAT is preferred: it is the one the
+    notice page and the detail panel show (client re-test E1: £213,600 in the list, £178,000 once opened)."""
     for label in _VALUE_LABELS:
         amounts = [float(m.replace(",", "")) for m in _MONEY.findall(entries.get(label, ""))]
         if amounts:
-            return f"£{max(amounts):,.0f}"
-    return ""
+            return f"£{max(amounts):,.0f}", ("incl" if "including VAT" in label else "excl")
+    return "", ""
 
 
 def _status_for(notice_type: str) -> str:
@@ -233,6 +239,7 @@ def _row(notice_id: str, title: str, source_id: str, source_label: str, **fields
         "notice_type": fields.get("notice_type", ""),
         "contract_duration_in_months_or_years_including_any_options_and_renewals": "",
         "contract_awarded_in_lots": "",
+        "value_vat": fields.get("value_vat", ""),
     }
 
 
@@ -263,6 +270,7 @@ def _rows_from_blocks(soup: BeautifulSoup, source_id: str, source_label: str) ->
                 authority=_clean(sub.get_text(" ")) if sub else "",
                 description=_clean(desc.get_text(" ")) if desc else "",
                 value=_best_value(entries),
+                value_vat=_best_value_vat(entries)[1],
                 deadline=_fat_datetime(deadline) if deadline else "",
                 published=_fat_datetime(entries["Publication date"]) if entries.get("Publication date") else "",
                 suppliers=entries.get("Suppliers", "")[:300],
@@ -621,6 +629,8 @@ def fetch_find_tender_details(resource_id: str) -> dict[str, Any] | None:
         val_amount = tender.get("value", {}).get("amount")
         val_curr = tender.get("value", {}).get("currency", "GBP")
         val_str = f"{val_amount} {val_curr}" if val_amount is not None else ""
+        # OCDS: "amount" is without VAT, "amountGross" with it (E1: say which one is shown)
+        val_gross = tender.get("value", {}).get("amountGross")
 
         duration_val = tender.get("contractPeriod", {}).get("durationInDays")
         duration_str = f"{duration_val} days" if duration_val is not None else ""
@@ -638,6 +648,8 @@ def fetch_find_tender_details(resource_id: str) -> dict[str, Any] | None:
             "title": tender.get("title", ""),
             "description": tender.get("description", ""),
             "estimated_value_eur": val_str,
+            "value_vat": "excl" if val_amount is not None else "",
+            "value_incl_vat": f"{val_gross} {val_curr}" if val_gross is not None else "",
             "cpv_codes": ", ".join(cpv_list),
             "procedure": tender.get("procurementMethodDetails", tender.get("procurementMethod", "")),
             "procurement_type": tender.get("mainProcurementCategory", ""),

@@ -533,6 +533,7 @@ def _stored_where(cursor, where: str, params: list, wanted: list[str], limit: in
             "date_published": published.strftime("%d/%m/%Y %H:%M:%S") if published else "",
             "submission_deadline": deadline.strftime("%d/%m/%Y %H:%M:%S") if deadline else "",
             "estimated_value_eur": f"{value:g} {currency or 'GBP'}" if value is not None else "",
+            "value_vat": "excl" if value is not None else "",  # the OCDS "amount" is without VAT (re-test E1)
             "detail_url": url or "", "procedure": "", "procurement_type": "",
             "indexed_at": seen.isoformat() if seen else None, "from_saved": True,
         })
@@ -579,6 +580,7 @@ def stored_rows(cursor, terms: list[str], sources: list[str], limit: int = 300) 
             "date_published": published.strftime("%d/%m/%Y %H:%M:%S") if published else "",
             "submission_deadline": deadline.strftime("%d/%m/%Y %H:%M:%S") if deadline else "",
             "estimated_value_eur": f"{value:g} {currency or 'GBP'}" if value is not None else "",
+            "value_vat": "excl" if value is not None else "",  # the OCDS "amount" is without VAT (re-test E1)
             "detail_url": url or "", "procedure": "", "procurement_type": "",
             "indexed_at": seen.isoformat() if seen else None, "from_saved": True,
         })
