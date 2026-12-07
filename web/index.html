@@ -51,7 +51,7 @@
   <link rel="stylesheet" href="/mobile.css?v=4" />
   <link rel="stylesheet" href="/responsive-fixes.css?v=21" />
   <link rel="stylesheet" href="/growth-studio.css?v=20" />
-  <link rel="stylesheet" href="/pages.css?v=55" />
+  <link rel="stylesheet" href="/pages.css?v=57" />
   <link rel="stylesheet" href="/workspace.css?v=12" />
   <link rel="stylesheet" href="/funding.css?v=25" />
   <link rel="stylesheet" href="/tooltips.css?v=1" />
@@ -795,6 +795,14 @@
             <div class="view-toggle" role="group" aria-label="Results view">
               <button id="btnViewTable" class="view-toggle__btn active" title="Table view" aria-label="Table view" data-i18n="label_view_table">Table</button>
               <button id="btnViewCard" class="view-toggle__btn" title="Card view" aria-label="Card view" data-i18n="label_view_cards">Cards</button>
+            </div>
+            <button type="button" id="btnResultsFullscreen" class="btn btn--small btn--secondary results-fullscreen-btn" aria-pressed="false" title="Show the results on the whole screen (Esc to leave)">⛶ Full screen</button>
+            <div class="results-export">
+              <button type="button" id="btnExportResults" class="btn btn--small btn--secondary" aria-haspopup="true" aria-expanded="false" title="Download these tenders as a spreadsheet, with the link to each notice">⬇ Export</button>
+              <div id="exportResultsMenu" class="results-export__menu hidden" role="menu">
+                <button type="button" role="menuitem" data-export="shown" title="Every tender in the list as it is filtered now">All tenders shown</button>
+                <button type="button" role="menuitem" data-export="starred" title="Only the tenders you have starred (☆) in this list">Starred (★) tenders only</button>
+              </div>
             </div>
             <div id="searchProgressTrack" class="search-progress-track hidden">
               <div class="search-progress-info">
@@ -3653,7 +3661,7 @@
   <script src="/answer-bank-assist.js?v=2"></script>
   <script src="/location-pin.js?v=4"></script>
   <script src="/place-suggest.js?v=1"></script>
-  <script src="/app.js?v=361"></script>
+  <script src="/app.js?v=364"></script>
   <script src="/planning.js?v=26"></script>
   <script src="/funding.js?v=12"></script>
   <script src="/grants-board.js?v=1"></script>
@@ -3668,7 +3676,7 @@
   <script src="/growth-inbox.js?v=5"></script>
   <script src="/growth-studio.js?v=27"></script>
   <script src="/email-outreach.js?v=5"></script>
-  <script src="/pages.js?v=14" defer></script>
+  <script src="/pages.js?v=16" defer></script>
   <script src="/shell.js?v=8"></script>
   <script src="/search-filters.js?v=16"></script>
   <script src="/getting-started.js?v=1"></script>

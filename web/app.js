@@ -5640,11 +5640,17 @@ function deadlineName(row) {
 function parseValueNum(row) {
   const raw = String(row.estimated_value_eur || row.estimated_value || "").trim();
   if (!raw) return -1;
-  // the first amount written: "£1,000 - £5,000" is 1,000 (not the digits of both run together), "£1.5m" is 1,500,000
-  const m = /(\d[\d,]*(?:\.\d+)?)\s*(bn|billion|m|million|k|thousand)?(?![a-z])/i.exec(raw);
-  if (!m) return -1;
-  const unit = (m[2] || "").toLowerCase();
-  const n = parseFloat(m[1].replace(/,/g, "")) * (unit.startsWith("b") ? 1e9 : unit.startsWith("m") ? 1e6 : unit ? 1e3 : 1);
+  // the first amount written: "£1,000 - £5,000" is 1,000 (not the digits of both run together), "£1.5m" is 1,500,000,
+  // Scotland's "200 000.00 GBP" is 200,000, a saved notice's "1.5e+06 GBP" is 1,500,000 and "250000GBP" is 250,000
+  const sci = /\d+(?:\.\d+)?e[+-]?\d+/i.exec(raw);
+  let n;
+  if (sci) n = Number(sci[0]);
+  else {
+    const m = /(\d{1,3}(?:[,\s]\d{3})+|\d+)(\.\d+)?(?:\s*(bn|billion|m|million|k|thousand)(?![a-z]))?/i.exec(raw);
+    if (!m) return -1;
+    const unit = (m[3] || "").toLowerCase();
+    n = parseFloat(m[1].replace(/[,\s]/g, "") + (m[2] || "")) * (unit.startsWith("b") ? 1e9 : unit.startsWith("m") ? 1e6 : unit ? 1e3 : 1);
+  }
   // 0 and "£1" are a portal's placeholders for "no value published": the table says "Not stated", so the filter must too
   return isNaN(n) || n <= 1 ? -1 : n;
 }
@@ -31242,4 +31248,121 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
     sync();
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
+})();
+
+
+// ── Export the results list (client feedback, 7 Dec): the tenders on screen, or only the starred ones, as a CSV file that
+// Excel and Google Sheets open, each with the actual link to the notice on its portal.
+function noticeLinkOf(row) {
+  const url = String(row.detail_url || row.tender_url || row.url || "").trim();
+  return /^https?:\/\/[^\s"]+$/i.test(url) && !url.startsWith(location.origin) ? url : "";
+}
+
+function exportCell(v) {
+  let s = String(v == null ? "" : v);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // a spreadsheet must not read a title as a formula
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+function resultsExportCsv(rows) {
+  const head = ["Title", "Buyer", "Portal", "Value", "Published", "Closing date", "Status", "Location", "Keyword score", "Link to the notice"];
+  const lines = [head.map(exportCell).join(",")];
+  for (const r of rows) {
+    const link = noticeLinkOf(r);
+    const title = String(r.title || "").trim();
+    // the title opens the notice too; the link is also written out in full in the last column
+    const titleCell = link ? `"=HYPERLINK(""${link}"",""${title.replace(/"/g, "''").slice(0, 240)}"")"` : exportCell(title);
+    let score = "";
+    try { score = typeof fitActive === "function" && fitActive() && typeof getRowFit === "function" ? (getRowFit(r)?.score ?? "") : ""; } catch (_) { /* no company chosen */ }
+    const value = typeof formatValue === "function" && (r.estimated_value_eur || r.estimated_value)
+      ? formatValue(r.estimated_value_eur || r.estimated_value, r.source) : "";
+    const day = (d) => (typeof noticeDate === "function" ? noticeDate(d) : d) || "";
+    lines.push([
+      null, r.contracting_authority || r.authority_name || "", r.source_label || r.source || "", value, day(r.date_published),
+      day(r.submission_deadline), r.status || "", r.location_text || r.location || r.region || "", score, link,
+    ].map((v, i) => (i === 0 ? titleCell : exportCell(v))).join(","));
+  }
+  return "﻿" + lines.join("\r\n");
+}
+
+function exportResults(which) {
+  const shown = typeof filteredAndSortedRows === "function" ? filteredAndSortedRows() : (state.rows || []);
+  const rows = which === "starred"
+    ? shown.filter((r) => typeof pipelineStageOf === "function" && pipelineStageOf(rowKey(r)) === "watching")
+    : shown;
+  if (!rows.length) {
+    _showToast(which === "starred" ? "No starred tenders in this list. Star (☆) the tenders you want, then export again." : "There are no tenders to export.", "info");
+    return;
+  }
+  const q = (state.searchedQ || state.q || "tenders").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || "tenders";
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([resultsExportCsv(rows)], { type: "text/csv;charset=utf-8" }));
+  a.download = `${which === "starred" ? "starred_" : ""}${q}_${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  const noLink = rows.filter((r) => !noticeLinkOf(r)).length;
+  _showToast(`Downloaded ${rows.length} tender${rows.length === 1 ? "" : "s"}${noLink ? ` (${noLink} without a portal link, such as custom tenders)` : ""}.`, "success");
+}
+
+(function initResultsExport() {
+  const btn = $("btnExportResults");
+  const menu = $("exportResultsMenu");
+  if (!btn || !menu) return;
+  const close = () => { menu.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); };
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = menu.classList.contains("hidden");
+    if (!open) return close();
+    const shown = typeof filteredAndSortedRows === "function" ? filteredAndSortedRows() : (state.rows || []);
+    const starred = shown.filter((r) => typeof pipelineStageOf === "function" && pipelineStageOf(rowKey(r)) === "watching").length;
+    const all = menu.querySelector('[data-export="shown"]');
+    const star = menu.querySelector('[data-export="starred"]');
+    all.textContent = `All ${shown.length} tender${shown.length === 1 ? "" : "s"} shown`;
+    all.disabled = !shown.length;
+    star.textContent = `Starred (★) tenders only · ${starred}`;
+    star.disabled = !starred;
+    menu.classList.remove("hidden");
+    btn.setAttribute("aria-expanded", "true");
+  });
+  menu.addEventListener("click", (e) => {
+    const item = e.target.closest("[data-export]");
+    if (!item || item.disabled) return;
+    close();
+    exportResults(item.getAttribute("data-export"));
+  });
+  document.addEventListener("click", (e) => { if (!e.target.closest(".results-export")) close(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+})();
+
+
+// ── Full screen results (client feedback, 7 Dec): the list and the tender panel take the whole window; the browser goes
+// full screen too where it allows. Esc, the button again, or leaving the browser's full screen returns to the page.
+function setResultsFullscreen(on) {
+  const btn = $("btnResultsFullscreen");
+  document.body.classList.toggle("results-fullscreen", on);
+  if (btn) {
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    btn.textContent = on ? "✕ Exit full screen" : "⛶ Full screen";
+  }
+  try {
+    if (on && !document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => { /* the layout is enough */ });
+    if (!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => { /* already left */ });
+  } catch (_) { /* no Fullscreen API */ }
+}
+(function initResultsFullscreen() {
+  const btn = $("btnResultsFullscreen");
+  if (!btn) return;
+  btn.addEventListener("click", () => setResultsFullscreen(!document.body.classList.contains("results-fullscreen")));
+  // Esc closes an open menu, dialog or tender panel first; only then the full screen view. Read before the page's own Esc
+  // handlers run (capture), as they close those first.
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !document.body.classList.contains("results-fullscreen")) return;
+    if (document.querySelector(".modal-overlay:not(.hidden), .results-export__menu:not(.hidden), .tf-popover:not(.hidden)")) return;
+    const panel = $("detailsPanel");
+    if (panel && !panel.classList.contains("hidden")) { $("btnCloseDetails")?.click(); return; } // the tender first
+    setResultsFullscreen(false);
+  }, true);
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement && document.body.classList.contains("results-fullscreen")) setResultsFullscreen(false);
+  });
 })();
