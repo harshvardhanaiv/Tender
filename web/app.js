@@ -31333,3 +31333,36 @@ function exportResults(which) {
   document.addEventListener("click", (e) => { if (!e.target.closest(".results-export")) close(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
 })();
+
+
+// ── Full screen results (client feedback, 7 Dec): the list and the tender panel take the whole window; the browser goes
+// full screen too where it allows. Esc, the button again, or leaving the browser's full screen returns to the page.
+function setResultsFullscreen(on) {
+  const btn = $("btnResultsFullscreen");
+  document.body.classList.toggle("results-fullscreen", on);
+  if (btn) {
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    btn.textContent = on ? "✕ Exit full screen" : "⛶ Full screen";
+  }
+  try {
+    if (on && !document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => { /* the layout is enough */ });
+    if (!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => { /* already left */ });
+  } catch (_) { /* no Fullscreen API */ }
+}
+(function initResultsFullscreen() {
+  const btn = $("btnResultsFullscreen");
+  if (!btn) return;
+  btn.addEventListener("click", () => setResultsFullscreen(!document.body.classList.contains("results-fullscreen")));
+  // Esc closes an open menu, dialog or tender panel first; only then the full screen view. Read before the page's own Esc
+  // handlers run (capture), as they close those first.
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !document.body.classList.contains("results-fullscreen")) return;
+    if (document.querySelector(".modal-overlay:not(.hidden), .results-export__menu:not(.hidden), .tf-popover:not(.hidden)")) return;
+    const panel = $("detailsPanel");
+    if (panel && !panel.classList.contains("hidden")) { $("btnCloseDetails")?.click(); return; } // the tender first
+    setResultsFullscreen(false);
+  }, true);
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement && document.body.classList.contains("results-fullscreen")) setResultsFullscreen(false);
+  });
+})();

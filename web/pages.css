@@ -936,3 +936,12 @@ body.tf-shell .app-layout .tf-tabs .search-progress-text { white-space: nowrap; 
 .results-export__menu button[disabled] { color: #94a3b8; cursor: default; background: none; }
 body.tf-shell .app-layout .tf-cardhead .results-export { order: 3; margin-left: auto; }
 body.tf-shell .app-layout .tf-cardhead .results-export + .pg-viewtoggle-inline { margin-left: 0 !important; }
+
+/* Full screen results (client feedback, 7 Dec): the table or cards, with the tender panel, over the whole window */
+body.tf-shell .app-layout .tf-cardhead .results-fullscreen-btn { order: 4; white-space: nowrap; }
+body.results-fullscreen { overflow: hidden !important; }
+body.results-fullscreen #resultsGrid { position: fixed !important; inset: 0 !important; z-index: 1100 !important; margin: 0 !important; padding: 10px !important;
+  background: var(--pg-ground, #f8fafc) !important; height: 100vh !important; max-height: none !important; }
+body.results-fullscreen #resultsGrid > .card--main { height: 100% !important; max-height: none !important; }
+body.results-fullscreen #resultsGrid .table-wrap { max-height: none !important; }
+body.results-fullscreen .results-fullscreen-btn { background: var(--pg-ink, #0f172a) !important; color: #fff !important; border-color: transparent !important; }

@@ -407,6 +407,9 @@
     // the Export button sits just before the Table / Cards switch
     const exp = document.querySelector(".card--main .results-export");
     if (head && toggle && exp && exp.nextElementSibling !== toggle) head.insertBefore(exp, toggle);
+    // and Full screen just after it
+    const full = document.getElementById("btnResultsFullscreen");
+    if (head && toggle && full && toggle.nextElementSibling !== full) toggle.after(full);
     // The portal chips share the search progress row instead of taking a row of their own above the table
     const tabs = document.querySelector(".card--main .tf-tabs");
     const portals = document.getElementById("portalSummary");
