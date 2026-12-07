@@ -19,6 +19,9 @@ assert.equal(value("£1,000"), 1000);
 assert.equal(value("250000 GBP"), 250000);
 assert.equal(value("£1,000 - £5,000"), 1000, "a range is its first amount, not both run together");
 assert.equal(value("£1.5m"), 1500000);
+assert.equal(value("1.5e+06 GBP"), 1500000, "a saved notice's value written as a float");
+assert.equal(value("200 000.00 GBP"), 200000, "Scotland's spaces between thousands");
+assert.equal(value("250000GBP"), 250000, "a currency code straight after the number");
 for (const none of ["", "-", "0", "£1", "Not stated"]) assert.equal(value(none), -1, `${none} is no value`);
 
 // both pickers offer the same small minimums, so syncing one to the other never drops the choice

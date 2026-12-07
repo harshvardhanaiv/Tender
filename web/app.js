@@ -5640,11 +5640,17 @@ function deadlineName(row) {
 function parseValueNum(row) {
   const raw = String(row.estimated_value_eur || row.estimated_value || "").trim();
   if (!raw) return -1;
-  // the first amount written: "£1,000 - £5,000" is 1,000 (not the digits of both run together), "£1.5m" is 1,500,000
-  const m = /(\d[\d,]*(?:\.\d+)?)\s*(bn|billion|m|million|k|thousand)?(?![a-z])/i.exec(raw);
-  if (!m) return -1;
-  const unit = (m[2] || "").toLowerCase();
-  const n = parseFloat(m[1].replace(/,/g, "")) * (unit.startsWith("b") ? 1e9 : unit.startsWith("m") ? 1e6 : unit ? 1e3 : 1);
+  // the first amount written: "£1,000 - £5,000" is 1,000 (not the digits of both run together), "£1.5m" is 1,500,000,
+  // Scotland's "200 000.00 GBP" is 200,000, a saved notice's "1.5e+06 GBP" is 1,500,000 and "250000GBP" is 250,000
+  const sci = /\d+(?:\.\d+)?e[+-]?\d+/i.exec(raw);
+  let n;
+  if (sci) n = Number(sci[0]);
+  else {
+    const m = /(\d{1,3}(?:[,\s]\d{3})+|\d+)(\.\d+)?(?:\s*(bn|billion|m|million|k|thousand)(?![a-z]))?/i.exec(raw);
+    if (!m) return -1;
+    const unit = (m[3] || "").toLowerCase();
+    n = parseFloat(m[1].replace(/[,\s]/g, "") + (m[2] || "")) * (unit.startsWith("b") ? 1e9 : unit.startsWith("m") ? 1e6 : unit ? 1e3 : 1);
+  }
   // 0 and "£1" are a portal's placeholders for "no value published": the table says "Not stated", so the filter must too
   return isNaN(n) || n <= 1 ? -1 : n;
 }

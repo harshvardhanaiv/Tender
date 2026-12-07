@@ -316,7 +316,9 @@ test("every picker outside the filter bar asks for makeDefault: false", () => {
     [
       'handleCompanyProfileSelectionChange(idStr, { setAccountDefault: true });',
       '$("fitProfileSelect")?.addEventListener("change", (e) => handleCompanyProfileSelectionChange(e.target.value));',
-      '$("rmCompanyProfileSelect")?.addEventListener("change", (e) => handleCompanyProfileSelectionChange(e.target.value));',
+      // the search bar's picker asks before clearing the search (client report, 5 Dec), then calls the handler
+      'handleCompanyProfileSelectionChange(val);',
+      'handleCompanyProfileSelectionChange(next);',
     ].sort(),
     "only the autoSelect helper and the two filter-bar pickers may change the account default; got:\n" + keepsDefault.map((c) => `  line ${c.n}: ${c.line}`).join("\n"),
   );
