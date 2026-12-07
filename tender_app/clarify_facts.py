@@ -1,0 +1,462 @@
+"""Clarification questions, batch C2 of the developer specification (7 Dec 2026).
+
+* The fact sheet: what the notice data and the documents say about deadlines, the channel, the addressee and the
+  commercial basics. When two sources give different values, both are kept with their sources.
+* The clarification window: the deadline with a countdown, the channel and the addressee, taken from the ITT before
+  the notice. When the deadline has passed, the run switches to assumptions.
+* The "already answered?" check: every question is checked against the passages of the pack most like it. Answered
+  questions are dropped (and listed with where the answer is); partly answered ones become "Please confirm our
+  understanding that ...".
+
+Nothing here calls the network except through the ``ask`` function the caller passes in (the AI call).
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+try:
+    from zoneinfo import ZoneInfo
+    UK = ZoneInfo("Europe/London")
+except Exception:  # pragma: no cover - no tz database
+    UK = timezone.utc
+
+NOTICE = "Find a Tender notice"
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+# label, and whether the field can hold more than one value (a list of {value, source})
+FIELDS: dict[str, str] = {
+    "buyer": "Buyer",
+    "buyer_reference": "Buyer's reference",
+    "consultant_or_agent": "Consultant or agent running the tender",
+    "procedure": "Procedure",
+    "framework_name_and_lot": "Framework and lot",
+    "value_ex_vat": "Value excluding VAT",
+    "value_inc_vat": "Value including VAT",
+    "clarification_deadline": "Clarification deadline",
+    "clarification_channel": "Where to send questions",
+    "clarification_addressee": "Named contact for questions",
+    "tender_deadline": "Tender deadline",
+    "submission_method": "How to submit the tender",
+    "site_visit": "Site visit",
+    "contract_start": "Contract start",
+    "completion_date": "Completion date",
+    "award_criteria": "Award criteria and weightings",
+    "pass_fail_tests": "Pass/fail tests",
+    "contract_form": "Form of contract",
+    "insurance_levels": "Insurance levels",
+    "payment_terms": "Payment terms",
+    "retention": "Retention",
+    "liquidated_damages": "Liquidated damages",
+    "funding_source": "Funding",
+}
+DATE_FIELDS = ("clarification_deadline", "tender_deadline")
+
+# For the AI: the fields to read from the documents. Each is a list of {"value", "source"}.
+EXTRACT_SCHEMA = {
+    k: [{"value": "as stated" + (" - give the date and time as YYYY-MM-DDTHH:MM, UK time" if k in DATE_FIELDS else "")
+         + (" - 'email: address' or 'portal: name and link'" if k == "clarification_channel" else ""),
+         "source": "document name and section or page"}]
+    for k in FIELDS if k != "buyer"
+}
+
+EXTRACT_RULES = (
+    "FACT SHEET RULES: fill \"fact_sheet\" only from what the documents state; leave a field as [] when they do not say. "
+    "When two documents (or the notice data and a document) give different values for the same thing, list BOTH, each with "
+    "its own source. The clarification channel and named contact usually sit in the ITT's communications or "
+    "clarification section; do not take them from the buyer's general contact details."
+)
+
+
+# ---------------------------------------------------------------------------
+# Dates
+# ---------------------------------------------------------------------------
+
+def parse_when(value: Any) -> datetime | None:
+    """A deadline as a UK-time datetime. ISO with an offset (the notice data) is converted; a bare date or time is UK time."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?)?\s*(Z|[+-]\d{2}:?\d{2})?$", text)
+    if m:
+        day, hh, mm, tz = m.groups()
+        d = datetime.fromisoformat(f"{day}T{hh or '23'}:{mm or '59'}")
+        if tz:
+            tz = "+00:00" if tz == "Z" else (tz if ":" in tz else f"{tz[:3]}:{tz[3:]}")
+            return datetime.fromisoformat(f"{day}T{hh or '23'}:{mm or '59'}{tz}").astimezone(UK)
+        return d.replace(tzinfo=UK)
+    for fmt in ("%d/%m/%Y %H:%M", "%d/%m/%Y", "%d %B %Y %H:%M", "%d %B %Y", "%d %b %Y %H:%M", "%d %b %Y"):
+        try:
+            d = datetime.strptime(text, fmt)
+            if "%H" not in fmt:
+                d = d.replace(hour=23, minute=59)
+            return d.replace(tzinfo=UK)
+        except ValueError:
+            continue
+    return None
+
+
+def show_when(d: datetime | None) -> str:
+    return f"{d.day} {d:%b %Y}, {d:%H:%M}" if d else ""
+
+
+# ---------------------------------------------------------------------------
+# The fact sheet
+# ---------------------------------------------------------------------------
+
+def _clean_entries(raw: Any, default_source: str) -> list[dict[str, str]]:
+    out = []
+    for item in raw if isinstance(raw, list) else ([raw] if raw not in (None, "", {}) else []):
+        if isinstance(item, dict):
+            value, source = item.get("value"), item.get("source")
+        else:
+            value, source = item, None
+        value = str(value if value is not None else "").strip()
+        if not value or value.lower() in ("null", "none", "n/a", "not stated", "not specified", "unknown"):
+            continue
+        out.append({"value": value[:400], "source": str(source or default_source).strip()[:160]})
+    return out
+
+
+def _norm(key: str, value: str) -> str:
+    if key in DATE_FIELDS:
+        d = parse_when(value)
+        return d.strftime("%Y-%m-%d %H:%M") if d else value.lower()
+    if key == "clarification_channel":
+        emails = sorted(set(e.lower() for e in _EMAIL.findall(value)))
+        return "email:" + ",".join(emails) if emails else "portal"
+    return re.sub(r"[^a-z0-9£%.]+", " ", value.lower()).strip()
+
+
+def build_fact_sheet(api_facts: dict | None, doc_facts: dict | None, row: dict | None = None) -> dict[str, Any]:
+    """{field: {"label", "values": [{"value", "source"}], "conflict"}}. Notice data first, then the documents;
+    the same value from two places is listed once (with both sources)."""
+    api = api_facts or {}
+    row = row or {}
+    seeds: dict[str, list] = {k: [] for k in FIELDS}
+    if api:
+        seeds["buyer"] = _clean_entries(api.get("buyer"), NOTICE)
+        seeds["procedure"] = _clean_entries(api.get("procedure"), NOTICE)
+        seeds["value_ex_vat"] = _clean_entries(f"£{api['value']:,.0f}" if isinstance(api.get("value"), (int, float)) else None, NOTICE)
+        seeds["value_inc_vat"] = _clean_entries(
+            f"£{api['value_gross']:,.0f}" if isinstance(api.get("value_gross"), (int, float)) else None, NOTICE)
+        seeds["clarification_deadline"] = _clean_entries(api.get("clarification_deadline"), NOTICE)
+        seeds["tender_deadline"] = _clean_entries(api.get("tender_deadline"), NOTICE)
+        seeds["submission_method"] = _clean_entries(api.get("submission_method_details"), NOTICE)
+        seeds["award_criteria"] = _clean_entries(api.get("award_criteria"), NOTICE)
+        # The notice's own route for questions: the buyer's portal when the pack is there, else the contact email
+        from tender_app.tender_pack import portal_from
+        portal = portal_from(api.get("submission_method_details") or "")
+        if portal:
+            seeds["clarification_channel"] = [{"value": f"portal: {portal['name']} message area ({portal['url']})", "source": NOTICE}]
+        elif api.get("contact_email"):
+            seeds["clarification_channel"] = [{"value": f"email: {api['contact_email']}", "source": f"{NOTICE} (buyer contact)"}]
+    else:  # other portals: what the search row says
+        seeds["buyer"] = _clean_entries(row.get("contracting_authority"), "Notice")
+        seeds["clarification_deadline"] = _clean_entries(row.get("end_of_clarification_period"), "Notice")
+        seeds["tender_deadline"] = _clean_entries(row.get("submission_deadline"), "Notice")
+        seeds["value_ex_vat"] = _clean_entries(row.get("estimated_value_eur"), "Notice")
+        seeds["procedure"] = _clean_entries(row.get("procedure"), "Notice")
+    for key, entries in (doc_facts or {}).items():
+        if key in seeds:
+            seeds[key] += _clean_entries(entries, "Tender documents")
+
+    sheet: dict[str, Any] = {}
+    for key, label in FIELDS.items():
+        merged: dict[str, dict] = {}
+        for e in seeds[key]:
+            n = _norm(key, e["value"])
+            if n in merged:
+                if e["source"] not in merged[n]["source"]:
+                    merged[n]["source"] += f"; {e['source']}"
+            else:
+                merged[n] = dict(e)
+        values = list(merged.values())
+        if key in DATE_FIELDS:
+            for v in values:
+                v["shown"] = show_when(parse_when(v["value"])) or v["value"]
+        # Several award criteria or insurance lines are one list, not a disagreement. Dates and channels are single facts.
+        conflict = key in DATE_FIELDS + ("submission_method", "value_ex_vat") and len(values) > 1
+        if key == "clarification_channel":
+            # the notice's buyer contact is only a fallback, not a second route: only documents can disagree
+            conflict = len([v for v in values if _from_documents(v)]) > 1
+        if values:
+            sheet[key] = {"label": label, "values": values, "conflict": conflict}
+    return sheet
+
+
+def known_facts_block(sheet: dict[str, Any]) -> str:
+    """The fact sheet for the question writers: what is already known, so it is not asked again."""
+    lines = []
+    for key, f in sheet.items():
+        vals = " | ".join(f"{v.get('shown') or v['value']} ({v['source']})" for v in f["values"])
+        lines.append(f"- {f['label']}: {vals}" + ("  <-- SOURCES DISAGREE: ask which applies" if f["conflict"] else ""))
+    if not lines:
+        return ""
+    return ("KNOWN FACTS (already stated in the notice or the documents). Do NOT ask about any of these, unless the line "
+            "says the sources disagree; then ask ONE question quoting both values and sources:\n" + "\n".join(lines))
+
+
+# ---------------------------------------------------------------------------
+# The clarification window
+# ---------------------------------------------------------------------------
+
+def _from_documents(entry: dict) -> bool:
+    return NOTICE.lower() not in entry["source"].lower() and entry["source"] != "Notice"
+
+
+def clarification_window(sheet: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
+    """The deadline, countdown, channel and addressee. The documents (the ITT) come before the notice for the channel;
+    when the deadlines disagree the earliest one counts, and both are shown."""
+    now = (now or datetime.now(timezone.utc)).astimezone(UK)
+    dl = (sheet.get("clarification_deadline") or {}).get("values") or []
+    dated = sorted(((parse_when(v["value"]), v) for v in dl if parse_when(v["value"])), key=lambda x: x[0])
+    out: dict[str, Any] = {
+        "deadlines": [{"when": show_when(d), "iso": d.isoformat(), "source": v["source"]} for d, v in dated],
+        "deadline_conflict": len(dated) > 1,
+        "status": "unknown",
+        "deadline": "", "deadline_iso": "", "hours_left": None,
+    }
+    if dated:
+        first = dated[0][0]
+        out.update(deadline=show_when(first), deadline_iso=first.isoformat(),
+                   hours_left=round((first - now).total_seconds() / 3600, 1))
+        out["status"] = "closed" if first <= now else ("closing" if first - now <= _hours(48) else "open")
+
+    channels = (sheet.get("clarification_channel") or {}).get("values") or []
+    # The ITT's communications section decides; the notice only when the documents say nothing.
+    chosen = [v for v in channels if _from_documents(v)] or channels
+    emails = list(dict.fromkeys(e for v in chosen for e in _EMAIL.findall(v["value"])))
+    if emails:
+        out["channel"] = {"kind": "email", "addresses": emails, "source": chosen[0]["source"]}
+    elif chosen:
+        out["channel"] = {"kind": "portal", "text": chosen[0]["value"], "source": chosen[0]["source"]}
+    else:
+        out["channel"] = None
+    out["channel_conflict"] = bool((sheet.get("clarification_channel") or {}).get("conflict"))
+    names = (sheet.get("clarification_addressee") or {}).get("values") or []
+    names = sorted(names, key=lambda v: not _from_documents(v))
+    out["addressee"] = names[0]["value"] if names else ""
+    return out
+
+
+def _hours(n: int):
+    from datetime import timedelta
+    return timedelta(hours=n)
+
+
+# ---------------------------------------------------------------------------
+# Finding the passages a question is about
+# ---------------------------------------------------------------------------
+
+_STOP = set("""the and for are with that this from will any all our your their there which what when where who how
+please confirm clarify whether would could should shall can may must been being have has had into onto about also
+than then them they these those such each other more most some only very just under over upon within without
+tender tenderer tenderers bidder bidders buyer authority contractor contract documents document section provide""".split())
+
+
+def _words(text: str) -> list[str]:
+    return [w for w in re.findall(r"[a-z0-9£%]+", text.lower()) if len(w) > 2 and w not in _STOP]
+
+
+def passages(documents: list[dict], width: int = 1400) -> list[dict]:
+    """Every chunk of the pack as a searchable passage, with where it is."""
+    out = []
+    for doc in documents or []:
+        for page, section, text in doc.get("chunks") or []:
+            for start in range(0, max(1, len(text)), width):
+                piece = text[start:start + width].strip()
+                if len(piece) > 40:
+                    where = doc["name"] + (f", section {section}" if section else "") + (
+                        f", {'sheet' if doc.get('unit') == 'sheets' else 'page'} {page}" if page is not None else "")
+                    out.append({"where": where, "text": piece, "words": set(_words(piece))})
+    return out
+
+
+def top_passages(index: list[dict], query: str, k: int = 5) -> list[dict]:
+    """The k passages sharing the most (and rarest) words with the query."""
+    terms = set(_words(query))
+    if not terms or not index:
+        return []
+    n = len(index)
+    df = {t: sum(1 for p in index if t in p["words"]) for t in terms}
+    scored = []
+    for p in index:
+        score = sum(math.log(1 + n / df[t]) for t in terms if t in p["words"] and df[t])
+        if score:
+            scored.append((score, p))
+    scored.sort(key=lambda x: -x[0])
+    return [p for _, p in scored[:k]]
+
+
+# ---------------------------------------------------------------------------
+# The "already answered?" check
+# ---------------------------------------------------------------------------
+
+# Questions about these are answered by the fact sheet itself, unless its sources disagree (then the question is wanted).
+_FACT_TOPICS = (
+    (re.compile(r"weighting|evaluation (criteria|methodology|method)|price[ /-]*(and|/)?[ /-]*quality (split|ratio|weighting)|"
+                r"how (will|are) (bids|tenders|submissions) (be )?(evaluated|scored)", re.I), ("award_criteria",)),
+    (re.compile(r"\bvat\b", re.I), ("value_ex_vat", "value_inc_vat")),
+    (re.compile(r"(estimated|contract|total|overall) value|\bbudget\b|value of the contract", re.I), ("value_ex_vat", "value_inc_vat")),
+    (re.compile(r"(tender|submission|bid|return) (deadline|date)|closing date|deadline for (tenders|submissions|bids)", re.I),
+     ("tender_deadline",)),
+    (re.compile(r"form of contract|contract form|which (standard )?contract|terms and conditions (will|to) (apply|be used)|"
+                r"\b(jct|nec ?\d?|mf/1)\b.{0,25}\bor\b.{0,12}\b(jct|nec|mf/1)\b", re.I), ("contract_form",)),
+    (re.compile(r"insurance (level|limit|cover(age)? (level|limit|required|amount))|levels? of insurance|"
+                r"(what|which) insurance", re.I), ("insurance_levels",)),
+    (re.compile(r"payment terms|(how|when) (will )?(we|the contractor|suppliers?) be paid|payment (period|within)", re.I),
+     ("payment_terms",)),
+    (re.compile(r"clarification (process|deadline|period|route)|deadline for (questions|clarifications)|"
+                r"(how|where) (should|do|can) (we|bidders|tenderers) (submit|send|raise) (questions|clarifications)", re.I),
+     ("clarification_deadline", "clarification_channel")),
+)
+_ASKS_ABOUT_CONFLICT = re.compile(r"differ|conflict|inconsisten|discrepanc|\bvs\.?\b|whereas|while the|but the|two (dates|addresses)", re.I)
+
+
+def answered_by_facts(question: dict, sheet: dict[str, Any]) -> dict | None:
+    """When the fact sheet already states what the question asks (and its sources agree), where it says so."""
+    text = f"{question.get('question') or ''} {question.get('issue') or ''}"
+    if _ASKS_ABOUT_CONFLICT.search(text):
+        return None
+    for pattern, keys in _FACT_TOPICS:
+        if not pattern.search(question.get("question") or ""):
+            continue
+        found = [sheet[k] for k in keys if k in sheet]
+        if found and not any(f["conflict"] for f in found):
+            f = found[0]
+            v = f["values"][0]
+            return {"answered_in": v["source"], "answer": f"{f['label']}: {v.get('shown') or v['value']}"}
+    return None
+
+
+VERIFY_PROMPT = """You check clarification questions before a bidder sends them to a UK public buyer. For each question you
+are given the passages of the tender pack most like it. Decide, from those passages only:
+- ANSWERED: the passages state the answer. Quote the words (max 30) and say where (document, section/page).
+- PARTLY: the passages say something relevant but leave room for doubt. Rewrite the question as
+  "Please confirm our understanding that <what the passages say> (<document> <section>)." and quote the words.
+- NOT_ANSWERED: the passages do not answer it.
+For EVERY question also write "assumption": the assumption the bidder will state in its tender if the buyer never
+answers, in the first person plural, one sentence (e.g. "Our price assumes the network upgrade is complete by 1 March
+2027; any delay is treated as a relevant event.").
+Return ONLY JSON: {"results": [{"id": <id>, "verdict": "ANSWERED|PARTLY|NOT_ANSWERED", "quote": "...", "where": "...",
+"rewritten": "... (only for PARTLY)", "assumption": "..."}]}
+
+QUESTIONS AND PASSAGES:
+"""
+
+
+def _verify_batch(batch: list[tuple[int, dict, list[dict]]], ask: Callable[[str], str]) -> dict[int, dict]:
+    blocks = []
+    for qid, q, found in batch:
+        lines = [f"### Question id {qid}: {q.get('question', '')}"]
+        if q.get("reference"):
+            lines.append(f"(raised from: {q['reference']})")
+        for i, p in enumerate(found, 1):
+            lines.append(f"Passage {i} [{p['where']}]: {p['text'][:1200]}")
+        if not found:
+            lines.append("(no passage of the pack mentions this)")
+        blocks.append("\n".join(lines))
+    raw = ask(VERIFY_PROMPT + "\n\n".join(blocks))
+    try:
+        data = json.loads(re.sub(r"^```(?:json)?|```$", "", (raw or "").strip(), flags=re.M))
+    except Exception:
+        m = re.search(r"\{.*\}", raw or "", re.S)
+        data = json.loads(m.group(0)) if m else {}
+    out = {}
+    for r in (data.get("results") if isinstance(data, dict) else None) or []:
+        try:
+            out[int(r.get("id"))] = r
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def check_answered(questions: list[dict], documents: list[dict] | None, sheet: dict[str, Any],
+                   ask: Callable[[str], str] | None, batch_size: int = 8) -> dict[str, Any]:
+    """Drop what the pack answers, reword what it partly answers, and give each kept question its assumption.
+    Returns {"kept": [...], "answered": [{question, answered_in, answer}], "checked": n, "by_model": bool}."""
+    kept, answered = [], []
+    pending = []
+    for q in questions:
+        hit = answered_by_facts(q, sheet)
+        if hit:
+            answered.append({"question": q.get("question", ""), **hit})
+        else:
+            pending.append(q)
+    index = passages(documents or [])
+    results: dict[int, dict] = {}
+    by_model = bool(ask and index)
+    if by_model:
+        items = [(i, q, top_passages(index, f"{q.get('question', '')} {q.get('issue', '')} {q.get('reference', '')}"))
+                 for i, q in enumerate(pending)]
+        batches = [items[i:i + batch_size] for i in range(0, len(items), batch_size)]
+
+        def run(b):
+            try:
+                return _verify_batch(b, ask)
+            except Exception as exc:  # noqa: BLE001 - a failed check keeps the questions rather than losing them
+                print(f"[clarify] answered-check batch failed: {exc}")
+                return {}
+        with ThreadPoolExecutor(max_workers=min(4, max(1, len(batches)))) as pool:
+            for part in pool.map(run, batches):
+                results.update(part)
+    for i, q in enumerate(pending):
+        r = results.get(i) or {}
+        verdict = str(r.get("verdict") or "").upper().replace(" ", "_")
+        if r.get("assumption"):
+            q["assumption_if_unanswered"] = str(r["assumption"]).strip()
+        if verdict == "ANSWERED" and (r.get("quote") or r.get("where")):
+            answered.append({"question": q.get("question", ""), "answered_in": str(r.get("where") or "the tender pack"),
+                             "answer": str(r.get("quote") or "")})
+            continue
+        if verdict == "PARTLY" and str(r.get("rewritten") or "").strip():
+            q["original_question"] = q.get("question", "")
+            q["question"] = str(r["rewritten"]).strip()
+            q["check"] = "partly answered"
+        kept.append(q)
+    return {"kept": kept, "answered": answered, "checked": len(questions), "by_model": by_model}
+
+
+# ---------------------------------------------------------------------------
+# What is sent: the email header, or the assumptions when the window has closed
+# ---------------------------------------------------------------------------
+
+def email_lines(window: dict[str, Any], buyer: str) -> tuple[list[str], str]:
+    """The "To:" lines and the greeting, from the ITT's channel and named contact."""
+    ch = window.get("channel") or {}
+    head = []
+    if ch.get("kind") == "email":
+        head.append("To: " + ", ".join(ch["addresses"]))
+    elif ch.get("kind") == "portal":
+        head.append(f"Send through: {ch['text']} (the buyer's portal message area; not by email)")
+    if window.get("deadline"):
+        head.append(f"Clarification deadline: {window['deadline']}")
+    name = (window.get("addressee") or "").strip()
+    greeting = f"Dear {name}," if name and not _EMAIL.search(name) else "Dear Procurement Team,"
+    return head, greeting
+
+
+def assumptions_text(questions: list[dict], title: str, reference: str, closed_on: str) -> str:
+    lines = [f"Tender assumptions ({title}{f', Ref {reference}' if reference else ''})",
+             f"The clarification window closed on {closed_on}. These are written for the tender itself, "
+             "not sent to the buyer.", ""]
+    n = 0
+    for q in questions:
+        a = (q.get("assumption_if_unanswered") or "").strip()
+        if not a:
+            continue
+        n += 1
+        lines.append(f"A{n} (ref {q.get('ref') or q.get('no', '')}). {a}")
+    return "\n".join(lines) if n else ""
+
+
+def strip_private(view: dict | None) -> dict | None:
+    """The pack view without the documents and facts kept for this run only."""
+    if not isinstance(view, dict):
+        return view
+    return {k: v for k, v in view.items() if not k.startswith("_")}

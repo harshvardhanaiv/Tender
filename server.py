@@ -59,6 +59,7 @@ from tender_app.firebase_auth import init_firebase
 from tender_app.config import (
     CREDIT_COST_AI_DOWNLOAD,
     CREDIT_COST_ANALYSE,
+    CREDIT_COST_ANALYSE_NOTICE,
     CREDIT_COST_DEEP_ANALYSIS,
     CREDIT_COST_FORM_ANSWERS,
     CREDIT_COST_FIT_SCORE,
@@ -99,6 +100,7 @@ from tender_app.email_notifier import init_email_scheduler
 from tender_app.security import ensure_csrf_token, rate_limit, validate_csrf
 from tender_app.search_terms import split_terms
 from tender_app.tender_pack import notice_url as tender_pack_notice_url
+from tender_app import clarify_facts, clarify_packs, clarify_outputs
 from tender_app.text_fix import clean_history_title, fix_row_text
 
 HISTORY_TITLE_FALLBACK = "Untitled tender"   # saved when the title is a placeholder such as "Analyzing Pasted Details..."
@@ -2172,10 +2174,15 @@ def fetch_tender_documents_and_extract(source: str, resource_id: str, detail_url
             names.append(crawl_label)
         if report is not None:
             report.update(tender_pack.view(documents, pack))
+            # for the fact sheet and the "already answered?" check (Clarification spec, batch C2); never saved
+            report["_documents"] = documents
+            report["_facts"] = (pack or {}).get("facts") or {}
         return f"{crawl_block}\n\n{body}".strip(), names, []
 
     uploaded_text = tender_pack.render(uploaded, budget=150_000)
     uploaded_names = [d["name"] for d in uploaded if d["status"] != "not_read"]
+    if report is not None and uploaded:
+        report["_documents"] = uploaded  # the user's own pack: checked for answers like a downloaded one
     if not cfg or not resource_id:
         return uploaded_text, uploaded_names, []
 
@@ -3811,6 +3818,51 @@ _SEARCH_DB_PART: dict = {}
 # Measured live: with 90 s the copy expired while Find a Tender was still running (up to 150 s), and the next poll stalled 14.5 s
 # on the repeated reads. It must outlast a whole search; a new search (no job named) always reads afresh.
 SEARCH_DB_PART_TTL_SEC = float(os.environ.get("SEARCH_DB_PART_TTL_SEC", "600"))
+
+
+def _credit_back(username: str, amount: int, reason: str) -> bool:
+    """Give back part or all of a charge already taken by @require_credits (batch C5). Never more than was charged."""
+    from tender_app.credits import refund_credits
+    if amount <= 0 or not username:
+        return False
+    try:
+        conn = get_db_connection()
+        try:
+            refund_credits(conn, username, int(amount), f"refund_{reason}")
+        finally:
+            conn.close()
+        return True
+    except Exception as e:  # noqa: BLE001
+        print(f"[credits] refund {reason} for {username} failed: {e}")
+        return False
+
+
+def _our_clarification_answers(username: str, source: str, resource_id: str) -> list[dict]:
+    """The buyer's answers to this bidder's own clarification questions, for the Bid response (spec stage 7)."""
+    if not source or not resource_id:
+        return []
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT analysis_json FROM analyses WHERE username = %s AND source = %s AND resource_id = %s "
+                    "AND type LIKE 'analysis%%' ORDER BY id DESC LIMIT 5", (username, source, str(resource_id)))
+        rows = cur.fetchall()
+        cur.close()
+        conn.close()
+    except Exception as e:  # noqa: BLE001
+        print("Clarification answers not read:", e)
+        return []
+    out, seen = [], set()
+    for (raw,) in rows:
+        try:
+            qs = (json.loads(raw) or {}).get("questions_table") or []
+        except Exception:  # noqa: BLE001
+            continue
+        for item in clarify_outputs.answered_for_bid([q for q in qs if isinstance(q, dict)]):
+            if item["question"] not in seen:
+                seen.add(item["question"])
+                out.append(item)
+    return out
 
 
 def create_app() -> Flask:
@@ -6571,6 +6623,124 @@ Include every question, in the form's order."""
         except Exception as e:
             return jsonify({"ok": False, "error": str(e)}), 500
 
+    # ── Batch C4: question cards, outputs, log and tracking ─────────────────────
+    def _clar_load(analysis_id: int, username: str):
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT analysis_json, tender_title, company, source, resource_id FROM analyses "
+                    "WHERE id = %s AND username = %s", (analysis_id, username))
+        row = cur.fetchone()
+        cur.close()
+        conn.close()
+        if not row:
+            return None
+        return {"analysis": json.loads(row[0]) if row[0] else {}, "title": row[1] or "", "company": row[2] or "",
+                "source": row[3], "resource_id": row[4]}
+
+    def _clar_save(analysis_id: int, username: str, analysis: dict) -> None:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("UPDATE analyses SET analysis_json = %s WHERE id = %s AND username = %s",
+                    (json.dumps(analysis), analysis_id, username))
+        conn.commit()
+        cur.close()
+        conn.close()
+
+    def _clar_sender(username: str, company: str) -> dict:
+        """The sign-off: the named contact of the company profile the analysis was run for (spec section 6, rule 8)."""
+        from tender_app.bid_writer import sanitize_identity, bid_contact
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            cur.execute("SELECT meta_json FROM company_profiles WHERE username = %s "
+                        "ORDER BY (LOWER(TRIM(name)) = LOWER(TRIM(%s))) DESC, is_default DESC, id DESC LIMIT 1",
+                        (username, company or ""))
+            row = cur.fetchone()
+            cur.close()
+            conn.close()
+            meta = json.loads(row[0]) if row and row[0] else {}
+        except Exception as e:  # noqa: BLE001
+            print("Clarification sender not read:", e)
+            meta = {}
+        contact, _ = bid_contact(sanitize_identity(meta if isinstance(meta, dict) else {})[0])
+        return {k: ("" if str(v).startswith("[NEEDS INPUT") else v) for k, v in contact.items()}
+
+    def _clar_outputs(rec: dict, username: str, portal_limit: int | None = None) -> dict:
+        a = rec["analysis"]
+        title = (a.get("tender_title") or rec["title"])
+        mail = clarify_outputs.email(a, title=title, company=rec["company"], sender=_clar_sender(username, rec["company"]))
+        qs = a.get("questions_table") or []
+        return {"email": mail, "email_text": clarify_outputs.email_text(mail),
+                "portal": clarify_outputs.portal_messages(a, title=title, limit=portal_limit or clarify_outputs.PORTAL_LIMIT),
+                "counts": {s: sum(1 for q in qs if q.get("status", "draft") == s) for s in clarify_outputs.STATUSES}
+                | {"ticked": len(clarify_outputs.selected(qs)), "logged": len(clarify_outputs.logged(qs))}}
+
+    @app.get("/api/analyses/<int:analysis_id>/clarification-outputs")
+    def clarification_outputs(analysis_id):
+        username = session.get("username", "admin")
+        rec = _clar_load(analysis_id, username)
+        if not rec:
+            return jsonify({"ok": False, "error": "Analysis not found"}), 404
+        limit = request.args.get("portal_limit", type=int)
+        return jsonify({"ok": True, **_clar_outputs(rec, username, limit)})
+
+    @app.post("/api/analyses/<int:analysis_id>/clarifications")
+    def clarification_update(analysis_id):
+        """Edits from the question cards (tick, wording, status, the buyer's answer), or "mark_sent" for the ticked
+        drafts. Saved with the analysis, so the log, the email and the Bid response all see them."""
+        username = session.get("username", "admin")
+        rec = _clar_load(analysis_id, username)
+        if not rec:
+            return jsonify({"ok": False, "error": "Analysis not found"}), 404
+        body = request.get_json(silent=True) or {}
+        qs = [q for q in rec["analysis"].get("questions_table") or [] if isinstance(q, dict)]
+        clarify_outputs.ensure_fields(qs)
+        changed = clarify_outputs.apply_updates(qs, body.get("updates") or [])
+        sent = clarify_outputs.mark_sent(qs, body.get("sent_on")) if body.get("action") == "mark_sent" else None
+        rec["analysis"]["questions_table"] = qs
+        _clar_save(analysis_id, username, rec["analysis"])
+        return jsonify({"ok": True, "changed": changed, "sent": sent, "questions_table": qs,
+                        **_clar_outputs(rec, username, body.get("portal_limit"))})
+
+    @app.get("/api/analyses/<int:analysis_id>/clarification-log.xlsx")
+    def clarification_log(analysis_id):
+        username = session.get("username", "admin")
+        rec = _clar_load(analysis_id, username)
+        if not rec:
+            return jsonify({"ok": False, "error": "Analysis not found"}), 404
+        data = clarify_outputs.log_xlsx(rec["analysis"].get("questions_table") or [], rec["title"])
+        name = re.sub(r"[^A-Za-z0-9]+", "-", clarify_outputs.tidy_name(rec["title"]))[:60].strip("-") or "tender"
+        return Response(data, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="clarification-log-{name}.xlsx"'})
+
+    @app.post("/api/analyses/<int:analysis_id>/clarifications/import")
+    @rate_limit(30, 3600)
+    def clarification_import(analysis_id):
+        """The buyer's published clarification log (xlsx, csv, pdf, docx): its answers are matched to the questions,
+        which become Answered."""
+        import base64
+        username = session.get("username", "admin")
+        rec = _clar_load(analysis_id, username)
+        if not rec:
+            return jsonify({"ok": False, "error": "Analysis not found"}), 404
+        f = (request.get_json(silent=True) or {}).get("file") or {}
+        try:
+            data = base64.b64decode(f.get("content") or "")
+        except Exception:  # noqa: BLE001
+            data = b""
+        if not data or len(data) > 20 * 1024 * 1024:
+            return jsonify({"ok": False, "error": "Choose the buyer's clarification log (up to 20 MB)."}), 400
+        pairs = clarify_outputs.buyer_pairs(str(f.get("filename") or "log.pdf"), data,
+                                            lambda prompt: call_chat_api(system="", user=prompt, max_tokens=6000, temperature=0.0))
+        qs = [q for q in rec["analysis"].get("questions_table") or [] if isinstance(q, dict)]
+        clarify_outputs.ensure_fields(qs)
+        matches = clarify_outputs.match_answers(qs, pairs)
+        clarify_outputs.apply_updates(qs, [{"ref": m["ref"], "answer": m["answer"]} for m in matches])
+        rec["analysis"]["questions_table"] = qs
+        _clar_save(analysis_id, username, rec["analysis"])
+        return jsonify({"ok": True, "found": len(pairs), "matched": matches, "questions_table": qs,
+                        **_clar_outputs(rec, username)})
+
     @app.post("/api/analyse")
     @require_credits(CREDIT_COST_ANALYSE, "analyse", get_db_connection)
     def api_analyse():
@@ -6624,7 +6794,7 @@ Include every question, in the form's order."""
                     conn = get_db_connection()
                     cursor = conn.cursor()
                     cursor.execute(
-                        "SELECT analysis_json FROM analyses WHERE username = %s AND source = %s AND resource_id = %s AND company = %s AND files_json = %s AND type = %s",
+                        "SELECT analysis_json, id FROM analyses WHERE username = %s AND source = %s AND resource_id = %s AND company = %s AND files_json = %s AND type = %s ORDER BY id DESC",
                         (username, source, resource_id, company, files_json, analysis_type)
                     )
                     cached_row = cursor.fetchone()
@@ -6633,9 +6803,12 @@ Include every question, in the form's order."""
 
                     if cached_row:
                         analysis = json.loads(cached_row[0])
+                        _credit_back(username, CREDIT_COST_ANALYSE, "analyse_cached")  # nothing new was produced
                         return jsonify({
+                            "credits_used": 0,
                             "ok": True,
                             "analysis": analysis,
+                            "analysis_id": cached_row[1],
                             "docs_used": [f.get("filename") for f in uploaded_files if f.get("filename")] or [title],
                             "docs_found": len(uploaded_files),
                             "cached": True
@@ -6656,6 +6829,9 @@ Include every question, in the form's order."""
                 source, resource_id, detail_url, max_chars=120000, uploads=uploads, report=pack_view
             )
 
+            # Notice only: no tender documents were read (no pack, no uploads, nothing downloaded from the portal)
+            _visible = {k: v for k, v in pack_view.items() if not k.startswith("_")}
+            notice_only = not (_visible.get("status") == "documents" or uploads or (not _visible and doc_names))
             company_ctx = f"The company considering this tender is: {company}.\n" if company else ""
             doc_ctx = (f"\n\nTENDER DOCUMENTS CONTENT (a tag like [document | page 4 | section 2.1] says where a passage "
                        f"comes from):\n{doc_text[:TENDER_TEXT_LIMIT]}\n") if doc_text else ""
@@ -6696,10 +6872,12 @@ Extract and return this JSON:
   "deliverables": ["list", "of", "deliverables"],
   "budget": "Budget / estimated value details",
   "technology_stack": ["technologies", "platforms", "tools explicitly mentioned in text"],
-  "gaps": ["list", "of", "missing", "or", "unclear", "information"]
-}}"""
+  "gaps": ["list", "of", "missing", "or", "unclear", "information"],
+  "fact_sheet": {json.dumps(clarify_facts.EXTRACT_SCHEMA)}
+}}
+{clarify_facts.EXTRACT_RULES}"""
             try:
-                stage1_response = call_chat_api(system="", user=stage1_prompt, max_tokens=2000, temperature=0.0)
+                stage1_response = call_chat_api(system="", user=stage1_prompt, max_tokens=4000, temperature=0.0)
                 stage1_data = _parse_json_robust(stage1_response) if stage1_response else {}
             except Exception as st1_err:
                 print(f"[Stage 1 Error]: {st1_err}")
@@ -6711,11 +6889,17 @@ Extract and return this JSON:
             prime_name = stage1_data.get("prime_contractor_name")
             tech_stack_str = ", ".join(stage1_data.get("technology_stack", [])) if stage1_data.get("technology_stack") else "None explicitly listed"
 
+            # Batch C2: the fact sheet (notice data first, then the documents; disagreements kept with both sources)
+            fact_sheet = clarify_facts.build_fact_sheet(pack_view.get("_facts"), stage1_data.get("fact_sheet"), tender)
+            clar_window = clarify_facts.clarification_window(fact_sheet)
+
             ground_truth_header = f"""VERIFIED GROUND TRUTH (STAGE 1 FACT BASE):
 - Contracting Authority: {verified_auth}
 - Notice Status: {notice_status}
 - Contractual Structure: {contract_struct} (Prime Contractor: {prime_name or 'N/A'})
-- Explicit Technology Mentioned: {tech_stack_str}"""
+- Explicit Technology Mentioned: {tech_stack_str}
+
+{clarify_facts.known_facts_block(fact_sheet)}"""
 
             # ── STAGE 2: 8 Specialist Agents ──────────────────────────────────────────
             specialist_agents = [
@@ -6808,232 +6992,251 @@ Extract and return this JSON:
             closed_rule = ("\n8. The stored submission deadline has passed. Only raise a question if the documents show the deadline was extended."
                            if deadline_passed else "")
 
-            all_raw_questions = []
+            # Batch C3: with a tender pack (or any full notice), the sector packs and the contradiction scan
+            # replace the specialist "agents"; a market-engagement notice with nothing to read keeps the short path.
+            use_packs = (not pre_market) or pack_view.get("status") == "documents"
+            packs = clarify_packs.choose_packs(str(cpv or ""), title, description, doc_text or "") if use_packs else []
+            pack_run = None
+            if use_packs:
+                _prov, _key, _model = get_ai_credentials()  # read here: the worker threads have no request
+                pack_run = clarify_packs.generate(
+                    lambda prompt: call_chat_api(system="", user=prompt, max_tokens=6000, temperature=0.2,
+                                                 provider=_prov, api_key=_key, model=_model),
+                    tender_context=tender_context, known_facts=clarify_facts.known_facts_block(fact_sheet),
+                    packs=packs, documents_received=[d.get("name", "") for d in (pack_view.get("documents") or [])] or list(doc_names or []),
+                    sheet=fact_sheet, lang_instruction=lang_instruction, extra_rules=closed_rule)
+                if pack_run["failed"] == pack_run["calls"] and not pack_run["questions"]:
+                    # every call failed: say why (a refused key reads differently from a busy service)
+                    raise pack_run["error"] or AIServiceError("The AI service did not answer. Please try again in a minute.", 503)
+                analysis = {"executive_summary": "", "questions_table": pack_run["questions"],
+                            "questions_to_avoid": [], "submission_instructions": {}}
+            else:
+                all_raw_questions = []
 
-            def _run_specialist(agent):
-                agent_prompt = f"""You are an expert {agent["name"]} reviewing a tender on behalf of a bidding company. Your job is to identify every assumption, gap, ambiguity, or missing piece of information that a {agent["name"]} MUST know before they can accurately estimate cost, confirm deliverability, or write a compliant bid response.
+                def _run_specialist(agent):
+                    agent_prompt = f"""You are an expert {agent["name"]} reviewing a tender on behalf of a bidding company. Your job is to identify every assumption, gap, ambiguity, or missing piece of information that a {agent["name"]} MUST know before they can accurately estimate cost, confirm deliverability, or write a compliant bid response.
 
-Your specialist domain: {agent["focus"]}
-Guidance: {agent["questions_hint"]}
+    Your specialist domain: {agent["focus"]}
+    Guidance: {agent["questions_hint"]}
 
-{ground_truth_header}
+    {ground_truth_header}
 
-{tender_context}
+    {tender_context}
 
-RULES:
-1. Only raise questions about genuinely missing, ambiguous, or unclear information.
-2. If information is clearly stated in the tender, do NOT ask about it.
-3. SCOPE GROUNDING: Focus on questions relevant to your domain. For generic service/staffing tenders, focus on operational governance, commercial risks, contract terms, and deliverables rather than hallucinating un-mentioned deep data engineering.
-4. Be specific — reference the exact document section, clause, or page if available.
-5. Think commercially: if you cannot price it, you must ask.
-6. Think about risk: if it could cause a major delivery or compliance problem, you must ask.
-7. Return ONLY valid JSON. Escape all newlines as \\n inside string values.
-9. If the documents contain answers the buyer has already published (a clarification log, Q&A, update note or portal message), do NOT ask those questions again; cite the published answer instead.
-10. Priority: Critical only when the gap could make the bid non-compliant or impossible to price; most questions are High or Medium.
-11. Do not raise questions about topics this tender does not involve.{closed_rule}{pm_rule}
-{lang_instruction}
+    RULES:
+    1. Only raise questions about genuinely missing, ambiguous, or unclear information.
+    2. If information is clearly stated in the tender, do NOT ask about it.
+    3. SCOPE GROUNDING: Focus on questions relevant to your domain. For generic service/staffing tenders, focus on operational governance, commercial risks, contract terms, and deliverables rather than hallucinating un-mentioned deep data engineering.
+    4. Be specific — reference the exact document section, clause, or page if available.
+    5. Think commercially: if you cannot price it, you must ask.
+    6. Think about risk: if it could cause a major delivery or compliance problem, you must ask.
+    7. Return ONLY valid JSON. Escape all newlines as \\n inside string values.
+    9. If the documents contain answers the buyer has already published (a clarification log, Q&A, update note or portal message), do NOT ask those questions again; cite the published answer instead.
+    10. Priority: Critical only when the gap could make the bid non-compliant or impossible to price; most questions are High or Medium.
+    11. Do not raise questions about topics this tender does not involve.{closed_rule}{pm_rule}
+    {lang_instruction}
 
-Return this JSON:
-{{
-  "agent": "{agent["name"]}",
-  "questions": [
+    Return this JSON:
     {{
-      "category": "General | Technical | Data | Security | Commercial | Legal | Delivery | Reporting | Future / Support",
-      "sub_category": "specific sub-topic e.g. Azure Licensing | GDPR | Payment Terms | KPIs",
-      "reference": "Document name + section/clause/page reference, or 'Not mentioned in documents'",
-      "issue": "The specific gap, ambiguity, or missing assumption",
-      "question": "Professional clarification question suitable for submission to the buyer",
-      "priority": "Critical | High | Medium | Low",
-      "priority_reason": "Why this priority level — what risk does it represent?",
-      "bid_impact": "Business rationale: how this affects pricing, delivery, compliance, or bid strategy"
-    }}
-  ]
-}}"""
-                try:
-                    agent_response = call_chat_api(system="", user=agent_prompt, max_tokens=3000, temperature=0.1)
-                    agent_data = _parse_json_robust(agent_response)
-                    questions = agent_data.get("questions", [])
-                    for q in questions:
-                        q["agent"] = agent["name"]
-                    return agent["name"], questions
-
-                except Exception as agent_err:
-                    print(f"[Stage 2 Error] Agent {agent['name']} failed: {agent_err}")
-                    return agent["name"], []
-
-            agent_map = {}
-            with ThreadPoolExecutor(max_workers=len(specialist_agents)) as executor:
-                futures = [executor.submit(_run_specialist, agent) for agent in specialist_agents]
-                for future in as_completed(futures):
+      "agent": "{agent["name"]}",
+      "questions": [
+        {{
+          "category": "General | Technical | Data | Security | Commercial | Legal | Delivery | Reporting | Future / Support",
+          "sub_category": "specific sub-topic e.g. Azure Licensing | GDPR | Payment Terms | KPIs",
+          "reference": "Document name + section/clause/page reference, or 'Not mentioned in documents'",
+          "issue": "The specific gap, ambiguity, or missing assumption",
+          "question": "Professional clarification question suitable for submission to the buyer",
+          "priority": "Critical | High | Medium | Low",
+          "priority_reason": "Why this priority level — what risk does it represent?",
+          "bid_impact": "Business rationale: how this affects pricing, delivery, compliance, or bid strategy"
+        }}
+      ]
+    }}"""
                     try:
-                        aname, qs = future.result()
-                        agent_map[aname] = qs
-                    except Exception as err:
-                        print(f"[Stage 2 Error] Specialist thread execution error: {err}")
+                        agent_response = call_chat_api(system="", user=agent_prompt, max_tokens=3000, temperature=0.1)
+                        agent_data = _parse_json_robust(agent_response)
+                        questions = agent_data.get("questions", [])
+                        for q in questions:
+                            q["agent"] = agent["name"]
+                        return agent["name"], questions
 
-            # Stage 2 Per-Agent Diagnostics Logging
-            diag_summary = ", ".join([f"{name}: {len(qs)} Qs" for name, qs in agent_map.items()])
-            print(f"[Stage 2 Diagnostics] Specialist Yields -> {diag_summary} (Total Raw: {sum(len(qs) for qs in agent_map.values())})")
+                    except Exception as agent_err:
+                        print(f"[Stage 2 Error] Agent {agent['name']} failed: {agent_err}")
+                        return agent["name"], []
 
-            # Interleave questions round-robin across all 8 specialist agents (max 4 per agent to keep total <= 32)
-            agent_map_trimmed = {}
-            for aname, q_list in agent_map.items():
-                agent_map_trimmed[aname] = q_list[:pm_cap]
+                agent_map = {}
+                with ThreadPoolExecutor(max_workers=len(specialist_agents)) as executor:
+                    futures = [executor.submit(_run_specialist, agent) for agent in specialist_agents]
+                    for future in as_completed(futures):
+                        try:
+                            aname, qs = future.result()
+                            agent_map[aname] = qs
+                        except Exception as err:
+                            print(f"[Stage 2 Error] Specialist thread execution error: {err}")
 
-            all_raw_questions = []
-            max_len = max((len(q_list) for q_list in agent_map_trimmed.values()), default=0)
-            for i in range(max_len):
-                for aname, q_list in agent_map_trimmed.items():
-                    if i < len(q_list):
-                        all_raw_questions.append(q_list[i])
+                # Stage 2 Per-Agent Diagnostics Logging
+                diag_summary = ", ".join([f"{name}: {len(qs)} Qs" for name, qs in agent_map.items()])
+                print(f"[Stage 2 Diagnostics] Specialist Yields -> {diag_summary} (Total Raw: {sum(len(qs) for qs in agent_map.values())})")
 
-            # ── STAGE 3: Merge, Deduplicate & Finalise ──────────────────────────────
-            questions_for_merge = all_raw_questions[:32]
-            all_questions_json_trimmed = json.dumps(questions_for_merge, ensure_ascii=False)
+                # Interleave questions round-robin across all 8 specialist agents (max 4 per agent to keep total <= 32)
+                agent_map_trimmed = {}
+                for aname, q_list in agent_map.items():
+                    agent_map_trimmed[aname] = q_list[:pm_cap]
 
-            merge_prompt = f"""You are a senior Bid Manager reviewing clarification questions generated by a team of specialist consultants for this tender:
+                all_raw_questions = []
+                max_len = max((len(q_list) for q_list in agent_map_trimmed.values()), default=0)
+                for i in range(max_len):
+                    for aname, q_list in agent_map_trimmed.items():
+                        if i < len(q_list):
+                            all_raw_questions.append(q_list[i])
 
-{ground_truth_header}
-Tender: {title}
-Authority: {verified_auth}
-{company_ctx}
-{doc_ctx[:3000]}
+                # ── STAGE 3: Merge, Deduplicate & Finalise ──────────────────────────────
+                questions_for_merge = all_raw_questions[:32]
+                all_questions_json_trimmed = json.dumps(questions_for_merge, ensure_ascii=False)
 
-Below are {len(all_raw_questions)} raw questions from 8 specialist reviewers (Technical Architect, Data Engineer, Security Consultant, Commercial Consultant, Delivery Manager, Business Analyst, Legal Consultant, Procurement Specialist).
+                merge_prompt = f"""You are a senior Bid Manager reviewing clarification questions generated by a team of specialist consultants for this tender:
 
-RAW QUESTIONS:
-{all_questions_json_trimmed}
+    {ground_truth_header}
+    Tender: {title}
+    Authority: {verified_auth}
+    {company_ctx}
+    {doc_ctx[:3000]}
 
-YOUR TASKS:
-1. STRICT DEDUPLICATION: You MUST aggressively merge exact duplicates and near-duplicates. Never include multiple questions on the same underlying topic (e.g. payment milestones, contract extensions, VAT, pricing models, or security clearances must be asked EXACTLY ONCE).
-2. REAL SCOPE VERIFICATION: Verify each question against the actual tender description. If a question makes specialized domain assumptions not grounded in the tender (e.g. asking about ETL pipelines for a generic PM staffing role), DISCARD IT.
-{coverage_task}
-4. GROUP all questions into standardized categories: General, Technical, Data, Security, Commercial, Legal, Delivery, Reporting, Future / Support.
-5. PRIORITISE: within each group, Critical first, then High, Medium, Low. Explain why each question is prioritized.
-6. RENUMBER sequentially starting from 1.
-7. Write an executive summary of the key areas needing clarification.
-8. Evaluate the Tender Validation Checklist across all operational areas.
-9. Write a brief cover email/letter intro to the buyer.
-10. Extract exact submission instructions: where to submit (email/portal) and how to submit (format/deadline).
-11. Return ONLY valid JSON. Escape all newlines as \\n inside string values.
-{lang_instruction}
+    Below are {len(all_raw_questions)} raw questions from 8 specialist reviewers (Technical Architect, Data Engineer, Security Consultant, Commercial Consultant, Delivery Manager, Business Analyst, Legal Consultant, Procurement Specialist).
 
-Return this JSON structure:
-{{
-  "executive_summary": "Concise summary of main areas needing clarification and why they are critical to an accurate bid",
-  "total_questions": <number>,
-  "questions_table": [
+    RAW QUESTIONS:
+    {all_questions_json_trimmed}
+
+    YOUR TASKS:
+    1. STRICT DEDUPLICATION: You MUST aggressively merge exact duplicates and near-duplicates. Never include multiple questions on the same underlying topic (e.g. payment milestones, contract extensions, VAT, pricing models, or security clearances must be asked EXACTLY ONCE).
+    2. REAL SCOPE VERIFICATION: Verify each question against the actual tender description. If a question makes specialized domain assumptions not grounded in the tender (e.g. asking about ETL pipelines for a generic PM staffing role), DISCARD IT.
+    {coverage_task}
+    4. GROUP all questions into standardized categories: General, Technical, Data, Security, Commercial, Legal, Delivery, Reporting, Future / Support.
+    5. PRIORITISE: within each group, Critical first, then High, Medium, Low. Explain why each question is prioritized.
+    6. RENUMBER sequentially starting from 1.
+    7. Write an executive summary of the key areas needing clarification.
+    8. Evaluate the Tender Validation Checklist across all operational areas.
+    9. Write a brief cover email/letter intro to the buyer.
+    10. Extract exact submission instructions: where to submit (email/portal) and how to submit (format/deadline).
+    11. Return ONLY valid JSON. Escape all newlines as \\n inside string values.
+    {lang_instruction}
+
+    Return this JSON structure:
     {{
-      "no": 1,
-      "category": "General | Technical | Data | Security | Commercial | Legal | Delivery | Reporting | Future / Support",
-      "sub_category": "specific sub-topic",
-      "reference": "document + section reference",
-      "issue": "gap or ambiguity",
-      "question": "professional question for the buyer",
-      "priority": "Critical | High | Medium | Low",
-      "priority_reason": "why this priority and what risk it represents",
-      "bid_impact": "business rationale: impact on pricing/delivery/compliance/strategy",
-      "agent": "which specialist raised this"
-    }}
-  ],
-  "priority_questions": {{
-    "critical": ["question text 1", "question text 2"],
-    "high": ["question text 1", "question text 2"],
-    "medium": ["question text 1"],
-    "low": ["question text 1"]
-  }},
-  "questions_by_category": {{
-    "General": [1, 2],
-    "Technical": [],
-    "Data": [],
-    "Security": [],
-    "Commercial": [],
-    "Legal": [],
-    "Delivery": [],
-    "Reporting": [],
-    "Future / Support": []
-  }},
-  "checklist": {{
-    "Scope": "Fully defined | Partially defined | Not defined",
-    "Deliverables": "Measurable | Partially measurable | Not measurable",
-    "Data": "Formats/quality/ownership clear | Partially clear | Not clear",
-    "Hosting": "Infrastructure ownership clear | Partially clear | Not clear",
-    "Security": "GDPR/audit/access defined | Partially defined | Not defined",
-    "Commercial": "Budget/pricing/payment clear | Partially clear | Not clear",
-    "Legal": "Contract/liability available | Partially available | Not available",
-    "Delivery": "Governance/milestones defined | Partially defined | Not defined",
-    "Training": "Knowledge transfer specified | Partially specified | Not specified",
-    "Support": "Post-project support defined | Partially defined | Not defined",
-    "Procurement": "Evaluation/submission rules clear | Partially clear | Not clear"
-  }},
-  "questions_to_avoid": [],
-  "final_draft": "Dear Buyer, Please find enclosed our clarification questions regarding the tender.",
-  "submission_instructions": {{
-    "where_to_submit": "Specific details from documents on where to submit.",
-    "how_to_submit": "Specific format/template/method."
-  }}
-}}"""
+      "executive_summary": "Concise summary of main areas needing clarification and why they are critical to an accurate bid",
+      "total_questions": <number>,
+      "questions_table": [
+        {{
+          "no": 1,
+          "category": "General | Technical | Data | Security | Commercial | Legal | Delivery | Reporting | Future / Support",
+          "sub_category": "specific sub-topic",
+          "reference": "document + section reference",
+          "issue": "gap or ambiguity",
+          "question": "professional question for the buyer",
+          "priority": "Critical | High | Medium | Low",
+          "priority_reason": "why this priority and what risk it represents",
+          "bid_impact": "business rationale: impact on pricing/delivery/compliance/strategy",
+          "agent": "which specialist raised this"
+        }}
+      ],
+      "priority_questions": {{
+        "critical": ["question text 1", "question text 2"],
+        "high": ["question text 1", "question text 2"],
+        "medium": ["question text 1"],
+        "low": ["question text 1"]
+      }},
+      "questions_by_category": {{
+        "General": [1, 2],
+        "Technical": [],
+        "Data": [],
+        "Security": [],
+        "Commercial": [],
+        "Legal": [],
+        "Delivery": [],
+        "Reporting": [],
+        "Future / Support": []
+      }},
+      "checklist": {{
+        "Scope": "Fully defined | Partially defined | Not defined",
+        "Deliverables": "Measurable | Partially measurable | Not measurable",
+        "Data": "Formats/quality/ownership clear | Partially clear | Not clear",
+        "Hosting": "Infrastructure ownership clear | Partially clear | Not clear",
+        "Security": "GDPR/audit/access defined | Partially defined | Not defined",
+        "Commercial": "Budget/pricing/payment clear | Partially clear | Not clear",
+        "Legal": "Contract/liability available | Partially available | Not available",
+        "Delivery": "Governance/milestones defined | Partially defined | Not defined",
+        "Training": "Knowledge transfer specified | Partially specified | Not specified",
+        "Support": "Post-project support defined | Partially defined | Not defined",
+        "Procurement": "Evaluation/submission rules clear | Partially clear | Not clear"
+      }},
+      "questions_to_avoid": [],
+      "final_draft": "Dear Buyer, Please find enclosed our clarification questions regarding the tender.",
+      "submission_instructions": {{
+        "where_to_submit": "Specific details from documents on where to submit.",
+        "how_to_submit": "Specific format/template/method."
+      }}
+    }}"""
 
-            try:
-                merge_response = call_chat_api(system="", user=merge_prompt, max_tokens=4000, temperature=0.0)
-                analysis = _parse_json_robust(merge_response)
-                if isinstance(analysis, list) and len(analysis) > 0:
-                    analysis = {"questions_table": analysis}
+                try:
+                    merge_response = call_chat_api(system="", user=merge_prompt, max_tokens=4000, temperature=0.0)
+                    analysis = _parse_json_robust(merge_response)
+                    if isinstance(analysis, list) and len(analysis) > 0:
+                        analysis = {"questions_table": analysis}
 
-                if isinstance(analysis, dict):
-                    if not analysis.get("questions_table"):
-                        for alt_key in ["questions", "items", "clarifications", "questions_list", "table"]:
-                            if analysis.get(alt_key) and isinstance(analysis[alt_key], list):
-                                analysis["questions_table"] = analysis[alt_key]
-                                break
-                    if analysis.get("questions_table"):
-                        analysis["total_questions"] = len(analysis["questions_table"])
+                    if isinstance(analysis, dict):
+                        if not analysis.get("questions_table"):
+                            for alt_key in ["questions", "items", "clarifications", "questions_list", "table"]:
+                                if analysis.get(alt_key) and isinstance(analysis[alt_key], list):
+                                    analysis["questions_table"] = analysis[alt_key]
+                                    break
+                        if analysis.get("questions_table"):
+                            analysis["total_questions"] = len(analysis["questions_table"])
 
-                if not isinstance(analysis, dict) or not analysis.get("questions_table") or len(analysis["questions_table"]) < 1:
-                    raise ValueError(f"Merge returned invalid JSON or empty questions table")
-            except Exception as merge_err:
-                print(f"[Merge Stage] Note: {merge_err}. Assembling directly from {len(all_raw_questions)} raw agent questions.")
-                priority_order = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3}
-                all_raw_questions.sort(key=lambda q: priority_order.get(q.get("priority", "Medium"), 2))
-                for i, q in enumerate(all_raw_questions, 1):
-                    q["no"] = i
-                by_cat = {}
-                for q in all_raw_questions:
-                    cat = q.get("category", "General")
-                    by_cat.setdefault(cat, [])
-                    by_cat[cat].append(q["no"])
-                pq = {"critical": [], "high": [], "medium": [], "low": []}
-                for q in all_raw_questions:
-                    p = q.get("priority", "Medium").lower()
-                    if p in pq:
-                        pq[p].append(q.get("question", ""))
-                analysis = {
-                    "executive_summary": f"Multi-agent advisory analysis generated {len(all_raw_questions)} clarification questions across {len(by_cat)} categories.",
-                    "total_questions": len(all_raw_questions),
-                    "questions_table": all_raw_questions,
-                    "priority_questions": pq,
-                    "questions_by_category": by_cat,
-                    "checklist": {
-                        "Scope": "Partially defined",
-                        "Deliverables": "Partially measurable",
-                        "Data": "Partially clear",
-                        "Hosting": "Partially clear",
-                        "Security": "Partially defined",
-                        "Commercial": "Partially clear",
-                        "Legal": "Partially available",
-                        "Delivery": "Partially defined"
-                    },
-                    "questions_to_avoid": [],
-                    "final_draft": f"Dear {authority},\n\nFollowing our review of the tender documents for '{title}', we wish to submit the following clarification questions:\n\n" + "\n".join([f"{q['no']}. [{q.get('category','General')}] {q.get('question','')}" for q in all_raw_questions]) + "\n\nWe look forward to your response.\n\nYours sincerely,\n" + (company or "[NEEDS INPUT: legal company name]"),
-                    "submission_instructions": {
-                        "where_to_submit": "Not specified in tender documents",
-                        "how_to_submit": "Not specified in tender documents"
+                    if not isinstance(analysis, dict) or not analysis.get("questions_table") or len(analysis["questions_table"]) < 1:
+                        raise ValueError(f"Merge returned invalid JSON or empty questions table")
+                except Exception as merge_err:
+                    print(f"[Merge Stage] Note: {merge_err}. Assembling directly from {len(all_raw_questions)} raw agent questions.")
+                    priority_order = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3}
+                    all_raw_questions.sort(key=lambda q: priority_order.get(q.get("priority", "Medium"), 2))
+                    for i, q in enumerate(all_raw_questions, 1):
+                        q["no"] = i
+                    by_cat = {}
+                    for q in all_raw_questions:
+                        cat = q.get("category", "General")
+                        by_cat.setdefault(cat, [])
+                        by_cat[cat].append(q["no"])
+                    pq = {"critical": [], "high": [], "medium": [], "low": []}
+                    for q in all_raw_questions:
+                        p = q.get("priority", "Medium").lower()
+                        if p in pq:
+                            pq[p].append(q.get("question", ""))
+                    analysis = {
+                        "executive_summary": f"Multi-agent advisory analysis generated {len(all_raw_questions)} clarification questions across {len(by_cat)} categories.",
+                        "total_questions": len(all_raw_questions),
+                        "questions_table": all_raw_questions,
+                        "priority_questions": pq,
+                        "questions_by_category": by_cat,
+                        "checklist": {
+                            "Scope": "Partially defined",
+                            "Deliverables": "Partially measurable",
+                            "Data": "Partially clear",
+                            "Hosting": "Partially clear",
+                            "Security": "Partially defined",
+                            "Commercial": "Partially clear",
+                            "Legal": "Partially available",
+                            "Delivery": "Partially defined"
+                        },
+                        "questions_to_avoid": [],
+                        "final_draft": f"Dear {authority},\n\nFollowing our review of the tender documents for '{title}', we wish to submit the following clarification questions:\n\n" + "\n".join([f"{q['no']}. [{q.get('category','General')}] {q.get('question','')}" for q in all_raw_questions]) + "\n\nWe look forward to your response.\n\nYours sincerely,\n" + (company or "[NEEDS INPUT: legal company name]"),
+                        "submission_instructions": {
+                            "where_to_submit": "Not specified in tender documents",
+                            "how_to_submit": "Not specified in tender documents"
+                        }
                     }
-                }
 
             # Python-level post-processing: Enforce hard deduplication and 30-item hard cap
-            if isinstance(analysis, dict) and analysis.get("questions_table"):
-                q_table = analysis["questions_table"]
+            if isinstance(analysis, dict) and (analysis.get("questions_table") or pack_run is not None):
+                q_table = analysis.get("questions_table") or []
                 seen_texts = set()
                 deduped_q = []
                 for q in q_table:
@@ -7058,18 +7261,54 @@ Return this JSON structure:
                     else:
                         deduped_q.append(q)
 
-                deduped_q = deduped_q[:pm_total]
-                for idx, q in enumerate(deduped_q, 1):
-                    if isinstance(q, dict):
+                if pack_run is None:
+                    deduped_q = deduped_q[:pm_total]  # the packs have no cap (spec stage 6)
+                pre_dropped = []
+                if pack_run is not None:
+                    deduped_q, pre_dropped = clarify_packs.screen(
+                        [q for q in deduped_q if isinstance(q, dict)], packs, doc_text or "")
+                # Batch C2: drop what the pack already answers, reword what it partly answers (stage 5)
+                checked = clarify_facts.check_answered(
+                    [q for q in deduped_q if isinstance(q, dict)], pack_view.get("_documents"), fact_sheet,
+                    lambda prompt: call_chat_api(system="", user=prompt, max_tokens=3500, temperature=0.0))
+                deduped_q = checked["kept"]
+                answered_list = [a for a in (analysis.get("questions_to_avoid") or []) if isinstance(a, dict)]
+                analysis["questions_to_avoid"] = answered_list + checked["answered"]
+                analysis["answered_check"] = {"checked": checked["checked"], "dropped": len(checked["answered"]),
+                                              "against_documents": checked["by_model"]}
+                if pack_run is not None:
+                    fin = clarify_packs.finalise(deduped_q, packs, doc_text or "")
+                    deduped_q = fin["questions"]
+                    cov = clarify_packs.coverage(deduped_q, pack_run["nothing_to_ask"], pack_run["headings"])
+                    analysis["coverage"] = cov
+                    analysis["packs"] = [{"id": p, "label": clarify_packs.PACKS[p]["label"]} for p in packs]
+                    analysis["dropped"] = pre_dropped + fin["dropped"]
+                    analysis["send_first"] = [q["ref"] for q in deduped_q if q.get("send_first")]
+                    analysis["executive_summary"] = clarify_packs.summary_text(
+                        deduped_q, cov, packs, notice_only=notice_only)
+                    analysis.pop("checklist", None)
+                else:
+                    for idx, q in enumerate(deduped_q, 1):
                         q["no"] = idx
                 analysis["questions_table"] = deduped_q
                 analysis["total_questions"] = len(deduped_q)
+                # Batch C5: the summary's count is the list's count
+                analysis["executive_summary"] = clarify_packs.align_count(analysis.get("executive_summary") or "", len(deduped_q))
+                # the overview lists only what is in the table, so the counts agree
+                analysis["priority_questions"] = {
+                    p: [q.get("question", "") for q in deduped_q if str(q.get("priority", "Medium")).lower() == p]
+                    for p in ("critical", "high", "medium", "low")}
+                analysis["questions_by_category"] = {}
+                for q in deduped_q:
+                    analysis["questions_by_category"].setdefault(q.get("category") or "General", []).append(q["no"])
 
                 # Programmatically generate full final_draft clarification document
                 auth_name = verified_auth if verified_auth and verified_auth != "Unknown Authority" else (authority or "Contracting Authority")
                 comp_name = company or "[NEEDS INPUT: legal company name]"
-                letter_lines = [
-                    f"Dear {auth_name},",
+                # To the address the ITT names for questions (spec 6, rule 1), and to its named contact
+                head_lines, greeting = clarify_facts.email_lines(clar_window, auth_name)
+                letter_lines = head_lines + ([""] if head_lines else []) + [
+                    greeting if not pre_market else f"Dear {auth_name},",
                     "",
                     (f"Following the market engagement notice for '{title}', {comp_name} would like to raise the following questions at the briefing, or in writing beforehand if you prefer:"
                      if pre_market else
@@ -7082,13 +7321,13 @@ Return this JSON structure:
                         analysis["submission_instructions"] = {
                             "where_to_submit": "At the market briefing, or by email to the contacts named in the notice. The buyer does not administer a notice through the portal.",
                             "how_to_submit": "Short written questions by email, or ask them live at the briefing."}
-                for q in deduped_q:
-                    if isinstance(q, dict):
-                        q_no = q.get("no", "")
-                        q_cat = q.get("category", "General")
-                        q_txt = q.get("question", "")
-                        letter_lines.append(f"{q_no}. [{q_cat}] {q_txt}")
-                        letter_lines.append("")
+                if pack_run is not None:
+                    letter_lines += clarify_packs.letter_body(deduped_q)
+                else:
+                    for q in deduped_q:
+                        if isinstance(q, dict):
+                            letter_lines.append(f"{q.get('no', '')}. {q.get('question', '')}")
+                            letter_lines.append("")
                 letter_lines.append("We look forward to your response.")
                 letter_lines.append("")
                 letter_lines.append("Yours sincerely,")
@@ -7143,16 +7382,47 @@ Return this JSON structure:
 
             # What was read travels with the result, so a cached or reopened analysis still shows it
             if pack_view:
-                analysis["pack"] = pack_view
+                analysis["pack"] = clarify_facts.strip_private(pack_view)
+            analysis["fact_sheet"] = fact_sheet
+            analysis["clarification_window"] = clar_window
+            ch = clar_window.get("channel") or {}
+            if ch and not pre_market:
+                sub_inst["where_to_submit"] = (
+                    f"By email to {', '.join(ch['addresses'])}" if ch["kind"] == "email" else f"Through {ch['text']}"
+                ) + f" (from {ch['source']})" + (f", before {clar_window['deadline']}" if clar_window.get("deadline") else "") + "."
+            # The window has closed: the questions become assumptions for the tender itself (stage 7)
+            if clar_window.get("status") == "closed" and not pre_market:
+                analysis["mode"] = "assumptions"
+                analysis["assumptions_draft"] = clarify_facts.assumptions_text(
+                    analysis.get("questions_table") or [], title,
+                    ((fact_sheet.get("buyer_reference") or {}).get("values") or [{}])[0].get("value", ""),
+                    clar_window["deadline"])
+
+            # Batch C5: a run on the notice alone costs less (spec: reduced charge for notice-only runs)
+            credits_used = CREDIT_COST_ANALYSE
+            if notice_only and CREDIT_COST_ANALYSE_NOTICE < CREDIT_COST_ANALYSE:
+                if _credit_back(username, CREDIT_COST_ANALYSE - CREDIT_COST_ANALYSE_NOTICE, "analyse_notice_only"):
+                    credits_used = CREDIT_COST_ANALYSE_NOTICE
+            analysis["credits_used"] = credits_used
+            analysis["notice_only"] = notice_only
+
+            # Batch C4: the notice number for the email, and the tracking fields of every question
+            _nid = (pack_view.get("_facts") or {}).get("notice_id") or (
+                str(resource_id) if re.match(r"^\d{6}-\d{4}$", str(resource_id or "")) else "")
+            analysis["notice"] = {"notice_id": _nid, "url": pack_view.get("notice_url") or ""}
+            clarify_outputs.ensure_fields([q for q in analysis.get("questions_table") or [] if isinstance(q, dict)],
+                                          clar_window.get("status") or "")
 
             # Save to database cache
+            analysis_id = None
             try:
                 conn = get_db_connection()
                 cursor = conn.cursor()
                 cursor.execute(
-                    "INSERT INTO analyses (username, source, resource_id, tender_title, company, files_json, type, analysis_json) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                    "INSERT INTO analyses (username, source, resource_id, tender_title, company, files_json, type, analysis_json) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
                     (username, source, resource_id, clean_history_title(title, HISTORY_TITLE_FALLBACK), company, files_json, analysis_type, json.dumps(analysis))
                 )
+                analysis_id = cursor.fetchone()[0]
                 conn.commit()
                 cursor.close()
                 conn.close()
@@ -7162,13 +7432,19 @@ Return this JSON structure:
             return jsonify({
                 "ok": True,
                 "analysis": analysis,
+                "analysis_id": analysis_id,
                 "docs_used": doc_names,
                 "docs_found": len(doc_names),
+                "credits_used": credits_used,
             })
         except Exception as exc:  # noqa: BLE001
-            if isinstance(exc, AIServiceError):
-                return jsonify({"ok": False, "error": str(exc)}), exc.status_code
-            return jsonify({"ok": False, "error": str(exc)}), 500
+            # Batch C5: a plain-English message, and always a 5xx so the charge is refunded (a 401 or 429 from the AI
+            # provider used to keep the credits)
+            from tender_app.run_errors import friendly, status_for
+            message, hint = friendly(exc, "The analysis")
+            print(f"[analyse] failed for {resource_id}: {type(exc).__name__}: {exc}")
+            return jsonify({"ok": False, "error": message, "hint": hint, "detail": str(exc)[:300],
+                            "credits_used": 0}), status_for(exc)
 
     @app.post("/api/summary")
     @rate_limit(40, 3600)
@@ -8754,6 +9030,14 @@ Return ONLY this JSON structure:
                                "Do not propose submitting clarification questions.\n") if tender_closed else ""
                 if tender_closed:
                     yield json.dumps({"status": "progress", "stage": 1, "message": f"Warning: this tender's deadline ({effective_deadline.strftime('%d/%m/%Y')}) has passed."}) + "\n"
+                # Batch C4: the buyer's answers to our own clarification questions count as published clarifications
+                _ours = _our_clarification_answers(username, source, resource_id)
+                if _ours:
+                    _pub = [c for c in (stage1_result.get("published_clarifications") or []) if isinstance(c, dict)]
+                    _have = {str(c.get("question") or "").strip() for c in _pub}
+                    stage1_result["published_clarifications"] = _pub + [c for c in _ours if c["question"] not in _have]
+                    stage1_json_str = json.dumps(stage1_result, indent=2)
+                    yield json.dumps({"status": "progress", "stage": 1, "message": f"Using the buyer's answers to {len(_ours)} of your clarification question{'s' if len(_ours) != 1 else ''}."}) + "\n"
                 published_clar = clarifications_block(stage1_result)
 
                 # Stages already passed: clarification deadline, expression-of-interest window, samples, site

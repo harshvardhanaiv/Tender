@@ -747,7 +747,7 @@ async function loadCurrentUser() {
 
     state.creditBalance = data.balance ?? state.creditBalance;
     state.plan = data.plan || state.plan || "free";
-    if (data.costs && typeof data.costs === "object") state.creditCosts = data.costs;
+    if (data.costs && typeof data.costs === "object") { state.creditCosts = data.costs; refreshAnalyseButtons(); }
     if (state.creditBalance != null) {
       lsSet("tf_credit_balance", state.creditBalance);
     }
@@ -11255,7 +11255,7 @@ function openAnalyseModal(row) {
   const btnRun = $("btnRunAnalysis");
   if (btnRun) {
     btnRun.disabled = false;
-    btnRun.textContent = "🔍 Run Clarification Analysis";
+    btnRun.textContent = analyseRunLabel();
     btnRun.classList.remove("hidden");
   }
   $("btnReRunSummary")?.classList.add("hidden");
@@ -11344,7 +11344,7 @@ function closeAnalyseModal() {
   const btnRun = $("btnRunAnalysis");
   if (btnRun) {
     btnRun.disabled = false;
-    btnRun.textContent = "🔍 Run Clarification Analysis";
+    btnRun.textContent = analyseRunLabel();
     btnRun.classList.remove("hidden");
   }
   _analyseRow = null;
@@ -11431,7 +11431,7 @@ async function openSummaryModal(row, isRefresh = false) {
     const res = await fetch(`/api/summary${langParam}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tender: activeRow, refresh: isRefresh, company: (getActiveProfile()?.name || "").trim() }),
+      body: JSON.stringify({ tender: activeRow, refresh: isRefresh, company: (($("companyName")?.value || "") || getActiveProfile()?.name || "").trim() }),
     });
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || "Failed to generate summary");
@@ -11513,7 +11513,7 @@ function renderSummary(s, row) {
 
 async function runAnalysis() {
   if (!_analyseRow) return;
-  if (!(await confirmFitBeforeSpend(_analyseRow, "The clarification analysis"))) return;
+  if (!(await confirmFitBeforeSpend(_analyseRow, "The clarification analysis", $("analyseCompanyProfileSelect")?.value || ""))) return;
   const company = ($("companyName")?.value || "").trim();
   const files = state.uploadedFiles || [];
 
@@ -11616,9 +11616,10 @@ async function executeAnalysisTask(task) {
       body: JSON.stringify({ tender: task.row, company: task.company, files: task.files }),
     });
     const data = await res.json();
-    if (!data.ok) throw new Error(data.error || "Analysis failed");
+    if (!data.ok) throw analyseError(data, res.status);
 
     task.analysis = data.analysis;
+    if (data.analysis_id) task.analysis._id = data.analysis_id;  // batch C4: the cards save to this run
     task.docs_found = data.docs_found || 0;
     task.docs_used = data.docs_used || [];
     task.elapsedSeconds = (Date.now() - task.startTime) / 1000;
@@ -11635,7 +11636,7 @@ async function executeAnalysisTask(task) {
       if (btnReRun) {
         btnReRun.classList.remove("hidden");
         btnReRun.disabled = false;
-        btnReRun.textContent = "🔄 Re-run Analysis";
+        btnReRun.textContent = analyseRunLabel(true);
         btnReRun.onclick = () => {
           reRunAnalysis(task.row, task.company, task.files);
         };
@@ -11646,11 +11647,13 @@ async function executeAnalysisTask(task) {
     task.elapsedSeconds = (Date.now() - task.startTime) / 1000;
     task.status = "failed";
     task.error = String(err.message || err);
+    task.errorHint = err.hint || "";
+    task.errorKind = err.kind || "";
     updateTasksUI();
     if (_activeModalTaskId === task.id) {
       $("modalBody").innerHTML = `
         <div style="background:#fef2f2;border:1px solid #fca5a5;padding:16px;border-radius:8px;margin-top:10px;">
-          <p style="color:#b91c1c;margin:0 0 12px 0;font-weight:600;font-size:14px;line-height:1.5;">Error: ${esc(task.error)}</p>
+          ${analyseErrorHtml(task)}
           <button id="btnRetryAnalysis" class="btn btn--primary" style="display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:6px 14px;">🔄 Retry Analysis</button>
         </div>`;
       $("btnRetryAnalysis")?.addEventListener("click", () => {
@@ -11659,7 +11662,7 @@ async function executeAnalysisTask(task) {
       const btn = $("btnRunAnalysis");
       if (btn) {
         btn.disabled = false;
-        btn.textContent = "🔍 Run Clarification Analysis";
+        btn.textContent = analyseRunLabel();
       }
     }
   } finally {
@@ -11772,6 +11775,8 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
   } else {
     html += `<div class="analysis-doc-badge analysis-doc-badge--none">ℹ️ No tender documents found on portal — analysis based on tender description</div>`;
   }
+  html += clarificationWindowHtml(a);
+  html += factSheetHtml(a.fact_sheet);
 
   if (a.submission_instructions) {
     const where = a.submission_instructions.where_to_submit || "Not specified in the tender documents";
@@ -11806,8 +11811,11 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
     </div>`;
   }
 
+  // Batch C3: what the sector packs checked, heading by heading (replaces the old checklist)
+  if (a.coverage && a.coverage.length) html += coverageHtml(a);
+
   // Validation Checklist Matrix
-  if (a.checklist && Object.keys(a.checklist).length > 0) {
+  if (!a.coverage && a.checklist && Object.keys(a.checklist).length > 0) {
     html += `<div class="analysis-section">
       <h3>📋 Tender Validation Checklist</h3>
       <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin-top: 8px;">`;
@@ -11832,17 +11840,22 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
     html += `</div></div>`;
   }
 
+  // Batch C4: a run with refs (P1, E1 ...) gets editable question cards; older runs keep the table
+  const cardRun = isClarCardRun(a);
+  if (cardRun) html += clarCardsHtml(a);
+
   // Clarification Questions Table
-  if (a.questions_table && a.questions_table.length) {
+  if (!cardRun && a.questions_table && a.questions_table.length) {
     html += `<div class="analysis-section">
-      <h3>Clarification Questions (${a.questions_table.length})</h3>
+      <h3>${a.mode === "assumptions" ? "Questions, kept as assumptions" : "Clarification Questions"} (${a.questions_table.length})</h3>
+      ${a.answered_check && a.answered_check.dropped ? `<p class="clar-answered-note">${a.answered_check.dropped} question${a.answered_check.dropped === 1 ? " was" : "s were"} dropped because the ${a.answered_check.against_documents ? "tender pack" : "notice"} already answers ${a.answered_check.dropped === 1 ? "it" : "them"}: see "Already answered in the documents" below.</p>` : ""}
       <div style="overflow-x: auto;">
         <table class="clarification-table">
           <thead>
             <tr>
               <th style="width: 40px; text-align: center;">No.</th>
               <th style="width: 85px; text-align: center;">Priority</th>
-              <th style="width: 140px;">Category & Agent</th>
+              <th style="width: 140px;">${a.coverage ? "Heading" : "Category & Agent"}</th>
               <th style="width: 140px;">Reference</th>
               <th>Issue / Gap Identified</th>
               <th>Clarification Question</th>
@@ -11866,7 +11879,7 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
       const rationaleText = q.bid_impact || q.priority_reason || "";
 
       html += `<tr>
-        <td style="font-weight: 700; text-align: center;">${esc(q.no)}</td>
+        <td style="font-weight: 700; text-align: center;">${esc(q.ref || q.no)}${q.send_first ? `<div class="clar-send-first" title="One of the ten that matter most">Send first</div>` : ""}</td>
         <td style="text-align: center;">
           <span style="display:inline-block;padding:2px 6px;border-radius:4px;font-size:9.5px;font-weight:800;text-transform:uppercase;${priorityStyle}">${esc(q.priority || "Medium")}</span>
         </td>
@@ -11876,14 +11889,15 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
           ${agentBadge}
         </td>
         <td style="font-style: italic; color: #475569;">${esc(q.reference)}</td>
-        <td>${esc(q.issue)}</td>
-        <td style="font-weight: 600; color: #1e3a8a;">${esc(q.question)}</td>
+        <td>${q.origin === "contradiction" ? `<span class="clar-contra">Contradiction</span> ` : ""}${esc(q.issue)}${q.quote ? `<div class="clar-quote">“${esc(q.quote)}”</div>` : ""}</td>
+        <td style="font-weight: 600; color: #1e3a8a;">${esc(q.question)}${q.check ? `<div class="clar-check" title="${esc(q.original_question || "")}">Reworded: the pack partly answers this</div>` : ""}${a.mode === "assumptions" && q.assumption_if_unanswered ? `<div class="clar-assume">Assumption: ${esc(q.assumption_if_unanswered)}</div>` : ""}</td>
         <td style="font-size: 11px; color: #334155;">${esc(rationaleText)}</td>
       </tr>`;
     });
     html += `</tbody>
         </table>
       </div>
+      ${a.dropped && a.dropped.length ? `<details class="clar-dropped"><summary>Not sent (${a.dropped.length}): no source in the documents, or outside this tender's sector</summary><ul>${a.dropped.map(d => `<li>${esc(d.question)} <span class="muted">(${esc(d.reason)})</span></li>`).join("")}</ul></details>` : ""}
     </div>`;
   }
 
@@ -11928,7 +11942,7 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
   // Questions to Avoid
   if (a.questions_to_avoid && a.questions_to_avoid.length) {
     html += `<div class="analysis-section">
-      <h3>Questions to Avoid (Already Answered in Documents)</h3>
+      <h3>Already answered in the documents (${a.questions_to_avoid.length}): not sent</h3>
       <div class="avoid-box">`;
     a.questions_to_avoid.forEach(q => {
       html += `<div class="avoid-item">
@@ -11942,8 +11956,23 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
     html += `</div></div>`;
   }
 
+  // The window has closed: the assumptions for the tender come first; the email stays one click away
+  if (a.mode === "assumptions") {
+    html += `<div class="analysis-section">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+        <h3 style="margin: 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted);">Tender assumptions</h3>
+        <button type="button" id="btnCopyAssumptions" class="btn btn--small" style="padding: 4px 8px; font-size: 11px; border-radius: 6px; font-weight: 600;">📋 Copy assumptions</button>
+      </div>
+      ${a.assumptions_draft ? `<div class="draft-box" id="assumptionsBox">${esc(a.assumptions_draft)}</div>`
+        : `<p class="clar-answered-note">No assumptions could be written for this run. Run the analysis again to get them.</p>`}
+      <details class="clar-email-anyway"><summary>Show the clarification email anyway</summary>`;
+  }
+  if (cardRun) {
+    html += clarOutputsHtml(a);
+    setTimeout(() => loadClarOutputs(a), 0);
+  }
   // Final Recommended Clarification Document (Draft Letter)
-  if (a.final_draft) {
+  if (a.final_draft && !(cardRun && a._id)) {
     html += `<div class="analysis-section">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
         <h3 style="margin: 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted);">Final Recommended Clarification Document</h3>
@@ -11955,13 +11984,363 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
       <div class="draft-box" id="draftBox">${esc(a.final_draft)}</div>
     </div>`;
   }
+  if (a.mode === "assumptions") html += `</details></div>`;
 
   return html;
+}
+
+// ── Batch C4: question cards, the email / portal text / Excel log, and tracking (spec stage 7, section 6) ──
+function isClarCardRun(a) {
+  const qs = (a && a.questions_table) || [];
+  return qs.length > 0 && qs.every(q => q && q.ref);
+}
+
+const CLAR_STATUS = { draft: "Draft", sent: "Sent", answered: "Answered" };
+
+function fmtClarDate(iso) {
+  const d = new Date(String(iso) + "T12:00:00");
+  return isNaN(d) ? String(iso) : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+
+function clarStatusPill(q) {
+  const s = q.status || "draft";
+  const when = s === "sent" && q.sent_on ? ` ${fmtClarDate(q.sent_on)}` : s === "answered" && q.answered_on ? ` ${fmtClarDate(q.answered_on)}` : "";
+  return `<span class="clar-status clar-status--${esc(s)}">${CLAR_STATUS[s] || "Draft"}${esc(when)}</span>`;
+}
+
+function clarCardHtml(a, q) {
+  const p = (q.priority || "Medium").toLowerCase();
+  const ed = a._id ? "" : "disabled";
+  const link = a.notice && a.notice.url ? ` <a href="${esc(a.notice.url)}" target="_blank" rel="noopener">Open the notice and documents ↗</a>` : "";
+  return `<details class="clar-card clar-card--${esc(q.status || "draft")}${q.include === false ? " clar-card--off" : ""}" data-ref="${esc(q.ref)}">
+    <summary>
+      <input type="checkbox" class="clar-inc" data-ref="${esc(q.ref)}" ${q.include === false ? "" : "checked"} ${ed} title="Include in the email and the log" aria-label="Include ${esc(q.ref)}" />
+      <strong class="clar-card__ref">${esc(q.ref)}</strong>
+      <span class="clar-prio clar-prio--${esc(p)}">${esc(q.priority || "Medium")}</span>
+      ${q.send_first ? `<span class="clar-send-first">Send first</span>` : ""}
+      ${q.origin === "contradiction" ? `<span class="clar-contra">Contradiction</span>` : ""}
+      <span class="clar-card__q">${esc(q.question)}</span>
+      ${clarStatusPill(q)}
+    </summary>
+    <div class="clar-card__body">
+      <div class="clar-card__src"><strong>${esc(q.reference || "")}</strong>${link}</div>
+      ${q.quote ? `<blockquote class="clar-card__quote">“${esc(q.quote)}”</blockquote>` : ""}
+      ${q.issue ? `<div><strong>Issue:</strong> ${esc(q.issue)}</div>` : ""}
+      ${q.why_it_matters || q.bid_impact ? `<div><strong>Why it matters:</strong> ${esc(q.why_it_matters || q.bid_impact)}</div>` : ""}
+      ${q.assumption_if_unanswered ? `<div><strong>Our assumption if unanswered:</strong> ${esc(q.assumption_if_unanswered)}</div>` : ""}
+      ${q.check ? `<div class="clar-check" title="${esc(q.original_question || "")}">Reworded: the pack partly answers this</div>` : ""}
+      <label class="clar-card__label">Question (edit the wording; the ref stays ${esc(q.ref)})
+        <textarea class="clar-edit" data-ref="${esc(q.ref)}" rows="3" ${ed}>${esc(q.question)}</textarea></label>
+      <div class="clar-card__track">
+        <label>Status
+          <select class="clar-status-sel" data-ref="${esc(q.ref)}" ${ed}>
+            ${Object.entries(CLAR_STATUS).map(([k, v]) => `<option value="${k}" ${(q.status || "draft") === k ? "selected" : ""}>${v}</option>`).join("")}
+          </select></label>
+        <span class="muted clar-card__sent">${q.sent_on ? `Sent ${esc(fmtClarDate(q.sent_on))}${q.batch ? ` (batch ${esc(q.batch)})` : ""}` : ""}</span>
+      </div>
+      <label class="clar-card__label">Buyer's answer (paste it here: the question becomes Answered and the answer is used in the Bid response)
+        <textarea class="clar-answer" data-ref="${esc(q.ref)}" rows="2" ${ed} placeholder="Paste the buyer's answer">${esc(q.answer || "")}</textarea></label>
+      <label class="clar-card__label">Impact on our bid
+        <input type="text" class="clar-impact" data-ref="${esc(q.ref)}" value="${esc(q.impact || "")}" ${ed} /></label>
+    </div>
+  </details>`;
+}
+
+function clarCardsHtml(a) {
+  const qs = a.questions_table;
+  const groups = [];
+  for (const q of qs) {
+    const g = q.group_title || q.category || "Questions";
+    let last = groups[groups.length - 1];
+    if (!last || last.title !== g) groups.push(last = { title: g, items: [] });
+    last.items.push(q);
+  }
+  const closing = a.clarification_window && a.clarification_window.status === "closing";
+  const dis = a._id ? "" : "disabled";
+  return `<div class="analysis-section clar-cards" id="clarCards">
+    <h3>${a.mode === "assumptions" ? "Questions, kept as assumptions" : "Clarification questions"} (${qs.length})</h3>
+    ${a.answered_check && a.answered_check.dropped ? `<p class="clar-answered-note">${a.answered_check.dropped} question${a.answered_check.dropped === 1 ? " was" : "s were"} dropped because the ${a.answered_check.against_documents ? "tender pack" : "notice"} already answers ${a.answered_check.dropped === 1 ? "it" : "them"}: see "Already answered in the documents" below.</p>` : ""}
+    ${closing ? `<p class="clar-answered-note">Less than 48 hours left: only the "Send first" questions are ticked.</p>` : ""}
+    ${a._id ? "" : `<p class="clar-answered-note">This run was not saved, so the cards cannot be edited. Run the analysis again to track the questions.</p>`}
+    <div class="clar-cards__bar">
+      <button type="button" class="btn btn--small" data-clar-all="all" ${dis}>Tick all</button>
+      <button type="button" class="btn btn--small" data-clar-all="first" ${dis}>Tick "Send first" only</button>
+      <button type="button" class="btn btn--small" data-clar-expand="1">Expand all</button>
+    </div>
+    ${groups.map(g => `<div class="clar-group"><h4>${esc(g.title)}</h4>${g.items.map(q => clarCardHtml(a, q)).join("")}</div>`).join("")}
+    ${a.dropped && a.dropped.length ? `<details class="clar-dropped"><summary>Not sent (${a.dropped.length}): no source in the documents, or outside this tender's sector</summary><ul>${a.dropped.map(d => `<li>${esc(d.question)} <span class="muted">(${esc(d.reason)})</span></li>`).join("")}</ul></details>` : ""}
+  </div>`;
+}
+
+function clarOutputsHtml(a) {
+  const dis = a._id ? "" : "disabled";
+  return `<div class="analysis-section clar-out" id="clarOutputs">
+    <h3>Send the questions</h3>
+    <p class="clar-packs" id="clarOutCounts">Built from the ticked questions that have not been sent yet.</p>
+    <div class="clar-out__tabs" role="tablist">
+      <button type="button" class="pill clar-out__tab is-active" data-clar-tab="email">Email</button>
+      <button type="button" class="pill clar-out__tab" data-clar-tab="portal">Portal text</button>
+      <button type="button" class="pill clar-out__tab" data-clar-tab="log">Excel log</button>
+      <button type="button" class="pill clar-out__tab" data-clar-tab="import">Buyer's answers</button>
+    </div>
+    <div class="clar-out__pane" data-clar-pane="email">
+      <div class="clar-out__actions">
+        <button type="button" class="btn btn--small" id="btnClarCopyEmail">📋 Copy email</button>
+        <a class="btn btn--small" id="btnClarMailto" href="#" target="_blank" rel="noopener">✉ Open in email app</a>
+        <button type="button" class="btn btn--small btn--primary" id="btnClarMarkSent" ${dis}>Mark the ticked questions as sent</button>
+      </div>
+      <div class="draft-box" id="clarEmailBox">${esc(a.final_draft || "")}</div>
+    </div>
+    <div class="clar-out__pane hidden" data-clar-pane="portal">
+      <div class="clar-out__actions"><label>Characters per message <input type="number" id="clarPortalLimit" min="300" step="100" value="2000" style="width:90px" /></label>
+        <span class="muted">Check the portal's own limit; long lists are split and the refs kept.</span></div>
+      <div id="clarPortalBox"></div>
+    </div>
+    <div class="clar-out__pane hidden" data-clar-pane="log">
+      <p>The Excel clarification log has 13 columns. TenderFlow fills the first ten (ref to date sent); your bid team fills the buyer's answer, the date answered and the impact on the bid. It holds the ticked questions, whatever their status.</p>
+      ${a._id ? `<a class="btn btn--small btn--primary" href="/api/analyses/${a._id}/clarification-log.xlsx">📥 Download Excel log</a>` : `<p class="muted">Run the analysis again to download the log.</p>`}
+    </div>
+    <div class="clar-out__pane hidden" data-clar-pane="import">
+      <p>Upload the buyer's published clarification log (Excel, CSV, PDF or Word). Its answers are matched to your questions, which become Answered, and are then used in the Bid response. You can also paste an answer into a question card.</p>
+      <input type="file" id="clarImportFile" accept=".xlsx,.xlsm,.csv,.pdf,.docx,.txt" ${dis} />
+      <div id="clarImportResult" class="clar-packs"></div>
+    </div>
+  </div>`;
+}
+
+let _clarOut = null;
+
+function renderClarOutputs(out) {
+  _clarOut = out;
+  const box = $("clarEmailBox");
+  if (!box) return;
+  const e = out.email;
+  box.textContent = e.portal_only
+    ? `The ITT asks for questions through ${e.channel || "the portal"}, not by email: use the Portal text tab.`
+    : e.count ? out.email_text : "No ticked questions are waiting to be sent.";
+  const mail = $("btnClarMailto");
+  if (mail) {
+    mail.classList.toggle("hidden", !!e.portal_only || !e.count);
+    mail.href = `mailto:${encodeURIComponent(e.to || "")}?subject=${encodeURIComponent(e.subject)}&body=${encodeURIComponent(e.body)}`;
+  }
+  const c = out.counts || {};
+  const counts = $("clarOutCounts");
+  if (counts) counts.textContent = `${c.ticked || 0} ticked and not yet sent · ${c.sent || 0} sent · ${c.answered || 0} answered · ${c.logged || 0} in the Excel log`;
+  const portal = $("clarPortalBox");
+  if (portal) {
+    portal.innerHTML = (out.portal || []).length ? out.portal.map((m, i) => `<div class="clar-portal-msg">
+      <div class="clar-out__actions"><strong>Message ${i + 1} of ${out.portal.length}</strong> <span class="muted">${m.length} characters</span>
+      <button type="button" class="btn btn--small" data-clar-copy-portal="${i}">📋 Copy</button></div>
+      <div class="draft-box">${esc(m)}</div></div>`).join("") : `<p class="muted">No ticked questions are waiting to be sent.</p>`;
+  }
+}
+
+async function loadClarOutputs(a) {
+  if (!a || !a._id || !$("clarOutputs")) return;
+  try {
+    const limit = Number($("clarPortalLimit")?.value) || 2000;
+    const r = await (await fetch(`/api/analyses/${a._id}/clarification-outputs?portal_limit=${limit}`)).json();
+    if (r.ok) renderClarOutputs(r);
+  } catch (e) { /* the saved draft stays on screen */ }
+}
+
+function clarRefreshCards(a, questions) {
+  a.questions_table = questions;
+  for (const q of questions) {
+    const card = document.querySelector(`.clar-card[data-ref="${CSS.escape(String(q.ref))}"]`);
+    if (!card) continue;
+    card.classList.toggle("clar-card--off", q.include === false);
+    ["draft", "sent", "answered"].forEach(s => card.classList.toggle(`clar-card--${s}`, (q.status || "draft") === s));
+    const pill = card.querySelector(".clar-status");
+    if (pill) pill.outerHTML = clarStatusPill(q);
+    const sel = card.querySelector(".clar-status-sel");
+    if (sel && document.activeElement !== sel) sel.value = q.status || "draft";
+    const inc = card.querySelector(".clar-inc");
+    if (inc) inc.checked = q.include !== false;
+    const ans = card.querySelector(".clar-answer");
+    if (ans && document.activeElement !== ans) ans.value = q.answer || "";
+    const sent = card.querySelector(".clar-card__sent");
+    if (sent) sent.textContent = q.sent_on ? `Sent ${fmtClarDate(q.sent_on)}${q.batch ? ` (batch ${q.batch})` : ""}` : "";
+    const oneLine = card.querySelector(".clar-card__q");
+    if (oneLine) oneLine.textContent = q.question;
+  }
+}
+
+function clarToast(msg, type) {
+  if (typeof cpShowToast === "function") cpShowToast(msg, type);
+}
+
+async function clarSend(payload) {
+  const a = state.lastAnalysis;
+  if (!a || !a._id) return null;
+  const limit = Number($("clarPortalLimit")?.value) || 2000;
+  try {
+    const r = await (await fetch(`/api/analyses/${a._id}/clarifications`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, portal_limit: limit }),
+    })).json();
+    if (!r.ok) { clarToast(r.error || "The change could not be saved."); return null; }
+    clarRefreshCards(a, r.questions_table);
+    renderClarOutputs(r);
+    return r;
+  } catch (e) {
+    clarToast("The change could not be saved. Check your connection and try again.");
+    return null;
+  }
+}
+
+const _clarTimers = {};
+function clarSendLater(ref, field, value) {
+  clearTimeout(_clarTimers[ref + field]);
+  _clarTimers[ref + field] = setTimeout(() => clarSend({ updates: [{ ref, [field]: value }] }), 700);
+}
+
+document.addEventListener("click", e => {
+  const t = e.target;
+  if (!(t instanceof Element) || !t.closest("#clarCards, #clarOutputs")) return;
+  if (t.matches(".clar-inc")) { e.stopPropagation(); return; }  // ticking does not open the card
+  const all = t.closest("[data-clar-all]");
+  if (all) {
+    const qs = (state.lastAnalysis && state.lastAnalysis.questions_table) || [];
+    const first = all.dataset.clarAll === "first";
+    clarSend({ updates: qs.map(q => ({ ref: q.ref, include: first ? !!q.send_first : true })) });
+    return;
+  }
+  if (t.closest("[data-clar-expand]")) {
+    const cards = document.querySelectorAll("#clarCards .clar-card");
+    const open = ![...cards].every(c => c.open);
+    cards.forEach(c => { c.open = open; });
+    return;
+  }
+  const tab = t.closest("[data-clar-tab]");
+  if (tab) {
+    document.querySelectorAll("#clarOutputs [data-clar-tab]").forEach(b => b.classList.toggle("is-active", b === tab));
+    document.querySelectorAll("#clarOutputs [data-clar-pane]").forEach(p => p.classList.toggle("hidden", p.dataset.clarPane !== tab.dataset.clarTab));
+    return;
+  }
+  if (t.closest("#btnClarCopyEmail") && _clarOut) {
+    if (!_clarOut.email.portal_only) navigator.clipboard?.writeText(_clarOut.email_text);
+    clarToast("Email copied");
+    return;
+  }
+  const portalCopy = t.closest("[data-clar-copy-portal]");
+  if (portalCopy && _clarOut) {
+    navigator.clipboard?.writeText(_clarOut.portal[Number(portalCopy.dataset.clarCopyPortal)] || "");
+    clarToast("Message copied");
+    return;
+  }
+  if (t.closest("#btnClarMarkSent")) {
+    const n = _clarOut ? _clarOut.counts.ticked : 0;
+    if (!n) { clarToast("No ticked questions are waiting to be sent."); return; }
+    if (!confirm(`Mark ${n} ticked question${n === 1 ? "" : "s"} as sent today?`)) return;
+    clarSend({ action: "mark_sent" }).then(r => r && r.sent && clarToast(`Batch ${r.sent.batch}: ${r.sent.refs.length} marked as sent`));
+  }
+}, true);
+
+document.addEventListener("change", async e => {
+  const t = e.target;
+  if (!(t instanceof Element) || !t.closest("#clarCards, #clarOutputs")) return;
+  const ref = t.dataset && t.dataset.ref;
+  if (t.matches(".clar-inc")) clarSend({ updates: [{ ref, include: t.checked }] });
+  else if (t.matches(".clar-status-sel")) clarSend({ updates: [{ ref, status: t.value }] });
+  else if (t.matches(".clar-answer")) clarSend({ updates: [{ ref, answer: t.value }] });
+  else if (t.matches(".clar-impact")) clarSend({ updates: [{ ref, impact: t.value }] });
+  else if (t.matches("#clarPortalLimit")) loadClarOutputs(state.lastAnalysis);
+  else if (t.matches("#clarImportFile") && t.files && t.files[0]) {
+    const f = t.files[0];
+    const out = $("clarImportResult");
+    if (out) out.textContent = "Reading the buyer's log…";
+    try {
+      const content = await new Promise((ok, bad) => {
+        const rd = new FileReader();
+        rd.onload = () => ok(String(rd.result).split(",")[1] || "");
+        rd.onerror = bad;
+        rd.readAsDataURL(f);
+      });
+      const a = state.lastAnalysis;
+      const r = await (await fetch(`/api/analyses/${a._id}/clarifications/import`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file: { filename: f.name, content } }),
+      })).json();
+      if (!r.ok) { if (out) out.textContent = r.error || "The log could not be read."; return; }
+      clarRefreshCards(a, r.questions_table);
+      renderClarOutputs(r);
+      if (out) out.textContent = r.matched.length
+        ? `${r.found} answer${r.found === 1 ? "" : "s"} found; ${r.matched.length} matched to your questions (${r.matched.map(m => m.ref).join(", ")}). Check them in the cards.`
+        : `${r.found} answer${r.found === 1 ? "" : "s"} found, none matching your questions. You can paste answers into the cards instead.`;
+    } catch (err) {
+      if (out) out.textContent = "The log could not be read. Try another format, or paste the answers into the cards.";
+    }
+  }
+});
+
+document.addEventListener("input", e => {
+  const t = e.target;
+  if (!(t instanceof Element) || !t.matches("#clarCards .clar-edit") || !t.value.trim()) return;
+  const one = t.closest(".clar-card")?.querySelector(".clar-card__q");
+  if (one) one.textContent = t.value;
+  clarSendLater(t.dataset.ref, "question", t.value);
+});
+
+// Batch C2: the clarification deadline with a countdown, where to send questions and to whom (stage 7)
+function coverageHtml(a) {
+  const packs = (a.packs || []).map(p => esc(p.label)).join(" and ");
+  const cells = a.coverage.map(c => {
+    const cls = c.count ? "has" : (c.status === "nothing to ask" ? "none" : "open");
+    const what = c.count ? `${c.count} question${c.count === 1 ? "" : "s"}` : (c.status === "nothing to ask" ? "Nothing to ask" : "No questions");
+    return `<div class="clar-cov clar-cov--${cls}"><strong>${esc(c.heading)}</strong><span>${what}</span></div>`;
+  }).join("");
+  return `<div class="analysis-section">
+    <h3>What was checked</h3>
+    ${packs ? `<p class="clar-packs">Checked against the ${packs} question pack${(a.packs || []).length > 1 ? "s" : ""}.</p>` : ""}
+    <div class="clar-cov-grid">${cells}</div>
+  </div>`;
+}
+
+function clarificationWindowHtml(a) {
+  const w = a && a.clarification_window;
+  if (!w) return "";
+  const ch = w.channel;
+  const where = !ch ? "Not stated in the notice or the documents: check the ITT's communications section."
+    : ch.kind === "email" ? `Email ${ch.addresses.map(esc).join(", ")}` : esc(ch.text);
+  let when = "";
+  if (w.status === "closed") when = `<strong>Clarification window closed on ${esc(w.deadline)}.</strong> The questions are shown as assumptions for your tender.`;
+  else if (w.deadline) {
+    const h = Number(w.hours_left);
+    const left = h >= 48 ? `${Math.floor(h / 24)} days left` : `${Math.max(0, Math.floor(h))} hours left`;
+    when = `Send questions by <strong>${esc(w.deadline)}</strong> (${left})${w.status === "closing" ? ": send the most important ones first" : ""}.`;
+  } else when = "The clarification deadline is not stated in the notice or the documents.";
+  const conflict = w.deadline_conflict
+    ? `<div class="clar-window__conflict">⚠ The sources give different deadlines: ${w.deadlines.map(d => `${esc(d.when)} (${esc(d.source)})`).join(" and ")}. The earliest is used.</div>` : "";
+  const chConflict = w.channel_conflict ? `<div class="clar-window__conflict">⚠ The notice and the documents name different places to send questions: the documents' one is used.</div>` : "";
+  return `<div class="clar-window clar-window--${esc(w.status)}">
+    <div>${when}</div>
+    <div>Send to: ${where}${ch && ch.source ? ` <span class="clar-src">(${esc(ch.source)})</span>` : ""}${w.addressee ? ` · Addressed to ${esc(w.addressee)}` : ""}</div>
+    ${conflict}${chConflict}
+  </div>`;
+}
+
+// Batch C2: the fact sheet at the top of the Clarifications screen (stage 2). Disagreeing sources are shown side by side.
+function factSheetHtml(sheet) {
+  if (!sheet || !Object.keys(sheet).length) return "";
+  const rows = Object.values(sheet).map(f => {
+    const vals = (f.values || []).map(v => `<div>${esc(v.shown || v.value)} <span class="clar-src">(${esc(v.source)})</span></div>`).join("");
+    return `<tr class="${f.conflict ? "fact--conflict" : ""}"><th>${esc(f.label)}${f.conflict ? " ⚠" : ""}</th><td>${vals}</td></tr>`;
+  }).join("");
+  return `<details class="analysis-section fact-sheet" open><summary><h3 style="display:inline">Fact sheet</h3>
+    <span class="clar-src">what the notice and the documents state; ⚠ where they disagree</span></summary>
+    <table class="fact-sheet__table">${rows}</table></details>`;
 }
 
 function wireQuestionnaireButtons() {
   $("btnCopyQuestionnaire")?.addEventListener("click", () => {
     copyQuestionnaireToClipboard();
+  });
+  $("btnCopyAssumptions")?.addEventListener("click", async () => {
+    const text = state.lastAnalysis?.assumptions_draft || "";
+    if (!text) return;
+    try { await navigator.clipboard.writeText(text); _showToast("Assumptions copied.", "success"); }
+    catch { _showToast("Could not copy: select the text and copy it instead.", "error"); }
   });
   $("btnDownloadQuestionnaire")?.addEventListener("click", () => {
     downloadQuestionnaireDoc();
@@ -15239,7 +15618,7 @@ function viewTask(taskId) {
       if (btnReRun) {
         btnReRun.classList.remove("hidden");
         btnReRun.disabled = false;
-        btnReRun.textContent = "🔄 Re-run Analysis";
+        btnReRun.textContent = analyseRunLabel(true);
         btnReRun.onclick = () => {
           reRunAnalysis(task.row, task.company, task.files);
         };
@@ -15252,10 +15631,10 @@ function viewTask(taskId) {
       if (btnRun) {
         btnRun.classList.remove("hidden");
         btnRun.disabled = false;
-        btnRun.textContent = "🔍 Run Clarification Analysis";
+        btnRun.textContent = analyseRunLabel();
       }
       if (btnReRun) btnReRun.classList.add("hidden");
-      $("modalBody").innerHTML = `<p style="color:#b91c1c;padding:10px 0">Error: ${esc(task.error)}</p>`;
+      $("modalBody").innerHTML = `<div style="background:#fef2f2;border:1px solid #fca5a5;padding:16px;border-radius:8px;margin-top:10px;">${analyseErrorHtml(task)}</div>`;
     }
   }
 }
@@ -16185,16 +16564,19 @@ async function fetchBidCheck(row, profileId, text) {
 
 // Before a tab spends credits (clarification analysis, AI briefing): if the free fit check says No-bid, ask first.
 // Any failure, no profile or no verdict just lets the action go ahead; it never blocks on its own error.
-async function confirmFitBeforeSpend(row, what) {
+async function confirmFitBeforeSpend(row, what, profileId) {
   try {
-    const pid = String((typeof getActiveProfile === "function" && getActiveProfile()?.id) || $("bidCompanyProfileSelect")?.value || "");
+    // Batch C5: the company shown on the screen (the bidding company), not the search profile
+    const pid = String(profileId != null ? profileId
+      : ((typeof getActiveProfile === "function" && getActiveProfile()?.id) || $("bidCompanyProfileSelect")?.value || ""));
     if (!row || !pid) return true;
     const fit = await fetchBidCheck(row, pid, "");
     if (!fit || fit.verdict !== "No-bid") return true;
     const score = fit.fit_score != null ? ` (fit ${fit.fit_score}/100)` : "";
     const brief = (String(fit.summary || "").match(/[^.!?]+[.!?]+/g) || [String(fit.summary || "")]).slice(0, 2).join("").trim();
     const note = fit.notice_kind === "pre_market" ? " This is also a notice, not a tender: nothing can be submitted yet." : "";
-    const msg = "The fit check advises NOT to bid" + score + ". " + brief + note + "\n\n" + what + " uses credits. Run it anyway?";
+    const who = (state.companyProfiles || []).find(p => String(p.id) === pid)?.name;
+    const msg = "The fit check" + (who ? ` for ${who}` : "") + " advises NOT to bid" + score + ". " + brief + note + "\n\n" + what + " uses credits. Run it anyway?";
     return window.showConfirm
       ? await window.showConfirm(msg, "Advice: do not bid", { okText: "Run anyway", cancelText: "Don't run", danger: true })
       : window.confirm(msg);
@@ -16338,6 +16720,71 @@ async function downloadFinancialModel() {
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = label; }
   }
+}
+
+// No capitals for names (spec section 6, rule 9): "SIR ROGER MANWOOD'S SCHOOL" -> "Sir Roger Manwood's School".
+// Text already in mixed case is left alone; known acronyms stay in capitals.
+const _KEEP_UPPER = new Set(["NHS", "UK", "DC", "CC", "BC", "MBC", "CIC", "PLC", "LLP", "ICB", "PSDS", "ASHP", "HVAC", "CDM", "ITT",
+  "ICT", "IT", "EV", "LED", "PV", "II", "III", "IV", "NEC", "JCT", "CCS", "TFL", "MOD", "DWP", "HMRC"]);
+function tidyName(text) {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  const letters = t.replace(/[^A-Za-z]/g, "");
+  if (letters.length < 4 || letters.replace(/[^A-Z]/g, "").length / letters.length < 0.8) return t;
+  const small = new Set(["and", "of", "the", "for", "in", "on", "at", "to"]);
+  return t.split(" ").map((w, i) => {
+    const core = w.replace(/[^A-Za-z]/g, "").toUpperCase();
+    if (_KEEP_UPPER.has(core) || /^[A-Z]*\d[\dA-Z/-]*$/.test(w)) return w;
+    if (core === "LTD") return w.replace("LTD", "Ltd");
+    const low = w.toLowerCase();
+    if (i && small.has(low)) return low;
+    return low.replace(/^([^a-z]*)([a-z])/, (m, a, b) => a + b.toUpperCase());
+  }).join(" ");
+}
+
+// Batch C5: the clarification run says what it costs, and a failed run says plainly that nothing was charged.
+function analyseRunLabel(rerun) {
+  const cost = creditCostText("analyse");
+  return (rerun ? "🔄 Re-run Clarification Analysis" : "🔍 Run Clarification Analysis") + (cost ? ` (${cost})` : "");
+}
+
+function analyseCostTitle() {
+  const full = creditCostText("analyse"), notice = creditCostText("analyse_notice");
+  if (!full) return "";
+  return `${full}` + (notice && notice !== full ? `; ${notice} if only the notice can be read` : "")
+    + ". Not charged if the run fails, or when an earlier run of the same tender is shown again.";
+}
+
+function refreshAnalyseButtons() {
+  const run = $("btnRunAnalysis"), re = $("btnReRunAnalysis");
+  if (run && !run.disabled) run.textContent = analyseRunLabel();
+  if (re && !re.disabled && /Re-run (Clarification )?Analysis/.test(re.textContent)) re.textContent = analyseRunLabel(true);
+  [run, re].forEach(b => { if (b) b.title = analyseCostTitle(); });
+}
+
+function analyseError(data, status) {
+  const d = data || {};
+  if (d.code === "INSUFFICIENT_CREDITS") {
+    return Object.assign(new Error(`This analysis needs ${d.required} credits and you have ${d.balance}.`),
+      { hint: "Top up under Billing & credits, then run it again. No credits were used.", kind: "credits" });
+  }
+  if (status === 403 && d.code === "ROLE_FORBIDDEN") {
+    return Object.assign(new Error("Your role can view analyses but not run them."), { hint: "Ask an admin of your team to run it, or to change your role.", kind: "role" });
+  }
+  return Object.assign(new Error(d.error || "The analysis couldn't finish. No credits were used."), { hint: d.hint || "", kind: "failed" });
+}
+
+function analyseErrorHtml(task) {
+  let msg = String(task.error || "");
+  let hint = task.errorHint || "";
+  // a network failure or an old server's raw error: still plain English
+  if (!task.errorKind) {
+    const offline = /Failed to fetch|NetworkError|Load failed/i.test(msg);
+    hint = offline ? "The connection to TenderFlow was lost. Check your connection and try again; a run that finished is in History."
+      : "Please try again; if it keeps happening, tell us the tender's name.";
+    msg = offline ? "The analysis couldn't finish." : "The analysis couldn't finish. No credits were used.";
+  }
+  return `<p style="color:#b91c1c;margin:0 0 6px 0;font-weight:600;font-size:14px;line-height:1.5;">${esc(msg)}</p>
+    ${hint ? `<p style="color:#7f1d1d;margin:0 0 12px 0;font-size:13px;line-height:1.5;">${esc(hint)}</p>` : ""}`;
 }
 
 // Every bid download is charged (fix plan R6: 521 -> 518 with no warning), so each button says what it costs.
@@ -20965,12 +21412,13 @@ async function loadHistoryItem(id) {
       if (btnReRunAnalyse) {
         btnReRunAnalyse.classList.remove("hidden");
         btnReRunAnalyse.disabled = isRunning;
-        btnReRunAnalyse.textContent = isRunning ? "Running Clarification Analysis…" : "🔄 Re-run Clarification Analysis";
+        btnReRunAnalyse.textContent = isRunning ? "Running Clarification Analysis…" : analyseRunLabel(true);
         btnReRunAnalyse.onclick = () => {
           reRunAnalysis(_analyseRow, d.company, d.files_json);
         };
       }
       $("analyseModal").classList.remove("hidden");
+      if (d.analysis_json) d.analysis_json._id = d.id;
       state.lastAnalysis = d.analysis_json;
       state.questionnaireAnswers = {};
       $("modalBody").innerHTML = renderAnalysis(d.analysis_json, _analyseRow, d.files_json ? d.files_json.length : 0, d.files_json ? d.files_json.map(f => f.filename) : []);
@@ -21063,6 +21511,10 @@ async function loadHistoryItem(id) {
 }
 
 async function reRunAnalysis(row, company, files) {
+  // Batch C5: the company shown on the screen now, and its fit check, not the one from the last run
+  const shown = ($("companyName")?.value || "").trim();
+  if (shown) company = shown;
+  if (!(await confirmFitBeforeSpend(row, "The clarification analysis", $("analyseCompanyProfileSelect")?.value || ""))) return;
   let activeRow = { ...row };
   try {
     const source = row.source;
@@ -21179,9 +21631,10 @@ async function reRunAnalysis(row, company, files) {
       body: JSON.stringify({ tender: activeRow, company: company || "", files: files || [], refresh: true }),
     });
     const data = await res.json();
-    if (!data.ok) throw new Error(data.error || "Analysis failed");
+    if (!data.ok) throw analyseError(data, res.status);
 
     task.analysis = data.analysis;
+    if (data.analysis_id) task.analysis._id = data.analysis_id;  // batch C4: the cards save to this run
     task.docs_found = data.docs_found || 0;
     task.docs_used = data.docs_used || [];
     task.elapsedSeconds = (Date.now() - task.startTime) / 1000;
@@ -21197,10 +21650,12 @@ async function reRunAnalysis(row, company, files) {
   } catch (err) {
     task.elapsedSeconds = (Date.now() - task.startTime) / 1000;
     task.status = "failed";
-    task.error = String(err);
+    task.error = String(err.message || err);
+    task.errorHint = err.hint || "";
+    task.errorKind = err.kind || "";
     updateTasksUI();
     if (_activeModalTaskId === task.id) {
-      $("modalBody").innerHTML = `<p style="color:#b91c1c;padding:10px 0">Error: ${esc(String(err))}</p>`;
+      $("modalBody").innerHTML = `<div style="background:#fef2f2;border:1px solid #fca5a5;padding:16px;border-radius:8px;margin-top:10px;">${analyseErrorHtml(task)}</div>`;
     }
   } finally {
     clearInterval(rotateInterval);
@@ -21209,7 +21664,7 @@ async function reRunAnalysis(row, company, files) {
     if (_activeModalTaskId === task.id && btnReRun) {
       btnReRun.classList.remove("hidden");
       btnReRun.disabled = false;
-      btnReRun.textContent = "🔄 Re-run Analysis";
+      btnReRun.textContent = analyseRunLabel(true);
     }
   }
 }
@@ -31500,11 +31955,13 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
     const overlay = $("analyseModal");
     if (!body || !overlay || overlay.classList.contains("hidden")) return;
     const view = activeView("analyseModal");
+    // Batch C5: the tender this page is for (the Clarifications row), not the last tender opened elsewhere
+    const row = (typeof _analyseRow !== "undefined" && _analyseRow) || currentRow() || {};
+    const key = rowKey(row) || String(row.title || "");
     const have = body.querySelector(":scope > .ws-extra");
-    if (have && have.dataset.view === view) return;
+    if (have && have.dataset.view === view && have.dataset.key === key) return;
     body.querySelectorAll(":scope > .ws-extra").forEach(e => e.remove());
     if (body.querySelector(".modal-placeholder, .analysis-loading")) return;
-    const row = currentRow() || {};
     let html = "";
     const noticeBanner = isPreMarketNotice(row) ? preMarketBannerHtml(row, view !== "summary", view) : "";
     if (view === "summary") {
@@ -31516,11 +31973,16 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
         factRow("Reference", row.reference || row.resource_id),
       ].join("");
       if (!rows && !noticeBanner) return;
-      html = noticeBanner + (rows ? `<div class="ws-extra ws-extra--facts" data-view="summary"><h3 class="ws-extra__h">Key facts</h3><div class="ws-facts">${rows}</div></div>` : "");
+      html = noticeBanner + (rows ? `<div class="ws-extra ws-extra--facts" data-view="summary" data-key="${esc(key)}"><h3 class="ws-extra__h">Key facts</h3><div class="ws-facts">${rows}</div></div>` : "");
     } else if (view === "clarifications") {
-      const ref = row.reference || row.resource_id || "";
-      const draft = `Dear ${row.contracting_authority || row.authority_name || "Sir or Madam"},\n\nRegarding "${row.title || "the tender"}"${ref ? " (" + ref + ")" : ""}: could you please clarify the following?\n\n1. \n\nKind regards`;
-      html = noticeBanner + `<div class="ws-extra ws-extra--ask" data-view="clarifications"><h3 class="ws-extra__h">Ask the buyer</h3>
+      // the analysis of this tender, when it is on screen, knows the named contact and the buyer's own reference
+      const a = state.lastAnalysis && body.querySelector(".analysis-section") ? state.lastAnalysis : null;
+      const w = (a && a.clarification_window) || {};
+      const sheetRef = a && a.fact_sheet && a.fact_sheet.buyer_reference && (a.fact_sheet.buyer_reference.values || [])[0];
+      const ref = (sheetRef && sheetRef.value) || row.reference || "";
+      const to = tidyName(w.addressee && !/@/.test(w.addressee) ? w.addressee : (row.contracting_authority || row.authority_name || ""));
+      const draft = `Dear ${to || "Procurement Team"},\n\nRegarding "${tidyName(row.title || "the tender")}"${ref ? " (Ref " + ref + ")" : ""}: could you please clarify the following?\n\n1. \n\nKind regards`;
+      html = noticeBanner + `<div class="ws-extra ws-extra--ask" data-view="clarifications" data-key="${esc(key)}"><h3 class="ws-extra__h">Ask the buyer</h3>
         <p class="ws-extra__p">Write your question here, copy it, and send it through the buyer's portal message area. TenderFlow does not send messages to buyers.</p>
         <textarea class="ws-ask__text" rows="6" aria-label="Question for the buyer">${esc(draft)}</textarea>
         <button type="button" class="btn btn--secondary ws-ask__copy">Copy question</button> <span class="ws-ask__done" aria-live="polite"></span></div>`;
@@ -31529,7 +31991,7 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
       if (!all.length && !noticeBanner) return;
       if (!all.length) { body.insertAdjacentHTML("afterbegin", noticeBanner); return; }
       const done = Array.from(all).filter(b => b.checked).length;
-      html = noticeBanner + `<div class="ws-extra ws-extra--kpis" data-view="analysis"><div class="ws-kpi"><b>${all.length}</b><span>steps found</span></div>
+      html = noticeBanner + `<div class="ws-extra ws-extra--kpis" data-view="analysis" data-key="${esc(key)}"><div class="ws-kpi"><b>${all.length}</b><span>steps found</span></div>
         <div class="ws-kpi"><b class="ws-kpi__done">${done}</b><span>done</span></div><div class="ws-kpi"><b class="ws-kpi__left">${all.length - done}</b><span>left</span></div></div>`;
     }
     if (html) body.insertAdjacentHTML("afterbegin", html);
