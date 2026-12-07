@@ -1,0 +1,499 @@
+"""The tender pack: collect a tender's documents and read them page by page (Clarification spec, batch C1).
+
+Every piece of text keeps its document name, page (or sheet) and section number, so later stages can cite it.
+A document that cannot be read is listed with the reason; it is never silently dropped.
+"""
+from __future__ import annotations
+
+import io
+import re
+import threading
+import time
+import urllib.parse
+import zipfile
+import xml.etree.ElementTree as ET
+from typing import Any
+
+BASE = "https://www.find-tender.service.gov.uk"
+_API = f"{BASE}/api/1.0"
+_OCID = re.compile(r"^ocds-[a-z0-9]+-[0-9a-f]+$", re.I)
+_NOTICE_ID = re.compile(r"^\d{6}-\d{4}$")
+
+MAX_FILE_BYTES = 40 * 1024 * 1024
+MAX_ZIP_MEMBERS = 100
+MAX_ZIP_BYTES = 150 * 1024 * 1024
+OCR_MAX_PAGES = 40          # scanned pages read per document
+_OCR_MIN_CHARS = 20         # a page with less text than this is treated as a picture of text
+_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".tif", ".tiff")
+_OLD_FORMATS = {".doc": "Word", ".xls": "Excel", ".ppt": "PowerPoint"}
+_SECTION = re.compile(r"^\s*(\d{1,2}(?:\.\d{1,2}){0,3})\.?\s+[A-Z(“\"]")
+_PART = re.compile(r"^\s*((?:Annex|Appendix|Section|Schedule|Part)\s+[A-Z0-9][\w-]{0,5})\b", re.I)
+
+_PORTALS = (
+    ("kentbusinessportal", "Kent Business Portal"),
+    ("procontract", "ProContract"),
+    ("proactis", "Proactis"),
+    ("delta-esourcing", "Delta eSourcing"),
+    ("in-tend", "In-Tend"),
+    ("intendhost", "In-Tend"),
+    ("atamis", "Atamis"),
+    ("jaggaer", "Jaggaer"),
+    ("bravosolution", "Jaggaer (Bravo)"),
+    ("supplierlive", "SupplierLive"),
+    ("mytenders", "myTenders"),
+    ("eu-supply", "EU-Supply"),
+    ("ariba", "SAP Ariba"),
+)
+
+
+# ---------------------------------------------------------------------------
+# Reading files
+# ---------------------------------------------------------------------------
+
+def _doc(name: str, status: str = "read", *, pages: int | None = None, unit: str = "pages",
+         chunks: list | None = None, note: str = "", kind: str = "document") -> dict[str, Any]:
+    return {"name": name, "status": status, "pages": pages, "unit": unit, "chunks": chunks or [], "note": note,
+            "kind": kind}
+
+
+def notice_doc(name: str, text: str) -> dict[str, Any]:
+    """The published notice itself: always listed, but not counted as part of the tender pack."""
+    text = (text or "").strip()
+    return _doc(name, "read" if text else "not_read", chunks=[(None, "", text)] if text else [], kind="notice")
+
+
+def not_read(name: str, note: str) -> dict[str, Any]:
+    return _doc(name, "not_read", note=note)
+
+
+def _split_sections(page: int | None, text: str, section: str) -> tuple[list[tuple], str]:
+    """Cut a page's text where a numbered section starts, so each chunk carries its own section number."""
+    chunks: list[tuple] = []
+    buf: list[str] = []
+    for line in text.split("\n"):
+        m = _SECTION.match(line) or _PART.match(line)
+        if m and len(line.strip()) <= 120:
+            if "".join(buf).strip():
+                chunks.append((page, section, "\n".join(buf).strip()))
+            section, buf = m.group(1), []
+        buf.append(line)
+    if "".join(buf).strip():
+        chunks.append((page, section, "\n".join(buf).strip()))
+    return chunks, section
+
+
+def _ocr_available() -> bool:
+    try:
+        import pytesseract
+        pytesseract.get_tesseract_version()
+        return True
+    except Exception:
+        return False
+
+
+def _ocr_image(png: bytes) -> str:
+    import pytesseract
+    from PIL import Image
+    with Image.open(io.BytesIO(png)) as im:
+        return pytesseract.image_to_string(im, lang="eng")
+
+
+def _read_pdf(name: str, data: bytes) -> dict[str, Any]:
+    import fitz  # PyMuPDF
+    chunks: list[tuple] = []
+    section = ""
+    scanned = ocr_done = unread = 0
+    can_ocr = _ocr_available()
+    with fitz.open(stream=data, filetype="pdf") as pdf:
+        if pdf.needs_pass:
+            return _doc(name, "not_read", note="The PDF is password protected")
+        total = pdf.page_count
+        for number, page in enumerate(pdf, 1):
+            text = page.get_text("text")
+            if len(text.strip()) < _OCR_MIN_CHARS and page.get_images():
+                scanned += 1
+                if can_ocr and ocr_done < OCR_MAX_PAGES:
+                    try:
+                        text = _ocr_image(page.get_pixmap(dpi=200).tobytes("png"))
+                        ocr_done += 1
+                    except Exception:
+                        unread += 1
+                else:
+                    unread += 1
+            new, section = _split_sections(number, text, section)
+            chunks.extend(new)
+    if not chunks:
+        return _doc(name, "not_read", pages=total,
+                    note="Scanned pages, and text recognition is not available" if unread else "No text found")
+    note = ""
+    status = "read"
+    if unread:
+        status, note = "partly_read", f"{unread} scanned page{'s' if unread != 1 else ''} not read"
+    elif scanned:
+        note = f"{ocr_done} scanned page{'s' if ocr_done != 1 else ''} read by text recognition"
+    return _doc(name, status, pages=total, chunks=chunks, note=note)
+
+
+def _read_docx(name: str, data: bytes) -> dict[str, Any]:
+    from docx import Document
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+    document = Document(io.BytesIO(data))
+    chunks: list[tuple] = []
+    section, buf = "", []
+
+    def flush() -> None:
+        if "".join(buf).strip():
+            chunks.append((None, section, "\n".join(buf).strip()))
+        buf.clear()
+
+    for child in document.element.body.iterchildren():
+        tag = child.tag.rsplit("}", 1)[-1]
+        if tag == "p":
+            para = Paragraph(child, document)
+            text = para.text.strip()
+            if not text:
+                continue
+            style = (para.style.name if para.style is not None else "") or ""
+            m = _SECTION.match(text) or _PART.match(text)
+            if style.startswith("Heading") or (m and len(text) <= 120):
+                flush()
+                section = m.group(1) if m else text[:60]
+            buf.append(text)
+        elif tag == "tbl":
+            for row in Table(child, document).rows:
+                cells: list[str] = []
+                for cell in row.cells:
+                    value = cell.text.strip()
+                    if not cells or value != cells[-1]:  # a merged cell repeats
+                        cells.append(value)
+                if any(cells):
+                    buf.append(" | ".join(cells))
+    flush()
+    pages = None
+    try:  # Word records the page count it last laid out; absent in files made by some tools
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            node = ET.fromstring(z.read("docProps/app.xml")).find("{*}Pages")
+            pages = int(node.text) if node is not None and node.text else None
+    except Exception:
+        pass
+    return _doc(name, "read" if chunks else "not_read", pages=pages, chunks=chunks, note="" if chunks else "No text found")
+
+
+def _read_xlsx(name: str, data: bytes) -> dict[str, Any]:
+    from etenders_scraper.xlsx_text import read_workbook
+    sheets = read_workbook(data)
+    chunks = []
+    for number, sheet in enumerate(sheets, 1):
+        body = "\n".join(" | ".join(r).rstrip(" |") for r in sheet["rows"]).strip()
+        if body:
+            chunks.append((number, f"Sheet {sheet['name']}", body))
+    return _doc(name, "read" if chunks else "not_read", pages=len(sheets), unit="sheets", chunks=chunks,
+                note="" if chunks else "No filled cells found")
+
+
+def _read_zip(name: str, data: bytes, depth: int) -> list[dict[str, Any]]:
+    if depth >= 2:
+        return [_doc(name, "not_read", note="A ZIP inside a ZIP inside a ZIP is not opened")]
+    out: list[dict[str, Any]] = []
+    used = 0
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        members = [i for i in zf.infolist() if not i.is_dir() and not i.filename.startswith("__MACOSX/")]
+        for index, info in enumerate(members):
+            inner = f"{name} / {info.filename}"
+            if index >= MAX_ZIP_MEMBERS or used + info.file_size > MAX_ZIP_BYTES:
+                out.append(_doc(name, "not_read", note=f"{len(members) - index} files beyond the ZIP size limit were not opened"))
+                break
+            if info.file_size > MAX_FILE_BYTES:
+                out.append(_doc(inner, "not_read", note="File is too large"))
+                continue
+            used += info.file_size
+            try:
+                out.extend(read_file(inner, zf.read(info), depth=depth + 1))
+            except Exception:
+                out.append(_doc(inner, "not_read", note="Could not be opened (damaged or password protected)"))
+    return out or [_doc(name, "not_read", note="The ZIP is empty")]
+
+
+def read_file(name: str, data: bytes, *, depth: int = 0) -> list[dict[str, Any]]:
+    """One entry per document in the file (a ZIP gives one for each file inside it)."""
+    ext = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    try:
+        if ext == ".zip":
+            return _read_zip(name, data, depth)
+        if ext == ".pdf" or data[:5] == b"%PDF-":
+            return [_read_pdf(name, data)]
+        if ext in (".docx", ".docm"):
+            return [_read_docx(name, data)]
+        if ext in (".xlsx", ".xlsm"):
+            return [_read_xlsx(name, data)]
+        if ext in _OLD_FORMATS:
+            return [_doc(name, "not_read", note=f"Old {_OLD_FORMATS[ext]} format: save it as {ext}x or PDF and upload it")]
+        if ext in _IMAGE_EXTS:
+            if not _ocr_available():
+                return [_doc(name, "not_read", pages=1, note="A picture, and text recognition is not available")]
+            text = _ocr_image(data).strip()
+            return [_doc(name, "read" if text else "not_read", pages=1, chunks=[(1, "", text)] if text else [])]
+        if ext in (".txt", ".csv", ".md", ".rtf", ".xml", ".htm", ".html"):
+            text = data.decode("utf-8", errors="ignore")
+            chunks, _ = _split_sections(None, text, "")
+            return [_doc(name, "read" if chunks else "not_read", chunks=chunks)]
+    except Exception as exc:  # noqa: BLE001 - one bad file must not lose the others
+        return [_doc(name, "not_read", note=f"Could not be read ({type(exc).__name__})")]
+    return [_doc(name, "not_read", note="This file type is not read")]
+
+
+# ---------------------------------------------------------------------------
+# Text for the model
+# ---------------------------------------------------------------------------
+
+def _tag(name: str, page: int | None, section: str, unit: str) -> str:
+    parts = [name]
+    if page is not None:
+        parts.append(f"{'sheet' if unit == 'sheets' else 'page'} {page}")
+    if section:
+        parts.append(f"section {section}")
+    return "[" + " | ".join(parts) + "]"
+
+
+# Background material (site surveys, drawings): cut before the instructions, specification and contract are
+_REFERENCE_NAME = re.compile(r"asbestos|survey|drawing|proposal plan|site plan|location plan|photograph", re.I)
+_REFERENCE_FLOOR = 5_000
+
+
+def _fair_shares(sizes: dict[int, int], budget: int) -> dict[int, int]:
+    """Short documents in full, the rest an equal part of what is left."""
+    share: dict[int, int] = {}
+    left = max(0, budget)
+    for position, (index, size) in enumerate(sorted(sizes.items(), key=lambda x: x[1])):
+        share[index] = min(size, left // (len(sizes) - position))
+        left -= share[index]
+    return share
+
+
+def render(documents: list[dict[str, Any]], budget: int = 170_000) -> str:
+    """The documents as text, each chunk tagged with where it came from. When the pack is longer than the budget,
+    surveys and drawings are cut first, then the longest documents; each keeps a part and is marked as cut, so none
+    disappears from the analysis."""
+    bodies = []
+    for doc in documents:
+        if doc["chunks"]:
+            bodies.append((doc, "\n".join(f"{_tag(doc['name'], p, s, doc['unit'])}\n{t}" for p, s, t in doc["chunks"])))
+    sizes = {i: len(b) for i, (_, b) in enumerate(bodies)}
+    reference = {i: n for i, n in sizes.items() if _REFERENCE_NAME.search(bodies[i][0]["name"])}
+    floor = _fair_shares({i: min(n, _REFERENCE_FLOOR) for i, n in reference.items()}, budget // 4)
+    share = _fair_shares({i: n for i, n in sizes.items() if i not in reference}, budget - sum(floor.values()))
+    share.update(_fair_shares(reference, budget - sum(share.values())))
+    out = []
+    for index, (doc, body) in enumerate(bodies):
+        take = share[index]
+        if take < len(body):
+            doc["read_percent"] = max(1, round(100 * take / len(body)))
+            body = body[:take] + f"\n[{doc['name']}: cut here; the rest was too long to include]"
+        out.append(f"=== Document: {doc['name']} ===\n{body}")
+    return "\n\n".join(out)
+
+
+def summary(documents: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The "Documents read" list: names, page counts and anything that was not read."""
+    return [{k: d.get(k) for k in ("name", "status", "pages", "unit", "note", "read_percent", "kind")} for d in documents]
+
+
+# ---------------------------------------------------------------------------
+# Find a Tender
+# ---------------------------------------------------------------------------
+
+def is_ocid(value: str) -> bool:
+    return bool(_OCID.match(str(value or "").strip()))
+
+
+def notice_url(resource_id: str, ocid: str = "") -> str:
+    """The page that opens for this tender. /Notice/<OCID> is "Page not found"; a whole procurement lives under /procurement/."""
+    rid = str(resource_id or "").strip()
+    if is_ocid(ocid) or is_ocid(rid):
+        return f"{BASE}/procurement/{ocid if is_ocid(ocid) else rid}"
+    return f"{BASE}/Notice/{rid}"
+
+
+def portal_from(details: str) -> dict[str, str] | None:
+    """The buyer's e-tendering portal named in submissionMethodDetails, if it is a link to one."""
+    for url in re.findall(r"https?://[^\s\"'<>)\]]+", str(details or "")):
+        url = url.rstrip(".,;")
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
+        if not host or host.endswith("find-tender.service.gov.uk"):
+            continue
+        name = next((label for key, label in _PORTALS if key in host), host.removeprefix("www."))
+        return {"name": name, "url": url}
+    return None
+
+
+def _session():
+    from etenders_scraper.sources.find_tender import _make_session
+    return _make_session()
+
+
+def _get(session, url: str, timeout: int = 60):
+    from etenders_scraper.sources.find_tender import _request
+    response = _request(session, "GET", url, retries=3, timeout=timeout)
+    response.raise_for_status()
+    return response
+
+
+def fetch_record(resource_id: str, session=None) -> dict[str, Any] | None:
+    """The compiled release of the whole procurement, from a notice number or an OCID."""
+    session = session or _session()
+    rid = str(resource_id or "").strip()
+    if not is_ocid(rid):
+        if not _NOTICE_ID.match(rid):
+            return None
+        releases = _get(session, f"{_API}/ocdsReleasePackages/{rid}").json().get("releases") or []
+        rid = str((releases[0] if releases else {}).get("ocid") or "")
+        if not is_ocid(rid):
+            return None
+    records = _get(session, f"{_API}/ocdsRecordPackages/{rid}").json().get("records") or []
+    return (records[0].get("compiledRelease") if records else None) or None
+
+
+def record_facts(release: dict[str, Any]) -> dict[str, Any]:
+    """What the notice states about deadlines and how to submit, as published."""
+    tender = release.get("tender") or {}
+    buyer_id = (release.get("buyer") or {}).get("id")
+    contact: dict[str, Any] = {}
+    for party in release.get("parties") or []:
+        if party.get("id") == buyer_id or "buyer" in (party.get("roles") or []):
+            contact = party.get("contactPoint") or {}
+            break
+    criteria = []
+    for lot in tender.get("lots") or []:
+        for item in (lot.get("awardCriteria") or {}).get("criteria") or []:
+            numbers = ", ".join(str(n.get("number")) for n in item.get("numbers") or [] if n.get("number") is not None)
+            parts = [item.get("type"), item.get("name"), item.get("description"), f"weighting {numbers}" if numbers else ""]
+            criteria.append(" - ".join(str(x) for x in parts if x))
+    cpv = {}
+    for item in tender.get("items") or []:
+        for c in [item.get("classification")] + list(item.get("additionalClassifications") or []):
+            if c and c.get("id"):
+                cpv[c["id"]] = f"{c['id']} {c.get('description') or ''}".strip()
+    return {
+        "award_criteria": "; ".join(dict.fromkeys(criteria)),
+        "cpv_codes": ", ".join(cpv.values()),
+        "ocid": release.get("ocid") or "",
+        "title": tender.get("title") or "",
+        "description": tender.get("description") or "",
+        "buyer": (release.get("buyer") or {}).get("name") or "",
+        "contact_email": contact.get("email") or "",
+        "clarification_deadline": (tender.get("enquiryPeriod") or {}).get("endDate") or "",
+        "tender_deadline": (tender.get("tenderPeriod") or {}).get("endDate") or "",
+        "submission_method_details": tender.get("submissionMethodDetails") or "",
+        "procedure": tender.get("procurementMethodDetails") or "",
+        "value": (tender.get("value") or {}).get("amount"),
+        "value_gross": (tender.get("value") or {}).get("amountGross"),
+    }
+
+
+def _filename(response, fallback: str) -> str:
+    header = response.headers.get("Content-Disposition") or ""
+    m = re.search(r"filename\*=(?:UTF-8'')?([^;]+)", header, re.I) or re.search(r'filename="?([^";]+)"?', header, re.I)
+    return urllib.parse.unquote(m.group(1).strip().strip('"')) if m else fallback
+
+
+def _is_fat_url(url: str) -> bool:
+    p = urllib.parse.urlparse(url or "")
+    return p.scheme == "https" and (p.hostname or "").lower() == "www.find-tender.service.gov.uk"
+
+
+_CACHE: dict[str, tuple[float, dict]] = {}
+_CACHE_LOCK = threading.Lock()
+_CACHE_TTL = 30 * 60
+
+
+_KEY_LOCKS: dict[str, threading.Lock] = {}
+
+
+def collect_find_tender(resource_id: str) -> dict[str, Any] | None:
+    """Every bidding document published on Find a Tender for this procurement, read. None when the record cannot be had."""
+    key = str(resource_id or "").strip().lower()
+    with _CACHE_LOCK:
+        lock = _KEY_LOCKS.setdefault(key, threading.Lock())
+    with lock:  # the screen lists the documents while the user may already press Run: download them once
+        return _collect(resource_id, key)
+
+
+def _collect(resource_id: str, key: str) -> dict[str, Any] | None:
+    with _CACHE_LOCK:
+        hit = _CACHE.get(key)
+    if hit and time.time() - hit[0] < _CACHE_TTL:
+        return hit[1]
+    session = _session()
+    try:
+        release = fetch_record(resource_id, session)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[tender_pack] record for {resource_id} not read: {exc}")
+        return None
+    if not release:
+        return None
+    facts = record_facts(release)
+    wanted = [d for d in (release.get("tender") or {}).get("documents") or []
+              if d.get("documentType") == "biddingDocuments" and _is_fat_url(d.get("url"))]
+    documents: list[dict[str, Any]] = []
+    failed = False
+    for item in wanted:
+        fallback = item.get("title") or item["url"].rsplit("/", 1)[-1]
+        try:
+            response = _get(session, item["url"], timeout=90)
+            if len(response.content) > MAX_FILE_BYTES:
+                documents.append(_doc(_filename(response, fallback), "not_read", note="File is too large"))
+                continue
+            documents.extend(read_file(_filename(response, fallback), response.content))
+        except Exception as exc:  # noqa: BLE001
+            failed = True
+            documents.append(_doc(fallback, "not_read", note=f"Download failed ({type(exc).__name__})"))
+    pack = {"facts": facts, "documents": documents, "listed": len(wanted),
+            "portal": None if wanted else portal_from(facts["submission_method_details"]),
+            "notice_url": notice_url(resource_id, facts["ocid"])}
+    if not failed:  # a download that failed is tried again next time
+        with _CACHE_LOCK:
+            if len(_CACHE) > 100:
+                _CACHE.clear()
+            _CACHE[key] = (time.time(), pack)
+    return pack
+
+
+# ---------------------------------------------------------------------------
+# What the screen shows
+# ---------------------------------------------------------------------------
+
+def view(documents: list[dict[str, Any]], pack: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The state of the pack for one run: which documents were read, and what the user should do about the rest."""
+    read = [d for d in documents if d["kind"] != "notice" and d["status"] in ("read", "partly_read")]
+    portal = (pack or {}).get("portal")
+    facts = (pack or {}).get("facts") or {}
+    out: dict[str, Any] = {
+        "status": "documents" if read else ("portal" if portal else "notice_only"),
+        "label": "" if read else "Notice only — limited analysis",
+        "documents": summary(documents),
+        "portal": portal if not read else None,
+        "message": "",
+        "notice_url": (pack or {}).get("notice_url") or "",
+        "clarification_deadline": facts.get("clarification_deadline") or "",
+        "tender_deadline": facts.get("tender_deadline") or "",
+    }
+    if portal and not read:
+        out["message"] = (f"The tender documents for this opportunity are on the {portal['name']}. "
+                          "Register or sign in there, download the pack and drop it here for a full analysis.")
+    elif not read:
+        out["message"] = "No tender documents could be read. Upload the pack (PDF, Word, Excel or ZIP) for a full analysis."
+    return out
+
+
+def facts_block(facts: dict[str, Any]) -> str:
+    """The notice's own structured data, so the model takes deadlines and the channel from the data."""
+    lines = ["=== Find a Tender notice data (published fields) ==="]
+    for label, key in (("Title", "title"), ("Buyer", "buyer"), ("Buyer contact email", "contact_email"),
+                       ("Clarification (enquiry) deadline", "clarification_deadline"), ("Tender deadline", "tender_deadline"),
+                       ("Submission method", "submission_method_details"), ("Procedure", "procedure"),
+                       ("Award criteria", "award_criteria"), ("CPV codes", "cpv_codes"),
+                       ("Value excluding VAT", "value"), ("Value including VAT", "value_gross"), ("Description", "description")):
+        if facts.get(key) not in (None, ""):
+            lines.append(f"{label}: {facts[key]}")
+    return "\n".join(lines)

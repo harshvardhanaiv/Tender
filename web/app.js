@@ -11274,21 +11274,53 @@ function openAnalyseModal(row) {
   const docRow = $("docStatusRow");
   const source = row.source || "";
   const rid = row.resource_id || "";
-  if (source && rid && source.startsWith("etenders")) {
+  const readsPack = source === "find_tender" || source === "contracts_finder";
+  if (source && rid && (source.startsWith("etenders") || readsPack)) {
     docRow.className = "modal__doc-status";
-    docRow.innerHTML = `<span class="doc-status-loading">⏳ Checking for tender documents on portal…</span>`;
+    docRow.innerHTML = `<span class="doc-status-loading">⏳ ${readsPack ? "Reading the tender documents…" : "Checking for tender documents on portal…"}</span>`;
     docRow.classList.remove("hidden");
-    _checkPortalDocs(source, rid, docRow);
+    _checkPortalDocs(source, rid, docRow, row.detail_url || "");
   } else {
     docRow.classList.add("hidden");
   }
   $("analyseModal").classList.remove("hidden");
 }
 
-async function _checkPortalDocs(source, rid, docRow) {
+/* The "Documents read" list: what was read with its page count, what was not and why, and where the pack is when it
+   is not published with the notice. */
+function tenderPackHtml(pack) {
+  const link = (url, text) => /^https?:\/\//i.test(url || "")
+    ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : "";
+  const items = (pack.documents || []).map(d => {
+    const details = [];
+    if (d.pages) details.push(`${d.pages} ${d.pages === 1 ? d.unit.replace(/s$/, "") : d.unit}`);
+    if (d.status === "not_read") details.push(`not read: ${d.note || "no text found"}`);
+    else if (d.note) details.push(d.note);
+    if (d.read_percent) details.push(`too long: first ${d.read_percent}% included`);
+    return `<li class="pack-doc${d.status === "not_read" ? " pack-doc--unread" : ""}">${esc(d.name)}${details.length ? ` <span>— ${esc(details.join(" · "))}</span>` : ""}</li>`;
+  }).join("");
+  let html = pack.label ? `<div class="pack-label">${esc(pack.label)}</div>` : "";
+  if (pack.message) html += `<div class="pack-message">${esc(pack.message)}</div>`;
+  const links = [
+    pack.portal ? link(pack.portal.url, `Open the ${pack.portal.name}`) : "",
+    link(pack.notice_url, "View on Find a Tender"),
+  ].filter(Boolean).join(" · ");
+  if (links) html += `<div class="pack-links">${links}</div>`;
+  if (items) html += `<div class="pack-heading">📋 Documents read</div><ul class="pack-docs">${items}</ul>`;
+  return html;
+}
+
+async function _checkPortalDocs(source, rid, docRow, detailUrl = "") {
   try {
-    const res = await fetch(`/api/tender-docs/${encodeURIComponent(source)}/${encodeURIComponent(rid)}`);
+    const query = detailUrl ? `?detail_url=${encodeURIComponent(detailUrl)}` : "";
+    const res = await fetch(`/api/tender-docs/${encodeURIComponent(source)}/${encodeURIComponent(rid)}${query}`);
     const data = await res.json();
+    // The user may have opened another tender while this one was being read
+    if (!_analyseRow || (_analyseRow.resource_id || "") !== rid) return;
+    if (data.pack) {
+      docRow.innerHTML = tenderPackHtml(data.pack);
+      return;
+    }
     if (!data.supported) {
       docRow.classList.add("hidden");
       return;
@@ -11667,12 +11699,12 @@ async function handleFileSelect(e) {
   const files = e.target.files;
   if (!files || !files.length) return;
 
-  const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
+  const MAX_FILE_SIZE = 15 * 1024 * 1024; // a tender pack ZIP is often over 5MB
 
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
     if (file.size > MAX_FILE_SIZE) {
-      await showAlert(`File ${file.name} is too large. Max size is 5MB.`);
+      await showAlert(`File ${file.name} is too large. Max size is 15MB.`);
       continue;
     }
 
@@ -11726,7 +11758,9 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
 
   let html = getDeadlinePassedBannerHtml(row);
 
-  if (docCount > 0) {
+  if (a.pack) {
+    html += `<div class="analysis-doc-badge analysis-pack">${tenderPackHtml(a.pack)}</div>`;
+  } else if (docCount > 0) {
     // Say which documents the user uploaded: they used to be labelled "fetched from portal" (fix plan H7).
     const uploadedNames = new Set((state.uploadedFiles || []).map(f => f.filename));
     const nUploaded = docNames.filter(n => uploadedNames.has(n)).length;

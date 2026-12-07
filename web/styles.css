@@ -3074,6 +3074,15 @@ tbody tr:hover td {
 .doc-status-loading { color: var(--muted); }
 .doc-status-found   { color: #5b21b6; font-weight: 600; }
 .doc-status-none    { color: #6b7280; }
+.pack-label { font-weight: 700; color: #b45309; margin-bottom: 4px; }
+.pack-message { color: #334155; font-weight: 500; margin-bottom: 4px; }
+.pack-links { margin-bottom: 4px; }
+.pack-heading { font-weight: 700; color: #5b21b6; margin-top: 4px; }
+.pack-docs { margin: 4px 0 0; padding-left: 18px; max-height: 140px; overflow-y: auto; }
+.pack-doc { font-weight: 600; overflow-wrap: anywhere; }
+.pack-doc span { font-weight: 400; color: #475569; }
+.pack-doc--unread { color: #92400e; }
+.analysis-pack { font-weight: 400; }
 .analysis-doc-badge--none {
   background: #f1f5f9;
   color: #475569;

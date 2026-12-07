@@ -42,7 +42,7 @@ def test_same_title_from_two_buyers_is_two_notices():
 def test_one_name_per_portal_and_saved_address_keeps_the_year():
     from tender_app import tender_index as ti
     assert ti.fat_notice_url("115369-2026", "ocds-h6vhtk-0510f8").endswith("/Notice/115369-2026")
-    assert ti.fat_notice_url("abc-1", "ocds-h6vhtk-0510f8").endswith("/Notice/ocds-h6vhtk-0510f8")
+    assert ti.fat_notice_url("abc-1", "ocds-h6vhtk-0510f8").endswith("/procurement/ocds-h6vhtk-0510f8")
 
 
 def test_find_a_tender_stops_at_30_seconds_and_shows_the_whole_wait():

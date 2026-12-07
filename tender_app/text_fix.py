@@ -48,7 +48,7 @@ def fix_row_text(row: dict, fields=("title", "contracting_authority", "descripti
 _TITLE_TAIL_RE = re.compile(r"\s*[-–—:]\s*(award(ed)?( notice)?|contract award|notice of award|ref\.?[^-–—]*)\s*$", re.IGNORECASE)
 _TITLE_REF_RE = re.compile(r"^\s*[A-Z0-9][A-Z0-9/._-]{3,}\s*[-–—:]\s+")
 # Titles that stand for "no title yet": a placeholder written while a document was being read, or a link's label.
-_PLACEHOLDER_TITLE_RE = re.compile(r"^\s*(analy[sz]ing[\w\s]*?(details|documents|tender)?\s*(\.\.\.|…)?|view( official award)? notice( ↗)?|untitled|tender details|n/?a)\s*$", re.IGNORECASE)
+_PLACEHOLDER_TITLE_RE = re.compile(r"^\s*(analy[sz]ing[\w\s]*?(details|documents|tender)?\s*(\.\.\.|…)?|view( official award)? notice( ↗)?|untitled|tender details|n/?a|(find a tender|contracts finder) notice #\S+|tender #\S+)\s*$", re.IGNORECASE)
 
 
 def clean_notice_title(title) -> str:

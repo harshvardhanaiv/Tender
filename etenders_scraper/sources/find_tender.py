@@ -582,19 +582,23 @@ def attach_buyer_places(rows: list[dict[str, Any]], *, max_lookups: int = 8, bud
 # ---------------------------------------------------------------------------
 
 def fetch_find_tender_details(resource_id: str) -> dict[str, Any] | None:
-    """Fetch full notice detail via the OCDS API by Notice ID."""
+    """Fetch full notice detail via the OCDS API: by notice number, or the whole procurement's record for an OCID."""
+    from tender_app import tender_pack
+
     session = _make_session()
     session.headers["Accept"] = "application/json, */*"
 
     url = f"{_OCDS_BASE}/{resource_id}"
     try:
-        resp = session.get(url, timeout=20)
-        resp.raise_for_status()
-        data = resp.json()
-        releases = data.get("releases", [])
-        if not releases:
+        if tender_pack.is_ocid(resource_id):
+            release = tender_pack.fetch_record(resource_id, session)
+        else:
+            resp = session.get(url, timeout=20)
+            resp.raise_for_status()
+            releases = resp.json().get("releases", [])
+            release = releases[0] if releases else None
+        if not release:
             return None
-        release = releases[0]
         tender = release.get("tender", {})
 
         parties = release.get("parties", [])
@@ -655,7 +659,7 @@ def fetch_find_tender_details(resource_id: str) -> dict[str, Any] | None:
             "procurement_type": tender.get("mainProcurementCategory", ""),
             "submission_deadline": _fmt_iso(tender.get("tenderPeriod", {}).get("endDate", "")),
             "contract_duration_in_months_or_years_including_any_options_and_renewals": duration_str,
-            "end_of_clarification_period": "",
+            "end_of_clarification_period": _fmt_iso((tender.get("enquiryPeriod") or {}).get("endDate", "")),
             "allow_suppliers_to_make_an_online_expression_of_interest": "",
             # Find a Tender's OCDS carries one lot even for a tender that is not divided into lots, so a
             # single entry is not evidence of lots (fix plan B3).
@@ -663,7 +667,7 @@ def fetch_find_tender_details(resource_id: str) -> dict[str, Any] | None:
             "eu_funding": "",
             "date_of_publication_invitation": _fmt_iso(release.get("date", "")),
             "ted_links_for_published_notices": "",
-            "detail_url": f"{_BASE}/Notice/{resource_id}",
+            "detail_url": tender_pack.notice_url(resource_id),
             "contact_name": contact_name,
             "contact_email": contact_email,
             "contact_phone": contact_phone,

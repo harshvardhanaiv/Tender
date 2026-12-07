@@ -18,6 +18,7 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
+from . import tender_pack
 from .regions import itl1_region
 
 TABLE_SQL = """
@@ -321,7 +322,7 @@ FAT_API = "https://www.find-tender.service.gov.uk/api/1.0/ocdsReleasePackages"
 def fat_notice_url(release_id: str, ocid: str) -> str:
     """The public page of a Find a Tender release: its id is the notice number ("115369-2026"); without one, the procurement id."""
     nid = release_id if re.fullmatch(r"\d{6}-\d{4}", release_id or "") else ocid
-    return f"https://www.find-tender.service.gov.uk/Notice/{nid}"
+    return tender_pack.notice_url(nid)  # /Notice/<procurement id> is "Page not found"
 
 
 def ingest_find_tender(get_conn: Callable[[], Any], days: int = 2, max_pages: int | None = None) -> dict[str, Any]:

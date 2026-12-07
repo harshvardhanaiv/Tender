@@ -13,11 +13,13 @@ ENV DB_NAME=postgres
 ENV DB_USER=postgres
 # DB_PASSWORD is deliberately not defaulted: set it in .env / the host environment
 
-# Install system dependencies required for ddddocr and lxml
+# Install system dependencies required for ddddocr and lxml; tesseract reads scanned pages of tender documents
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     libgl1 \
     libglib2.0-0 \
+    tesseract-ocr \
+    tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 
 # Set the working directory in the container

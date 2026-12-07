@@ -98,6 +98,7 @@ from tender_app.blueprints.watchlist_bp import init_watchlist_blueprint
 from tender_app.email_notifier import init_email_scheduler
 from tender_app.security import ensure_csrf_token, rate_limit, validate_csrf
 from tender_app.search_terms import split_terms
+from tender_app.tender_pack import notice_url as tender_pack_notice_url
 from tender_app.text_fix import clean_history_title, fix_row_text
 
 HISTORY_TITLE_FALLBACK = "Untitled tender"   # saved when the title is a placeholder such as "Analyzing Pasted Details..."
@@ -2102,13 +2103,80 @@ def deep_crawl_context(source: str, resource_id: str, max_chars: int = 60000) ->
 
 
 
-def fetch_tender_documents_and_extract(source: str, resource_id: str, detail_url: str, max_chars: int = 120000) -> tuple[str, list[str], list[dict[str, str]]]:
-    """Retrieve all available documents from the portal and extract text content.
-    Returns (combined_text, list_of_filenames, list_of_docs_meta).
+TENDER_TEXT_LIMIT = 300_000  # characters of tender text given to the model (about 75,000 tokens)
+
+_DOC_BROWSER_HEADERS = {"User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                       "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")}
+
+
+def gather_tender_pack(source: str, resource_id: str, detail_url: str) -> tuple[list[dict], dict | None] | None:
+    """The notice and every published tender document, read page by page (Find a Tender and Contracts Finder).
+    Returns (documents, find_tender_pack), or None for other portals and when Find a Tender's record cannot be had."""
+    from tender_app import tender_pack
+    cfg = (SOURCES.get(source) or {}) if source else {}
+    if not resource_id:
+        return None
+    if source == "find_tender":
+        pack = tender_pack.collect_find_tender(resource_id)
+        if not pack:
+            return None
+        notice = tender_pack.notice_doc("Find a Tender notice", tender_pack.facts_block(pack["facts"]))
+        return [notice] + [dict(d) for d in pack["documents"]], pack
+    if cfg.get("type") != "contracts_finder":
+        return None
+    import requests
+    from tender_app.url_safety import is_public_http_url
+    documents: list[dict] = []
+    for doc in list_non_etenders_documents(source, resource_id, detail_url):
+        name = doc.get("filename") or doc.get("title") or "document"
+        try:
+            response = requests.get(doc["doc_id"], headers=_DOC_BROWSER_HEADERS, timeout=30)
+            if response.status_code != 200 or not is_public_http_url(response.url):
+                documents.append(tender_pack.not_read(name, "The portal did not let it be downloaded"))
+            elif len(response.content) > tender_pack.MAX_FILE_BYTES:
+                documents.append(tender_pack.not_read(name, "File is too large"))
+            else:
+                documents.extend(tender_pack.read_file(name, response.content))
+        except Exception as exc:  # noqa: BLE001
+            print(f"Failed to auto-download document {doc.get('doc_id')}: {exc}")
+            documents.append(tender_pack.not_read(name, "Download failed"))
+    notice_text = scrape_tender_url_text(detail_url, max_chars=30000) if detail_url else ""
+    return [tender_pack.notice_doc("Contracts Finder notice", notice_text)] + documents, None
+
+
+def fetch_tender_documents_and_extract(source: str, resource_id: str, detail_url: str, max_chars: int = 120000,
+                                       uploads: list[tuple[str, bytes]] | None = None,
+                                       report: dict | None = None) -> tuple[str, list[str], list[dict[str, str]]]:
+    """Retrieve all available documents from the portal, add the user's uploads and extract text content.
+    Returns (combined_text, list_of_filenames, list_of_docs_meta). For Find a Tender and Contracts Finder, ``report``
+    is filled with the "Documents read" view of the pack.
     """
-    cfg = SOURCES.get(source) if source else None
+    from tender_app import tender_pack
+    uploaded: list[dict] = []
+    for name, data in uploads or []:
+        uploaded.extend(tender_pack.read_file(name, data))
+
+    gathered = gather_tender_pack(source, resource_id, detail_url)
+    if gathered:
+        documents, pack = gathered
+        documents += uploaded
+        has_pack = tender_pack.view(documents, pack)["status"] == "documents"
+        crawl_block, crawl_label = deep_crawl_context(source, resource_id, max_chars=8000 if has_pack else 60000)
+        if has_pack:  # the crawler cannot fetch Find a Tender attachments; they were read above
+            crawl_block = "\n".join(line for line in crawl_block.split("\n")
+                                    if not (line.startswith("DOCUMENT NOT READ") and "/Notice/Attachment/" in line))
+        body = tender_pack.render(documents, budget=TENDER_TEXT_LIMIT - 5_000 - len(crawl_block))
+        names = [d["name"] for d in documents if d["status"] != "not_read"]
+        if crawl_block:
+            names.append(crawl_label)
+        if report is not None:
+            report.update(tender_pack.view(documents, pack))
+        return f"{crawl_block}\n\n{body}".strip(), names, []
+
+    uploaded_text = tender_pack.render(uploaded, budget=150_000)
+    uploaded_names = [d["name"] for d in uploaded if d["status"] != "not_read"]
     if not cfg or not resource_id:
-        return "", [], []
+        return uploaded_text, uploaded_names, []
 
     doc_text = ""
     doc_names = []
@@ -2205,6 +2273,10 @@ def fetch_tender_documents_and_extract(source: str, resource_id: str, detail_url
     if crawl_block:
         doc_text = f"{crawl_block}\n\n{doc_text}"
         doc_names.append(crawl_label)
+
+    if uploaded_text:  # first, so that a caller who trims the text never loses what the user supplied
+        doc_text = f"{uploaded_text}\n\n{doc_text}"
+        doc_names = uploaded_names + doc_names
 
     return doc_text, doc_names, docs_meta
 
@@ -2505,6 +2577,9 @@ def _detail_from_cached_row(row: dict[str, Any], resource_id: str) -> dict[str, 
         "detail_url": row.get("detail_url", row.get("url", row.get("link", ""))),
         "contracting_authority": row.get("contracting_authority", row.get("authority", "")),
     })
+    # Rows saved with /Notice/<procurement id> point at "Page not found"
+    res["detail_url"] = str(res["detail_url"] or "").replace("find-tender.service.gov.uk/Notice/ocds-",
+                                                         "find-tender.service.gov.uk/procurement/ocds-")
     return res
 
 
@@ -2565,7 +2640,7 @@ def _get_tender_details_dict(source: str, resource_id: str, bypass_cache: bool =
                 "title": f"Find a Tender Notice #{resource_id}",
                 "description": f"UK public procurement notice #{resource_id}.",
                 "_stub": True,  # a stand-in: the portal did not answer
-                "detail_url": f"https://www.find-tender.service.gov.uk/Notice/{resource_id}",
+                "detail_url": tender_pack_notice_url(resource_id),
                 "procedure": "Open Procedure",
             }
         detail["source"] = source
@@ -5649,11 +5724,18 @@ def create_app() -> Flask:
 
     @app.get("/api/tender-docs/<source>/<resource_id>")
     def api_tender_docs(source: str, resource_id: str):
-        """List documents available on the CfT documents tab."""
+        """List documents available on the CfT documents tab. For Find a Tender and Contracts Finder the documents
+        are read, so the list can show page counts, what was not read and where the pack is (no AI, no credits)."""
         cfg = SOURCES.get(source)
         if not cfg:
             return jsonify({"docs": [], "supported": False})
-        
+        gathered = gather_tender_pack(source, resource_id, request.args.get("detail_url") or "")
+        if gathered:
+            from tender_app import tender_pack
+            view = tender_pack.view(*gathered)
+            docs = [d for d in view["documents"] if d["kind"] != "notice"]
+            return jsonify({"docs": docs, "supported": True, "count": len(docs), "pack": view})
+
         if cfg.get("type") == "etenders":
             docs = list_cft_documents(cfg["base_url"], resource_id)
             return jsonify({"docs": docs, "supported": True, "count": len(docs)})
@@ -6560,27 +6642,22 @@ Include every question, in the form's order."""
                 except Exception as e:
                     print("Failed to query analysis cache:", e)
 
-            # Auto-fetch documents from portal
+            # Auto-fetch documents from portal and read them together with the uploaded files
+            uploads = []
+            for f in uploaded_files:
+                if f.get("content"):
+                    try:
+                        uploads.append((f.get("filename") or "uploaded_file", base64.b64decode(f["content"])))
+                    except Exception as e:
+                        print(f"Uploaded file {f.get('filename')} could not be decoded: {e}")
+            pack_view: dict = {}
             doc_text, doc_names, _ = fetch_tender_documents_and_extract(
-                source, resource_id, detail_url, max_chars=120000
+                source, resource_id, detail_url, max_chars=120000, uploads=uploads, report=pack_view
             )
 
-            # Process uploaded files
-            for f in uploaded_files:
-                fname = f.get("filename") or "uploaded_file"
-                b64_content = f.get("content") or ""
-                if b64_content:
-                    try:
-                        file_data = base64.b64decode(b64_content)
-                        text = _extract_bytes(file_data, fname, max_chars=120000)
-                        if text.strip():
-                            doc_names.append(fname)
-                            doc_text += f"\n\n=== Uploaded Document: {fname} ===\n{text}"
-                    except Exception as e:
-                        doc_text += f"\n\n=== Uploaded Document: {fname} (Failed to parse: {str(e)}) ===\n"
-
             company_ctx = f"The company considering this tender is: {company}.\n" if company else ""
-            doc_ctx = f"\n\nTENDER DOCUMENTS CONTENT:\n{doc_text[:240000]}\n" if doc_text else ""
+            doc_ctx = (f"\n\nTENDER DOCUMENTS CONTENT (a tag like [document | page 4 | section 2.1] says where a passage "
+                       f"comes from):\n{doc_text[:TENDER_TEXT_LIMIT]}\n") if doc_text else ""
 
             lang_names = {
                 "fr": "French (Français)",
@@ -7063,6 +7140,10 @@ Return this JSON structure:
                     how_parts.append(f"Ensure all clarification requests are submitted before the deadline of {c_clarif}.")
                 sub_inst["how_to_submit"] = " ".join(how_parts)
 
+            # What was read travels with the result, so a cached or reopened analysis still shows it
+            if pack_view:
+                analysis["pack"] = pack_view
+
             # Save to database cache
             try:
                 conn = get_db_connection()
@@ -7162,7 +7243,7 @@ Return this JSON structure:
                 source, resource_id, detail_url, max_chars=120000
             )
 
-            doc_ctx = f"\n\nTENDER DOCUMENTS CONTENT:\n{doc_text[:240000]}\n" if doc_text else ""
+            doc_ctx = f"\n\nTENDER DOCUMENTS CONTENT:\n{doc_text[:TENDER_TEXT_LIMIT]}\n" if doc_text else ""
 
             lang_names = {
                 "fr": "French (Français)",

@@ -9,6 +9,8 @@ import time
 from flask import Blueprint, jsonify, request, session, send_file
 from werkzeug.utils import secure_filename
 
+from tender_app.text_fix import clean_history_title
+
 profiles_bp = Blueprint("profiles", __name__)
 
 _get_db = None
@@ -1218,6 +1220,14 @@ def api_pipeline():
         return jsonify({"error": f"invalid stage; must be one of {_PIPELINE_STAGES}"}), 400
     conn = _get_db()
     cur = conn.cursor()
+    # Never save a tender without its title: a blank or stand-in one keeps the title already held, else is refused
+    if not clean_history_title(body.get("title")):
+        cur.execute("SELECT title FROM pipeline WHERE username=%s AND tender_key=%s", (username, tender_key))
+        _held = cur.fetchone()
+        if not _held or not clean_history_title(_held[0]):
+            conn.close()
+            return jsonify({"error": "This tender's title has not loaded yet. Open its details and try again."}), 400
+        body = {**body, "title": _held[0]}
     # The same tender already tracked under another key (same title, portal and buyer) is updated, not added again
     _title = str(body.get("title") or "").strip()
     if _title and _title.lower() != "view notice":
