@@ -17,6 +17,14 @@ from tender_app.security import csrf_required, rate_limit
 
 billing_bp = Blueprint("billing", __name__)
 
+
+def _plain(ex: Exception) -> str:
+    """Stripe's own wording carries request ids and parameter names: it goes to the log, not to the reader."""
+    if type(ex).__module__.split(".")[0] != "stripe":
+        return str(ex)
+    print("[billing] Stripe error:", ex)
+    return "The payment service could not complete that. Please try again, or contact support if you were charged."
+
 _get_db = None
 
 
@@ -61,7 +69,7 @@ def api_billing_checkout():
     try:
         url = create_checkout_session(conn, username, email, catalog_key)
     except Exception as ex:
-        return jsonify({"ok": False, "error": str(ex)}), 400
+        return jsonify({"ok": False, "error": _plain(ex)}), 400
     finally:
         conn.close()
     return jsonify({"ok": True, "url": url})
@@ -82,7 +90,7 @@ def api_billing_confirm():
     try:
         result = confirm_checkout_session(conn, username, session_id)
     except Exception as ex:
-        return jsonify({"ok": False, "error": str(ex)}), 400
+        return jsonify({"ok": False, "error": _plain(ex)}), 400
     finally:
         conn.close()
     status = 200 if result.get("ok") else 400
@@ -101,7 +109,7 @@ def api_billing_portal():
     try:
         url = create_portal_session(conn, username, email)
     except Exception as ex:
-        return jsonify({"ok": False, "error": str(ex)}), 400
+        return jsonify({"ok": False, "error": _plain(ex)}), 400
     finally:
         conn.close()
     return jsonify({"ok": True, "url": url})
@@ -118,7 +126,7 @@ def api_billing_cancel():
     try:
         result = cancel_active_subscription(conn, username)
     except Exception as ex:
-        return jsonify({"ok": False, "error": str(ex)}), 400
+        return jsonify({"ok": False, "error": _plain(ex)}), 400
     finally:
         conn.close()
     status = 200 if result.get("ok") else 400

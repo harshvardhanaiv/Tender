@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import logging
 import os
+import time
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 from tender_app.config import get_app_base_url, PACK_CREDITS, PLAN_CREDITS
-from tender_app.credits import grant_credits, get_balance, get_expiring_lots
+from tender_app.credits import CREDIT_EXPIRY_DAYS, grant_credits, get_balance, get_expiring_lots
 
 logger = logging.getLogger(__name__)
 
@@ -170,7 +172,31 @@ def get_public_catalog() -> list[dict]:
             subs.append(entry)
         else:
             packs.append(entry)
-    return {"subscriptions": subs, "packs": packs}
+    return {"subscriptions": subs, "packs": packs, "credit_expiry_days": CREDIT_EXPIRY_DAYS}
+
+
+def _period_end(sub: dict) -> int | None:
+    """End of the current billing period. Newer Stripe API versions put it on the item."""
+    end = sub.get("current_period_end")
+    if not end:
+        items = (sub.get("items") or {}).get("data") or []
+        end = items[0].get("current_period_end") if items else None
+    return int(end) if end else None
+
+
+def _pending_downgrade(sub: dict) -> dict | None:
+    """A downgrade already set on the Stripe subscription that has not reached its date."""
+    meta = sub.get("metadata") or {}
+    if meta.get("pending_downgrade") != "1":
+        return None
+    at = int(meta.get("downgrade_at") or 0)
+    if at <= time.time():
+        return None
+    return {"plan": meta.get("plan"), "from_plan": meta.get("from_plan"), "at": at}
+
+
+def _day(timestamp: int | None) -> str | None:
+    return datetime.fromtimestamp(timestamp, timezone.utc).strftime("%Y-%m-%d") if timestamp else None
 
 
 def _catalog_price_ids() -> set[str]:
@@ -185,6 +211,8 @@ def _active_subscription(stripe, customer_id: str) -> dict[str, Any]:
         "interval": None,
         "price_id": None,
         "sub_id": None,
+        "period_end": None,
+        "pending": None,
     }
     if not customer_id:
         return empty
@@ -199,12 +227,15 @@ def _active_subscription(stripe, customer_id: str) -> dict[str, Any]:
         rec = _stripe_get(price, "recurring")
         interval = _stripe_get(rec, "interval")
         catalog = _catalog_price_ids()
+        details = _stripe_dict(sub)
         return {
             "active": True,
             "legacy": price_id not in catalog,
             "interval": interval,
             "price_id": price_id,
             "sub_id": sub.id,
+            "period_end": _period_end(details),
+            "pending": _pending_downgrade(details),
         }
     except Exception:
         return empty
@@ -350,6 +381,21 @@ def create_checkout_session(
     if mode == "subscription":
         sub_info = _active_subscription(stripe, customer_id)
         if sub_info["active"]:
+            # Picking the plan you are downgrading from cancels the scheduled change. Going to
+            # Checkout instead would charge again for a period that is already paid.
+            pending = sub_info.get("pending")
+            if pending and item["plan"] == pending["from_plan"]:
+                current = _stripe_dict(stripe.Subscription.retrieve(sub_info["sub_id"]))
+                stripe.Subscription.modify(
+                    sub_info["sub_id"],
+                    items=[{"id": current["items"]["data"][0]["id"], "price": price_id}],
+                    proration_behavior="none",
+                    # An empty value removes the key in Stripe.
+                    metadata={"username": username, "plan": item["plan"], "pending_downgrade": "",
+                              "from_plan": "", "downgrade_at": ""},
+                )
+                return f"{base_url}/?billing_kept=1&plan={item['plan']}"
+
             if sub_info.get("price_id") == price_id:
                 raise ValueError("You are already subscribed to this plan.")
 
@@ -365,7 +411,7 @@ def create_checkout_session(
 
             # DOWNGRADE LOGIC: Take effect at period end without immediate charge or credit loss
             if new_weight < current_weight and sub_info.get("sub_id"):
-                sub = stripe.Subscription.retrieve(sub_info["sub_id"])
+                sub = _stripe_dict(stripe.Subscription.retrieve(sub_info["sub_id"]))
                 sub_item_id = sub["items"]["data"][0]["id"]
                 
                 # Modify subscription items on Stripe with proration_behavior="none"
@@ -373,7 +419,8 @@ def create_checkout_session(
                     sub_info["sub_id"],
                     items=[{"id": sub_item_id, "price": price_id}],
                     proration_behavior="none",
-                    metadata={"username": username, "plan": item["plan"], "pending_downgrade": "1"},
+                    metadata={"username": username, "plan": item["plan"], "pending_downgrade": "1",
+                              "from_plan": current_plan, "downgrade_at": str(_period_end(sub) or 0)},
                 )
                 
                 # Send the user back into the app they were actually using, not the
@@ -543,11 +590,16 @@ def get_billing_status(conn, username: str) -> dict:
                 invoice_pdf = inv.invoice_pdf or inv.hosted_invoice_url
         except Exception:
             logger.warning("billing: latest invoice lookup failed", exc_info=True)
+    pending_change = None
+    pending = sub_info.get("pending")
+    if pending and PLAN_WEIGHTS.get(sub[0] if sub else "free", 0) > PLAN_WEIGHTS.get(pending["plan"], 0):
+        pending_change = {"plan": pending["plan"], "date": _day(pending["at"])}
     return {
+        "pending_change": pending_change,
         "plan": sub[0] if sub else "free",
         "status": sub[1] if sub else "trialing",
         "monthly_credits": sub[2] if sub else 0,
-        "current_period_end": str(sub[3]) if sub and sub[3] else None,
+        "current_period_end": str(sub[3]) if sub and sub[3] else _day(sub_info.get("period_end")),
         "balance": int(bal[0]) if bal else 0,
         "next_expiry": expiring[0] if expiring else None,
         "credit_lots": expiring,
@@ -603,7 +655,7 @@ def handle_webhook(
             return {"ok": True, "duplicate": True}
 
         etype = event["type"]
-        data = event["data"]["object"]
+        data = _stripe_dict(event["data"]["object"])
 
         if etype == "checkout.session.completed":
             _handle_checkout_completed(conn, data)
@@ -689,11 +741,13 @@ def _handle_checkout_completed(conn, session: dict) -> None:
 
 
 def _handle_invoice_paid(conn, invoice: dict) -> None:
-    sub_id = invoice.get("subscription")
-    if not sub_id:
+    parent = (invoice.get("parent") or {}).get("subscription_details") or {}
+    sub_id = invoice.get("subscription") or parent.get("subscription")
+    # Only renewals. The first invoice's credits are granted when Checkout completes.
+    if not sub_id or invoice.get("billing_reason") != "subscription_cycle":
         return
     stripe = _stripe_client()
-    sub = stripe.Subscription.retrieve(sub_id)
+    sub = _stripe_dict(stripe.Subscription.retrieve(sub_id))
     meta = sub.get("metadata") or {}
     username = _username_from_metadata(meta)
     if not username:
@@ -711,18 +765,34 @@ def _handle_subscription_change(conn, sub: dict, etype: str) -> None:
         return
     status = sub.get("status", "canceled")
     plan = meta.get("plan", "free")
+    pending = _pending_downgrade(sub)
+    if pending:
+        plan = pending["from_plan"] or plan  # the old plan runs until the period ends
     if etype == "customer.subscription.deleted":
         status = "canceled"
         plan = "free"
     ph = "%s"
     cursor = conn.cursor()
-    period_end = sub.get("current_period_end")
+    cursor.execute(f"SELECT stripe_subscription_id FROM subscriptions WHERE username = {ph}", (username,))
+    row = cursor.fetchone()
+    stored_id = row[0] if row else None
+    if stored_id and sub.get("id") and stored_id != sub.get("id"):
+        cursor.close()
+        return  # an old subscription replaced by an upgrade must not overwrite the new one
     cursor.execute(
         f"""UPDATE subscriptions SET status = {ph}, plan = {ph},
-            current_period_end = to_timestamp({ph}),
+            current_period_end = COALESCE(to_timestamp({ph}), current_period_end),
             updated_at = CURRENT_TIMESTAMP
             WHERE username = {ph}""",
-        (status, plan, period_end, username),
+        (status, plan, _period_end(sub), username),
     )
+    # The allowance follows the plan once Checkout has recorded this subscription. Setting it
+    # earlier would make Checkout think the credits were already given.
+    allowance = 0 if status == "canceled" else PLAN_CREDITS.get(plan)
+    if stored_id and stored_id == sub.get("id") and status in ("active", "canceled") and allowance is not None:
+        cursor.execute(
+            f"UPDATE subscriptions SET monthly_credits = {ph} WHERE username = {ph}",
+            (allowance, username),
+        )
     conn.commit()
     cursor.close()

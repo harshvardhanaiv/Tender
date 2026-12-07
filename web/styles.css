@@ -14703,3 +14703,6 @@ body.focus-mode-active.rm-drawer-expanded #resultsTotal {
   0% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.55); }
   100% { box-shadow: 0 0 0 14px rgba(22, 163, 74, 0); }
 }
+
+/* the Admin link in the side menu is for admins only */
+#navAdmin.hidden { display: none !important; }

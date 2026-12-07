@@ -76,7 +76,7 @@
         tb.innerHTML = "";
         for (const u of data.users) {
           const tr = document.createElement("tr");
-          tr.innerHTML = `<td>${esc(u.username)}</td><td>${esc(u.email)}</td><td>${esc(u.balance)}</td><td>${esc(u.plan)}</td><td>${esc(u.status)}</td>
+          tr.innerHTML = `<td>${esc(u.username)}</td><td>${esc(u.email)}</td><td>${esc(u.balance)}</td><td>${esc(u.plan)}</td><td>${esc(u.plan === "free" && u.status === "trialing" ? "no subscription" : u.status)}</td>
             <td><button data-user="${esc(u.username)}">+/- credits</button></td>`;
           tb.appendChild(tr);
         }

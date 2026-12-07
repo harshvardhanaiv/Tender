@@ -77,7 +77,15 @@
     return out;
   }
 
-  const api = { toParams, fromSearch, filtersToParams, filtersFromSearch, FILTER_KEYS };
+  // The counties a link asks for. null: not a copied search (no portals in it), so the reader's own counties stand.
+  // [] : a copied search made with no county filter.
+  function linkCounties(search) {
+    const counties = filtersFromSearch(search).counties;
+    if (counties) return counties;
+    return new URLSearchParams(search || "").has("portals") ? [] : null;
+  }
+
+  const api = { toParams, fromSearch, filtersToParams, filtersFromSearch, linkCounties, FILTER_KEYS };
   root.SearchUrl = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

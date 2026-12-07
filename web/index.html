@@ -229,6 +229,9 @@
         <button id="btnConnectionsNav" class="tf-nav" type="button" title="Connected apps">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0V8zM12 17v4"/></svg><span>Connected apps</span>
         </button>
+        <a id="navAdmin" class="tf-nav hidden" href="/admin.html" style="text-decoration:none" title="Admin: accounts and plans">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg><span>Admin</span>
+        </a>
         <button id="btnIntegrations" class="tf-nav" type="button" title="Integrations: calendar, CSV export and CRM webhook">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span>Integrations</span>
         </button>
@@ -1407,7 +1410,7 @@
             <div class="cp-grid">
               <div class="cp-field cp-field--full">
                 <label class="cp-label" for="cpProfileName">Profile Name <span class="req">*</span></label>
-                <input class="cp-input" id="cpProfileName" type="text" placeholder="e.g. Acme Tech Services Ltd"
+                <input class="cp-input" id="cpProfileName" type="text" maxlength="100" placeholder="e.g. Acme Tech Services Ltd"
                   autocomplete="off" />
                 <div class="cp-field-error" id="cpProfileNameErr"></div>
               </div>
@@ -2100,6 +2103,7 @@
             <div class="bl-eyebrow">Credits remaining</div>
             <div class="bl-balance__num" id="pricingModalBalanceAmt">—</div>
             <div class="bl-balance__sub">Plan: <span id="pricingModalPlanName">—</span> <span id="pricingModalPlanBadge" class="plan-badge plan-badge--free" hidden>Free</span></div>
+            <div class="bl-balance__sub" id="pricingModalPending" role="status" hidden></div>
           </div>
           <div class="bl-meter" id="pricingModalMeter" hidden>
             <div class="bl-meter__row"><span>Remaining of monthly allowance</span><b id="pricingModalMeterText"></b></div>
@@ -2113,7 +2117,7 @@
         </div>
 
         <h3 class="bl-h">Top up credits</h3>
-        <p class="bl-sub">One-off packs. Credits never expire.</p>
+        <p class="bl-sub" id="pricingModalExpiryNote">One-off packs. Credits expire 90 days after they are added.</p>
         <div id="pricingModalPackGrid" class="bl-packs"></div>
         <div class="bl-buy">
           <button type="button" id="btnBuySelectedPack" class="pg-btn pg-btn--gold btn-pricing-action" data-action="checkout" disabled>Buy credits</button>
@@ -3639,7 +3643,7 @@
   <script src="/itl-regions.js?v=1"></script>
   <script src="/uk_counties.js?v=124"></script>
   <script src="/name-format.js?v=2"></script>
-  <script src="/search-url.js?v=3"></script>
+  <script src="/search-url.js?v=4"></script>
   <script src="/search-status.js?v=20"></script>
   <script src="/portal-prefs.js?v=2"></script>
   <script src="/search-cache.js?v=7"></script>
@@ -3662,7 +3666,7 @@
   <script src="/answer-bank-assist.js?v=2"></script>
   <script src="/location-pin.js?v=4"></script>
   <script src="/place-suggest.js?v=1"></script>
-  <script src="/app.js?v=366"></script>
+  <script src="/app.js?v=370"></script>
   <script src="/planning.js?v=26"></script>
   <script src="/funding.js?v=12"></script>
   <script src="/grants-board.js?v=1"></script>
