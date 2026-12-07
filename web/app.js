@@ -31249,3 +31249,87 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 })();
+
+
+// ── Export the results list (client feedback, 7 Dec): the tenders on screen, or only the starred ones, as a CSV file that
+// Excel and Google Sheets open, each with the actual link to the notice on its portal.
+function noticeLinkOf(row) {
+  const url = String(row.detail_url || row.tender_url || row.url || "").trim();
+  return /^https?:\/\/[^\s"]+$/i.test(url) && !url.startsWith(location.origin) ? url : "";
+}
+
+function exportCell(v) {
+  let s = String(v == null ? "" : v);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // a spreadsheet must not read a title as a formula
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+function resultsExportCsv(rows) {
+  const head = ["Title", "Buyer", "Portal", "Value", "Published", "Closing date", "Status", "Location", "Keyword score", "Link to the notice"];
+  const lines = [head.map(exportCell).join(",")];
+  for (const r of rows) {
+    const link = noticeLinkOf(r);
+    const title = String(r.title || "").trim();
+    // the title opens the notice too; the link is also written out in full in the last column
+    const titleCell = link ? `"=HYPERLINK(""${link}"",""${title.replace(/"/g, "''").slice(0, 240)}"")"` : exportCell(title);
+    let score = "";
+    try { score = typeof fitActive === "function" && fitActive() && typeof getRowFit === "function" ? (getRowFit(r)?.score ?? "") : ""; } catch (_) { /* no company chosen */ }
+    const value = typeof formatValue === "function" && (r.estimated_value_eur || r.estimated_value)
+      ? formatValue(r.estimated_value_eur || r.estimated_value, r.source) : "";
+    const day = (d) => (typeof noticeDate === "function" ? noticeDate(d) : d) || "";
+    lines.push([
+      null, r.contracting_authority || r.authority_name || "", r.source_label || r.source || "", value, day(r.date_published),
+      day(r.submission_deadline), r.status || "", r.location_text || r.location || r.region || "", score, link,
+    ].map((v, i) => (i === 0 ? titleCell : exportCell(v))).join(","));
+  }
+  return "﻿" + lines.join("\r\n");
+}
+
+function exportResults(which) {
+  const shown = typeof filteredAndSortedRows === "function" ? filteredAndSortedRows() : (state.rows || []);
+  const rows = which === "starred"
+    ? shown.filter((r) => typeof pipelineStageOf === "function" && pipelineStageOf(rowKey(r)) === "watching")
+    : shown;
+  if (!rows.length) {
+    _showToast(which === "starred" ? "No starred tenders in this list. Star (☆) the tenders you want, then export again." : "There are no tenders to export.", "info");
+    return;
+  }
+  const q = (state.searchedQ || state.q || "tenders").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || "tenders";
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([resultsExportCsv(rows)], { type: "text/csv;charset=utf-8" }));
+  a.download = `${which === "starred" ? "starred_" : ""}${q}_${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  const noLink = rows.filter((r) => !noticeLinkOf(r)).length;
+  _showToast(`Downloaded ${rows.length} tender${rows.length === 1 ? "" : "s"}${noLink ? ` (${noLink} without a portal link, such as custom tenders)` : ""}.`, "success");
+}
+
+(function initResultsExport() {
+  const btn = $("btnExportResults");
+  const menu = $("exportResultsMenu");
+  if (!btn || !menu) return;
+  const close = () => { menu.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); };
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const open = menu.classList.contains("hidden");
+    if (!open) return close();
+    const shown = typeof filteredAndSortedRows === "function" ? filteredAndSortedRows() : (state.rows || []);
+    const starred = shown.filter((r) => typeof pipelineStageOf === "function" && pipelineStageOf(rowKey(r)) === "watching").length;
+    const all = menu.querySelector('[data-export="shown"]');
+    const star = menu.querySelector('[data-export="starred"]');
+    all.textContent = `All ${shown.length} tender${shown.length === 1 ? "" : "s"} shown`;
+    all.disabled = !shown.length;
+    star.textContent = `Starred (★) tenders only · ${starred}`;
+    star.disabled = !starred;
+    menu.classList.remove("hidden");
+    btn.setAttribute("aria-expanded", "true");
+  });
+  menu.addEventListener("click", (e) => {
+    const item = e.target.closest("[data-export]");
+    if (!item || item.disabled) return;
+    close();
+    exportResults(item.getAttribute("data-export"));
+  });
+  document.addEventListener("click", (e) => { if (!e.target.closest(".results-export")) close(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+})();

@@ -926,3 +926,13 @@ body.tf-shell .app-layout .tf-tabs .search-progress-text { white-space: nowrap; 
   body.tf-shell .app-layout #focusPillBar > #rmStatusPills { order: 1; }
   body.tf-shell .app-layout #focusPillBar > #btnResetAllFiltersFocus { order: 2; }
 }
+
+/* Export of the results list: a small menu under the button */
+.results-export { position: relative; flex: 0 0 auto; }
+.results-export__menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 40; min-width: 210px; padding: 4px; background: #fff;
+  border: 1px solid var(--border, #e2e8f0); border-radius: 10px; box-shadow: 0 12px 32px rgba(15, 23, 42, .14); }
+.results-export__menu button { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; background: none; border-radius: 6px; font-size: 13px; cursor: pointer; }
+.results-export__menu button:hover, .results-export__menu button:focus-visible { background: #f1f5f9; }
+.results-export__menu button[disabled] { color: #94a3b8; cursor: default; background: none; }
+body.tf-shell .app-layout .tf-cardhead .results-export { order: 3; margin-left: auto; }
+body.tf-shell .app-layout .tf-cardhead .results-export + .pg-viewtoggle-inline { margin-left: 0 !important; }
