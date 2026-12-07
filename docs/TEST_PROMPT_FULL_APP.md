@@ -135,6 +135,10 @@ Finish with a short summary listing:
   - £ values and dates are correct;
   - special characters (é, —, £) are not garbled;
   - the export contains only the filtered rows.
+- **Tick-boxes:** tick a few rows (table and cards). Export shows "(N selected)"; "Selected tenders only" writes just those.
+  - The header box ticks every tender in the filtered list (all pages), shows a dash when only some are ticked, and unticks all.
+  - Ticking a box does not open the tender and does not star it; the star still only adds to the watchlist.
+  - "Clear selection" unticks all; a new search or a company change starts with nothing ticked.
 
 ### 3.5 Share link (search URL)
 - After searching with filters, copy the address bar URL and open it in a **new tab**, a **new browser** (signed in as the same user), and as a **different user**.

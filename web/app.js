@@ -290,6 +290,7 @@ const state = {
   creditBalance: null,
   creditCosts: { proposal: 10, download: 3 },
   plan: "free",
+  selectedKeys: new Set(), // rowKey()s ticked in the results list, for Export
   pendingChange: null,  // { plan, date } for a downgrade that has not started yet
   periodEnd: "",        // yyyy-mm-dd the current billing period ends
   lowCredit: false,
@@ -1608,6 +1609,7 @@ function resetAllFilters() {
     state.jobId = null;
     state.total = null;
     state.rows = [];
+    state.selectedKeys?.clear();
     state.searchPhase = "complete";
     try {
       const u = new URL(location.href);
@@ -4936,8 +4938,8 @@ function renderSkeletonRows() {
       + (skeletons ? Array.from({ length: 6 }).map(() => skelCard).join("") : "");
   } else if (body) {
     const cell = `<td><div class="skel-line"></div></td>`;
-    const rowHtml = `<tr class="skel-row">${cell.repeat(12)}</tr>`;
-    body.innerHTML = (note ? `<tr class="search-wait-row"><td colspan="12"><div class="search-wait">${note}</div></td></tr>` : "")
+    const rowHtml = `<tr class="skel-row">${cell.repeat(13)}</tr>`;
+    body.innerHTML = (note ? `<tr class="search-wait-row"><td colspan="13"><div class="search-wait">${note}</div></td></tr>` : "")
       + (skeletons ? rowHtml.repeat(8) : "");
   }
 }
@@ -6397,6 +6399,7 @@ function getActiveTableScope() {
 
 const TABLE_COLUMNS = {
   all: [
+    { id: "select", label: "", width: "34px", className: "col-select", type: "select" },
     { id: "watchlist", label: "", width: "32px", className: "col-watchlist", type: "watchlist" },
     { id: "source", label: "Source", labelKey: "th_source", width: "130px", className: "col-source", type: "source" },
     { id: "fit", label: "Keyword Score", labelKey: "th_ai_fit", width: "112px", className: "col-fit", type: "fit", sortable: true },
@@ -6411,6 +6414,7 @@ const TABLE_COLUMNS = {
     { id: "track", label: "Pipeline", labelKey: "th_pipeline", width: "90px", className: "col-track", type: "track" },
   ],
   supplier: [
+    { id: "select", label: "", width: "34px", className: "col-select", type: "select" },
     { id: "watchlist", label: "", width: "32px", className: "col-watchlist", type: "watchlist" },
     { id: "source", label: "Source", width: "130px", className: "col-source", type: "source" },
     { id: "title", label: "Title", width: "320px", className: "col-title", type: "title", sortable: true },
@@ -6422,6 +6426,7 @@ const TABLE_COLUMNS = {
     { id: "track", label: "Pipeline", width: "90px", className: "col-track", type: "track" },
   ],
   buyer: [
+    { id: "select", label: "", width: "34px", className: "col-select", type: "select" },
     { id: "watchlist", label: "", width: "32px", className: "col-watchlist", type: "watchlist" },
     { id: "source", label: "Source", width: "130px", className: "col-source", type: "source" },
     { id: "title", label: "Title", width: "320px", className: "col-title", type: "title", sortable: true },
@@ -6472,7 +6477,10 @@ function renderTableHeader(activeScope) {
           th.style.cursor = "pointer";
           th.title = `Click to sort by ${label}`;
         }
-        if (c.id === "watchlist") {
+        if (c.id === "select") {
+          th.innerHTML = `<input type="checkbox" id="chkSelectAllResults" title="Tick every tender in this list (for Export)" aria-label="Select all tenders in this list">`;
+          th.querySelector("input").addEventListener("change", (e) => selectAllResults(e.target.checked));
+        } else if (c.id === "watchlist") {
           // Empty watchlist col header
         } else if (c.id === "fit") {
           th.id = "thFit";
@@ -7275,6 +7283,14 @@ function buildResultRow(row) {
 
   const activeScope = getActiveTableScope();
 
+  // 0. Tick-box: picks tenders for Export. The star beside it is the watchlist, a different thing.
+  const tdSelect = document.createElement("td");
+  tdSelect.className = "col-select td--select";
+  tdSelect.appendChild(resultSelectBox(row));
+  tdSelect.addEventListener("click", (e) => e.stopPropagation());
+  tr.appendChild(tdSelect);
+  if (state.selectedKeys?.has(key)) tr.classList.add("tr--selected");
+
   // 1. Watchlist star
   const tdWatchlist = document.createElement("td");
   tdWatchlist.className = "col-watchlist td--watchlist";
@@ -7677,6 +7693,8 @@ function buildResultCard(row) {
 
   const top = document.createElement("div");
   top.className = "result-card__top";
+  top.appendChild(resultSelectBox(row));
+  if (state.selectedKeys?.has(key)) card.classList.add("result-card--selected");
 
   // Watchlist toggle star button in card
   const watchBtn = document.createElement("button");
@@ -8281,6 +8299,7 @@ function renderRows() {
   initTableColumnResizing();
 
   renderPagination(totalCount, startIndex + 1, endIndex, totalPages);
+  if (typeof updateResultSelectionUI === "function") updateResultSelectionUI(allRows);
   // The header count is refreshed from this very list, so a filter, tab or term change that only re-renders the rows
   // can no longer leave "N tenders" describing an older list.
   try { updateResultsTotal(allRows); } catch (e) { /* non-critical header refresh */ }
@@ -10197,6 +10216,7 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
     state._pollFailures = 0;
     state.lateUntil = 0;
     state._keptExtras = null;
+    state.selectedKeys?.clear(); // ticks belong to the list they were made in
     stopSearchPoll();
     state.jobId = null;
     state.total = null;
@@ -31558,19 +31578,58 @@ function resultsExportCsv(rows) {
   return "﻿" + lines.join("\r\n");
 }
 
+// Tick-boxes in the results list choose what Export writes. They are not the star: the star adds to the watchlist.
+function resultSelectBox(row) {
+  const key = rowKey(row);
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.className = "result-select";
+  box.checked = state.selectedKeys.has(key);
+  box.title = "Tick to include in Export";
+  box.setAttribute("aria-label", `Select ${row.title || "this tender"} for export`);
+  box.addEventListener("click", (e) => e.stopPropagation());
+  box.addEventListener("change", () => {
+    if (box.checked) state.selectedKeys.add(key); else state.selectedKeys.delete(key);
+    box.closest("tr")?.classList.toggle("tr--selected", box.checked);
+    box.closest(".result-card")?.classList.toggle("result-card--selected", box.checked);
+    updateResultSelectionUI();
+  });
+  return box;
+}
+
+function selectAllResults(on) {
+  const shown = typeof filteredAndSortedRows === "function" ? filteredAndSortedRows() : (state.rows || []);
+  for (const r of shown) {
+    if (on) state.selectedKeys.add(rowKey(r)); else state.selectedKeys.delete(rowKey(r));
+  }
+  renderRows();
+}
+
+// The header box (all / some / none ticked) and the count on the Export button.
+function updateResultSelectionUI(shownRows) {
+  const shown = shownRows || (typeof filteredAndSortedRows === "function" ? filteredAndSortedRows() : (state.rows || []));
+  const ticked = shown.filter((r) => state.selectedKeys.has(rowKey(r))).length;
+  const all = $("chkSelectAllResults");
+  if (all) {
+    all.checked = !!shown.length && ticked === shown.length;
+    all.indeterminate = ticked > 0 && ticked < shown.length;
+    all.title = all.checked ? "Untick every tender in this list" : `Tick all ${shown.length} tenders in this list (for Export)`;
+  }
+  const btn = $("btnExportResults");
+  if (btn) btn.textContent = ticked ? `⬇ Export (${ticked} selected)` : "⬇ Export";
+}
+
 function exportResults(which) {
   const shown = typeof filteredAndSortedRows === "function" ? filteredAndSortedRows() : (state.rows || []);
-  const rows = which === "starred"
-    ? shown.filter((r) => typeof pipelineStageOf === "function" && pipelineStageOf(rowKey(r)) === "watching")
-    : shown;
+  const rows = which === "selected" ? shown.filter((r) => state.selectedKeys.has(rowKey(r))) : shown;
   if (!rows.length) {
-    _showToast(which === "starred" ? "No starred tenders in this list. Star (☆) the tenders you want, then export again." : "There are no tenders to export.", "info");
+    _showToast(which === "selected" ? "No tenders ticked in this list. Tick the boxes beside the tenders you want, then export again." : "There are no tenders to export.", "info");
     return;
   }
   const q = (state.searchedQ || state.q || "tenders").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || "tenders";
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([resultsExportCsv(rows)], { type: "text/csv;charset=utf-8" }));
-  a.download = `${which === "starred" ? "starred_" : ""}${q}_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.download = `${which === "selected" ? "selected_" : ""}${q}_${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   const noLink = rows.filter((r) => !noticeLinkOf(r)).length;
@@ -31587,17 +31646,25 @@ function exportResults(which) {
     const open = menu.classList.contains("hidden");
     if (!open) return close();
     const shown = typeof filteredAndSortedRows === "function" ? filteredAndSortedRows() : (state.rows || []);
-    const starred = shown.filter((r) => typeof pipelineStageOf === "function" && pipelineStageOf(rowKey(r)) === "watching").length;
+    const ticked = shown.filter((r) => state.selectedKeys.has(rowKey(r))).length;
     const all = menu.querySelector('[data-export="shown"]');
-    const star = menu.querySelector('[data-export="starred"]');
+    const sel = menu.querySelector('[data-export="selected"]');
+    const clear = menu.querySelector("[data-clear-selection]");
     all.textContent = `All ${shown.length} tender${shown.length === 1 ? "" : "s"} shown`;
     all.disabled = !shown.length;
-    star.textContent = `Starred (★) tenders only · ${starred}`;
-    star.disabled = !starred;
+    sel.textContent = ticked ? `Selected tenders only · ${ticked}` : "Selected tenders only · tick the boxes first";
+    sel.disabled = !ticked;
+    if (clear) clear.hidden = !ticked;
     menu.classList.remove("hidden");
     btn.setAttribute("aria-expanded", "true");
   });
   menu.addEventListener("click", (e) => {
+    if (e.target.closest("[data-clear-selection]")) {
+      close();
+      state.selectedKeys.clear();
+      renderRows();
+      return;
+    }
     const item = e.target.closest("[data-export]");
     if (!item || item.disabled) return;
     close();
