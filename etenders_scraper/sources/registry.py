@@ -352,8 +352,8 @@ def _fetch_source_batch(
 def _stopped_early_message(source_id: str, total: Any) -> str:
     """What the reader sees when a portal stopped reading because its time ran out (it was not a failure).
     A search the user cancelled or replaced is thrown away before this is shown, so time is the only cause left."""
-    from .progressive_search import QUICK_PORTAL_SEC, QUICK_PORTALS  # here: progressive_search imports this module
-    limit = f"the {int(QUICK_PORTAL_SEC)}-second limit" if source_id in QUICK_PORTALS else "its time limit"
+    from .progressive_search import QUICK_PORTALS, quick_limit  # here: progressive_search imports this module
+    limit = f"the {int(quick_limit(source_id))}-second limit" if source_id in QUICK_PORTALS else "its time limit"
     of_all = f" all {int(total):,} results" if isinstance(total, int) and total > 0 else " every result"
     return f"Stopped at {limit} before{of_all} could be read, so these results are incomplete. Press Retry to search it again."
 

@@ -89,7 +89,7 @@ def test_saved_find_a_tender_notices_stand_in_when_the_portal_cannot_answer():
         found = [r for r in ti.stored_rows(cur, ["business intelligence"], ["find_tender"]) if r["resource_id"] == "ocds-zz-0001"]
         assert len(found) == 1, found
         row = found[0]
-        assert row["source"] == "find_tender" and row["source_label"] == "Find a Tender" and row["title"] == "Making Data Count for NHS"
+        assert row["source"] == "find_tender" and row["source_label"] == "Find a Tender (UK)" and row["title"] == "Making Data Count for NHS"
         assert row["status"] == "Active" and row["submission_deadline"].startswith("27/11/2026") and row["estimated_value_eur"].startswith("250000")
         assert row["from_saved"] is True
         assert ti.stored_rows(cur, ["business intelligence"], ["pcs"]) == [], "only Find a Tender and Contracts Finder come from here"

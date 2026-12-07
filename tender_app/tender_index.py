@@ -318,6 +318,12 @@ def ingest_contracts_finder(get_conn: Callable[[], Any], days: int = 2, max_page
 FAT_API = "https://www.find-tender.service.gov.uk/api/1.0/ocdsReleasePackages"
 
 
+def fat_notice_url(release_id: str, ocid: str) -> str:
+    """The public page of a Find a Tender release: its id is the notice number ("115369-2026"); without one, the procurement id."""
+    nid = release_id if re.fullmatch(r"\d{6}-\d{4}", release_id or "") else ocid
+    return f"https://www.find-tender.service.gov.uk/Notice/{nid}"
+
+
 def ingest_find_tender(get_conn: Callable[[], Any], days: int = 2, max_pages: int | None = None) -> dict[str, Any]:
     """Find a Tender notices updated in the last `days` days, from its OCDS release-package API (no page scraping)."""
     from urllib.parse import parse_qs, urlparse
@@ -353,8 +359,7 @@ def ingest_find_tender(get_conn: Callable[[], Any], days: int = 2, max_pages: in
         state["reason"] = "hit the 500-page safety limit"
 
     def to_notice(release):
-        return normalise_release(release, "find_tender", "Find a Tender",
-                                 lambda r: f"https://www.find-tender.service.gov.uk/Notice/{r['uuid']}")
+        return normalise_release(release, "find_tender", "Find a Tender (UK)", lambda r: fat_notice_url(r["id"], r["ocid"]))
 
     return _ingest(get_conn, "find_tender", batches, to_notice, scan_is_full=False)
 
@@ -558,12 +563,15 @@ def stored_rows(cursor, terms: list[str], sources: list[str], limit: int = 300) 
     where, params = _tsquery_for(terms)
     cursor.execute(
         f"SELECT source, resource_id, title, description, contracting_authority, notice_type, status, published_at, deadline_at, value, currency, "
-        f"cpv_codes, location_text, detail_url, last_seen_at FROM tender_notices WHERE source = ANY(%s) AND ({where}) "
+        f"cpv_codes, location_text, detail_url, last_seen_at, raw->>'id' FROM tender_notices WHERE source = ANY(%s) AND ({where}) "
         f"ORDER BY published_at DESC NULLS LAST, last_seen_at DESC LIMIT %s",
         [wanted, *params, int(limit)])
-    labels = {"find_tender": "Find a Tender", "contracts_finder": "Contracts Finder"}
+    labels = {"find_tender": "Find a Tender (UK)", "contracts_finder": "Contracts Finder (UK)"}
     out = []
-    for (src, rid, title, desc, authority, ntype, status, published, deadline, value, currency, cpvs, location, url, seen) in cursor.fetchall():
+    for (src, rid, title, desc, authority, ntype, status, published, deadline, value, currency, cpvs, location, url, seen,
+         release_id) in cursor.fetchall():
+        if src == "find_tender" and re.fullmatch(r"\d{6}-\d{4}", release_id or ""):
+            url = fat_notice_url(release_id, rid)  # saved addresses made before 5 Dec 2026 lost the year
         out.append({
             "source": src, "source_label": labels[src], "resource_id": rid, "title": title, "description": desc or "",
             "contracting_authority": authority or "", "notice_type": ntype or "", "cpv_codes": cpvs or "", "location": location or "",

@@ -1245,8 +1245,9 @@ function initRightmoveFocusFilters() {
   const handleValueChange = () => {
     const minVal = rmMinVal ? (rmMinVal.value ? parseFloat(rmMinVal.value) : null) : null;
     const maxVal = rmMaxVal ? (rmMaxVal.value ? parseFloat(rmMaxVal.value) : null) : null;
-    state.valueMin = minVal;
-    state.valueMax = maxVal;
+    const ok = checkValueRange(minVal, maxVal);
+    state.valueMin = ok ? minVal : null;
+    state.valueMax = ok ? maxVal : null;
     state.valueIncludeUnstated = $("rmValueUnstated")?.checked !== false;
     if ($("valueMin")) $("valueMin").value = minVal !== null ? minVal : "";
     if ($("valueMax")) $("valueMax").value = maxVal !== null ? maxVal : "";
@@ -1514,18 +1515,14 @@ function resetAllFilters() {
   if (typeof syncNativeScope === "function") syncNativeScope();
   if (typeof updatePickerLabel === "function") updatePickerLabel();
 
-  // 3. Match Profile / Fit
-  state.activeProfileId = "";
-  if ($("fitProfileSelect")) $("fitProfileSelect").value = "";
-  if ($("rmCompanyProfileSelect")) $("rmCompanyProfileSelect").value = "";
+  // 3. Match / Fit. The company stays: clearing filters is not choosing "No profile" (re-test 4 Dec, C2).
   state.fitMin = null;
   updateRmFitSliderUI(0);
   const slider = $("fitThresholdSlider");
   if (slider) slider.value = 0;
   const valLabel = $("fitThresholdVal");
   if (valLabel) valLabel.textContent = "All";
-  $("fitControls")?.classList.add("hidden");
-  $("fitHint")?.classList.remove("hidden");
+  updateFitControlsVisibility();
 
   // 4. Status Filter (Show)
   const chkOpp = $("chkOpportunities");
@@ -1570,8 +1567,8 @@ function resetAllFilters() {
   if ($("rmValueUnstated")) $("rmValueUnstated").checked = true;
   state.valueMin = null;
   state.valueMax = null;
-  if ($("valueMin")) $("valueMin").value = "";
-  if ($("valueMax")) $("valueMax").value = "";
+  ["rmValueMin", "rmValueMax", "valueMin", "valueMax"].forEach((id) => { if ($(id)) $(id).value = ""; });
+  checkValueRange(null, null);
   const btnClear = $("btnClearValue");
   if (btnClear) btnClear.disabled = true;
 
@@ -1589,7 +1586,7 @@ function resetAllFilters() {
       for (const k of ["q", "mode", "portals", "scope"]) u.searchParams.delete(k);
       history.replaceState(null, "", u.pathname + u.search + u.hash);
     } catch (_) { /* no history */ }
-    try { renderPortalSummary(); } catch (_) { /* nothing to summarise */ }
+    try { renderPortalSummary(); updateStopButton(); updateSearchProgressUI(); } catch (_) { /* nothing to summarise */ }
   }
 
   // 9. Update summaries & trigger rendering
@@ -2072,6 +2069,7 @@ async function loadServerRecentSearches() {
 async function loadServerSavedSearches() {
   try {
     const res = await fetch("/api/saved-searches");
+    state.savedSearchesFailed = !res.ok;
     if (!res.ok) return;
     const data = await res.json();
     if (Array.isArray(data.searches)) {
@@ -2089,7 +2087,7 @@ async function loadServerSavedSearches() {
       if (typeof syncSaveSearchButtonStates === "function") syncSaveSearchButtonStates();
       if (typeof renderSavedSearchesModal === "function") renderSavedSearchesModal();
     }
-  } catch {/* ignore */ }
+  } catch { state.savedSearchesFailed = true; }
 }
 
 function syncSaveSearchButtonStates() {
@@ -2182,20 +2180,29 @@ async function saveCurrentSearch() {
     lsSet(LS_SAVED, state.savedSearches);
     renderSearchChips();
     syncSaveSearchButtonStates();
-    _showToast(`Saved "${q}" search preset!`, "success");
-    fetch("/api/saved-searches", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, query: q, scope, filters }),
-    }).then(r => r.json()).then(data => {
-      if (data.id) {
-        const idx = state.savedSearches.findIndex(s => s.q === q && s.scope === scope);
-        if (idx !== -1) state.savedSearches[idx].id = data.id;
-        lsSet(LS_SAVED, state.savedSearches);
-        renderSearchChips(); // rename and alerts need the id
-        renderSavedSearchesModal();
-      }
-    }).catch(() => { });
+    try {
+      const res = await fetch("/api/saved-searches", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, query: q, scope, filters }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.id) throw new Error(data.error || `the server answered ${res.status}`);
+      const idx = state.savedSearches.findIndex(s => s.q === q && s.scope === scope);
+      if (idx !== -1) state.savedSearches[idx].id = data.id;
+      lsSet(LS_SAVED, state.savedSearches);
+      renderSearchChips(); // rename and alerts need the id
+      renderSavedSearchesModal();
+      _showToast(`Saved "${q}" search preset!`, "success");
+    } catch (err) {
+      // not stored on the account: it must not look saved (re-test 4 Dec, B2: gone after a reload)
+      state.savedSearches = state.savedSearches.filter(s => s !== entry);
+      lsSet(LS_SAVED, state.savedSearches);
+      renderSearchChips();
+      syncSaveSearchButtonStates();
+      renderSavedSearchesModal();
+      _showToast(`"${q}" was not saved: ${err.message}. Please try again.`, "error");
+    }
   }
 }
 
@@ -4699,7 +4706,9 @@ function renderSavedSearchesModal() {
   if (!body) return;
   const saved = state.savedSearches || [];
   if (!saved.length) {
-    body.innerHTML = `<p class="muted" style="margin:12px 0;">No saved searches yet. Run a search and click <strong>☆</strong> to save it here.</p>`;
+    body.innerHTML = state.savedSearchesFailed
+      ? `<p class="muted" role="alert" style="margin:12px 0;">Your saved searches could not be loaded just now. Close this window and open it again.</p>`
+      : `<p class="muted" style="margin:12px 0;">No saved searches yet. Run a search and click <strong>☆</strong> to save it here.</p>`;
     return;
   }
   body.innerHTML = saved.map(s => {
@@ -4730,7 +4739,10 @@ function closeSavedSearchesModal() {
   $("savedSearchesModal")?.classList.add("hidden");
 }
 
-$("btnManageSavedSearches")?.addEventListener("click", openSavedSearchesModal);
+$("btnManageSavedSearches")?.addEventListener("click", () => {
+  openSavedSearchesModal();
+  loadServerSavedSearches(); // the account's list, not only what this browser remembers
+});
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && $("savedSearchesModal") && !$("savedSearchesModal").classList.contains("hidden")) closeSavedSearchesModal();
 });
@@ -4858,6 +4870,20 @@ function renderSkeletonRows() {
   if (tableEl) tableEl.classList.toggle("hidden", isCard);
   if (cardsWrap) cardsWrap.classList.toggle("hidden", !isCard);
 
+  // The tip about a long phrase belongs here, while nothing has arrived; after 15 s the grey rows say the search is still
+  // running, in words (re-test 4 Dec, B1: two minutes of grey rows and no tip).
+  const searched = (state.searchedQ || state.q || "").trim();
+  if (!state._skel || state._skel.q !== searched) state._skel = { q: searched, since: Date.now() };
+  const waited = Date.now() - state._skel.since;
+  clearTimeout(state._skel.timer);
+  if (waited < STILL_SEARCHING_AFTER_MS) {
+    state._skel.timer = setTimeout(() => {
+      if (state.searchPhase === "loading" && !state.rows.length) renderRows();
+    }, STILL_SEARCHING_AFTER_MS - waited + 50);
+  }
+  const note = loadingNoteHtml(searched, waited >= STILL_SEARCHING_AFTER_MS);
+  const skeletons = waited < STILL_SEARCHING_AFTER_MS;
+
   const skelCard = `
     <div class="skel-card">
       <div class="skel-line skel-line--badge"></div>
@@ -4865,12 +4891,25 @@ function renderSkeletonRows() {
       <div class="skel-line skel-line--meta"></div>
     </div>`;
   if (isCard && cardsWrap) {
-    cardsWrap.innerHTML = Array.from({ length: 6 }).map(() => skelCard).join("");
+    cardsWrap.innerHTML = (note ? `<div class="search-wait">${note}</div>` : "")
+      + (skeletons ? Array.from({ length: 6 }).map(() => skelCard).join("") : "");
   } else if (body) {
     const cell = `<td><div class="skel-line"></div></td>`;
     const rowHtml = `<tr class="skel-row">${cell.repeat(12)}</tr>`;
-    body.innerHTML = rowHtml.repeat(8);
+    body.innerHTML = (note ? `<tr class="search-wait-row"><td colspan="12"><div class="search-wait">${note}</div></td></tr>` : "")
+      + (skeletons ? rowHtml.repeat(8) : "");
   }
+}
+
+const STILL_SEARCHING_AFTER_MS = 15000;
+
+/* What stands above (or, after a while, instead of) the loading rows. */
+function loadingNoteHtml(query, long) {
+  const advice = typeof SearchCache !== "undefined" && SearchCache.queryAdvice ? SearchCache.queryAdvice(query) : [];
+  const words = long
+    ? `<strong>Still searching…</strong> No matching tender has arrived yet. The list fills as each portal answers.`
+    : "";
+  return (words ? `<p role="status">${words}</p>` : "") + advice.map((a) => `<p class="results-advice" role="note">${esc(a)}</p>`).join("");
 }
 
 document.addEventListener("click", (ev) => {
@@ -5601,8 +5640,13 @@ function deadlineName(row) {
 function parseValueNum(row) {
   const raw = String(row.estimated_value_eur || row.estimated_value || "").trim();
   if (!raw) return -1;
-  const n = parseFloat(raw.replace(/[^\d.]/g, ""));
-  return isNaN(n) ? -1 : n;
+  // the first amount written: "£1,000 - £5,000" is 1,000 (not the digits of both run together), "£1.5m" is 1,500,000
+  const m = /(\d[\d,]*(?:\.\d+)?)\s*(bn|billion|m|million|k|thousand)?(?![a-z])/i.exec(raw);
+  if (!m) return -1;
+  const unit = (m[2] || "").toLowerCase();
+  const n = parseFloat(m[1].replace(/,/g, "")) * (unit.startsWith("b") ? 1e9 : unit.startsWith("m") ? 1e6 : unit ? 1e3 : 1);
+  // 0 and "£1" are a portal's placeholders for "no value published": the table says "Not stated", so the filter must too
+  return isNaN(n) || n <= 1 ? -1 : n;
 }
 
 // ── Fit Score (Phase 2) ───────────────────────────────────────────────────
@@ -9718,6 +9762,8 @@ async function search() {
 
   state.q = q;
   state.searchedQ = q;
+  if (state._skel) clearTimeout(state._skel.timer);
+  state._skel = null; // a new search: its own 15 s before "Still searching"
   if (state.profileSearch && !sameSearchText(q, state.profileSearch.q)) setProfileSearch(null);
   state._leftOut = capped.dropped.length ? { q, terms: capped.dropped } : null;
   if (capped.dropped.length) { _termLimitSaidAt = 0; sayTermLimit(capped.dropped); }
@@ -10973,11 +11019,26 @@ $("sourceFilter")?.addEventListener("change", () => {
 });
 
 // Value range filter
+// A minimum above the maximum matches nothing: say so beside the boxes and leave the filter off until it is put right.
+function checkValueRange(min, max) {
+  const ok = !(min != null && max != null && min > max);
+  const note = $("rmValueError");
+  if (note) {
+    note.textContent = ok ? "" : "The minimum is higher than the maximum, so the value filter is off. Change one of them.";
+    note.classList.toggle("hidden", ok);
+  }
+  ["rmValueMin", "rmValueMax"].forEach((id) => $(id)?.setAttribute("aria-invalid", ok ? "false" : "true"));
+  return ok;
+}
+
 function applyValueFilter() {
   const minRaw = $("valueMin")?.value;
   const maxRaw = $("valueMax")?.value;
-  state.valueMin = minRaw !== "" && minRaw != null ? Number(minRaw) : null;
-  state.valueMax = maxRaw !== "" && maxRaw != null ? Number(maxRaw) : null;
+  const minVal = minRaw !== "" && minRaw != null ? Number(minRaw) : null;
+  const maxVal = maxRaw !== "" && maxRaw != null ? Number(maxRaw) : null;
+  const ok = checkValueRange(minVal, maxVal);
+  state.valueMin = ok ? minVal : null;
+  state.valueMax = ok ? maxVal : null;
   const btnClear = $("btnClearValue");
   if (btnClear) btnClear.disabled = state.valueMin == null && state.valueMax == null;
   renderRows();
@@ -11903,6 +11964,7 @@ $("btnReadyBid")?.addEventListener("click", () => {
 
 // ── Deep analysis: crawl every page / document / link of the tender ──
 async function openDeepModal(row, refresh = false, confirmed = false) {
+  window._deepPageRow = row;
   const source = row.source;
   const rid = row.resource_id;
   $("modalTitle").textContent = "Deep analysis: full tender crawl";
@@ -13300,7 +13362,38 @@ function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccou
 }
 
 $("fitProfileSelect")?.addEventListener("change", (e) => handleCompanyProfileSelectionChange(e.target.value));
-$("rmCompanyProfileSelect")?.addEventListener("change", (e) => handleCompanyProfileSelectionChange(e.target.value));
+$("rmCompanyProfileSelect")?.addEventListener("change", (e) => changeSearchCompany(e.target.value));
+
+function searchHasSomethingToClear() {
+  return !!((state.q || "").trim() || ($("rmSearchKeywordInput")?.value || "").trim() || state.jobId || (state.rows || []).length
+    || state.valueMin != null || state.valueMax != null || state.distanceMiles > 0 || state.dateFilterActive);
+}
+
+// The keywords, results and filters on screen belong to the company that was chosen: another company starts clean, after
+// saying so (client report, 5 Dec).
+async function changeSearchCompany(val) {
+  const prev = String(state.activeProfileId || "");
+  const next = String(val || "");
+  if (val === "__add_new__" || !prev || next === prev || !searchHasSomethingToClear()) {
+    handleCompanyProfileSelectionChange(val);
+    return;
+  }
+  const sel = $("rmCompanyProfileSelect");
+  const prof = (state.companyProfiles || []).find((p) => String(p.id) === next);
+  const ok = await window.showConfirm(
+    `Switch to ${prof ? prof.name : "no company profile"}? The current search, its results and all filters will be cleared.`,
+    "Change company", { okText: "Switch and clear", cancelText: "Keep current company" });
+  if (!ok) {
+    if (sel) sel.value = prev;
+    updateFilterSidebarSummary();
+    renderRightmoveFocusFilters();
+    return;
+  }
+  resetAllFilters();
+  if (sel) sel.value = next;
+  handleCompanyProfileSelectionChange(next);
+  renderRightmoveFocusFilters();
+}
 
 const FIT_STEPS = [null, 40, 60, 80];
 const FIT_LABELS = ["All", "40+", "60+", "80+"];
@@ -14476,6 +14569,7 @@ async function _runBidAssistantInner(isRefresh = false) {
   const profileSelect = $("bidCompanyProfileSelect");
   const selectedProfileId = profileSelect ? profileSelect.value : "";
   if (selectedProfileId) {
+    if (_bidRow) rememberBidProfile(rowKey(_bidRow), selectedProfileId); // this tender is being bid as this company
     const profile = state.companyProfiles.find(p => String(p.id) === String(selectedProfileId));
     if (profile && profile.profile_text) {
       company_files.push({
@@ -14823,6 +14917,7 @@ function viewTask(taskId) {
     rememberDeadlineZone(_bidRow, _lastProposal);
 
     $("bidModal").classList.remove("hidden");
+    setBidProfile(rememberedBidProfile(rowKey(task.row))); // closing the page emptied the picker
 
     const btnRun = $("btnRunBidAssistant");
     if (btnRun) {
@@ -17552,6 +17647,42 @@ $("btnStopBidAssistant")?.addEventListener("click", (e) => {
   e.preventDefault();
   stopTask();
 });
+// True when the company of this bid may change now. Otherwise the picker goes back, and the change is made (or not) after
+// the reader has answered.
+function confirmedBidCompanyChange(select, val) {
+  const key = rowKey(_bidRow);
+  const prev = rememberedBidProfile(key);
+  if (!prev || prev === String(val)) return true;
+  const running = state.tasks.some((t) => t.id === "proposal-" + key && t.status === "running");
+  if (!running && !_lastProposal) return true;
+  if (select.dataset.confirmed === String(val)) { delete select.dataset.confirmed; return true; }
+  select.value = prev;
+  const nameOf = (id) => (state.companyProfiles || []).find((p) => String(p.id) === String(id))?.name || "the other company";
+  if (running) {
+    showAlert(`A bid response is being written for ${nameOf(prev)}. Press Stop Generation before changing the company.`, "Change company");
+    return false;
+  }
+  window.showConfirm(`The draft on screen was written for ${nameOf(prev)}. Changing to ${nameOf(val)} clears it from this page, with any company files added here. Generate again for ${nameOf(val)}.`,
+    "Change company", { okText: "Change and clear", cancelText: "Keep current company" }).then((ok) => {
+    if (!ok || !_bidRow || rowKey(_bidRow) !== key) return;
+    _lastProposal = null;
+    _activeModalTaskId = null;
+    state.tasks = state.tasks.filter((t) => t.id !== "proposal-" + key);
+    updateTasksUI();
+    state.resolvedPlaceholders = {};
+    state.bidCompanyFiles = [];
+    if ($("bidCompanyFileList")) $("bidCompanyFileList").innerHTML = "";
+    $("bidModalBody").innerHTML = renderBidModalPlaceholder();
+    $("btnReRunBidAssistant")?.classList.add("hidden");
+    const run = $("btnRunBidAssistant");
+    if (run) { run.disabled = false; run.textContent = "📝 Generate Bid Response"; run.classList.remove("hidden"); }
+    select.value = String(val);
+    select.dataset.confirmed = String(val);
+    select.dispatchEvent(new Event("change"));
+  });
+  return false;
+}
+
 $("bidCompanyProfileSelect")?.addEventListener("change", (e) => {
   const val = e.target.value;
   if (val === "__add_new__") {
@@ -17567,6 +17698,7 @@ $("bidCompanyProfileSelect")?.addEventListener("change", (e) => {
     // selected company instead of silently showing the old profile's score.
     // Release 5: the company bid as is a choice for THIS bid. It must not change the search bar's company, so the
     // shared handler (which rewrites state.activeProfileId) is not called here.
+    if (_bidRow && !confirmedBidCompanyChange(e.target, val)) return;
     const analyseSelect = $("analyseCompanyProfileSelect");
     if (analyseSelect) analyseSelect.value = String(val);
     syncAnalyseCompanyNameInput();
@@ -17581,6 +17713,7 @@ $("bidCompanyProfileSelect")?.addEventListener("change", (e) => {
 });
 $("analyseCompanyProfileSelect")?.addEventListener("change", (e) => {
   const val = e.target.value;
+  if (_analyseRow && val && val !== "__add_new__") rememberBidProfile(rowKey(_analyseRow), val);
   if (val === "__add_new__") {
     if (state.activeProfileId) {
       e.target.value = String(state.activeProfileId);
@@ -20057,8 +20190,9 @@ function populateCompanyProfileDropdown() {
     // for bidCompanyProfileSelect below, even overwrite) the company chosen
     // via the main "Target/Filter" dropdown.
     // The bid picker keeps its own choice across a rebuild; the other pickers follow the active company.
+    const tenderPick = select.id === "analyseCompanyProfileSelect" && _analyseRow ? rememberedBidProfile(rowKey(_analyseRow)) : "";
     const currentVal = (select.id === "bidCompanyProfileSelect" && select.value && select.value !== "__add_new__")
-      ? select.value : savedProfile;
+      ? select.value : (tenderPick || savedProfile);
     select.innerHTML = "";
 
     if (!state.companyProfiles || state.companyProfiles.length === 0) {
@@ -30915,11 +31049,46 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
   function closeOverlay(overlayId) {
     if (overlayId === "bidModal") closeBidModal(); else closeAnalyseModal();
   }
+  // What the reader had typed or attached on a tender, kept while they look at its other tabs.
+  const kept = new Map();
   function openView(view, fromOverlay) {
     const btn = VIEWS.find(v => v[0] === view);
     if (!btn) return;
+    // The tender of the page being left. The hidden buttons of the results list work only for a tender picked there:
+    // from a custom tender they did nothing, and the reader landed on Tender search (client report, 5 Dec).
+    const row = fromOverlay === "bidModal" ? _bidRow
+      : (activeView(fromOverlay) === "analysis" ? window._deepPageRow : _analyseRow) || currentRow();
+    if (!row) { closeOverlay(fromOverlay); $(btn[2])?.click(); return; }
+    const key = rowKey(row);
+    const have = kept.get(key) || {};
+    if (fromOverlay === "bidModal") {
+      have.company = $("bidCompanyProfileSelect")?.value || have.company;
+      have.files = (state.bidUploadedFiles || []).slice();
+      have.companyFiles = (state.bidCompanyFiles || []).slice();
+      have.text = $("bidTenderText")?.value || "";
+    } else {
+      have.company = rememberedBidProfile(key) || $("analyseCompanyProfileSelect")?.value || have.company;
+    }
+    kept.set(key, have);
+    rememberBidProfile(key, have.company);
     closeOverlay(fromOverlay);
-    $(btn[2])?.click();
+    if (view === "summary") openSummaryModal(row);
+    else if (view === "clarifications") openAnalyseModal(row);
+    else if (view === "bid") openBidModal(row);
+    else openDeepModal(row);
+    if (view === "bid") {
+      if (have.company) setBidProfile(have.company);
+      if (have.files) { state.bidUploadedFiles = have.files.slice(); renderBidUploadedFiles(); }
+      if (have.companyFiles) state.bidCompanyFiles = have.companyFiles.slice();
+      if (have.text && $("bidTenderText")) $("bidTenderText").value = have.text;
+    } else {
+      const sel = $("analyseCompanyProfileSelect");
+      if (sel && have.company) { sel.value = String(have.company); syncAnalyseCompanyNameInput(); }
+      if (view === "clarifications" && have.files && !(state.uploadedFiles || []).length) {
+        state.uploadedFiles = have.files.slice(); // a custom tender's documents are what there is to analyse
+        renderUploadedFiles();
+      }
+    }
   }
   function buildBar(overlay) {
     const modal = overlay.querySelector(":scope > .modal");
@@ -30927,7 +31096,8 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
     let bar = modal.querySelector(":scope > .ws-bar");
     // The overlay's own tender first (a bid opened from History has no open details panel behind it).
     const own = overlay.id === "bidModal" ? (typeof _bidRow !== "undefined" ? _bidRow : null)
-      : (typeof _analyseRow !== "undefined" && _analyseRow) || (typeof _deepRow !== "undefined" ? _deepRow : null);
+      : (activeView(overlay.id) === "analysis" && window._deepPageRow)
+        || (typeof _analyseRow !== "undefined" && _analyseRow) || (typeof _deepRow !== "undefined" ? _deepRow : null);
     const cur = currentRow();
     const row = own && own.title ? { ...(cur && cur.title === own.title ? cur : {}), ...own } : cur;
     const view = activeView(overlay.id);

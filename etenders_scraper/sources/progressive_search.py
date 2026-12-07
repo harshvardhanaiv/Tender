@@ -55,12 +55,19 @@ class _CappedPortals:
         return source_id not in self.uncapped
 
 
-# Find a Tender and Public Contracts Scotland are out of the 30 s rule by default: a broad search needs longer to read them in full
-# (Find a Tender's one-request-a-second pace; Scotland's 2.5 to 3 minutes). SEARCH_UNCAPPED_PORTALS= (empty) caps every portal again.
-DEFAULT_UNCAPPED_PORTALS = "find_tender,pcs"
+# Public Contracts Scotland is out of the limit by default: a broad search needs 2.5 to 3 minutes to read it in full.
+# SEARCH_UNCAPPED_PORTALS= (empty) caps every portal. Find a Tender is back inside it (client re-test 4 Dec, A2): its saved
+# notices are part of every search, so stopping the live check loses nothing that was already found.
+DEFAULT_UNCAPPED_PORTALS = "pcs"
 QUICK_PORTALS = _CappedPortals(os.environ.get("SEARCH_UNCAPPED_PORTALS", DEFAULT_UNCAPPED_PORTALS))
 # 45 s since 4 Dec 2026 (was 30 s, the client's R1.1/R1.6 figure): a little more time for the other portals to answer in full
 QUICK_PORTAL_SEC = float(os.environ.get("SEARCH_QUICK_PORTAL_SEC", "45"))
+# Find a Tender's own, shorter limit: the client asked for its live check to stop at 30 s
+FIND_TENDER_LIMIT_SEC = float(os.environ.get("SEARCH_FIND_TENDER_SEC", "30"))
+
+
+def quick_limit(source_id: str) -> float:
+    return min(QUICK_PORTAL_SEC, FIND_TENDER_LIMIT_SEC) if source_id == "find_tender" else QUICK_PORTAL_SEC
 # Find a Tender stops asking for more pages this long before its limit, so it ends with its own rows and reason
 _STOP_EARLY_SEC = 4.0
 # Public Contracts Scotland answers slowly (2.5 to 3 minutes for a broad word on live, ~2 MB of page state per result page),
@@ -94,7 +101,7 @@ _SEVERAL_FULL_FACTOR, _SEVERAL_FULL_CAP = 2.0, 600.0
 def first_page_budget(source_id: str, phrases: int = 1) -> float:
     base = max(FIRST_PAGE_BUDGET_SEC, _FIRST_PAGE_BUDGET_OVERRIDES.get(source_id, 0.0))
     if source_id in QUICK_PORTALS:
-        return min(base, QUICK_PORTAL_SEC)
+        return min(base, quick_limit(source_id))
     if phrases > 1 and source_id != "contracts_finder":
         return max(base, min(base * _SEVERAL_FIRST_FACTOR, _SEVERAL_FIRST_CAP))
     return base
@@ -103,7 +110,7 @@ def first_page_budget(source_id: str, phrases: int = 1) -> float:
 def full_list_budget(source_id: str, phrases: int = 1) -> float:
     base = max(FULL_LIST_BUDGET_SEC, _FULL_LIST_BUDGET_OVERRIDES.get(source_id, 0.0))
     if source_id in QUICK_PORTALS:
-        return min(base, QUICK_PORTAL_SEC)
+        return min(base, quick_limit(source_id))
     if phrases > 1 and source_id != "contracts_finder":
         base = max(base, min(base * _SEVERAL_FULL_FACTOR, _SEVERAL_FULL_CAP))
     return max(base, first_page_budget(source_id, phrases))
@@ -654,7 +661,10 @@ def _portal_worker(
     def unwanted() -> bool:
         return replaced() or job.cancelled or source_id in job.cancelled_sources
 
-    began = time.monotonic()
+    with job.lock:
+        # when this portal was first asked: an automatic second try is part of the same wait, for the limit and the time shown
+        first_asked = job.meta.setdefault("_first_asked", {}).setdefault(source_id, time.monotonic())
+    began = first_asked if source_id in QUICK_PORTALS else time.monotonic()
 
     def time_left() -> float:
         return full_list_budget(source_id, len(split_terms(keyword))) - (time.monotonic() - began)
@@ -665,7 +675,7 @@ def _portal_worker(
 
     with job.lock:
         # the watchdog times a portal from here, not from when the search was submitted
-        job.meta.setdefault("_portal_times", {})[source_id] = {"start": time.monotonic()}
+        job.meta.setdefault("_portal_times", {})[source_id] = {"start": began}
         job.meta.setdefault("_late", {}).pop(source_id, None)
         job.meta.setdefault("_gave_up", set()).discard(source_id)
         job.meta.setdefault("_working", set()).add(source_id)
@@ -1056,6 +1066,7 @@ def _reset_portal(job: SearchJob, source_id: str, sources: dict[str, dict[str, s
     job.meta.setdefault("_late", {}).pop(source_id, None)
     job.meta.setdefault("_gave_up", set()).discard(source_id)
     job.meta.setdefault("_portal_times", {}).pop(source_id, None)  # not timed again until its worker starts
+    job.meta.setdefault("_first_asked", {}).pop(source_id, None)
     job.meta.setdefault("_kept", {})[source_id] = list(_rows_by_source(job.rows, sources).get(source_id) or [])
     job.meta["source_progress"][source_id] = "pending"
     _PORTAL_RESULTS_CACHE.pop((job.query.strip().lower(), source_id), None)
@@ -1084,9 +1095,14 @@ def _schedule_auto_retries(job: SearchJob, sources: dict[str, dict[str, str]]) -
         pause = _auto_retry_pause(job, source_id)
         if pause is None:
             continue
+        asked = job.meta.get("_first_asked", {}).get(source_id)
+        if source_id in QUICK_PORTALS and asked is not None and time.monotonic() - asked + pause >= full_list_budget(source_id):
+            continue  # there is no time left inside its limit: the Retry button asks again
         done.add(source_id)
         _log(job, f"{source_id} will be tried again in {int(pause)}s: {str((job.meta.get('errors') or {}).get(source_id))[:120]}")
         _reset_portal(job, source_id, sources)
+        if asked is not None:
+            job.meta["_first_asked"][source_id] = asked  # the automatic second try is part of the same wait
         attempts = job.meta.setdefault("_attempts", {})
         attempt = attempts[source_id] = attempts.get(source_id, 0) + 1  # anything the old worker still does is ignored
         _finalize_job_meta(job, sources, _rows_by_source(job.rows, sources))
@@ -1276,7 +1292,8 @@ def build_portal_results(
         count = len(live.get(sid, []))
         t = times.get(sid, {})
         end = t.get("end", now if "start" in t else None)
-        duration = int((end - t["start"]) * 1000) if end is not None and "start" in t else None
+        since = (meta.get("_first_asked") or {}).get(sid, t.get("start"))
+        duration = int((end - since) * 1000) if end is not None and "start" in t else None
         partial = False
         if state == "pending":
             status = "pending"
@@ -1402,6 +1419,7 @@ def resume_all_search(job_id: str) -> bool:
         sources = _sources_for_scope(job.scope)
         for sid in sources_to_resume:
             job.cancelled_sources.discard(sid)
+            job.meta.setdefault("_first_asked", {}).pop(sid, None)  # asked again by the reader: a new wait
             job.meta["source_progress"][sid] = "pending"
             if sid not in job.meta.setdefault("loading_sources", []):
                 job.meta["loading_sources"].append(sid)
@@ -1423,6 +1441,7 @@ def resume_source_search(job_id: str, source_id: str) -> bool:
             
         job.status = "loading"
         job.cancelled_sources.discard(source_id)
+        job.meta.setdefault("_first_asked", {}).pop(source_id, None)  # asked again by the reader: a new wait
         job.meta["source_progress"][source_id] = "pending"
         if source_id not in job.meta.setdefault("loading_sources", []):
             job.meta["loading_sources"].append(source_id)

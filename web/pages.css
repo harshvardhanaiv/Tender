@@ -575,6 +575,11 @@ body.tf-shell .app-layout #focusPillBar #btnManageSavedSearches { height: 36px; 
 .saved-search-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--border, #e2e8f0); }
 .saved-search-row__text { min-width: 0; flex: 1 1 220px; word-break: break-word; }
 .saved-search-row__actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* what stands above the loading rows of a search: the long-phrase tip, then "Still searching" (re-test 4 Dec, B1) */
+.search-wait { padding: 4px 2px; text-align: left; white-space: normal; }
+.search-wait p { margin: 4px 0; max-width: 720px; }
+.value-range-error { margin: 6px 0 0; max-width: 320px; font-size: 12px; font-weight: 600; color: #b91c1c; }
 body.tf-shell .app-layout #focusPillBar .tf-popover { border-radius: 12px; border: 1px solid var(--pg-line); box-shadow: 0 12px 32px rgba(15, 23, 42, .14); }
 body.tf-shell .app-layout .main-content { padding: 0 !important; gap: 0; }
 body.tf-shell .app-layout .main-content > .grid, body.tf-shell .app-layout #resultsGrid { margin: 0 !important; }

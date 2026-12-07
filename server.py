@@ -51,6 +51,7 @@ def load_env():
 
 load_env()
 
+from tender_app.notice_merge import merge_copies
 from tender_app.docx_styles import apply_heading_styles as _apply_heading_styles, STYLES_XML as _STYLES_XML, STYLES_RELS_XML as _STYLES_RELS_XML  # noqa: E402
 from tender_app.db import get_db_connection
 from tender_app.db_ext import run_saas_migrations
@@ -783,7 +784,7 @@ def search_tenders_db(q="", limit=500):
         if where_clauses:
             query_sql += " WHERE " + " AND ".join(where_clauses)
 
-        query_sql += " ORDER BY created_at DESC LIMIT " + str(limit)
+        query_sql += " ORDER BY created_at DESC, id DESC LIMIT " + str(limit)
 
         cursor.execute(query_sql, params)
         fetched = cursor.fetchall()
@@ -823,8 +824,9 @@ def search_tenders_db(q="", limit=500):
                            notice_type, source_portal, notice_url
                     FROM contract_awards
                     WHERE {" OR ".join([f"(LOWER(supplier_name) LIKE {ph} OR LOWER(tender_title) LIKE {ph} OR LOWER(authority_name) LIKE {ph} OR LOWER(cpv_description) LIKE {ph})"] * len(terms))}
+                    ORDER BY date_signed DESC NULLS LAST, id DESC
                     LIMIT 100
-                """
+                """  # in a fixed order: without one the 100 differed between runs of the same search (re-test 4 Dec, A1)
                 cursor.execute(award_sql, [f"%{t}%" for t in terms for _ in range(4)])
                 award_rows = cursor.fetchall()
                 for ar in award_rows:
@@ -2780,6 +2782,16 @@ def _ocds_portals_needing_saved(meta: dict, rows: list, scope: str) -> list:
         if src in errors or progress.get(src) in UNSETTLED_STATES:
             out.append(src)
     return out
+
+
+_OCDS_IDS = ("find_tender", "contracts_finder")
+# saved notices read per portal for one search: a broad word has several hundred in the 60 days the page shows by default
+SEARCH_SAVED_OCDS_LIMIT = int(os.environ.get("SEARCH_SAVED_OCDS_LIMIT", "1000"))
+
+
+def _ocds_sources_searched(scope: str) -> list:
+    wanted = None if scope == "all" else {s.strip() for s in scope.split(",")}
+    return [s for s in _OCDS_IDS if wanted is None or s in wanted]
 
 
 def _is_invalid_tender_row(row: dict, query: str = "") -> bool:
@@ -5140,6 +5152,7 @@ def create_app() -> Flask:
                 _JOB_BY_CACHE_KEY[cache_key] = job.job_id
                 job_id = job.job_id
 
+            job_id = job.job_id  # also when this request joined a search already known: the page needs it to follow, stop or retry it
             rows, meta, phase = job_snapshot(job)
             if phase == "complete":
                 SEARCH_CACHE[cache_key] = (rows, meta)
@@ -5192,6 +5205,7 @@ def create_app() -> Flask:
         _use_index = os.environ.get("SEARCH_USE_INDEX", "1") != "0"
         if _part is not None and _time_mod.time() - _part["at"] < SEARCH_DB_PART_TTL_SEC:
             db_rows, index_rows, index_fresh, _cpv_rows = list(_part["db"]), list(_part["index"]), dict(_part["fresh"]), list(_part["cpv"])
+            _saved_ocds = list(_part.get("saved") or [])
         else:
             # Query database master store for stored tenders matching query q
             db_rows = search_tenders_db(q, limit=500)
@@ -5231,37 +5245,33 @@ def create_app() -> Flask:
                 except Exception as exc:  # CPV matching is a top-up: a failure must never cost the search its rows
                     print(f"[Search] CPV match skipped: {exc}", flush=True)
                     _cpv_rows = []
+            # Saved Find a Tender and Contracts Finder notices are part of every search of those portals, whatever the live call does
+            # (re-test 4 Dec, A1: a finished live check replaced them, and the same search gave different tenders on each run).
+            _saved_ocds = []
+            if _use_index:
+                try:
+                    from tender_app import tender_index as _ti
+                    _fc = get_db_connection()
+                    try:
+                        for _src in _ocds_sources_searched(scope):
+                            _saved_ocds += _ti.stored_rows(_fc.cursor(), split_terms(q), [_src], limit=SEARCH_SAVED_OCDS_LIMIT)
+                    finally:
+                        _fc.close()
+                    _saved_ocds = [r for r in translate_row_list(_saved_ocds) if not _is_invalid_tender_row(r, q)]
+                except Exception as exc:  # the saved copy is a top-up: a failure must never cost the search its rows
+                    print(f"[Search] saved notices skipped: {exc}", flush=True)
+                    _saved_ocds = []
             _SEARCH_DB_PART[_part_key] = {"at": _time_mod.time(), "db": list(db_rows or []), "index": list(index_rows),
-                                          "fresh": dict(index_fresh), "cpv": list(_cpv_rows)}
+                                          "fresh": dict(index_fresh), "cpv": list(_cpv_rows), "saved": list(_saved_ocds)}
             if len(_SEARCH_DB_PART) > 60:
                 for _k in sorted(_SEARCH_DB_PART, key=lambda k: _SEARCH_DB_PART[k]["at"])[:20]:
                     _SEARCH_DB_PART.pop(_k, None)
-        # A portal that could not answer this search (Find a Tender answers HTTP 429 under load) is served from its saved notices instead of
-        # leaving the table without it (Re-test 5 TN4). The saved copy is filled by the scheduled index.
-        # The same copy fills the table while the live call is still running and has returned nothing yet, so the first poll shows rows at
-        # once instead of waiting for a slow or throttled portal; the live rows replace it as they arrive.
+        # A portal that could not answer (Find a Tender answers HTTP 429 under load) or is still running is said to be served
+        # from its saved notices (Re-test 5 TN4); the notices themselves are in the result either way.
         failed_ocds = _ocds_portals_needing_saved(meta, rows, scope)
-        # Saved rows already shown to this search stay when the portal finishes: removing them then took hundreds of tenders
-        # off the screen (3 Dec 2026, "software": 900 became 629 the moment Find a Tender answered with its first 120).
-        if use_progressive and job is not None:
-            with job.lock:
-                failed_ocds += sorted(s for s in job.meta.get("_saved_filled", ()) if s not in failed_ocds)
-        if failed_ocds and _use_index:
-            try:
-                from tender_app import tender_index as _ti
-                _fc = get_db_connection()
-                try:
-                    saved = _ti.stored_rows(_fc.cursor(), split_terms(q), failed_ocds)
-                finally:
-                    _fc.close()
-                saved = [r for r in translate_row_list(saved) if not _is_invalid_tender_row(r, q)]
-                index_rows = list(index_rows) + saved
-                meta["served_from_saved"] = {src: sum(1 for r in saved if r.get("source") == src) for src in failed_ocds}
-                if use_progressive and job is not None and saved:
-                    with job.lock:
-                        job.meta.setdefault("_saved_filled", set()).update(r["source"] for r in saved)
-            except Exception as exc:
-                print(f"[Search] saved fallback skipped: {exc}", flush=True)
+        if failed_ocds and _saved_ocds:
+            meta["served_from_saved"] = {src: sum(1 for r in _saved_ocds if r.get("source") == src) for src in failed_ocds}
+        index_rows = list(index_rows) + list(_saved_ocds)
         if _cpv_rows:
             meta["matched_by_cpv"] = len(_cpv_rows)
             index_rows = list(index_rows) + _cpv_rows
@@ -5269,38 +5279,20 @@ def create_app() -> Flask:
         _mark("stored notices")
         _d = count_by_source(db_rows or [])
 
-        # Combine live results + stored DB results (de-duplicating by tender ID)
-        seen_ids = set()
-        combined_rows = []
-        for r in rows:
-            tid = generate_tender_id(r)
-            if tid and tid not in seen_ids:
-                seen_ids.add(tid)
-                combined_rows.append(r)
-        for r in db_rows:
-            tid = generate_tender_id(r)
-            if tid and tid not in seen_ids:
-                seen_ids.add(tid)
-                combined_rows.append(r)
-        rows = combined_rows
+        # Combine live results + stored DB results, live first
+        rows = [r for r in list(rows) + list(db_rows) if generate_tender_id(r)]
         _c2 = count_by_source(rows)
 
         # P1a: Filter out fake / error-page / login-wall rows before sending to client.
         rows = [r for r in rows if not _is_invalid_tender_row(r, q)]
         _c3 = count_by_source(rows)
 
-        # P1b: Same-source, same-title dedup (catches identical scraped rows from one portal).
-        seen_source_titles: set[tuple[str, str]] = set()
-        deduped: list[dict] = []
-        for r in rows:
-            src   = (r.get("source") or "").strip()
-            rtitle = (r.get("title") or "").strip().lower()
-            key   = (src, rtitle)
-            if key in seen_source_titles:
-                continue
-            seen_source_titles.add(key)
-            deduped.append(r)
-        rows = deduped
+        # P1b: the copies of one notice (live and saved) become one row: the live one, with what it lacks taken from the saved.
+        rows = merge_copies(rows)
+        for i, r in enumerate(rows):
+            src = r.get("source")
+            if src in _OCDS_IDS and src in SOURCES and r.get("source_label") != SOURCES[src]["label"]:
+                rows[i] = {**r, "source_label": SOURCES[src]["label"]}  # one name per portal, however old the saved row
 
         # P1c: The same notice published on two portals (Find a Tender and Contracts Finder both carry
         # framework and YPO notices). Same normalised title + same buyer = one tender; the first row is kept
