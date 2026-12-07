@@ -410,6 +410,15 @@ function loadPrefs() {
   // (?mode=awards, see SearchUrl; no mode means Opportunities), so a shared link shows what the sender saw, not the reader's saved tab.
   const savedStatus = lsGet(LS_STATUS_FILTER, "opportunities");
   state.statusFilter = ["opportunities", "awards", "all"].includes(savedStatus) ? savedStatus : "opportunities";
+  // These saved choices are read once the account is known, after the link was: the link's own tab and counties win
+  // (re-test C3: a shared "All" link opened on Opportunities, and a Kent link on the reader's own counties).
+  if (typeof SearchUrl !== "undefined" && /[?&]q=/.test(location.search)) {
+    state.statusFilter = SearchUrl.fromSearch(location.search).mode;
+    const linked = SearchUrl.filtersFromSearch ? SearchUrl.filtersFromSearch(location.search).counties : null;
+    const known = typeof UK_COUNTIES !== "undefined" ? new Set(UK_COUNTIES.map((c) => (typeof c === "object" ? c.name : c))) : null;
+    const names = linked && known ? linked.filter((c) => known.has(c)) : [];
+    if (names.length) state.selectedUkCounties = names;
+  }
   syncStatusFilterUI();
 
   // Restore keyword scope selection (persisted so it survives refresh)
@@ -434,7 +443,8 @@ function loadPrefs() {
   } else {
     state.view = v === "card" ? "card" : "table";
   }
-  state.activeProfileId = lsGet(LS_PROFILE, "") || "";
+  // a company already picked on this visit (or by a shared link, re-test C3) is not replaced by the saved one
+  if (!state.profileChosenThisVisit) state.activeProfileId = lsGet(LS_PROFILE, "") || "";
 
   const cachedBalance = lsGet("tf_credit_balance", null);
   if (cachedBalance != null) {
@@ -1583,7 +1593,7 @@ function resetAllFilters() {
     state.searchPhase = "complete";
     try {
       const u = new URL(location.href);
-      for (const k of ["q", "mode", "portals", "scope"]) u.searchParams.delete(k);
+      for (const k of ["q", "mode", "portals", "scope", ...(SearchUrl.FILTER_KEYS || [])]) u.searchParams.delete(k);
       history.replaceState(null, "", u.pathname + u.search + u.hash);
     } catch (_) { /* no history */ }
     try { renderPortalSummary(); updateStopButton(); updateSearchProgressUI(); } catch (_) { /* nothing to summarise */ }
@@ -1723,9 +1733,16 @@ async function loadDeepAlerts() {
 function deepAlertStripHtml(key) {
   const list = deepAlertsFor(key);
   if (!list.length) return "";
-  const latest = [...list].sort((x, y) => (Number(y.id) || 0) - (Number(x.id) || 0))[0];
-  const more = list.length > 1 ? ` <span class="deep-alert-strip__n">+${list.length - 1} more</span>` : "";
-  return `<details class="deep-alert-strip"><summary title="Click to see every change">⚠ <span class="deep-alert-strip__t">${esc(latest.message)}</span>${more}</summary><div class="deep-alert-strip__all">${list.map(a => `<div>${esc(a.message)}</div>`).join("")}</div></details>`;
+  // One line per kind of change, its latest message: a deadline moved twelve times is "changed 12 times", not twelve rows
+  // (client re-test E6: "+11 more" on a card). The full history stays one click further in.
+  const groups = groupDeepAlerts(list);
+  const top = groups[0];
+  const times = (g) => (g.all.length > 1 ? ` <span class="deep-alert-strip__n">changed ${g.all.length} times</span>` : "");
+  const others = groups.length > 1 ? ` <span class="deep-alert-strip__n">+${groups.length - 1} other change${groups.length === 2 ? "" : "s"}</span>` : "";
+  const historyOf = (g) => (g.all.length > 1
+    ? `<details class="deep-alert-strip__history"><summary>Earlier changes (${g.all.length - 1})</summary>${g.all.slice(0, -1).reverse().map((a) => `<div>${esc(a.message)}</div>`).join("")}</details>` : "");
+  return `<details class="deep-alert-strip"><summary title="Click to see what changed">⚠ <span class="deep-alert-strip__t">${esc(top.latest.message)}</span>${times(top)}${others}</summary>`
+    + `<div class="deep-alert-strip__all">${groups.map((g) => `<div><strong>${esc(g.latest.message)}</strong>${times(g)}${historyOf(g)}</div>`).join("")}</div></details>`;
 }
 
 function deepAlertChip(key) {
@@ -5103,8 +5120,16 @@ function updateResultsTotal(rowsNow) {
     let base = [];
     try { base = filteredAndSortedRows(); } finally { state.termFilter = picked; }
     const counts = SearchCache.termCounts(base, searchTerms, rowHasTerm);
+    // and how many more each word found that the filters hide (client re-test E3: "retrofit 0" while one was hidden)
+    const found = new Map(SearchCache.termCounts(state.rows || [], searchTerms, rowHasTerm).map((c) => [c.term, c.count]));
+    const chip = (c) => {
+      const hidden = Math.max(0, (found.get(c.term) || 0) - c.count);
+      const tip = hidden ? `${c.term}: ${c.count.toLocaleString()} shown, ${hidden.toLocaleString()} hidden by your filters` : c.term;
+      return `<button type="button" class="term-chip${picked === c.term ? " is-active" : ""}" data-term="${esc(c.term)}" aria-pressed="${picked === c.term}" title="${esc(tip)}"><span>${esc(c.term)}</span> <b>${c.count.toLocaleString()}</b>`
+        + (hidden ? `<small class="term-chip__hidden">+${hidden.toLocaleString()} hidden</small>` : "") + `</button>`;
+    };
     html += `<div class="results-terms" role="group" aria-label="Filter by search term">`
-      + counts.map((c) => `<button type="button" class="term-chip${picked === c.term ? " is-active" : ""}" data-term="${esc(c.term)}" aria-pressed="${picked === c.term}" title="${esc(c.term)}"><span>${esc(c.term)}</span> <b>${c.count.toLocaleString()}</b></button>`).join("")
+      + counts.map(chip).join("")
       + profileNote
       + `</div>`;
   } else {
@@ -5754,7 +5779,24 @@ function searchInTitle(row) {
   const alternatives = queryAlternatives(query).filter((words) => words.length);
   if (!alternatives.length) return null;
   const title = String(row.title || row.tender_title || row.name || "").toLowerCase();
-  return alternatives.some((words) => words.every((w) => stemInText(title, w) || fuzzyTitleWords(title, [w])));
+  const originals = queryOriginalWords(query);
+  return alternatives.some((words, i) => words.every((w, j) => titleHasSearchWord(title, w, (originals[i] || [])[j]) || fuzzyTitleWords(title, [w])));
+}
+
+// The words of each alternative as typed (lower case), in the same order as queryAlternatives' stems
+function queryOriginalWords(query) {
+  return joinAbbrev(splitQueryOperators(query).text.toLowerCase())
+    .split(/[,;|]+/)
+    .map((part) => part.split(/[^a-z0-9]+/).filter((w) => w.length >= 2 && !QUERY_STOPWORDS.has(w)))
+    .filter((words) => words.length);
+}
+
+// A search word in a title. A word typed with "-ing" or "-ed" must keep an ending there: "heating" is in "Heating
+// upgrades" and "Water heater", not in "Heat and Humidity Risk Management" (client re-test E5: that scored 100 on heating).
+function titleHasSearchWord(title, stem, original) {
+  if (!original || original === stem || !/(ing|ed)$/.test(original)) return stemInText(title, stem);
+  const rx = new RegExp("(^|[^a-z0-9])" + stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(ing|ings|ed|er|ers)($|[^a-z0-9])");
+  return rx.test(title);
 }
 
 function computeQuickFit(row, meta) {
@@ -7545,6 +7587,7 @@ function buildResultRow(row) {
 
     const value = row.estimated_value_eur || row.estimated_value || "";
     tr.appendChild(tdText(value ? formatValue(value, row.source) : "", "col-value td--value"));
+    if (value && row.value_vat) tr.lastElementChild.insertAdjacentHTML("beforeend", valueVatNoteHtml(row.value_vat));
 
     tr.appendChild(tdText(row.procedure || "", "col-procedure td--procedure"));
 
@@ -9016,6 +9059,7 @@ function renderPipelineBoard() {
             <select class="dash-card__stage-select" data-key="${esc(key)}" title="Change stage" aria-label="Change stage">
               ${stageSelectOptions}
             </select>
+            ${pipelineCompanySelectHtml(key, item.company)}
             <button class="btn btn--xs dash-card__view" data-key="${esc(key)}" title="Open tender">View</button>
           </div>
         </div>`;
@@ -9043,7 +9087,7 @@ function renderPipelineBoard() {
   }).filter((html, idx) => _pipelineKind === "buyer" || _pipelineKind === "supplier" ? PIPELINE_STAGES[idx] === "watching" : true).join("");
 
   const entityOnly = _pipelineKind === "buyer" || _pipelineKind === "supplier";
-  body.innerHTML = (entityOnly ? "" : deepAlertsBannerHtml()) + statsHtml + accordionHtml +
+  body.innerHTML = (entityOnly ? "" : deepAlertsBannerHtml() + pipelineNoCompanyBarHtml()) + statsHtml + accordionHtml +
     `<div class="dash-section"><div class="dash-section__title">Pipeline board${entities.length ? ` <span class="dash-acc__count" title="Watched buyers and suppliers are in the Watching column">${entities.length} watched</span>` : ""}</div></div>` +
     `<div class="dash-kanban${entityOnly ? " dash-kanban--single" : ""}">${colsHtml}</div>`;
 
@@ -9083,6 +9127,15 @@ function wireDashboardActions(body) {
   });
   body.querySelectorAll(".dash-card__remove").forEach(btn => {
     btn.addEventListener("click", () => untrackTender(btn.dataset.key));
+  });
+  body.querySelectorAll(".dash-card__company-select").forEach((sel) => {
+    sel.addEventListener("click", (e) => e.stopPropagation());
+    sel.addEventListener("change", (e) => { e.stopPropagation(); setPipelineCompany([sel.dataset.key], sel.value); });
+  });
+  body.querySelector("[data-set-no-company]")?.addEventListener("click", () => {
+    const pick = body.querySelector("#pipelineNoCompanyPick")?.value || "";
+    if (!pick) { _showToast("Choose a company first.", "info"); return; }
+    setPipelineCompany(Object.values(state.pipeline).filter((i) => !String(i.company || "").trim()).map((i) => i.tender_key), pick);
   });
   body.querySelectorAll(".dash-card__stage-select").forEach(sel => {
     sel.addEventListener("change", (e) => {
@@ -9684,7 +9737,13 @@ function renderDetailsHtml(d, row) {
         </details>
       `;
     } else if (k === "estimated_value_eur") {
-      rendered = esc(formatValue(vs, row?.source));
+      // say whether VAT is in it, and when the results list showed the figure with VAT, give both (re-test E1)
+      rendered = esc(formatValue(vs, row?.source)) + valueVatNoteHtml(merged.value_vat);
+      const listed = row && row.value_vat === "incl" && merged.value_vat === "excl" ? (row.estimated_value_eur || "") : "";
+      const gross = merged.value_incl_vat || listed;
+      if (gross && typeof parseValueNum === "function" && parseValueNum({ estimated_value_eur: gross }) !== parseValueNum({ estimated_value_eur: vs })) {
+        rendered += `<div class="value-vat-alt">${esc(formatValue(gross, row?.source))} including VAT${listed && !merged.value_incl_vat ? " (the figure in the results list)" : ""}</div>`;
+      }
     } else if (k === "date_of_publication_invitation" || k === "submission_deadline" || k === "end_of_clarification_period") {
       rendered = esc(noticeDate(vs));
     } else if (k === "contracting_authority") {
@@ -9737,7 +9796,7 @@ function syncSearchUrl() {
     const asked = String(state.searchedQ || state.q || "").trim();
     if (!asked) return;
     const u = new URL(location.href);
-    for (const k of ["q", "mode", "portals", "scope"]) u.searchParams.delete(k);
+    for (const k of ["q", "mode", "portals", "scope", ...((typeof SearchUrl !== "undefined" && SearchUrl.FILTER_KEYS) || [])]) u.searchParams.delete(k);
     // only the portals ticked among those on offer; "all" only when every portal there is gets searched
     const countries = state.managedCountries || [];
     const matching = PORTALS.filter((p) => countries.includes(p.country));
@@ -9745,6 +9804,20 @@ function syncSearchUrl() {
     const ticked = offered.filter((p) => !_selectedPortals || _selectedPortals.has(p.id)).map((p) => p.id);
     const want = SearchUrl.toParams({ ...state, q: asked }, ticked.length && ticked.length < PORTALS.length ? ticked : null, true);
     want.forEach((v, k) => u.searchParams.set(k, v));
+    // and the filters, so a shared link shows the same search (re-test C3). Not written while a link's own filters are
+    // still being applied, or they would be wiped by the first redraw.
+    if (SearchUrl.filtersToParams && !state._linkFilters) {
+      SearchUrl.filtersToParams({
+        counties: typeof activeCountySelection === "function" ? activeCountySelection() : [],
+        days: state.dateFilterPreset,
+        valueMin: state.valueMin, valueMax: state.valueMax, valueUnstated: state.valueIncludeUnstated !== false,
+        miles: state.distanceMiles, from: state.distanceOrigin && state.distanceOrigin.label,
+        distanceUnknown: !!state.distanceIncludeUnknown, distancePartly: state.distanceStrict === false,
+        company: state.activeProfileId,
+      }).forEach((v, k) => u.searchParams.set(k, v));
+    } else if (state._linkFilters) {
+      return;
+    }
     const next = u.pathname + u.search + u.hash;
     if (next !== location.pathname + location.search + location.hash) history.replaceState(null, "", next);
   } catch (_) { /* no history */ }
@@ -13117,6 +13190,10 @@ function populateFitProfileSelect() {
   const defaultId = defaultProf ? String(defaultProf.id) : "";
   // The saved default decides what a visit starts with (the remembered "active" profile can be stale);
   // once the user picks a profile during the visit, that pick stands.
+  // a shared link's company, when this account has it (re-test C3); then it is the pick of this visit
+  const fromLink = state._linkCompany && (state.companyProfiles || []).some((p) => String(p.id) === String(state._linkCompany)) ? String(state._linkCompany) : "";
+  if (fromLink) { state.profileChosenThisVisit = true; state.activeProfileId = fromLink; }
+  if (state._linkCompany && (state.companyProfiles || []).length) state._linkCompany = null;
   const prev = (state.profileChosenThisVisit ? state.activeProfileId : "") || defaultId || state.activeProfileId || "";
   const hasProfiles = state.companyProfiles && state.companyProfiles.length > 0;
   selects.forEach(s => {
@@ -13597,6 +13674,7 @@ function openBidModal(row) {
   fetch(`/api/proposals/latest?tender_key=${encodeURIComponent(rkey)}`)
     .then(r => r.json())
     .then(data => {
+      if (!(data && data.ok && data.proposal) && _bidRow && rowKey(_bidRow) === rkey) askBiddingCompany(row);
       if (data && data.ok && data.proposal && _bidRow && rowKey(_bidRow) === rkey) {
         _lastProposal = data.proposal;
         rememberDeadlineZone(_bidRow, _lastProposal);
@@ -13608,7 +13686,53 @@ function openBidModal(row) {
         showProposalResultInModal({ id: "proposal-" + rkey, row: row, proposal: data.proposal });
       }
     })
-    .catch(err => console.warn("Could not load saved proposal:", err));
+    .catch(err => { console.warn("Could not load saved proposal:", err); if (_bidRow && rowKey(_bidRow) === rkey) askBiddingCompany(row); });
+}
+
+// D1 (client re-test 4 Dec): the client's original problem was a bid made as the default company without noticing. With
+// more than one company, the first time a tender is opened for a bid the page asks which company is bidding; the answer is
+// remembered for that tender, so it is asked once.
+function askBiddingCompany(row) {
+  const profiles = state.companyProfiles || [];
+  const key = rowKey(row);
+  if (profiles.length < 2 || rememberedBidProfile(key) || document.getElementById("bidCompanyAsk")) return;
+  const current = $("bidCompanyProfileSelect")?.value || state.activeProfileId || "";
+  const box = document.createElement("div");
+  box.id = "bidCompanyAsk";
+  box.className = "bid-company-ask";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-labelledby", "bidCompanyAskTitle");
+  box.innerHTML = `
+    <div class="bid-company-ask__card">
+      <h3 id="bidCompanyAskTitle">Which company is bidding for this tender?</h3>
+      <p class="bid-company-ask__tender">${esc(row.title || "This tender")}</p>
+      <div class="bid-company-ask__list" role="radiogroup">
+        ${profiles.map((p) => `<label class="bid-company-ask__option"><input type="radio" name="bidCompanyAsk" value="${esc(String(p.id))}"${String(p.id) === String(current) ? " checked" : ""}>
+          <span>${esc(p.name)}${p.is_default ? ' <em>(default)</em>' : ""}</span></label>`).join("")}
+      </div>
+      <p class="bid-company-ask__note">The bid uses this company's profile, answers and documents. You can change it later under step 1, "Bidding as".</p>
+      <div class="bid-company-ask__actions"><button type="button" class="btn btn--primary" data-ask-ok>Bid as this company</button></div>
+    </div>`;
+  document.body.appendChild(box);
+  const ok = box.querySelector("[data-ask-ok]");
+  const choose = () => {
+    const picked = box.querySelector('input[name="bidCompanyAsk"]:checked');
+    if (!picked) return;
+    box.remove();
+    if (!_bidRow || rowKey(_bidRow) !== key) return; // another tender was opened meanwhile
+    setBidProfile(picked.value);
+    rememberBidProfile(key, picked.value);
+    const analyse = $("analyseCompanyProfileSelect");
+    if (analyse) { analyse.value = picked.value; if (typeof syncAnalyseCompanyNameInput === "function") syncAnalyseCompanyNameInput(); }
+    const name = profiles.find((p) => String(p.id) === picked.value)?.name || "";
+    if (name) _showToast(`Bidding as ${name}.`, "success");
+  };
+  ok.disabled = !box.querySelector('input[name="bidCompanyAsk"]:checked');
+  box.addEventListener("change", () => { ok.disabled = false; });
+  ok.addEventListener("click", choose);
+  box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !ok.disabled) { e.preventDefault(); choose(); } });
+  (box.querySelector('input[name="bidCompanyAsk"]:checked') || box.querySelector('input[name="bidCompanyAsk"]'))?.focus();
 }
 
 async function saveProposalToServer(proposalData, tenderKey) {
@@ -20476,19 +20600,7 @@ function renderHistoryList() {
     ? state.historyItems
     : state.historyItems.filter(item => item.type === state.historyFilterType);
 
-  if (state.historyCompanyFilter && state.historyCompanyFilter !== "all") {
-    if (state.historyCompanyFilter === "__none__") {
-      filtered = filtered.filter(item => !item.company || !item.company.trim());
-    } else {
-      const target = state.historyCompanyFilter.toLowerCase().trim();
-      // Items with no company (summaries made before the company was recorded) belong to no company in particular,
-      // so they stay in the list for whichever company is selected
-      filtered = filtered.filter(item => {
-        const c = (item.company || "").toLowerCase().trim();
-        return !c || c === target;
-      });
-    }
-  }
+  filtered = filtered.filter(historyCompanyMatches);
 
   if (searchQuery) {
     filtered = filtered.filter(item => {
@@ -20610,8 +20722,19 @@ function renderHistoryList() {
 }
 
 // Counts on the type chips (All, Proposal, Analysis, Summary, Recently viewed)
+// The History company filter. Items with no company (summaries made before the company was recorded) belong to no
+// company in particular, so they stay in the list for whichever company is selected.
+function historyCompanyMatches(item) {
+  const want = state.historyCompanyFilter;
+  if (!want || want === "all") return true;
+  const c = String(item.company || "").toLowerCase().trim();
+  if (want === "__none__") return !c;
+  return !c || c === String(want).toLowerCase().trim();
+}
+
 function updateHistoryPillCounts() {
-  const items = state.historyItems || [];
+  // the counts follow the company picked (client re-test D3: they stayed at the totals)
+  const items = (state.historyItems || []).filter(historyCompanyMatches);
   const count = (type) => type === "all" ? items.length
     : type === "viewed" ? (window.RecentViews ? window.RecentViews.list().length : 0)
     : items.filter(i => i.type === type).length;
@@ -28666,6 +28789,7 @@ function initAll() {
       syncNativeScope();
       if (typeof renderPortalChips === "function") renderPortalChips();
       if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
+      if (typeof applyLinkFilters === "function") applyLinkFilters(SearchUrl.filtersFromSearch ? SearchUrl.filtersFromSearch(location.search) : {});
       if (want.scope) {
         state.keywordScope = want.scope;
         if ($("keywordScopeSelect")) $("keywordScopeSelect").value = want.scope;
@@ -31366,3 +31490,112 @@ function setResultsFullscreen(on) {
     if (!document.fullscreenElement && document.body.classList.contains("results-fullscreen")) setResultsFullscreen(false);
   });
 })();
+
+
+// ── A shared search link's filters (client re-test 4 Dec, C3): counties, date, value, distance and company, applied once
+// when the page opens on a link that has them. The link is not rewritten until they are all in place.
+function applyLinkFilters(f) {
+  if (!f || !Object.keys(f).length) return;
+  state._linkFilters = true;
+  try {
+    if (f.counties && typeof UK_COUNTIES !== "undefined") {
+      const known = new Set(UK_COUNTIES.map((c) => (typeof c === "object" ? c.name : c)));
+      const names = f.counties.filter((c) => known.has(c));
+      if (names.length) {
+        state.selectedUkCounties = names;
+        if (typeof onCountySelectionChanged === "function") onCountySelectionChanged();
+      }
+    }
+    if (f.days) {
+      if (typeof syncAllDatePills === "function") syncAllDatePills(f.days);
+      ["rmDateAddedSelect", "rmQuickDate"].forEach((id) => { if ($(id)) $(id).value = f.days; });
+    }
+    if (f.valueMin != null || f.valueMax != null) {
+      const ok = typeof checkValueRange === "function" ? checkValueRange(f.valueMin ?? null, f.valueMax ?? null) : true;
+      state.valueMin = ok ? (f.valueMin ?? null) : null;
+      state.valueMax = ok ? (f.valueMax ?? null) : null;
+      state.valueIncludeUnstated = f.valueUnstated !== false;
+      [["rmValueMin", "valueMin", f.valueMin], ["rmValueMax", "valueMax", f.valueMax]].forEach(([a, b, v]) => {
+        [a, b].forEach((id) => { const el = $(id); if (!el) return; el.value = v != null ? String(v) : ""; });
+      });
+      if ($("rmValueUnstated")) $("rmValueUnstated").checked = state.valueIncludeUnstated;
+      if ($("btnClearValue")) $("btnClearValue").disabled = state.valueMin == null && state.valueMax == null;
+    }
+    if (f.company) {
+      state._linkCompany = f.company;
+      if ((state.companyProfiles || []).length && typeof populateFitProfileSelect === "function") populateFitProfileSelect();
+    }
+  } catch (err) {
+    console.warn("A filter in the link could not be applied:", err);
+  }
+  const done = () => { state._linkFilters = false; if (typeof renderRows === "function") renderRows(); };
+  if (f.miles && f.from && typeof applyDistanceControls === "function") {
+    state.distanceFromManual = true;
+    state.distanceIncludeUnknown = !!f.distanceUnknown;
+    state.distanceStrict = !f.distancePartly;
+    if ($("rmDistanceFrom")) $("rmDistanceFrom").value = f.from;
+    if ($("rmDistanceMiles")) {
+      const sel = $("rmDistanceMiles");
+      if (![...sel.options].some((o) => o.value === String(f.miles))) sel.add(new Option(`${f.miles} mi`, String(f.miles)));
+      sel.value = String(f.miles);
+    }
+    if ($("rmDistanceIncludeUnknown")) $("rmDistanceIncludeUnknown").checked = state.distanceIncludeUnknown;
+    if ($("rmDistanceStrict")) $("rmDistanceStrict").checked = state.distanceStrict;
+    Promise.resolve(applyDistanceControls()).catch(() => { /* the status line says why */ }).then(done);
+  } else {
+    done();
+  }
+  if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
+  if (typeof updateRightmoveResultsCount === "function") updateRightmoveResultsCount();
+}
+
+
+// ── D2 (client re-test 4 Dec): the company a tracked tender is for can be set on its card, and on every card that has
+// none at once (cards tracked before the company was recorded showed as "No company set" for good).
+function pipelineCompanyOptions(selected) {
+  const names = [...new Set((state.companyProfiles || []).map((p) => String(p.name || "").trim()).filter(Boolean))];
+  const cur = String(selected || "").trim();
+  if (cur && !names.includes(cur)) names.push(cur); // a company since renamed or removed still shows what the card says
+  return `<option value="">No company</option>` + names.map((n) => `<option value="${esc(n)}"${n === cur ? " selected" : ""}>${esc(n)}</option>`).join("");
+}
+
+function pipelineCompanySelectHtml(key, company) {
+  if (!(state.companyProfiles || []).length) return "";
+  const cur = String(company || "").trim();
+  return `<select class="dash-card__company-select${cur ? "" : " is-empty"}" data-key="${esc(key)}" title="${cur ? `Tracked for ${esc(cur)}. Change the company` : "Set the company this tender is tracked for"}" aria-label="Company">${pipelineCompanyOptions(cur)}</select>`;
+}
+
+function pipelineNoCompanyBarHtml() {
+  if (!(state.companyProfiles || []).length) return "";
+  const without = Object.values(state.pipeline || {}).filter((i) => !String(i.company || "").trim()).length;
+  if (!without) return "";
+  return `<div class="dash-nocompany" role="note"><span><strong>${without}</strong> tracked tender${without === 1 ? " has" : "s have"} no company set.</span>
+    <label>Set ${without === 1 ? "it" : "all of them"} to <select id="pipelineNoCompanyPick" class="tf-chip tf-chip--select">${pipelineCompanyOptions("").replace(">No company<", ">Choose a company<")}</select></label>
+    <button type="button" class="btn btn--small btn--secondary" data-set-no-company>Apply</button>
+    <span class="dash-nocompany__hint">Or set each one on its card.</span></div>`;
+}
+
+async function setPipelineCompany(keys, company) {
+  keys = keys.filter(Boolean);
+  if (!keys.length) return;
+  const before = keys.map((k) => [k, state.pipeline[k]?.company || ""]);
+  try {
+    const res = await fetch("/api/pipeline/company", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ keys, company }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || `the server answered ${res.status}`);
+    keys.forEach((k) => { if (state.pipeline[k]) state.pipeline[k].company = company; });
+    _showToast(company ? `${keys.length === 1 ? "Tender" : `${keys.length} tenders`} now tracked for ${company}.` : "Company removed from the tender.", "success");
+  } catch (err) {
+    before.forEach(([k, c]) => { if (state.pipeline[k]) state.pipeline[k].company = c; });
+    _showToast(`The company was not changed: ${err.message}.`, "error");
+  }
+  if (typeof renderPipelineBoard === "function") renderPipelineBoard();
+}
+
+
+// E1 (client re-test 4 Dec): a value says whether it includes VAT when the portal says so
+function valueVatNoteHtml(vat) {
+  if (vat === "excl") return ` <span class="value-vat" title="The notice gives this figure without VAT">excl. VAT</span>`;
+  if (vat === "incl") return ` <span class="value-vat value-vat--incl" title="The notice gives this figure with VAT included">incl. VAT</span>`;
+  return "";
+}

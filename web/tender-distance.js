@@ -23,15 +23,21 @@
     if (!where || !Array.isArray(where.points) || !where.points.length || !origin) return { state: "unknown" };
     let nearest = Infinity;
     let reach = Infinity;
+    let farthest = 0;
     for (const [lat, lon, slack, box] of where.points) {
       const d = distanceKm(origin.lat, origin.lon, lat, lon);
       nearest = Math.min(nearest, d);
       // a whole region comes as a box [south, west, north, east]: a circle that covers it reaches far beyond its edges
       reach = Math.min(reach, box ? distanceKm(origin.lat, origin.lon, clamp(origin.lat, box[0], box[2]), clamp(origin.lon, box[1], box[3])) : d - (slack || 0));
+      if (box) for (const [la, lo] of [[box[0], box[1]], [box[0], box[3]], [box[2], box[1]], [box[2], box[3]]]) farthest = Math.max(farthest, distanceKm(origin.lat, origin.lon, la, lo));
     }
+    const limit = miles * KM_PER_MILE;
     return {
-      // kept because the area reaches inside the limit, although its centre is beyond it
-      partly: reach <= miles * KM_PER_MILE && nearest > miles * KM_PER_MILE,
+      // kept because the area reaches inside the limit, although its centre is beyond it. A notice that names only a
+      // whole region ("UKJ", the South East) is partly in range unless all of the region is inside the limit: its centre
+      // says nothing about where the work is (client re-test C1: Thanet and Rother were "about 35 mi").
+      partly: reach <= limit && (where.region ? farthest > limit : nearest > limit),
+      region: !!where.region,
       state: reach <= miles * KM_PER_MILE ? "in" : "out",
       miles: Math.round(nearest / KM_PER_MILE),
       approx: !!where.approx,
@@ -41,7 +47,9 @@
 
   function label(ev) {
     if (!ev || ev.state === "unknown") return "Distance unknown";
+    if (ev.partly && ev.region) return `Partly in range: ${ev.basis || "the notice names only a whole region"}`;
     if (ev.partly) return `Partly in range: centre ${ev.miles} mi${ev.basis ? ` (${ev.basis})` : ""}`;
+    if (ev.region) return ev.basis ? `In range: ${ev.basis}` : "In range";
     const miles = ev.miles < 1 ? "under 1 mi" : `${ev.approx ? "about " : ""}${ev.miles} mi`;
     return ev.basis ? `${miles} (${ev.basis})` : miles;
   }

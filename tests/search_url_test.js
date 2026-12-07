@@ -45,5 +45,18 @@ test("a shared link says which portals it means, and they win over the reader's 
   assert.ok(fn.indexOf("SearchUrl.fromSearch(location.search") > 0 && fn.indexOf("SearchUrl.fromSearch(location.search") < fn.indexOf("lsGet(LS_PORTAL"), "the address must be read before the saved portals");
   assert.ok(app.includes('!(typeof location !== "undefined" && /[?&]portals=/.test(location.search))'),"the catalogue reconcile must not rewrite a portals= link");
 });
+test("the link carries counties, date, value, distance and company, and they come back from it (re-test 4 Dec, C3)", () => {
+  const f = { counties: ["Kent", "Essex"], days: "60", valueMin: 10000, valueMax: 250000, valueUnstated: false, miles: 50, from: "N3 2JX",
+    distanceUnknown: true, distancePartly: false, company: "67" };
+  const p = SearchUrl.filtersToParams(f);
+  assert.equal(p.toString(), "counties=Kent%7CEssex&days=60&vmin=10000&vmax=250000&vnone=0&within=50&from=N3+2JX&dunknown=1&company=67");
+  assert.deepEqual(SearchUrl.filtersFromSearch("?" + p.toString()), f);
+  assert.deepEqual(SearchUrl.filtersFromSearch("?days=all&vmin=abc&within=50&company=1;drop"), {}, "nothing broken or partial is read");
+  assert.equal(SearchUrl.filtersToParams({ days: "all", valueUnstated: true }).toString(), "", "defaults are not written");
+  // the saved tab and counties are read after the link once the account is known: the link must still win
+  const prefs = app.slice(app.indexOf("function loadPrefs("), app.indexOf("function loadPrefs(") + 6000);
+  assert.ok(prefs.includes("state.statusFilter = SearchUrl.fromSearch(location.search).mode"), "a shared tab wins over the saved one");
+  assert.ok(prefs.includes("if (!state.profileChosenThisVisit) state.activeProfileId"), "a linked company is not replaced by the saved one");
+});
 console.log(`\n${passed} of ${passed + failed} passed`);
 process.exit(failed ? 1 : 0);

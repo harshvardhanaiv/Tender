@@ -97,3 +97,18 @@ test("a distance limit hides unknown places and partly-in-range areas by default
   assert.deepStrictEqual(keep(true, false), ["a"], "the default keeps only what is known to be inside");
   assert.deepStrictEqual(keep(false, true), ["a", "b", "c"], "both boxes ticked back in gives the old list");
 });
+
+test("a notice naming only a whole region is partly in range, and its region names replace codes (re-test C1, E2)", () => {
+  const origin = { lat: 51.60, lon: -0.19 }; // N3 2JX
+  const southEast = { points: [[51.2, -0.7, 130, [50.57, -1.96, 52.2, 1.45]]], basis: "the notice names only South East England", approx: true, region: true };
+  const ev = D.evaluate(southEast, origin, 50);
+  assert.equal(ev.partly, true, "never 'about 35 mi'");
+  assert.equal(D.label(ev), "Partly in range: the notice names only South East England");
+  const eastKent = D.evaluate({ points: [[51.22, 1.2, 22]], basis: "region in the notice: East Kent", approx: true }, origin, 50);
+  assert.equal(eastKent.state, "out", "Thanet is about 65 miles from N3");
+  const london = D.evaluate({ points: [[51.51, -0.12, 25, [51.28, -0.51, 51.70, 0.34]]], basis: "the notice names only London", approx: true, region: true }, origin, 50);
+  assert.equal(london.partly, false, "a region wholly inside the limit is simply in");
+  const { itlName } = require("../web/itl-regions.js");
+  assert.deepEqual(["UKJ4", "UKJ44", "UKH", "UKI53", "UKJ4 - Kent", "Essex"].map(itlName),
+    ["Kent", "East Kent", "East of England", "Redbridge and Waltham Forest", "Kent", "Essex"]);
+});

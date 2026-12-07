@@ -1294,6 +1294,37 @@ def api_pipeline_item(tender_key):
     return jsonify({"ok": True})
 
 
+@profiles_bp.post("/api/pipeline/company")
+def api_pipeline_set_company():
+    """Set the company a tracked tender is for, on one card or several (client re-test 4 Dec, D2: cards tracked before
+    the company was recorded showed as "No company set" with no way to fix them). The company must be one of the
+    account's own profiles; an empty name clears it."""
+    username = session.get("username", "")
+    if not username:
+        return jsonify({"error": "Unauthorized"}), 401
+    body = request.get_json(silent=True) or {}
+    keys = body.get("keys")
+    company = str(body.get("company") or "").strip()[:300]
+    if not isinstance(keys, list) or not keys or len(keys) > 500 or not all(isinstance(k, str) and k for k in keys):
+        return jsonify({"ok": False, "error": "keys must be a list of 1 to 500 tender keys"}), 400
+    conn = _get_db()
+    cur = conn.cursor()
+    try:
+        if company:
+            cur.execute("SELECT name FROM company_profiles WHERE username=%s", (username,))
+            names = {str(r[0] or "").strip() for r in cur.fetchall()}
+            if company not in names:
+                return jsonify({"ok": False, "error": "That company is not one of your company profiles."}), 400
+        cur.execute("UPDATE pipeline SET company=%s, updated_at=CURRENT_TIMESTAMP WHERE username=%s AND tender_key = ANY(%s)",
+                    (company, username, list(dict.fromkeys(keys))))
+        changed = cur.rowcount
+        conn.commit()
+        return jsonify({"ok": True, "updated": changed})
+    finally:
+        cur.close()
+        conn.close()
+
+
 @profiles_bp.route("/api/answer-bank", methods=["GET", "POST"])
 def api_answer_bank():
     username = session.get("username", "")
