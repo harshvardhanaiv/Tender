@@ -5,13 +5,17 @@ A document that cannot be read is listed with the reason; it is never silently d
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import io
+import os
 import re
 import threading
 import time
 import urllib.parse
 import zipfile
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 BASE = "https://www.find-tender.service.gov.uk"
@@ -20,10 +24,15 @@ _OCID = re.compile(r"^ocds-[a-z0-9]+-[0-9a-f]+$", re.I)
 _NOTICE_ID = re.compile(r"^\d{6}-\d{4}$")
 
 MAX_FILE_BYTES = 40 * 1024 * 1024
+DOWNLOAD_MAX_SECONDS = 90   # all the downloads of one pack
 MAX_ZIP_MEMBERS = 100
 MAX_ZIP_BYTES = 150 * 1024 * 1024
 OCR_MAX_PAGES = 40          # scanned pages read per document
 _OCR_MIN_CHARS = 20         # a page with less text than this is treated as a picture of text
+_OCR_TYPED_CHARS = 300      # with less than this, a page that is mostly picture is read as a picture too
+OCR_MAX_SECONDS = 60        # all the text recognition of one request
+_OCR_WORKERS = 4
+_OCR_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("ocr_deadline", default=None)
 _IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".tif", ".tiff")
 _OLD_FORMATS = {".doc": "Word", ".xls": "Excel", ".ppt": "PowerPoint"}
 _SECTION = re.compile(r"^\s*(\d{1,2}(?:\.\d{1,2}){0,3})\.?\s+[A-Z(“\"]")
@@ -91,46 +100,92 @@ def _ocr_available() -> bool:
         return False
 
 
-def _ocr_image(png: bytes) -> str:
+def _ocr_image(png: bytes, timeout: float = OCR_MAX_SECONDS) -> str:
     import pytesseract
     from PIL import Image
+    # Tesseract starts a thread per core; several pages at once then fight over the cores and each takes many
+    # times longer. One thread a page.
+    os.environ.setdefault("OMP_THREAD_LIMIT", "1")
     with Image.open(io.BytesIO(png)) as im:
-        return pytesseract.image_to_string(im, lang="eng")
+        return pytesseract.image_to_string(im, lang="eng", timeout=timeout)
+
+
+@contextlib.contextmanager
+def ocr_budget(seconds: float = OCR_MAX_SECONDS):
+    """One time limit for all the text recognition of a request (a web request must not run for many minutes).
+    An outer limit stays in force."""
+    if _OCR_DEADLINE.get() is not None:
+        yield
+        return
+    token = _OCR_DEADLINE.set(time.monotonic() + seconds)
+    try:
+        yield
+    finally:
+        _OCR_DEADLINE.reset(token)
+
+
+def _is_picture_page(page, typed: str) -> bool:
+    """A scanned page: pictures and next to no typed text, or one big picture with only a header or footer typed."""
+    if len(typed) >= _OCR_TYPED_CHARS:
+        return False
+    images = page.get_image_info()
+    if not images:
+        return False
+    if len(typed) < _OCR_MIN_CHARS:
+        return True
+    area = abs(page.rect.width * page.rect.height) or 1
+    covered = 0.0
+    for image in images:
+        x0, y0, x1, y1 = image["bbox"]
+        covered += max(0.0, min(x1, page.rect.x1) - max(x0, page.rect.x0)) * max(0.0, min(y1, page.rect.y1) - max(y0, page.rect.y0))
+    return covered / area >= 0.6
+
+
+def _ocr_pages(pdf, numbers: list[int]) -> dict[int, str]:
+    """Text of the scanned pages, a few at a time, until the time limit. Pages are drawn here: PyMuPDF is not
+    thread-safe, while each recognition is its own process."""
+    out: dict[int, str] = {}
+    with ocr_budget(), ThreadPoolExecutor(max_workers=_OCR_WORKERS) as pool:
+        for start in range(0, len(numbers), _OCR_WORKERS):
+            left = _OCR_DEADLINE.get() - time.monotonic()
+            if left <= 0:
+                break
+            # a page already started may run a little past the limit rather than be thrown away
+            batch = {n: pool.submit(_ocr_image, pdf[n - 1].get_pixmap(dpi=200).tobytes("png"), left + 15)
+                     for n in numbers[start:start + _OCR_WORKERS]}
+            for number, future in batch.items():
+                try:
+                    out[number] = future.result()
+                except Exception:  # noqa: BLE001 - the page is counted as not read
+                    pass
+    return out
 
 
 def _read_pdf(name: str, data: bytes) -> dict[str, Any]:
     import fitz  # PyMuPDF
     chunks: list[tuple] = []
     section = ""
-    scanned = ocr_done = unread = 0
-    can_ocr = _ocr_available()
     with fitz.open(stream=data, filetype="pdf") as pdf:
         if pdf.needs_pass:
             return _doc(name, "not_read", note="The PDF is password protected")
         total = pdf.page_count
-        for number, page in enumerate(pdf, 1):
-            text = page.get_text("text")
-            if len(text.strip()) < _OCR_MIN_CHARS and page.get_images():
-                scanned += 1
-                if can_ocr and ocr_done < OCR_MAX_PAGES:
-                    try:
-                        text = _ocr_image(page.get_pixmap(dpi=200).tobytes("png"))
-                        ocr_done += 1
-                    except Exception:
-                        unread += 1
-                else:
-                    unread += 1
-            new, section = _split_sections(number, text, section)
-            chunks.extend(new)
+        texts = {number: page.get_text("text") for number, page in enumerate(pdf, 1)}
+        scanned = [n for n, text in texts.items() if _is_picture_page(pdf[n - 1], text.strip())]
+        recognised = _ocr_pages(pdf, scanned[:OCR_MAX_PAGES]) if scanned and _ocr_available() else {}
+    for number, text in texts.items():
+        found = recognised.get(number, "")
+        new, section = _split_sections(number, found if len(found.strip()) > len(text.strip()) else text, section)
+        chunks.extend(new)
+    unread = len(scanned) - len(recognised)
     if not chunks:
         return _doc(name, "not_read", pages=total,
-                    note="Scanned pages, and text recognition is not available" if unread else "No text found")
+                    note="Scanned pages that could not be read by text recognition" if unread else "No text found")
     note = ""
     status = "read"
     if unread:
         status, note = "partly_read", f"{unread} scanned page{'s' if unread != 1 else ''} not read"
     elif scanned:
-        note = f"{ocr_done} scanned page{'s' if ocr_done != 1 else ''} read by text recognition"
+        note = f"{len(recognised)} scanned page{'s' if len(recognised) != 1 else ''} read by text recognition"
     return _doc(name, status, pages=total, chunks=chunks, note=note)
 
 
@@ -332,9 +387,9 @@ def _session():
     return _make_session()
 
 
-def _get(session, url: str, timeout: int = 60):
+def _get(session, url: str, timeout: int = 60, **kwargs):
     from etenders_scraper.sources.find_tender import _request
-    response = _request(session, "GET", url, retries=3, timeout=timeout)
+    response = _request(session, "GET", url, retries=3, timeout=timeout, **kwargs)
     response.raise_for_status()
     return response
 
@@ -397,6 +452,25 @@ def _filename(response, fallback: str) -> str:
     return urllib.parse.unquote(m.group(1).strip().strip('"')) if m else fallback
 
 
+def _download(session, url: str, deadline: float):
+    """(response, bytes). The request timeout only limits each wait for data, so a download that trickles is cut off
+    at the deadline here. Bytes are None for a file over the size limit."""
+    if time.monotonic() >= deadline:
+        raise TimeoutError("download time limit")
+    response = _get(session, url, timeout=30, stream=True)
+    data = bytearray()
+    try:
+        for block in response.iter_content(16 * 1024):
+            data += block
+            if len(data) > MAX_FILE_BYTES:
+                return response, None
+            if time.monotonic() >= deadline:
+                raise TimeoutError("download time limit")
+    finally:
+        response.close()
+    return response, bytes(data)
+
+
 def _is_fat_url(url: str) -> bool:
     p = urllib.parse.urlparse(url or "")
     return p.scheme == "https" and (p.hostname or "").lower() == "www.find-tender.service.gov.uk"
@@ -415,7 +489,7 @@ def collect_find_tender(resource_id: str) -> dict[str, Any] | None:
     key = str(resource_id or "").strip().lower()
     with _CACHE_LOCK:
         lock = _KEY_LOCKS.setdefault(key, threading.Lock())
-    with lock:  # the screen lists the documents while the user may already press Run: download them once
+    with lock, ocr_budget():  # the screen lists the documents while the user may already press Run: download them once
         return _collect(resource_id, key)
 
 
@@ -437,17 +511,22 @@ def _collect(resource_id: str, key: str) -> dict[str, Any] | None:
               if d.get("documentType") == "biddingDocuments" and _is_fat_url(d.get("url"))]
     documents: list[dict[str, Any]] = []
     failed = False
+    spent = 0.0  # time spent downloading, not reading
     for item in wanted:
         fallback = item.get("title") or item["url"].rsplit("/", 1)[-1]
+        started = time.monotonic()
         try:
-            response = _get(session, item["url"], timeout=90)
-            if len(response.content) > MAX_FILE_BYTES:
+            response, data = _download(session, item["url"], started + DOWNLOAD_MAX_SECONDS - spent)
+            spent += time.monotonic() - started
+            if data is None:
                 documents.append(_doc(_filename(response, fallback), "not_read", note="File is too large"))
                 continue
-            documents.extend(read_file(_filename(response, fallback), response.content))
+            documents.extend(read_file(_filename(response, fallback), data))
         except Exception as exc:  # noqa: BLE001
+            spent += time.monotonic() - started
             failed = True
-            documents.append(_doc(fallback, "not_read", note=f"Download failed ({type(exc).__name__})"))
+            why = "Find a Tender was too slow; run again to retry" if isinstance(exc, TimeoutError) else f"Download failed ({type(exc).__name__})"
+            documents.append(_doc(fallback, "not_read", note=why))
     pack = {"facts": facts, "documents": documents, "listed": len(wanted),
             "portal": None if wanted else portal_from(facts["submission_method_details"]),
             "notice_url": notice_url(resource_id, facts["ocid"])}
