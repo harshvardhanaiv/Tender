@@ -3,6 +3,7 @@
 Run: docker compose run --rm --no-deps -T -e PYTHONPATH=/app -e ENABLE_SCHEDULERS=0 app python tests/test_tender_pack.py
 """
 import io
+import time
 import zipfile
 
 from tender_app import tender_pack as tp
@@ -121,6 +122,64 @@ def test_standin_titles():
         assert clean_history_title(bad, "") == "", bad
     assert clean_history_title("Sixth Form Heat Pump Project") == "Sixth Form Heat Pump Project"
     print("ok: a stand-in title is not treated as a title")
+
+
+def test_scan_with_typed_footer():
+    import fitz
+    doc = fitz.open(stream=_scanned_pdf("CLARIFICATION DEADLINE 2 DECEMBER"), filetype="pdf")
+    doc[0].insert_text((60, doc[0].rect.height - 20), "Invitation to Tender - page 1")
+    got = tp.read_file("footer.pdf", doc.tobytes())[0]
+    if tp._ocr_available():
+        assert got["status"] == "read" and "DEADLINE" in got["chunks"][0][2].upper(), got
+    else:
+        assert got["status"] == "partly_read" and "not read" in got["note"], got
+    with tp.ocr_budget(0):  # time used up: the page must be reported, not passed off as read
+        late = tp.read_file("late.pdf", _scanned_pdf("TOO LATE"))[0]
+    assert late["status"] == "not_read" and late["note"], late
+    print("ok: a scan with a typed footer is not taken as read from the footer alone")
+
+
+def test_other_portals_and_uploads():
+    """The analysis call for portals without a pack (eTenders, unknown) still works, with uploads."""
+    import server
+    real = server.list_cft_documents, server.deep_crawl_context, server.scrape_tender_url_text
+    server.list_cft_documents = lambda *a, **k: []
+    server.deep_crawl_context = lambda *a, **k: ("", "")
+    server.scrape_tender_url_text = lambda *a, **k: "notice page text"
+    try:
+        up = [("ITT.pdf", _pdf(["1. Introduction to the works"]))]
+        for source in ("etenders_ie", "", "no_such_portal"):
+            report = {}
+            text, names, _ = server.fetch_tender_documents_and_extract(source, "1", "", uploads=up, report=report)
+            assert "ITT.pdf" in names and "[ITT.pdf | page 1 | section 1]" in text and not report, (source, names)
+    finally:
+        server.list_cft_documents, server.deep_crawl_context, server.scrape_tender_url_text = real
+    print("ok: other portals still read, with the uploads first")
+
+
+def test_slow_download_is_cut_off():
+    class Slow:
+        headers = {}
+        def iter_content(self, size):
+            while True:
+                time.sleep(0.05)
+                yield b"x"
+        def close(self):
+            pass
+    real = tp._get
+    tp._get = lambda *a, **k: Slow()
+    try:
+        started = time.monotonic()
+        try:
+            tp._download(None, "https://www.find-tender.service.gov.uk/x", started + 0.3)
+        except TimeoutError:
+            pass
+        else:
+            raise AssertionError("not cut off")
+        assert time.monotonic() - started < 2
+    finally:
+        tp._get = real
+    print("ok: a download that trickles is cut off")
 
 
 if __name__ == "__main__":

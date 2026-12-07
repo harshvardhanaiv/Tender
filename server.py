@@ -2152,11 +2152,12 @@ def fetch_tender_documents_and_extract(source: str, resource_id: str, detail_url
     is filled with the "Documents read" view of the pack.
     """
     from tender_app import tender_pack
+    cfg = SOURCES.get(source) if source else None
     uploaded: list[dict] = []
-    for name, data in uploads or []:
-        uploaded.extend(tender_pack.read_file(name, data))
-
-    gathered = gather_tender_pack(source, resource_id, detail_url)
+    with tender_pack.ocr_budget():  # one time limit for the uploads and the portal's documents together
+        for name, data in uploads or []:
+            uploaded.extend(tender_pack.read_file(name, data))
+        gathered = gather_tender_pack(source, resource_id, detail_url)
     if gathered:
         documents, pack = gathered
         documents += uploaded
