@@ -416,10 +416,10 @@ function loadPrefs() {
   // (re-test C3: a shared "All" link opened on Opportunities, and a Kent link on the reader's own counties).
   if (typeof SearchUrl !== "undefined" && /[?&]q=/.test(location.search)) {
     state.statusFilter = SearchUrl.fromSearch(location.search).mode;
-    const linked = SearchUrl.filtersFromSearch ? SearchUrl.filtersFromSearch(location.search).counties : null;
+    const linked = SearchUrl.linkCounties(location.search);
     const known = typeof UK_COUNTIES !== "undefined" ? new Set(UK_COUNTIES.map((c) => (typeof c === "object" ? c.name : c))) : null;
-    const names = linked && known ? linked.filter((c) => known.has(c)) : [];
-    if (names.length) state.selectedUkCounties = names;
+    // for this visit only: the reader's saved counties stay as they were
+    if (linked && known) state.selectedUkCounties = linked.filter((c) => known.has(c));
   }
   syncStatusFilterUI();
 
@@ -686,6 +686,11 @@ async function loadCurrentUser() {
     const res = await fetch("/api/me");
     if (!res.ok) return;
     const data = await res.json();
+    // the token first: saves made while preferences load were sent with the last session's token and refused once
+    if (data.csrf_token) {
+      _csrfToken = data.csrf_token;
+      sessionStorage.setItem("tf_csrf", _csrfToken);
+    }
     state.username = data.username || "";
     if (window.TFLocation) { window.TFLocation.configure({ storageKey: () => storageKey("last_location") }); window.TFLocation.init(); }
     if (window.RecentViews) window.RecentViews.configure({ storageKey: () => storageKey("recent_views") });
@@ -752,6 +757,7 @@ async function loadCurrentUser() {
     updatePlanBadge(); // updateCreditDisplay() returns before this while the balance is unknown
     state.role = data.role || "member";
     state.isAdmin = !!data.is_admin;
+    $("navAdmin")?.classList.toggle("hidden", !state.isAdmin);
     if (data.csrf_token) {
       _csrfToken = data.csrf_token;
       sessionStorage.setItem("tf_csrf", _csrfToken);
@@ -7026,9 +7032,12 @@ function filteredAndSortedRows() {
   }
 
   // Filter out location not stated when toggle is enabled
+  const beforeUnstated = rows.length;
   if (state.hideLocationNotStated && activeCountySelection().length > 0) {
     rows = rows.filter((row) => !row.location_not_stated && (typeof isLocationUnstated !== "function" || !isLocationUnstated(row)));
   }
+  state.unstatedHidden = beforeUnstated - rows.length;
+  renderUnstatedHiddenHint(state.unstatedHidden);
 
   // Filter by estimated value range
   if (state.valueMin != null || state.valueMax != null) {
@@ -7927,6 +7936,10 @@ function renderEmptyState(container, asCard) {
     if (hiddenByCounty > 0) {
       msg += ` ${hiddenByCounty.toLocaleString()} result${hiddenByCounty === 1 ? " was" : "s were"} also hidden by your county filter.`;
     }
+    if (state.unstatedHidden > 0) {
+      const n = state.unstatedHidden;
+      msg += ` ${n.toLocaleString()} notice${n === 1 ? " that states" : "s that state"} no location ${n === 1 ? "is" : "are"} hidden: use "Show" above the results to see ${n === 1 ? "it" : "them"}.`;
+    }
   }
 
   const showCreateBtn = !loading && !hasQuery && (!state.companyProfiles || state.companyProfiles.length === 0);
@@ -7951,7 +7964,7 @@ function renderEmptyState(container, asCard) {
       ${showCreateBtn ? `
         <form id="qsForm" class="qs" style="margin:18px auto 0;max-width:420px;text-align:left;display:grid;gap:10px">
           <label style="font-size:12.5px;font-weight:600">Company name
-            <input id="qsName" class="input" style="width:100%;margin-top:4px" maxlength="120" placeholder="e.g. Acme Facilities Ltd" autocomplete="organization" required></label>
+            <input id="qsName" class="input" style="width:100%;margin-top:4px" maxlength="100" placeholder="e.g. Acme Facilities Ltd" autocomplete="organization" required></label>
           <label style="font-size:12.5px;font-weight:600">What do you sell?
             <textarea id="qsSell" class="input" style="width:100%;margin-top:4px;min-height:64px" maxlength="600" placeholder="e.g. commercial cleaning, grounds maintenance, security guarding" required></textarea></label>
           <label style="font-size:12.5px;font-weight:600">Where do you work?
@@ -9712,6 +9725,11 @@ function renderDetailsHtml(d, row) {
   // even when the detail API doesn't re-fetch them.
   const merged = { ...row, ...d };
   const isError = isSourcePortalError(merged);
+  // some notices give the procedure ("Restricted procedure") as the procurement type: it is listed once, as the procedure
+  if (/procedure/i.test(merged.procurement_type || "")) {
+    merged.procedure = merged.procurement_type;
+    merged.procurement_type = "";
+  }
 
   let html = "";
   if (isError) {
@@ -9756,7 +9774,8 @@ function renderDetailsHtml(d, row) {
       `;
     } else if (k === "estimated_value_eur") {
       // say whether VAT is in it, and when the results list showed the figure with VAT, give both (re-test E1)
-      rendered = esc(formatValue(vs, row?.source)) + valueVatNoteHtml(merged.value_vat);
+      rendered = esc(formatValue(vs, row?.source)) + (valueVatNoteHtml(merged.value_vat)
+        || (/\d/.test(vs) ? ' <span class="value-vat" title="The notice does not say whether VAT is included">VAT not stated</span>' : ""));
       const listed = row && row.value_vat === "incl" && merged.value_vat === "excl" ? (row.estimated_value_eur || "") : "";
       const gross = merged.value_incl_vat || listed;
       if (gross && typeof parseValueNum === "function" && parseValueNum({ estimated_value_eur: gross }) !== parseValueNum({ estimated_value_eur: vs })) {
@@ -9764,6 +9783,8 @@ function renderDetailsHtml(d, row) {
       }
     } else if (k === "date_of_publication_invitation" || k === "submission_deadline" || k === "end_of_clarification_period") {
       rendered = esc(noticeDate(vs));
+    } else if (k === "contract_duration_in_months_or_years_including_any_options_and_renewals") {
+      rendered = esc(vs.replace(/\d{4}-\d{2}-\d{2}/g, (day) => noticeDate(day)));
     } else if (k === "contracting_authority") {
       rendered = `
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -13065,6 +13086,29 @@ $("btnResetDate")?.addEventListener("click", () => {
 });
 
 // "N closed matches hidden. Show them": a link beside the Opportunities / Awards boxes, only when something is hidden.
+// With a county chosen, notices that name no place are hidden by default: say how many, and show them on a click.
+function renderUnstatedHiddenHint(n) {
+  let el = document.getElementById("unstatedHiddenHint");
+  const anchor = $("resultsGrid");
+  if (!n || !anchor) { if (el) el.remove(); return; }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "unstatedHiddenHint";
+    el.className = "value-hidden-hint";
+    el.addEventListener("click", (e) => {
+      if (!e.target.closest("button")) return;
+      state.hideLocationNotStated = false;
+      lsSet(LS_HIDE_UNSTATED_LOCATION, false);
+      if ($("chkHideUnstatedLocation")) $("chkHideUnstatedLocation").checked = false;
+      renderRows();
+      updateResultsTotal();
+    });
+    anchor.insertAdjacentElement("beforebegin", el);
+  }
+  el.innerHTML = `<span><strong>${n.toLocaleString()}</strong> notice${n === 1 ? "" : "s"} with no location stated ${n === 1 ? "is" : "are"} hidden by your county filter</span>`
+    + `<button type="button" class="btn btn--small btn--secondary">Show ${n === 1 ? "it" : "them"}</button>`;
+}
+
 function renderClosedHiddenHint(n) {
   const chkAwarded = $("chkAwarded");
   if (!chkAwarded) return;
@@ -13735,7 +13779,7 @@ function askBiddingCompany(row) {
           <span>${esc(p.name)}${p.is_default ? ' <em>(default)</em>' : ""}</span></label>`).join("")}
       </div>
       <p class="bid-company-ask__note">The bid uses this company's profile, answers and documents. You can change it later under step 1, "Bidding as".</p>
-      <div class="bid-company-ask__actions"><button type="button" class="btn btn--primary" data-ask-ok>Bid as this company</button></div>
+      <div class="bid-company-ask__actions"><button type="button" class="btn" data-ask-close>Not now</button> <button type="button" class="btn btn--primary" data-ask-ok>Bid as this company</button></div>
     </div>`;
   document.body.appendChild(box);
   const ok = box.querySelector("[data-ask-ok]");
@@ -13754,7 +13798,18 @@ function askBiddingCompany(row) {
   ok.disabled = !box.querySelector('input[name="bidCompanyAsk"]:checked');
   box.addEventListener("change", () => { ok.disabled = false; });
   ok.addEventListener("click", choose);
-  box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !ok.disabled) { e.preventDefault(); choose(); } });
+  box.querySelector("[data-ask-close]").addEventListener("click", () => box.remove());
+  // Esc closes the question only, not the bid page behind it
+  const onEsc = (e) => {
+    if (!box.isConnected) return document.removeEventListener("keydown", onEsc, true);
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    box.remove();
+    document.removeEventListener("keydown", onEsc, true);
+  };
+  document.addEventListener("keydown", onEsc, true);
+  box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !ok.disabled && !e.target.closest("[data-ask-close]")) { e.preventDefault(); choose(); } });
   (box.querySelector('input[name="bidCompanyAsk"]:checked') || box.querySelector('input[name="bidCompanyAsk"]'))?.focus();
 }
 
@@ -14813,7 +14868,6 @@ async function executeProposalTask(task) {
     btnPause.disabled = false;
     btnPause.classList.remove("is-paused");
     btnPause.innerHTML = `<span class="pause-icon">⏸</span> Pause`;
-    btnPause.onclick = () => togglePauseTask(task.id);
   }
 
   const btnStop = $("btnStopBidAssistant");
@@ -14864,24 +14918,25 @@ async function executeProposalTask(task) {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
+    // Pause holds back what is shown. The connection is still read, so the server is never left writing to nobody.
+    const held = [];
 
     while (true) {
-      while (task.isPaused) {
-        if (task.status === "failed") break;
-        await new Promise(r => setTimeout(r, 150));
-      }
       const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop();
-
-      for (const line of lines) {
-        while (task.isPaused) {
-          if (task.status === "failed") break;
+      if (!done) {
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop();
+        held.push(...lines);
+        if (task.isPaused) continue;
+      } else {
+        while (task.isPaused && task.status !== "failed") {
           await new Promise(r => setTimeout(r, 150));
         }
+        if (task.status === "failed") break;
+      }
+
+      for (const line of held.splice(0)) {
         if (!line.trim()) continue;
         const event = JSON.parse(line);
         if (event.status === "progress") {
@@ -14913,6 +14968,7 @@ async function executeProposalTask(task) {
           refreshCredits();
         }
       }
+      if (done) break;
     }
   } catch (err) {
     task.elapsedSeconds = (Date.now() - task.startTime) / 1000;
@@ -15261,7 +15317,23 @@ function countUnresolvedPlaceholdersInText(text) {
   return matches ? matches.length : 0;
 }
 
-async function checkAndWarnUnresolvedPlaceholders(text, onConfirmed, onCancelled) {
+// "143 things to confirm (193 places): ..." - items are counted as the "to confirm" pill counts them, so the two agree.
+function placeholderSummary(text, todos) {
+  let items = Array.isArray(todos) && todos.length ? todos : null;
+  const places = items ? items.reduce((n, it) => n + it.count, 0) : countUnresolvedPlaceholdersInText(text);
+  if (!items) {
+    const tags = String(text || "").match(/\[(?!\d+\])(?![xX ]\])[^\[\]\n]{2,240}\](?!\()/g) || [];
+    items = [...new Set(tags)].map((tag) => ({ kind: /^\[NEEDS INPUT/i.test(tag) ? "input" : /^\[CONFIRM/i.test(tag) ? "confirm" : "other" }));
+  }
+  const input = items.filter((it) => it.kind === "input").length;
+  const confirm = items.filter((it) => it.kind === "confirm" || it.kind === "past").length;
+  const other = items.length - input - confirm;
+  const parts = [input && `${input} need${input === 1 ? "s" : ""} input`, confirm && `${confirm} need${confirm === 1 ? "s" : ""} confirming`, other && `${other} other gap${other === 1 ? "" : "s"}`].filter(Boolean);
+  const where = places > items.length ? ` (in ${places} places)` : "";
+  return `${items.length} thing${items.length === 1 ? "" : "s"} to confirm${where}: ${parts.join(", ")}`;
+}
+
+async function checkAndWarnUnresolvedPlaceholders(text, onConfirmed, onCancelled, todos) {
   const count = countUnresolvedPlaceholdersInText(text);
   if (count > 0) {
     // window.confirm() is a native, page-blocking modal dialog — it freezes ALL script
@@ -15270,9 +15342,7 @@ async function checkAndWarnUnresolvedPlaceholders(text, onConfirmed, onCancelled
     // still have a placeholder or two left unresolved at this point, so this fired on
     // almost every real download attempt and looked exactly like the whole tab hanging.
     // window.showConfirm() is the app's own in-page, non-blocking equivalent.
-    const _nIn = (String(text).match(/\[NEEDS INPUT/gi) || []).length;
-    const _nCf = (String(text).match(/\[CONFIRM/gi) || []).length;
-    const confirmMsg = `This draft still contains ${count} unfilled placeholder(s): ${_nIn} need input, ${_nCf} need confirming, ${Math.max(0, count - _nIn - _nCf)} other gaps (e.g. [Add 1–2 case studies...]).\n\nDo you want to proceed with downloading/copying now, or go back and review first?`;
+    const confirmMsg = `This draft still has ${placeholderSummary(text, todos)}.\n\nDo you want to proceed with downloading/copying now, or go back and review first?`;
     const proceed = window.showConfirm
       ? await window.showConfirm(confirmMsg, "⚠️ Unresolved placeholders")
       : window.confirm(confirmMsg);
@@ -17138,10 +17208,8 @@ async function downloadFullProposalDoc(btnElem = null, opts = null) {
       + "\n\nIt will download marked \"DRAFT - NOT READY TO SUBMIT\". Download anyway?";
     // One pop-up, not two: the open placeholders are counted in the same message.
     const _phN = countUnresolvedPlaceholdersInText(fullTextToScan);
-    const _phIn = (fullTextToScan.match(/\[NEEDS INPUT/gi) || []).length;
-    const _phCf = (fullTextToScan.match(/\[CONFIRM/gi) || []).length;
     const qaMsg2 = qaMsg.split("\n\nIt will download marked")[0]
-      + (_phN ? `\n\nStill open in the text: ${_phN} (${_phIn} need input, ${_phCf} need confirming).` : "")
+      + (_phN ? `\n\nStill open in the draft: ${placeholderSummary(fullTextToScan, collectBidTodos(_lastProposal))}.` : "")
       + "\n\nIt will download marked \"DRAFT - NOT READY TO SUBMIT\". Download anyway?";
     const okQa = window.showConfirm
       ? await window.showConfirm(qaMsg2, "Before you download", { okText: "Download draft", cancelText: "Go back" })
@@ -17354,7 +17422,7 @@ async function downloadFullProposalDoc(btnElem = null, opts = null) {
   };
   if (finalExport) await runExport();
   else if (_skipPlaceholderConfirm) runExport();
-  else checkAndWarnUnresolvedPlaceholders(fullTextToScan, runExport, resetButtons);
+  else checkAndWarnUnresolvedPlaceholders(fullTextToScan, runExport, resetButtons, collectBidTodos(_lastProposal));
 }
 
 // Release 7: a refused final export is a banner on the page, not a pop-up, with one count split by type and the open
@@ -20532,10 +20600,28 @@ async function loadHistory() {
 
     state.historyItems = data.analyses || [];
     populateHistoryCompanyFilter();
+    showAllIfNewestHidden();
     renderHistoryList();
   } catch (err) {
     container.innerHTML = `<div style="text-align: center; color: #b91c1c; padding: 20px;">Error: ${esc(String(err))}</div>`;
   }
+}
+
+// History opens on the default company. When that would hide what was made in the last day (a bid for another company),
+// or hide everything, it opens on all companies instead, unless the reader has picked one.
+function showAllIfNewestHidden() {
+  const items = state.historyItems || [];
+  if (state._historyFilterTouched || !items.length) return;
+  const madeAt = (item) => {
+    const s = String(item.created_at || "");
+    return Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s.replace(" ", "T") + "Z") || 0;
+  };
+  const newest = items.reduce((a, b) => (madeAt(b) > madeAt(a) ? b : a));
+  const hidesNew = Date.now() - madeAt(newest) < 24 * 3600 * 1000 && !historyCompanyMatches(newest);
+  if (!hidesNew && items.some(historyCompanyMatches)) return;
+  state.historyCompanyFilter = "all";
+  const sel = $("historyCompanyFilter");
+  if (sel) { sel.value = "all"; sel.classList.remove("is-set"); }
 }
 
 // The "Recently viewed" tab of History: tenders, buyers and suppliers opened in this browser, newest first.
@@ -31064,10 +31150,12 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
     }, { passive: true });
   }
 
+  const landedElsewhere = !/^\/(index\.html)?$/.test(location.pathname);
+
   window.maybeTriggerWalkthroughForUser = function(userIdentifier) {
     const key = (userIdentifier || state.username || state.email || "user").toLowerCase().trim();
     activeLsKey = `tf_walkthrough_seen_v2_${key}`;
-    if (!localStorage.getItem(activeLsKey)) {
+    if (!landedElsewhere && !localStorage.getItem(activeLsKey)) {
       setTimeout(() => {
         startTour();
       }, 1000);

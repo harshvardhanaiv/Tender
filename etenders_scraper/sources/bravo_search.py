@@ -792,6 +792,14 @@ def _extract_award_of_contract_winner(full_text: str) -> tuple[str, str]:
     return name, ", ".join(address_parts)
 
 
+def _cpv_list(page_text: str) -> str:
+    """Each CPV code on the page once, with its name where the page gives one ("50241100 - Vessel repair services")."""
+    names: dict[str, str] = {}
+    for code, name in re.findall(r"\b(\d{8})\b(?:[ \t\xa0]*-[ \t\xa0]*\n?[ \t]*([A-Za-z][^\n]*))?", page_text):
+        names[code] = names.get(code) or name.strip()
+    return ", ".join(f"{code} - {name}" if name else code for code, name in names.items())
+
+
 def fetch_bravo_details(
     source: str,
     resource_id: str,
@@ -838,7 +846,8 @@ def fetch_bravo_details(
         start_pos = m.end()
         sub = full_text[start_pos:start_pos + max_chars]
         stop_m = re.search(
-            r"\n(Contents|Summary|Full notice text|Coding|About the buyer|Scope|Procedure|Lots|Submission|Award criteria)\n",
+            r"\n(Contents|Summary|Full notice text|Coding|About the buyer|Scope|Procedure|Lots|Submission|Award criteria)\n"
+            r"|\n(CPV:|Print or Save this Notice)",
             sub,
             re.I,
         )
@@ -846,7 +855,7 @@ def fetch_bravo_details(
             sub = sub[:stop_m.start()]
         return sub.strip()
 
-    abstract = get_section(r"Abstract\s*\n")
+    abstract = get_section(r"Abstract:?[ \t]*\n")   # Public Contracts Scotland writes "Abstract:"
     proc_desc = get_section(r"Procurement description\s*\n")
 
     desc_parts = []
@@ -944,8 +953,7 @@ def fetch_bravo_details(
     lots_text = get_section(r"Lots\s*\n", 6000)
     sub_instructions = get_section(r"Submission address and any special instructions\s*\n", 4000)
 
-    cpvs = re.findall(r"\b\d{8}\b[^\n]*", full_text)
-    cpv_str = ", ".join(dict.fromkeys(cpvs))
+    cpv_str = _cpv_list(full_text)
 
     return {
         "source": source,

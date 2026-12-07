@@ -65,6 +65,8 @@ def api_save_company_profile():
     is_default = bool(body.get("is_default", False))
     if not name or not profile_text:
         return jsonify({"ok": False, "error": "Name and profile text are required"}), 400
+    if len(name) > 100:  # company_profiles.name is VARCHAR(100)
+        return jsonify({"ok": False, "error": "The profile name is too long. Use 100 characters or fewer."}), 400
     username = session.get("username", "admin")
     try:
         conn = _get_db()
@@ -123,7 +125,7 @@ def api_save_company_profile():
         return jsonify({"ok": True, "id": profile_id, "is_default": is_default})
     except Exception as e:
         print("Failed to save company profile:", e)
-        return jsonify({"ok": False, "error": str(e)}), 500
+        return jsonify({"ok": False, "error": "The profile could not be saved. Please try again."}), 500
 
 
 @profiles_bp.post("/api/company-profiles/<int:profile_id>/set-default")
@@ -159,6 +161,9 @@ def api_delete_company_profile(profile_id: int):
         conn = _get_db()
         cursor = conn.cursor()
         cursor.execute("DELETE FROM company_profiles WHERE id = %s AND username = %s", (profile_id, username))
+        if cursor.rowcount == 0:
+            conn.close()
+            return jsonify({"ok": False, "error": "Profile not found"}), 404
         # Ensure a remaining profile is set as default if none is currently default
         cursor.execute("SELECT id FROM company_profiles WHERE username = %s AND is_default = TRUE", (username,))
         if not cursor.fetchone():
@@ -270,9 +275,12 @@ def api_delete_saved_search(search_id):
     conn = _get_db()
     cur = conn.cursor()
     cur.execute("DELETE FROM saved_searches WHERE id=%s AND username=%s", (search_id, username))
+    found = cur.rowcount
     conn.commit()
     cur.close()
     conn.close()
+    if not found:
+        return jsonify({"error": "Saved search not found"}), 404
     return jsonify({"ok": True})
 
 
@@ -769,7 +777,8 @@ def api_add_recipient():
     username = session.get("username") or session.get("user") or session.get("email") or "admin"
     body = request.get_json(silent=True) or {}
     email = (body.get("email") or "").strip().lower()
-    if not email or "@" not in email or "." not in email:
+    from tender_app.growth_studio import valid_email
+    if not valid_email(email):
         return jsonify({"ok": False, "error": "Please enter a valid email address"}), 400
 
     if email.endswith("@example.com") or email.endswith("@test.com"):
@@ -1893,6 +1902,20 @@ def api_get_profile_documents(profile_id: int):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+# Company documents are things a bid can attach or read.
+_DOCUMENT_TYPES = ("pdf", "doc", "docx", "odt", "rtf", "txt", "md", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp",
+                   "png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp", "heic", "zip")
+
+
+def _document_problem(filename: str, size: int) -> str | None:
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    if ext not in _DOCUMENT_TYPES:
+        return "That file type is not accepted. Upload a PDF, Word, Excel, PowerPoint, text, image or zip file."
+    if size <= 0:
+        return "That file is empty."
+    return None
+
+
 @profiles_bp.post("/api/company-profiles/<int:profile_id>/documents")
 def api_upload_profile_document(profile_id: int):
     username = session.get("username", "admin")
@@ -1914,6 +1937,9 @@ def api_upload_profile_document(profile_id: int):
     filename = secure_filename(file.filename)
     if not filename:
         return jsonify({"ok": False, "error": "Invalid filename"}), 400
+    refused = _document_problem(filename, file_size)
+    if refused:
+        return jsonify({"ok": False, "error": refused}), 400
 
     # Ensure profile belongs to user
     try:
@@ -2236,6 +2262,9 @@ def api_upload_user_document():
     filename = secure_filename(file.filename)
     if not filename:
         return jsonify({"ok": False, "error": "Invalid filename"}), 400
+    refused = _document_problem(filename, file_size)
+    if refused:
+        return jsonify({"ok": False, "error": refused}), 400
 
     issue_date = (request.form.get("issue_date") or request.args.get("issue_date") or "").strip()
     expiry_date = (request.form.get("expiry_date") or request.args.get("expiry_date") or "").strip()

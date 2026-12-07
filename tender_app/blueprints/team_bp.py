@@ -367,6 +367,9 @@ def api_team_task_delete(task_id):
     if bad:
         return bad
     cur.execute("DELETE FROM team_tasks WHERE id = %s AND team_id = %s", (task_id, team["id"]))
+    if cur.rowcount == 0:
+        conn.close()
+        return jsonify({"ok": False, "error": "Task not found"}), 404
     return _done(conn, cur)
 
 

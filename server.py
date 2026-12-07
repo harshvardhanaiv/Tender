@@ -846,6 +846,8 @@ def search_tenders_db(q="", limit=500):
                             src_id = "contracts_finder"
 
                     desc = cdesc or ""
+                    if desc.strip().lower() in ("not available", "n/a", "none", "public sector contract"):
+                        desc = ""
                     if sname:
                         desc = f"Awarded supplier: {sname}. {desc}".strip()
                     val_str = f"£{float(cval):,.0f}" if cval else ""
@@ -1128,16 +1130,19 @@ def call_chat_api(system: str, user: str, max_tokens: int = 4000, temperature: f
     if not k:
         raise ValueError(f"API key is not configured for provider: {p.upper()}")
         
-    if p == "deepseek":
-        return _call_deepseek(system, user, k, m, max_tokens, temperature, response_format_json)
-    elif p == "openai":
-        return _call_openai(system, user, k, m, max_tokens, temperature, response_format_json)
-    elif p == "gemini":
-        return _call_gemini(system, user, k, m, max_tokens, temperature, response_format_json)
-    elif p in ("claude", "anthropic"):
-        return _call_claude(system, user, k, m, max_tokens, temperature, response_format_json)
-    else:
+    call = {"deepseek": _call_deepseek, "openai": _call_openai, "gemini": _call_gemini,
+            "claude": _call_claude, "anthropic": _call_claude}.get(p)
+    if call is None:
         raise ValueError(f"Unsupported AI provider: {p}")
+    from tender_app.plain_errors import is_connection_error
+    try:
+        return call(system, user, k, m, max_tokens, temperature, response_format_json)
+    except Exception as err:
+        # One dropped line must not lose a whole bid: ask once more. A timeout already waited long enough.
+        if not is_connection_error(err) or "timed out" in str(err).lower():
+            raise
+        print("[AI] connection dropped, trying once more:", err)
+        return call(system, user, k, m, max_tokens, temperature, response_format_json)
 
 
 def call_deepseek_insight(system: str, user: str, max_tokens: int = 500, temperature: float = 0.2, timeout: float = 25) -> str:
@@ -2436,6 +2441,8 @@ def _find_tender_in_cache(source: str, resource_id: str) -> dict[str, Any] | Non
                             src_id = "contracts_finder"
 
                     desc = cdesc or ""
+                    if desc.strip().lower() in ("not available", "n/a", "none", "public sector contract"):
+                        desc = ""
                     if sname:
                         desc = f"Awarded supplier: {sname}. {desc}".strip()
                     val_str = f"£{float(cval):,.0f}" if cval else ""
@@ -2481,18 +2488,18 @@ def _detail_from_cached_row(row: dict[str, Any], resource_id: str) -> dict[str, 
         "description": row.get("description", ""),
         "estimated_value_eur": row.get("estimated_value_eur", row.get("value", "")),
         "cpv_codes": row.get("cpv_codes", ""),
-        "procedure": row.get("procedure", "Open Procedure"),
-        "procurement_type": row.get("procurement_type", "Services"),
+        "procedure": row.get("procedure", ""),
+        "procurement_type": row.get("procurement_type", ""),
         "submission_deadline": row.get("submission_deadline", row.get("closing_date", "")),
         "contract_duration_in_months_or_years_including_any_options_and_renewals": row.get(
             "contract_duration_in_months_or_years_including_any_options_and_renewals", ""
         ),
         "end_of_clarification_period": row.get("end_of_clarification_period", ""),
         "allow_suppliers_to_make_an_online_expression_of_interest": row.get(
-            "allow_suppliers_to_make_an_online_expression_of_interest", "Yes"
+            "allow_suppliers_to_make_an_online_expression_of_interest", ""
         ),
-        "contract_awarded_in_lots": row.get("contract_awarded_in_lots", "No"),
-        "eu_funding": row.get("eu_funding", "No"),
+        "contract_awarded_in_lots": row.get("contract_awarded_in_lots", ""),
+        "eu_funding": row.get("eu_funding", ""),
         "date_of_publication_invitation": row.get("date_published", row.get("date_of_publication_invitation", row.get("published_date", ""))),
         "ted_links_for_published_notices": row.get("ted_links_for_published_notices", ""),
         "detail_url": row.get("detail_url", row.get("url", row.get("link", ""))),
@@ -4408,6 +4415,13 @@ def create_app() -> Flask:
         return None
 
     @app.before_request
+    def reject_non_object_json():
+        if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.path.startswith("/api/") and request.is_json:
+            body = request.get_json(silent=True)
+            if body is not None and not isinstance(body, dict):
+                return jsonify({"ok": False, "error": "The request body must be a JSON object."}), 400
+
+    @app.before_request
     def buyer_workspace_gate():
         # web/ is served from the site root, so the page's own files need the switch too (the API
         # routes are simply not registered when it is off).
@@ -6109,10 +6123,13 @@ Include every question, in the form's order."""
         conn = get_db_connection()
         cur = conn.cursor()
         cur.execute(f"UPDATE deep_clarifications SET {', '.join(sets)} WHERE id=%s AND username=%s", (*args, cid, username))
+        found = cur.rowcount
         conn.commit()
         cur.close()
         conn.close()
         _DEEP_ALERTS_CACHE.pop(username, None)
+        if not found:
+            return jsonify({"ok": False, "error": "Question not found"}), 404
         return jsonify({"ok": True})
 
     @app.delete("/api/tender-clarifications/<int:cid>")
@@ -6123,10 +6140,13 @@ Include every question, in the form's order."""
         conn = get_db_connection()
         cur = conn.cursor()
         cur.execute("DELETE FROM deep_clarifications WHERE id=%s AND username=%s", (cid, username))
+        found = cur.rowcount
         conn.commit()
         cur.close()
         conn.close()
         _DEEP_ALERTS_CACHE.pop(username, None)
+        if not found:
+            return jsonify({"ok": False, "error": "Question not found"}), 404
         return jsonify({"ok": True})
 
     @app.post("/api/tender-deep-form-prefill")
@@ -6449,9 +6469,12 @@ Include every question, in the form's order."""
                 "DELETE FROM analyses WHERE id = %s AND username = %s",
                 (analysis_id, username)
             )
+            found = cursor.rowcount
             conn.commit()
             cursor.close()
             conn.close()
+            if not found:
+                return jsonify({"ok": False, "error": "Item not found"}), 404
             return jsonify({"ok": True})
         except Exception as e:
             return jsonify({"ok": False, "error": str(e)}), 500
@@ -9354,7 +9377,8 @@ Return ONLY valid JSON with no markdown fences:
                         rconn.close()
                 except Exception as refund_err:
                     print("Proposal refund failed:", refund_err)
-                yield json.dumps({"status": "error", "error": str(e), "refunded": refunded}) + "\n"
+                from tender_app.plain_errors import plain_error
+                yield json.dumps({"status": "error", "error": plain_error(e), "refunded": refunded}) + "\n"
 
         from flask import stream_with_context
         return Response(stream_with_context(generate()), mimetype="application/x-ndjson")
