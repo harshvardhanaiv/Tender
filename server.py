@@ -5152,6 +5152,15 @@ def create_app() -> Flask:
         job_id = (request.args.get("jobId") or "").strip()
 
         if use_progressive:
+            # Opening the page again (a reload, or the same link in another tab) joins this search if it is still running or
+            # finished within the last 15 minutes, instead of asking every portal again. Pressing Search sends refresh=1.
+            if request.args.get("resume") == "1" and not refresh:
+                from etenders_scraper.sources.progressive_search import RESULTS_FRESH_SEC
+                known = get_job(_JOB_BY_CACHE_KEY.get(cache_key, ""))
+                if known and not known.cancelled and (known.status == "loading" or time.monotonic() - known.started_at < RESULTS_FRESH_SEC):
+                    job_id = known.job_id
+                else:
+                    refresh = True
             if refresh or cache_key not in _JOB_BY_CACHE_KEY:
                 job = start_progressive_search(q, scope)
                 _JOB_BY_CACHE_KEY[cache_key] = job.job_id
