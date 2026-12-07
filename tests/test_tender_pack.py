@@ -136,6 +136,11 @@ def test_scan_with_typed_footer():
     with tp.ocr_budget(0):  # time used up: the page must be reported, not passed off as read
         late = tp.read_file("late.pdf", _scanned_pdf("TOO LATE"))[0]
     assert late["status"] == "not_read" and late["note"], late
+    with tp.ocr_budget(1):  # waiting for a download does not use up the recognition time
+        time.sleep(1.2)
+        again = tp.read_file("slow.pdf", _scanned_pdf("AFTER A SLOW DOWNLOAD"))[0]
+    if tp._ocr_available():
+        assert again["status"] == "read", again
     print("ok: a scan with a typed footer is not taken as read from the footer alone")
 
 
@@ -151,7 +156,9 @@ def test_other_portals_and_uploads():
         for source in ("etenders_ie", "", "no_such_portal"):
             report = {}
             text, names, _ = server.fetch_tender_documents_and_extract(source, "1", "", uploads=up, report=report)
-            assert "ITT.pdf" in names and "[ITT.pdf | page 1 | section 1]" in text and not report, (source, names)
+            assert "ITT.pdf" in names and "[ITT.pdf | page 1 | section 1]" in text, (source, names)
+            # nothing for the "Documents read" screen; the uploads go to the "already answered?" check only (C2)
+            assert set(report) == {"_documents"} and report["_documents"][0]["name"] == "ITT.pdf", report
     finally:
         server.list_cft_documents, server.deep_crawl_context, server.scrape_tender_url_text = real
     print("ok: other portals still read, with the uploads first")

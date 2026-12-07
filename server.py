@@ -2180,7 +2180,6 @@ def fetch_tender_documents_and_extract(source: str, resource_id: str, detail_url
 
     uploaded_text = tender_pack.render(uploaded, budget=150_000)
     uploaded_names = [d["name"] for d in uploaded if d["status"] != "not_read"]
-    cfg = SOURCES.get(source) if source else None
     if report is not None and uploaded:
         report["_documents"] = uploaded  # the user's own pack: checked for answers like a downloaded one
     if not cfg or not resource_id:

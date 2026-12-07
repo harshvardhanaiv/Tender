@@ -32,7 +32,8 @@ _OCR_MIN_CHARS = 20         # a page with less text than this is treated as a pi
 _OCR_TYPED_CHARS = 300      # with less than this, a page that is mostly picture is read as a picture too
 OCR_MAX_SECONDS = 60        # all the text recognition of one request
 _OCR_WORKERS = 4
-_OCR_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("ocr_deadline", default=None)
+# seconds of text recognition left for this request; only recognition time is counted, not downloads or reading
+_OCR_DEADLINE: contextvars.ContextVar[dict | None] = contextvars.ContextVar("ocr_deadline", default=None)
 _IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".tif", ".tiff")
 _OLD_FORMATS = {".doc": "Word", ".xls": "Excel", ".ppt": "PowerPoint"}
 _SECTION = re.compile(r"^\s*(\d{1,2}(?:\.\d{1,2}){0,3})\.?\s+[A-Z(“\"]")
@@ -113,11 +114,11 @@ def _ocr_image(png: bytes, timeout: float = OCR_MAX_SECONDS) -> str:
 @contextlib.contextmanager
 def ocr_budget(seconds: float = OCR_MAX_SECONDS):
     """One time limit for all the text recognition of a request (a web request must not run for many minutes).
-    An outer limit stays in force."""
+    An outer limit stays in force. Only the time spent recognising counts: a slow download does not use it up."""
     if _OCR_DEADLINE.get() is not None:
         yield
         return
-    token = _OCR_DEADLINE.set(time.monotonic() + seconds)
+    token = _OCR_DEADLINE.set({"left": float(seconds)})
     try:
         yield
     finally:
@@ -147,9 +148,11 @@ def _ocr_pages(pdf, numbers: list[int]) -> dict[int, str]:
     out: dict[int, str] = {}
     with ocr_budget(), ThreadPoolExecutor(max_workers=_OCR_WORKERS) as pool:
         for start in range(0, len(numbers), _OCR_WORKERS):
-            left = _OCR_DEADLINE.get() - time.monotonic()
+            budget = _OCR_DEADLINE.get()
+            left = budget["left"]
             if left <= 0:
                 break
+            started = time.monotonic()
             # a page already started may run a little past the limit rather than be thrown away
             batch = {n: pool.submit(_ocr_image, pdf[n - 1].get_pixmap(dpi=200).tobytes("png"), left + 15)
                      for n in numbers[start:start + _OCR_WORKERS]}
@@ -158,6 +161,7 @@ def _ocr_pages(pdf, numbers: list[int]) -> dict[int, str]:
                     out[number] = future.result()
                 except Exception:  # noqa: BLE001 - the page is counted as not read
                     pass
+            budget["left"] -= time.monotonic() - started
     return out
 
 
