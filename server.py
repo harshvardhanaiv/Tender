@@ -99,7 +99,7 @@ from tender_app.email_notifier import init_email_scheduler
 from tender_app.security import ensure_csrf_token, rate_limit, validate_csrf
 from tender_app.search_terms import split_terms
 from tender_app.tender_pack import notice_url as tender_pack_notice_url
-from tender_app import clarify_facts, clarify_packs
+from tender_app import clarify_facts, clarify_packs, clarify_outputs
 from tender_app.text_fix import clean_history_title, fix_row_text
 
 HISTORY_TITLE_FALLBACK = "Untitled tender"   # saved when the title is a placeholder such as "Analyzing Pasted Details..."
@@ -3819,6 +3819,34 @@ _SEARCH_DB_PART: dict = {}
 SEARCH_DB_PART_TTL_SEC = float(os.environ.get("SEARCH_DB_PART_TTL_SEC", "600"))
 
 
+def _our_clarification_answers(username: str, source: str, resource_id: str) -> list[dict]:
+    """The buyer's answers to this bidder's own clarification questions, for the Bid response (spec stage 7)."""
+    if not source or not resource_id:
+        return []
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT analysis_json FROM analyses WHERE username = %s AND source = %s AND resource_id = %s "
+                    "AND type LIKE 'analysis%%' ORDER BY id DESC LIMIT 5", (username, source, str(resource_id)))
+        rows = cur.fetchall()
+        cur.close()
+        conn.close()
+    except Exception as e:  # noqa: BLE001
+        print("Clarification answers not read:", e)
+        return []
+    out, seen = [], set()
+    for (raw,) in rows:
+        try:
+            qs = (json.loads(raw) or {}).get("questions_table") or []
+        except Exception:  # noqa: BLE001
+            continue
+        for item in clarify_outputs.answered_for_bid([q for q in qs if isinstance(q, dict)]):
+            if item["question"] not in seen:
+                seen.add(item["question"])
+                out.append(item)
+    return out
+
+
 def create_app() -> Flask:
 
     app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="")
@@ -6577,6 +6605,124 @@ Include every question, in the form's order."""
         except Exception as e:
             return jsonify({"ok": False, "error": str(e)}), 500
 
+    # ── Batch C4: question cards, outputs, log and tracking ─────────────────────
+    def _clar_load(analysis_id: int, username: str):
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT analysis_json, tender_title, company, source, resource_id FROM analyses "
+                    "WHERE id = %s AND username = %s", (analysis_id, username))
+        row = cur.fetchone()
+        cur.close()
+        conn.close()
+        if not row:
+            return None
+        return {"analysis": json.loads(row[0]) if row[0] else {}, "title": row[1] or "", "company": row[2] or "",
+                "source": row[3], "resource_id": row[4]}
+
+    def _clar_save(analysis_id: int, username: str, analysis: dict) -> None:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("UPDATE analyses SET analysis_json = %s WHERE id = %s AND username = %s",
+                    (json.dumps(analysis), analysis_id, username))
+        conn.commit()
+        cur.close()
+        conn.close()
+
+    def _clar_sender(username: str, company: str) -> dict:
+        """The sign-off: the named contact of the company profile the analysis was run for (spec section 6, rule 8)."""
+        from tender_app.bid_writer import sanitize_identity, bid_contact
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            cur.execute("SELECT meta_json FROM company_profiles WHERE username = %s "
+                        "ORDER BY (LOWER(TRIM(name)) = LOWER(TRIM(%s))) DESC, is_default DESC, id DESC LIMIT 1",
+                        (username, company or ""))
+            row = cur.fetchone()
+            cur.close()
+            conn.close()
+            meta = json.loads(row[0]) if row and row[0] else {}
+        except Exception as e:  # noqa: BLE001
+            print("Clarification sender not read:", e)
+            meta = {}
+        contact, _ = bid_contact(sanitize_identity(meta if isinstance(meta, dict) else {})[0])
+        return {k: ("" if str(v).startswith("[NEEDS INPUT") else v) for k, v in contact.items()}
+
+    def _clar_outputs(rec: dict, username: str, portal_limit: int | None = None) -> dict:
+        a = rec["analysis"]
+        title = (a.get("tender_title") or rec["title"])
+        mail = clarify_outputs.email(a, title=title, company=rec["company"], sender=_clar_sender(username, rec["company"]))
+        qs = a.get("questions_table") or []
+        return {"email": mail, "email_text": clarify_outputs.email_text(mail),
+                "portal": clarify_outputs.portal_messages(a, title=title, limit=portal_limit or clarify_outputs.PORTAL_LIMIT),
+                "counts": {s: sum(1 for q in qs if q.get("status", "draft") == s) for s in clarify_outputs.STATUSES}
+                | {"ticked": len(clarify_outputs.selected(qs)), "logged": len(clarify_outputs.logged(qs))}}
+
+    @app.get("/api/analyses/<int:analysis_id>/clarification-outputs")
+    def clarification_outputs(analysis_id):
+        username = session.get("username", "admin")
+        rec = _clar_load(analysis_id, username)
+        if not rec:
+            return jsonify({"ok": False, "error": "Analysis not found"}), 404
+        limit = request.args.get("portal_limit", type=int)
+        return jsonify({"ok": True, **_clar_outputs(rec, username, limit)})
+
+    @app.post("/api/analyses/<int:analysis_id>/clarifications")
+    def clarification_update(analysis_id):
+        """Edits from the question cards (tick, wording, status, the buyer's answer), or "mark_sent" for the ticked
+        drafts. Saved with the analysis, so the log, the email and the Bid response all see them."""
+        username = session.get("username", "admin")
+        rec = _clar_load(analysis_id, username)
+        if not rec:
+            return jsonify({"ok": False, "error": "Analysis not found"}), 404
+        body = request.get_json(silent=True) or {}
+        qs = [q for q in rec["analysis"].get("questions_table") or [] if isinstance(q, dict)]
+        clarify_outputs.ensure_fields(qs)
+        changed = clarify_outputs.apply_updates(qs, body.get("updates") or [])
+        sent = clarify_outputs.mark_sent(qs, body.get("sent_on")) if body.get("action") == "mark_sent" else None
+        rec["analysis"]["questions_table"] = qs
+        _clar_save(analysis_id, username, rec["analysis"])
+        return jsonify({"ok": True, "changed": changed, "sent": sent, "questions_table": qs,
+                        **_clar_outputs(rec, username, body.get("portal_limit"))})
+
+    @app.get("/api/analyses/<int:analysis_id>/clarification-log.xlsx")
+    def clarification_log(analysis_id):
+        username = session.get("username", "admin")
+        rec = _clar_load(analysis_id, username)
+        if not rec:
+            return jsonify({"ok": False, "error": "Analysis not found"}), 404
+        data = clarify_outputs.log_xlsx(rec["analysis"].get("questions_table") or [], rec["title"])
+        name = re.sub(r"[^A-Za-z0-9]+", "-", clarify_outputs.tidy_name(rec["title"]))[:60].strip("-") or "tender"
+        return Response(data, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="clarification-log-{name}.xlsx"'})
+
+    @app.post("/api/analyses/<int:analysis_id>/clarifications/import")
+    @rate_limit(30, 3600)
+    def clarification_import(analysis_id):
+        """The buyer's published clarification log (xlsx, csv, pdf, docx): its answers are matched to the questions,
+        which become Answered."""
+        import base64
+        username = session.get("username", "admin")
+        rec = _clar_load(analysis_id, username)
+        if not rec:
+            return jsonify({"ok": False, "error": "Analysis not found"}), 404
+        f = (request.get_json(silent=True) or {}).get("file") or {}
+        try:
+            data = base64.b64decode(f.get("content") or "")
+        except Exception:  # noqa: BLE001
+            data = b""
+        if not data or len(data) > 20 * 1024 * 1024:
+            return jsonify({"ok": False, "error": "Choose the buyer's clarification log (up to 20 MB)."}), 400
+        pairs = clarify_outputs.buyer_pairs(str(f.get("filename") or "log.pdf"), data,
+                                            lambda prompt: call_chat_api(system="", user=prompt, max_tokens=6000, temperature=0.0))
+        qs = [q for q in rec["analysis"].get("questions_table") or [] if isinstance(q, dict)]
+        clarify_outputs.ensure_fields(qs)
+        matches = clarify_outputs.match_answers(qs, pairs)
+        clarify_outputs.apply_updates(qs, [{"ref": m["ref"], "answer": m["answer"]} for m in matches])
+        rec["analysis"]["questions_table"] = qs
+        _clar_save(analysis_id, username, rec["analysis"])
+        return jsonify({"ok": True, "found": len(pairs), "matched": matches, "questions_table": qs,
+                        **_clar_outputs(rec, username)})
+
     @app.post("/api/analyse")
     @require_credits(CREDIT_COST_ANALYSE, "analyse", get_db_connection)
     def api_analyse():
@@ -6630,7 +6776,7 @@ Include every question, in the form's order."""
                     conn = get_db_connection()
                     cursor = conn.cursor()
                     cursor.execute(
-                        "SELECT analysis_json FROM analyses WHERE username = %s AND source = %s AND resource_id = %s AND company = %s AND files_json = %s AND type = %s",
+                        "SELECT analysis_json, id FROM analyses WHERE username = %s AND source = %s AND resource_id = %s AND company = %s AND files_json = %s AND type = %s ORDER BY id DESC",
                         (username, source, resource_id, company, files_json, analysis_type)
                     )
                     cached_row = cursor.fetchone()
@@ -6642,6 +6788,7 @@ Include every question, in the form's order."""
                         return jsonify({
                             "ok": True,
                             "analysis": analysis,
+                            "analysis_id": cached_row[1],
                             "docs_used": [f.get("filename") for f in uploaded_files if f.get("filename")] or [title],
                             "docs_found": len(uploaded_files),
                             "cached": True
@@ -7225,14 +7372,23 @@ Extract and return this JSON:
                     ((fact_sheet.get("buyer_reference") or {}).get("values") or [{}])[0].get("value", ""),
                     clar_window["deadline"])
 
+            # Batch C4: the notice number for the email, and the tracking fields of every question
+            _nid = (pack_view.get("_facts") or {}).get("notice_id") or (
+                str(resource_id) if re.match(r"^\d{6}-\d{4}$", str(resource_id or "")) else "")
+            analysis["notice"] = {"notice_id": _nid, "url": pack_view.get("notice_url") or ""}
+            clarify_outputs.ensure_fields([q for q in analysis.get("questions_table") or [] if isinstance(q, dict)],
+                                          clar_window.get("status") or "")
+
             # Save to database cache
+            analysis_id = None
             try:
                 conn = get_db_connection()
                 cursor = conn.cursor()
                 cursor.execute(
-                    "INSERT INTO analyses (username, source, resource_id, tender_title, company, files_json, type, analysis_json) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                    "INSERT INTO analyses (username, source, resource_id, tender_title, company, files_json, type, analysis_json) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
                     (username, source, resource_id, clean_history_title(title, HISTORY_TITLE_FALLBACK), company, files_json, analysis_type, json.dumps(analysis))
                 )
+                analysis_id = cursor.fetchone()[0]
                 conn.commit()
                 cursor.close()
                 conn.close()
@@ -7242,6 +7398,7 @@ Extract and return this JSON:
             return jsonify({
                 "ok": True,
                 "analysis": analysis,
+                "analysis_id": analysis_id,
                 "docs_used": doc_names,
                 "docs_found": len(doc_names),
             })
@@ -8834,6 +8991,14 @@ Return ONLY this JSON structure:
                                "Do not propose submitting clarification questions.\n") if tender_closed else ""
                 if tender_closed:
                     yield json.dumps({"status": "progress", "stage": 1, "message": f"Warning: this tender's deadline ({effective_deadline.strftime('%d/%m/%Y')}) has passed."}) + "\n"
+                # Batch C4: the buyer's answers to our own clarification questions count as published clarifications
+                _ours = _our_clarification_answers(username, source, resource_id)
+                if _ours:
+                    _pub = [c for c in (stage1_result.get("published_clarifications") or []) if isinstance(c, dict)]
+                    _have = {str(c.get("question") or "").strip() for c in _pub}
+                    stage1_result["published_clarifications"] = _pub + [c for c in _ours if c["question"] not in _have]
+                    stage1_json_str = json.dumps(stage1_result, indent=2)
+                    yield json.dumps({"status": "progress", "stage": 1, "message": f"Using the buyer's answers to {len(_ours)} of your clarification question{'s' if len(_ours) != 1 else ''}."}) + "\n"
                 published_clar = clarifications_block(stage1_result)
 
                 # Stages already passed: clarification deadline, expression-of-interest window, samples, site

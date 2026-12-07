@@ -11619,6 +11619,7 @@ async function executeAnalysisTask(task) {
     if (!data.ok) throw new Error(data.error || "Analysis failed");
 
     task.analysis = data.analysis;
+    if (data.analysis_id) task.analysis._id = data.analysis_id;  // batch C4: the cards save to this run
     task.docs_found = data.docs_found || 0;
     task.docs_used = data.docs_used || [];
     task.elapsedSeconds = (Date.now() - task.startTime) / 1000;
@@ -11837,8 +11838,12 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
     html += `</div></div>`;
   }
 
+  // Batch C4: a run with refs (P1, E1 ...) gets editable question cards; older runs keep the table
+  const cardRun = isClarCardRun(a);
+  if (cardRun) html += clarCardsHtml(a);
+
   // Clarification Questions Table
-  if (a.questions_table && a.questions_table.length) {
+  if (!cardRun && a.questions_table && a.questions_table.length) {
     html += `<div class="analysis-section">
       <h3>${a.mode === "assumptions" ? "Questions, kept as assumptions" : "Clarification Questions"} (${a.questions_table.length})</h3>
       ${a.answered_check && a.answered_check.dropped ? `<p class="clar-answered-note">${a.answered_check.dropped} question${a.answered_check.dropped === 1 ? " was" : "s were"} dropped because the ${a.answered_check.against_documents ? "tender pack" : "notice"} already answers ${a.answered_check.dropped === 1 ? "it" : "them"}: see "Already answered in the documents" below.</p>` : ""}
@@ -11960,8 +11965,12 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
         : `<p class="clar-answered-note">No assumptions could be written for this run. Run the analysis again to get them.</p>`}
       <details class="clar-email-anyway"><summary>Show the clarification email anyway</summary>`;
   }
+  if (cardRun) {
+    html += clarOutputsHtml(a);
+    setTimeout(() => loadClarOutputs(a), 0);
+  }
   // Final Recommended Clarification Document (Draft Letter)
-  if (a.final_draft) {
+  if (a.final_draft && !(cardRun && a._id)) {
     html += `<div class="analysis-section">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
         <h3 style="margin: 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted);">Final Recommended Clarification Document</h3>
@@ -11977,6 +11986,299 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
 
   return html;
 }
+
+// ── Batch C4: question cards, the email / portal text / Excel log, and tracking (spec stage 7, section 6) ──
+function isClarCardRun(a) {
+  const qs = (a && a.questions_table) || [];
+  return qs.length > 0 && qs.every(q => q && q.ref);
+}
+
+const CLAR_STATUS = { draft: "Draft", sent: "Sent", answered: "Answered" };
+
+function fmtClarDate(iso) {
+  const d = new Date(String(iso) + "T12:00:00");
+  return isNaN(d) ? String(iso) : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+
+function clarStatusPill(q) {
+  const s = q.status || "draft";
+  const when = s === "sent" && q.sent_on ? ` ${fmtClarDate(q.sent_on)}` : s === "answered" && q.answered_on ? ` ${fmtClarDate(q.answered_on)}` : "";
+  return `<span class="clar-status clar-status--${esc(s)}">${CLAR_STATUS[s] || "Draft"}${esc(when)}</span>`;
+}
+
+function clarCardHtml(a, q) {
+  const p = (q.priority || "Medium").toLowerCase();
+  const ed = a._id ? "" : "disabled";
+  const link = a.notice && a.notice.url ? ` <a href="${esc(a.notice.url)}" target="_blank" rel="noopener">Open the notice and documents ↗</a>` : "";
+  return `<details class="clar-card clar-card--${esc(q.status || "draft")}${q.include === false ? " clar-card--off" : ""}" data-ref="${esc(q.ref)}">
+    <summary>
+      <input type="checkbox" class="clar-inc" data-ref="${esc(q.ref)}" ${q.include === false ? "" : "checked"} ${ed} title="Include in the email and the log" aria-label="Include ${esc(q.ref)}" />
+      <strong class="clar-card__ref">${esc(q.ref)}</strong>
+      <span class="clar-prio clar-prio--${esc(p)}">${esc(q.priority || "Medium")}</span>
+      ${q.send_first ? `<span class="clar-send-first">Send first</span>` : ""}
+      ${q.origin === "contradiction" ? `<span class="clar-contra">Contradiction</span>` : ""}
+      <span class="clar-card__q">${esc(q.question)}</span>
+      ${clarStatusPill(q)}
+    </summary>
+    <div class="clar-card__body">
+      <div class="clar-card__src"><strong>${esc(q.reference || "")}</strong>${link}</div>
+      ${q.quote ? `<blockquote class="clar-card__quote">“${esc(q.quote)}”</blockquote>` : ""}
+      ${q.issue ? `<div><strong>Issue:</strong> ${esc(q.issue)}</div>` : ""}
+      ${q.why_it_matters || q.bid_impact ? `<div><strong>Why it matters:</strong> ${esc(q.why_it_matters || q.bid_impact)}</div>` : ""}
+      ${q.assumption_if_unanswered ? `<div><strong>Our assumption if unanswered:</strong> ${esc(q.assumption_if_unanswered)}</div>` : ""}
+      ${q.check ? `<div class="clar-check" title="${esc(q.original_question || "")}">Reworded: the pack partly answers this</div>` : ""}
+      <label class="clar-card__label">Question (edit the wording; the ref stays ${esc(q.ref)})
+        <textarea class="clar-edit" data-ref="${esc(q.ref)}" rows="3" ${ed}>${esc(q.question)}</textarea></label>
+      <div class="clar-card__track">
+        <label>Status
+          <select class="clar-status-sel" data-ref="${esc(q.ref)}" ${ed}>
+            ${Object.entries(CLAR_STATUS).map(([k, v]) => `<option value="${k}" ${(q.status || "draft") === k ? "selected" : ""}>${v}</option>`).join("")}
+          </select></label>
+        <span class="muted clar-card__sent">${q.sent_on ? `Sent ${esc(fmtClarDate(q.sent_on))}${q.batch ? ` (batch ${esc(q.batch)})` : ""}` : ""}</span>
+      </div>
+      <label class="clar-card__label">Buyer's answer (paste it here: the question becomes Answered and the answer is used in the Bid response)
+        <textarea class="clar-answer" data-ref="${esc(q.ref)}" rows="2" ${ed} placeholder="Paste the buyer's answer">${esc(q.answer || "")}</textarea></label>
+      <label class="clar-card__label">Impact on our bid
+        <input type="text" class="clar-impact" data-ref="${esc(q.ref)}" value="${esc(q.impact || "")}" ${ed} /></label>
+    </div>
+  </details>`;
+}
+
+function clarCardsHtml(a) {
+  const qs = a.questions_table;
+  const groups = [];
+  for (const q of qs) {
+    const g = q.group_title || q.category || "Questions";
+    let last = groups[groups.length - 1];
+    if (!last || last.title !== g) groups.push(last = { title: g, items: [] });
+    last.items.push(q);
+  }
+  const closing = a.clarification_window && a.clarification_window.status === "closing";
+  const dis = a._id ? "" : "disabled";
+  return `<div class="analysis-section clar-cards" id="clarCards">
+    <h3>${a.mode === "assumptions" ? "Questions, kept as assumptions" : "Clarification questions"} (${qs.length})</h3>
+    ${a.answered_check && a.answered_check.dropped ? `<p class="clar-answered-note">${a.answered_check.dropped} question${a.answered_check.dropped === 1 ? " was" : "s were"} dropped because the ${a.answered_check.against_documents ? "tender pack" : "notice"} already answers ${a.answered_check.dropped === 1 ? "it" : "them"}: see "Already answered in the documents" below.</p>` : ""}
+    ${closing ? `<p class="clar-answered-note">Less than 48 hours left: only the "Send first" questions are ticked.</p>` : ""}
+    ${a._id ? "" : `<p class="clar-answered-note">This run was not saved, so the cards cannot be edited. Run the analysis again to track the questions.</p>`}
+    <div class="clar-cards__bar">
+      <button type="button" class="btn btn--small" data-clar-all="all" ${dis}>Tick all</button>
+      <button type="button" class="btn btn--small" data-clar-all="first" ${dis}>Tick "Send first" only</button>
+      <button type="button" class="btn btn--small" data-clar-expand="1">Expand all</button>
+    </div>
+    ${groups.map(g => `<div class="clar-group"><h4>${esc(g.title)}</h4>${g.items.map(q => clarCardHtml(a, q)).join("")}</div>`).join("")}
+    ${a.dropped && a.dropped.length ? `<details class="clar-dropped"><summary>Not sent (${a.dropped.length}): no source in the documents, or outside this tender's sector</summary><ul>${a.dropped.map(d => `<li>${esc(d.question)} <span class="muted">(${esc(d.reason)})</span></li>`).join("")}</ul></details>` : ""}
+  </div>`;
+}
+
+function clarOutputsHtml(a) {
+  const dis = a._id ? "" : "disabled";
+  return `<div class="analysis-section clar-out" id="clarOutputs">
+    <h3>Send the questions</h3>
+    <p class="clar-packs" id="clarOutCounts">Built from the ticked questions that have not been sent yet.</p>
+    <div class="clar-out__tabs" role="tablist">
+      <button type="button" class="pill clar-out__tab is-active" data-clar-tab="email">Email</button>
+      <button type="button" class="pill clar-out__tab" data-clar-tab="portal">Portal text</button>
+      <button type="button" class="pill clar-out__tab" data-clar-tab="log">Excel log</button>
+      <button type="button" class="pill clar-out__tab" data-clar-tab="import">Buyer's answers</button>
+    </div>
+    <div class="clar-out__pane" data-clar-pane="email">
+      <div class="clar-out__actions">
+        <button type="button" class="btn btn--small" id="btnClarCopyEmail">📋 Copy email</button>
+        <a class="btn btn--small" id="btnClarMailto" href="#" target="_blank" rel="noopener">✉ Open in email app</a>
+        <button type="button" class="btn btn--small btn--primary" id="btnClarMarkSent" ${dis}>Mark the ticked questions as sent</button>
+      </div>
+      <div class="draft-box" id="clarEmailBox">${esc(a.final_draft || "")}</div>
+    </div>
+    <div class="clar-out__pane hidden" data-clar-pane="portal">
+      <div class="clar-out__actions"><label>Characters per message <input type="number" id="clarPortalLimit" min="300" step="100" value="2000" style="width:90px" /></label>
+        <span class="muted">Check the portal's own limit; long lists are split and the refs kept.</span></div>
+      <div id="clarPortalBox"></div>
+    </div>
+    <div class="clar-out__pane hidden" data-clar-pane="log">
+      <p>The Excel clarification log has 13 columns. TenderFlow fills the first ten (ref to date sent); your bid team fills the buyer's answer, the date answered and the impact on the bid. It holds the ticked questions, whatever their status.</p>
+      ${a._id ? `<a class="btn btn--small btn--primary" href="/api/analyses/${a._id}/clarification-log.xlsx">📥 Download Excel log</a>` : `<p class="muted">Run the analysis again to download the log.</p>`}
+    </div>
+    <div class="clar-out__pane hidden" data-clar-pane="import">
+      <p>Upload the buyer's published clarification log (Excel, CSV, PDF or Word). Its answers are matched to your questions, which become Answered, and are then used in the Bid response. You can also paste an answer into a question card.</p>
+      <input type="file" id="clarImportFile" accept=".xlsx,.xlsm,.csv,.pdf,.docx,.txt" ${dis} />
+      <div id="clarImportResult" class="clar-packs"></div>
+    </div>
+  </div>`;
+}
+
+let _clarOut = null;
+
+function renderClarOutputs(out) {
+  _clarOut = out;
+  const box = $("clarEmailBox");
+  if (!box) return;
+  const e = out.email;
+  box.textContent = e.portal_only
+    ? `The ITT asks for questions through ${e.channel || "the portal"}, not by email: use the Portal text tab.`
+    : e.count ? out.email_text : "No ticked questions are waiting to be sent.";
+  const mail = $("btnClarMailto");
+  if (mail) {
+    mail.classList.toggle("hidden", !!e.portal_only || !e.count);
+    mail.href = `mailto:${encodeURIComponent(e.to || "")}?subject=${encodeURIComponent(e.subject)}&body=${encodeURIComponent(e.body)}`;
+  }
+  const c = out.counts || {};
+  const counts = $("clarOutCounts");
+  if (counts) counts.textContent = `${c.ticked || 0} ticked and not yet sent · ${c.sent || 0} sent · ${c.answered || 0} answered · ${c.logged || 0} in the Excel log`;
+  const portal = $("clarPortalBox");
+  if (portal) {
+    portal.innerHTML = (out.portal || []).length ? out.portal.map((m, i) => `<div class="clar-portal-msg">
+      <div class="clar-out__actions"><strong>Message ${i + 1} of ${out.portal.length}</strong> <span class="muted">${m.length} characters</span>
+      <button type="button" class="btn btn--small" data-clar-copy-portal="${i}">📋 Copy</button></div>
+      <div class="draft-box">${esc(m)}</div></div>`).join("") : `<p class="muted">No ticked questions are waiting to be sent.</p>`;
+  }
+}
+
+async function loadClarOutputs(a) {
+  if (!a || !a._id || !$("clarOutputs")) return;
+  try {
+    const limit = Number($("clarPortalLimit")?.value) || 2000;
+    const r = await (await fetch(`/api/analyses/${a._id}/clarification-outputs?portal_limit=${limit}`)).json();
+    if (r.ok) renderClarOutputs(r);
+  } catch (e) { /* the saved draft stays on screen */ }
+}
+
+function clarRefreshCards(a, questions) {
+  a.questions_table = questions;
+  for (const q of questions) {
+    const card = document.querySelector(`.clar-card[data-ref="${CSS.escape(String(q.ref))}"]`);
+    if (!card) continue;
+    card.classList.toggle("clar-card--off", q.include === false);
+    ["draft", "sent", "answered"].forEach(s => card.classList.toggle(`clar-card--${s}`, (q.status || "draft") === s));
+    const pill = card.querySelector(".clar-status");
+    if (pill) pill.outerHTML = clarStatusPill(q);
+    const sel = card.querySelector(".clar-status-sel");
+    if (sel && document.activeElement !== sel) sel.value = q.status || "draft";
+    const inc = card.querySelector(".clar-inc");
+    if (inc) inc.checked = q.include !== false;
+    const ans = card.querySelector(".clar-answer");
+    if (ans && document.activeElement !== ans) ans.value = q.answer || "";
+    const sent = card.querySelector(".clar-card__sent");
+    if (sent) sent.textContent = q.sent_on ? `Sent ${fmtClarDate(q.sent_on)}${q.batch ? ` (batch ${q.batch})` : ""}` : "";
+    const oneLine = card.querySelector(".clar-card__q");
+    if (oneLine) oneLine.textContent = q.question;
+  }
+}
+
+function clarToast(msg, type) {
+  if (typeof cpShowToast === "function") cpShowToast(msg, type);
+}
+
+async function clarSend(payload) {
+  const a = state.lastAnalysis;
+  if (!a || !a._id) return null;
+  const limit = Number($("clarPortalLimit")?.value) || 2000;
+  try {
+    const r = await (await fetch(`/api/analyses/${a._id}/clarifications`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, portal_limit: limit }),
+    })).json();
+    if (!r.ok) { clarToast(r.error || "The change could not be saved."); return null; }
+    clarRefreshCards(a, r.questions_table);
+    renderClarOutputs(r);
+    return r;
+  } catch (e) {
+    clarToast("The change could not be saved. Check your connection and try again.");
+    return null;
+  }
+}
+
+const _clarTimers = {};
+function clarSendLater(ref, field, value) {
+  clearTimeout(_clarTimers[ref + field]);
+  _clarTimers[ref + field] = setTimeout(() => clarSend({ updates: [{ ref, [field]: value }] }), 700);
+}
+
+document.addEventListener("click", e => {
+  const t = e.target;
+  if (!(t instanceof Element) || !t.closest("#clarCards, #clarOutputs")) return;
+  if (t.matches(".clar-inc")) { e.stopPropagation(); return; }  // ticking does not open the card
+  const all = t.closest("[data-clar-all]");
+  if (all) {
+    const qs = (state.lastAnalysis && state.lastAnalysis.questions_table) || [];
+    const first = all.dataset.clarAll === "first";
+    clarSend({ updates: qs.map(q => ({ ref: q.ref, include: first ? !!q.send_first : true })) });
+    return;
+  }
+  if (t.closest("[data-clar-expand]")) {
+    const cards = document.querySelectorAll("#clarCards .clar-card");
+    const open = ![...cards].every(c => c.open);
+    cards.forEach(c => { c.open = open; });
+    return;
+  }
+  const tab = t.closest("[data-clar-tab]");
+  if (tab) {
+    document.querySelectorAll("#clarOutputs [data-clar-tab]").forEach(b => b.classList.toggle("is-active", b === tab));
+    document.querySelectorAll("#clarOutputs [data-clar-pane]").forEach(p => p.classList.toggle("hidden", p.dataset.clarPane !== tab.dataset.clarTab));
+    return;
+  }
+  if (t.closest("#btnClarCopyEmail") && _clarOut) {
+    if (!_clarOut.email.portal_only) navigator.clipboard?.writeText(_clarOut.email_text);
+    clarToast("Email copied");
+    return;
+  }
+  const portalCopy = t.closest("[data-clar-copy-portal]");
+  if (portalCopy && _clarOut) {
+    navigator.clipboard?.writeText(_clarOut.portal[Number(portalCopy.dataset.clarCopyPortal)] || "");
+    clarToast("Message copied");
+    return;
+  }
+  if (t.closest("#btnClarMarkSent")) {
+    const n = _clarOut ? _clarOut.counts.ticked : 0;
+    if (!n) { clarToast("No ticked questions are waiting to be sent."); return; }
+    if (!confirm(`Mark ${n} ticked question${n === 1 ? "" : "s"} as sent today?`)) return;
+    clarSend({ action: "mark_sent" }).then(r => r && r.sent && clarToast(`Batch ${r.sent.batch}: ${r.sent.refs.length} marked as sent`));
+  }
+}, true);
+
+document.addEventListener("change", async e => {
+  const t = e.target;
+  if (!(t instanceof Element) || !t.closest("#clarCards, #clarOutputs")) return;
+  const ref = t.dataset && t.dataset.ref;
+  if (t.matches(".clar-inc")) clarSend({ updates: [{ ref, include: t.checked }] });
+  else if (t.matches(".clar-status-sel")) clarSend({ updates: [{ ref, status: t.value }] });
+  else if (t.matches(".clar-answer")) clarSend({ updates: [{ ref, answer: t.value }] });
+  else if (t.matches(".clar-impact")) clarSend({ updates: [{ ref, impact: t.value }] });
+  else if (t.matches("#clarPortalLimit")) loadClarOutputs(state.lastAnalysis);
+  else if (t.matches("#clarImportFile") && t.files && t.files[0]) {
+    const f = t.files[0];
+    const out = $("clarImportResult");
+    if (out) out.textContent = "Reading the buyer's log…";
+    try {
+      const content = await new Promise((ok, bad) => {
+        const rd = new FileReader();
+        rd.onload = () => ok(String(rd.result).split(",")[1] || "");
+        rd.onerror = bad;
+        rd.readAsDataURL(f);
+      });
+      const a = state.lastAnalysis;
+      const r = await (await fetch(`/api/analyses/${a._id}/clarifications/import`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file: { filename: f.name, content } }),
+      })).json();
+      if (!r.ok) { if (out) out.textContent = r.error || "The log could not be read."; return; }
+      clarRefreshCards(a, r.questions_table);
+      renderClarOutputs(r);
+      if (out) out.textContent = r.matched.length
+        ? `${r.found} answer${r.found === 1 ? "" : "s"} found; ${r.matched.length} matched to your questions (${r.matched.map(m => m.ref).join(", ")}). Check them in the cards.`
+        : `${r.found} answer${r.found === 1 ? "" : "s"} found, none matching your questions. You can paste answers into the cards instead.`;
+    } catch (err) {
+      if (out) out.textContent = "The log could not be read. Try another format, or paste the answers into the cards.";
+    }
+  }
+});
+
+document.addEventListener("input", e => {
+  const t = e.target;
+  if (!(t instanceof Element) || !t.matches("#clarCards .clar-edit") || !t.value.trim()) return;
+  const one = t.closest(".clar-card")?.querySelector(".clar-card__q");
+  if (one) one.textContent = t.value;
+  clarSendLater(t.dataset.ref, "question", t.value);
+});
 
 // Batch C2: the clarification deadline with a countdown, where to send questions and to whom (stage 7)
 function coverageHtml(a) {
@@ -21046,6 +21348,7 @@ async function loadHistoryItem(id) {
         };
       }
       $("analyseModal").classList.remove("hidden");
+      if (d.analysis_json) d.analysis_json._id = d.id;
       state.lastAnalysis = d.analysis_json;
       state.questionnaireAnswers = {};
       $("modalBody").innerHTML = renderAnalysis(d.analysis_json, _analyseRow, d.files_json ? d.files_json.length : 0, d.files_json ? d.files_json.map(f => f.filename) : []);
@@ -21257,6 +21560,7 @@ async function reRunAnalysis(row, company, files) {
     if (!data.ok) throw new Error(data.error || "Analysis failed");
 
     task.analysis = data.analysis;
+    if (data.analysis_id) task.analysis._id = data.analysis_id;  // batch C4: the cards save to this run
     task.docs_found = data.docs_found || 0;
     task.docs_used = data.docs_used || [];
     task.elapsedSeconds = (Date.now() - task.startTime) / 1000;

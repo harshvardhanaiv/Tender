@@ -413,6 +413,12 @@ def fetch_record(resource_id: str, session=None) -> dict[str, Any] | None:
     return (records[0].get("compiledRelease") if records else None) or None
 
 
+def _notice_id(release: dict) -> str:
+    """The Find a Tender notice number, e.g. 108691-2026, from the release id (ocds-...-108691-2026)."""
+    m = re.search(r"(\d{6}-\d{4})$", str(release.get("id") or ""))
+    return m.group(1) if m else ""
+
+
 def record_facts(release: dict[str, Any]) -> dict[str, Any]:
     """What the notice states about deadlines and how to submit, as published."""
     tender = release.get("tender") or {}
@@ -437,6 +443,7 @@ def record_facts(release: dict[str, Any]) -> dict[str, Any]:
         "award_criteria": "; ".join(dict.fromkeys(criteria)),
         "cpv_codes": ", ".join(cpv.values()),
         "ocid": release.get("ocid") or "",
+        "notice_id": _notice_id(release),
         "title": tender.get("title") or "",
         "description": tender.get("description") or "",
         "buyer": (release.get("buyer") or {}).get("name") or "",
