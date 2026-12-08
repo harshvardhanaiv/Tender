@@ -14802,3 +14802,10 @@ th.col-select input, .result-select {
   animation: btnSpin 0.7s linear infinite;
 }
 @keyframes btnSpin { to { transform: rotate(360deg); } }
+
+/* Clarifications: the portal's clarification log pasted by the user (spec N1, other bidders' questions) */
+.modal__qa-box { margin: 0 0 12px; border: 1px solid var(--border, #e2e8f0); border-radius: 8px; padding: 8px 12px; background: #f8fafc; }
+.modal__qa-box summary { cursor: pointer; font-size: 13px; }
+.modal__qa-box textarea { width: 100%; margin-top: 8px; font: 12px/1.4 inherit; box-sizing: border-box; resize: vertical; }
+.modal__qa-hint { font-size: 12px; color: #64748b; margin: 6px 0 0; }
+.modal__qa-box summary .modal__qa-hint { margin: 0; }

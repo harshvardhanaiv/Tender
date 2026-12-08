@@ -82,23 +82,3 @@ def fill_row(row: dict[str, Any], stored_row: dict[str, Any]) -> dict[str, Any]:
             out[k] = v
     return out
 
-
-def stored_files(connect: Callable, username: str, resource_id: str) -> list[tuple[str, bytes]]:
-    """The files kept for this custom tender by the bid assistant (bid_uploads, key "custom:<id>")."""
-    import base64
-    conn = connect()
-    try:
-        cur = conn.cursor()
-        cur.execute("SELECT filename, content FROM bid_uploads WHERE username = %s AND tender_key = %s ORDER BY uploaded_at, filename",
-                    (username, f"custom:{resource_id}"))
-        rows = cur.fetchall()
-        cur.close()
-    finally:
-        conn.close()
-    out = []
-    for name, content in rows:
-        try:
-            out.append((name, base64.b64decode(content)))
-        except Exception:  # noqa: BLE001 - one bad file must not lose the others
-            continue
-    return out

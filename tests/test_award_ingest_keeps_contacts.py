@@ -2,10 +2,14 @@
 
 Runs against the database and rolls everything back.
 """
+import os
+import sys
 import uuid
 
-from etenders_scraper.awards import ingest_award_record
-from tender_app.db import get_db_connection
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from etenders_scraper.awards import ingest_award_record  # noqa: E402
+from tender_app.db import get_db_connection  # noqa: E402
 
 RUN = uuid.uuid4().hex[:8]
 NAME = f"Zzkeep Contacts {RUN} Ltd"
@@ -27,6 +31,13 @@ def stored(cur):
 
 def main():
     conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute("SELECT to_regclass('supplier_aliases'), to_regclass('suppliers'), to_regclass('contract_awards')")
+    if not all(cur.fetchone()):
+        conn.close()
+        # the award ingester reads supplier_aliases; a database without the migrations cannot run it
+        import unittest
+        raise unittest.SkipTest("needs the suppliers, supplier_aliases and contract_awards tables")
     try:
         cur = conn.cursor()
         domain = f"zzkeep{RUN}.example"

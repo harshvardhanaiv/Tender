@@ -46,7 +46,7 @@
        instead of pins stacking invisibly on top of each other. -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
-  <link rel="stylesheet" href="/styles.css?v=158" />
+  <link rel="stylesheet" href="/styles.css?v=159" />
   <link rel="stylesheet" href="/theme.css?v=60" />
   <link rel="stylesheet" href="/mobile.css?v=4" />
   <link rel="stylesheet" href="/responsive-fixes.css?v=21" />
@@ -954,6 +954,12 @@
         <input type="file" id="tenderFiles" multiple style="display: none;" />
         <div id="fileList" class="file-list"></div>
       </div>
+      <details id="analyseQaBox" class="modal__qa-box">
+        <summary><strong>Questions other bidders asked</strong> <span class="modal__qa-hint">— paste the buyer's clarification log or Q&amp;A from the portal</span></summary>
+        <textarea id="analyseQaText" rows="6" aria-label="The buyer's published clarification log"
+          placeholder="Q1. Is a site visit mandatory?&#10;A1. No, but it is recommended.&#10;&#10;Q2. ...&#10;A2. ..."></textarea>
+        <p class="modal__qa-hint">TenderFlow cannot sign in to the buyer's portal. Copy the questions and answers from its clarification or message area (or upload the log file above). They are kept with this tender: those questions are not asked again, and the buyer's answers are used in the bid.</p>
+      </details>
       <div id="docStatusRow" class="modal__doc-status hidden"></div>
       <div class="modal__actions-row" style="display: flex; gap: 10px;">
         <button id="btnRunAnalysis" class="btn btn--primary btn--analyse-run">🔍 Run Clarification Analysis</button>
@@ -3667,7 +3673,7 @@
   <script src="/answer-bank-assist.js?v=2"></script>
   <script src="/location-pin.js?v=4"></script>
   <script src="/place-suggest.js?v=1"></script>
-  <script src="/app.js?v=380"></script>
+  <script src="/app.js?v=381"></script>
   <script src="/planning.js?v=26"></script>
   <script src="/funding.js?v=12"></script>
   <script src="/grants-board.js?v=1"></script>
