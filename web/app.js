@@ -390,6 +390,14 @@ function sanitizeManagedCountries(list) {
   return cleaned.length > 0 ? cleaned : [...DEFAULT_MANAGED_COUNTRIES];
 }
 
+// TF-R3 (F2/C.3): the search page opened from a link (?q=..., or only filters such as ?days=60&counties=Kent). Such a visit
+// uses exactly the link's filters; the reader's remembered ones are for a plain visit and are left as they were.
+function _isSearchLink() {
+  if (typeof SearchUrl === "undefined" || !SearchUrl.isLink) return false;
+  if (!(location.pathname === "/" || /^\/index\.html$/.test(location.pathname))) return false;
+  return SearchUrl.isLink(location.search);
+}
+
 function loadPrefs() {
   const savedCountries = lsGet(LS_MANAGED_COUNTRIES, null);
   const cleanedCountries = sanitizeManagedCountries(savedCountries);
@@ -415,7 +423,7 @@ function loadPrefs() {
   state.statusFilter = ["opportunities", "awards", "all"].includes(savedStatus) ? savedStatus : "opportunities";
   // These saved choices are read once the account is known, after the link was: the link's own tab and counties win
   // (re-test C3: a shared "All" link opened on Opportunities, and a Kent link on the reader's own counties).
-  if (typeof SearchUrl !== "undefined" && /[?&]q=/.test(location.search)) {
+  if (_isSearchLink()) {
     state.statusFilter = SearchUrl.fromSearch(location.search).mode;
     const linked = SearchUrl.linkCounties(location.search);
     const known = typeof UK_COUNTIES !== "undefined" ? new Set(UK_COUNTIES.map((c) => (typeof c === "object" ? c.name : c))) : null;
@@ -2078,7 +2086,10 @@ function pushRecentSearch(q, scope) {
   }).catch(() => {/* non-critical */ });
 }
 
+// What a saved search keeps besides its words (TF-R3, B.2): the notice type, portals, counties, date, value and distance,
+// all put back when it is run (savedSearchFilters).
 function currentFilterSnapshot() {
+  const f = _pageFilters();
   return {
     sourceFilter: state.sourceFilter,
     statusFilter: state.statusFilter,
@@ -2087,7 +2098,45 @@ function currentFilterSnapshot() {
     valueMin: state.valueMin,
     valueMax: state.valueMax,
     valueIncludeUnstated: state.valueIncludeUnstated,
+    counties: f.counties,
+    portals: _selectedPortals ? [..._selectedPortals] : null,
+    distance: f.miles > 0 && f.from ? { miles: f.miles, from: f.from, unknown: f.distanceUnknown, partly: f.distancePartly } : null,
   };
+}
+
+// A saved search's snapshot in applyLinkFilters's shape. Searches saved before TF-R3 kept no counties: theirs stay as
+// they are on the page (exact is false for them).
+function savedSearchFilters(snap) {
+  snap = snap || {};
+  const f = {};
+  if (Array.isArray(snap.counties) && snap.counties.length) f.counties = snap.counties;
+  if (snap.dateFilterPreset && snap.dateFilterPreset !== "all" && snap.dateFilterPreset !== "custom") f.days = String(snap.dateFilterPreset);
+  if (snap.valueMin != null) f.valueMin = Number(snap.valueMin);
+  if (snap.valueMax != null) f.valueMax = Number(snap.valueMax);
+  if (snap.valueIncludeUnstated === false) f.valueUnstated = false;
+  const d = snap.distance;
+  if (d && d.miles > 0 && d.from) Object.assign(f, { miles: d.miles, from: d.from, distanceUnknown: !!d.unknown, distancePartly: !!d.partly });
+  return { filters: f, exact: Array.isArray(snap.counties) };
+}
+
+// Running a saved search puts its filters back first, so the cache key and the search use them.
+function applySavedSearchFilters(entry) {
+  const snap = entry && entry.filters;
+  if (!snap || typeof snap !== "object") return;
+  const { filters, exact } = savedSearchFilters(snap);
+  if (["opportunities", "awards", "all"].includes(snap.statusFilter) && snap.statusFilter !== state.statusFilter) {
+    state.statusFilter = snap.statusFilter;
+    if (typeof syncStatusFilterUI === "function") syncStatusFilterUI();
+  }
+  if (Array.isArray(snap.portals) || exact) {
+    const valid = new Set(PORTALS.map((p) => p.id));
+    const ids = (snap.portals || []).filter((id) => valid.has(id));
+    _selectedPortals = ids.length && ids.length < PORTALS.length ? new Set(ids) : null;
+    if (typeof syncNativeScope === "function") syncNativeScope();
+    if (typeof renderPortalsInCountries === "function") renderPortalsInCountries();
+  }
+  // older saved searches: date, value and distance (date and value were always kept), the counties left as they are
+  applyLinkFilters(filters, true, !exact);
 }
 
 async function loadServerRecentSearches() {
@@ -2218,7 +2267,8 @@ async function saveCurrentSearch() {
       fetch(`/api/saved-searches/${toRemove.id}`, { method: "DELETE" }).catch(() => { });
     }
   } else {
-    const entry = { q, name, scope, filters, savedAt: Date.now(), emailAlertsEnabled: true }; // alerts are on unless switched off
+    // TF-R3: a new saved search sends no emails until the user switches its alerts on
+    const entry = { q, name, scope, filters, savedAt: Date.now(), emailAlertsEnabled: false };
     state.savedSearches = [entry, ...state.savedSearches].slice(0, 30);
     lsSet(LS_SAVED, state.savedSearches);
     renderSearchChips();
@@ -2227,7 +2277,7 @@ async function saveCurrentSearch() {
       const res = await fetch("/api/saved-searches", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, query: q, scope, filters }),
+        body: JSON.stringify({ name, query: q, scope, filters, alerts_enabled: false }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.id) throw new Error(data.error || `the server answered ${res.status}`);
@@ -2236,7 +2286,7 @@ async function saveCurrentSearch() {
       lsSet(LS_SAVED, state.savedSearches);
       renderSearchChips(); // rename and alerts need the id
       renderSavedSearchesModal();
-      _showToast(`Saved "${q}" search preset!`, "success");
+      _showToast(`Saved "${q}" with its filters. Email alerts are off: switch them on in Saved searches.`, "success");
     } catch (err) {
       // not stored on the account: it must not look saved (re-test 4 Dec, B2: gone after a reload)
       state.savedSearches = state.savedSearches.filter(s => s !== entry);
@@ -2885,14 +2935,13 @@ function savePortalSelection() {
 }
 
 function loadPortalPrefs() {
-  // A shared link names its portals (or portals=all): they win over what this account saved (Re-test 5 TN5).
-  if (typeof SearchUrl !== "undefined" && /[?&]q=/.test(location.search)) {
+  // A shared link names its portals (or portals=all): they win over what this account saved (Re-test 5 TN5). A link that
+  // names none searches every portal, not the reader's own choice (TF-R3).
+  if (_isSearchLink()) {
     const want = SearchUrl.fromSearch(location.search, PORTALS.map((p) => p.id));
-    if (want.portals || want.all) {
-      _selectedPortals = want.portals && want.portals.length < PORTALS.length ? new Set(want.portals) : null;
-      syncNativeScope();
-      return;
-    }
+    _selectedPortals = want.portals && want.portals.length < PORTALS.length ? new Set(want.portals) : null;
+    syncNativeScope();
+    return;
   }
   const savedPortals = lsGet(LS_PORTAL, null);
   if (Array.isArray(savedPortals) && savedPortals.length > 0) {
@@ -3259,7 +3308,8 @@ function onCountySelectionChanged() {
   const sidebarBody = document.querySelector(".filter-sidebar__body");
   const sidebarScroll = sidebarBody ? sidebarBody.scrollTop : null;
 
-  lsSet(LS_UK_COUNTIES, state.selectedUkCounties);
+  // a link's or a saved search's counties are for this search: the counties the reader picked stay remembered
+  if (!state._applyingFilters) lsSet(LS_UK_COUNTIES, state.selectedUkCounties);
   if (typeof applyCountyRegionPortalScoping === "function") applyCountyRegionPortalScoping();
   renderCountyFilterList($("countyFilterSearchInput")?.value || "");
   updateCountyFilterSummary();
@@ -3277,7 +3327,7 @@ function onCountySelectionChanged() {
   if (typeof updateFocusPillSummaries === "function") {
     updateFocusPillSummaries();
   }
-  if (typeof savePrefsToServer === "function") {
+  if (typeof savePrefsToServer === "function" && !state._applyingFilters) {
     savePrefsToServer({ selected_uk_counties: JSON.stringify(state.selectedUkCounties) });
   }
 
@@ -4609,6 +4659,9 @@ async function _backgroundRefreshCachedSearch(kind, searchId, token) {
 }
 
 function openSavedSearch(searchId, q, scope) {
+  const entry = (state.savedSearches || []).find((s) => searchId != null && String(s.id) === String(searchId))
+    || (state.savedSearches || []).find((s) => s.q === q && (s.scope || "all") === (scope || "all"));
+  try { applySavedSearchFilters(entry); } catch (err) { console.warn("The saved search's filters could not be applied:", err); }
   return _openCachedSearch("saved", searchId, q, scope);
 }
 
@@ -4834,8 +4887,7 @@ $("savedSearchesModal")?.addEventListener("click", async (e) => {
   if (runBtn) {
     closeSavedSearchesModal();
     const id = runBtn.dataset.savedRun;
-    if (id) openSavedSearch(id, runBtn.dataset.q, runBtn.dataset.scope);
-    else runChipSearch(runBtn.dataset.q, runBtn.dataset.scope);
+    openSavedSearch(id || null, runBtn.dataset.q, runBtn.dataset.scope);
     return;
   }
   const renameBtn = e.target.closest("[data-saved-rename]");
@@ -10018,6 +10070,39 @@ function renderDetailsHtml(d, row) {
   return html;
 }
 
+// The filters on the page, in SearchUrl.filtersToParams's shape
+function _pageFilters() {
+  return {
+    counties: typeof activeCountySelection === "function" ? activeCountySelection() : [],
+    days: state.dateFilterPreset,
+    valueMin: state.valueMin, valueMax: state.valueMax, valueUnstated: state.valueIncludeUnstated !== false,
+    miles: state.distanceMiles, from: state.distanceOrigin && state.distanceOrigin.label,
+    distanceUnknown: !!state.distanceIncludeUnknown, distancePartly: state.distanceStrict === false,
+    company: state.activeProfileId,
+  };
+}
+
+// Whether the page still shows the search in the link it was opened from (TF-R3: the address is left as it was opened,
+// not rewritten with "portals=a,b,c" for "all" or with the reader's company). link: the opened location.search.
+function _sameAsOpenedLink(link, asked, ticked, offered, f) {
+  const norm = (t) => String(t || "").toLowerCase().replace(/\s+/g, " ").trim();
+  const p = new URLSearchParams(link);
+  if (norm(p.get("q")) !== norm(asked)) return false;
+  const want = SearchUrl.fromSearch(link, PORTALS.map((x) => x.id));
+  const mode = ["awards", "all"].includes(state.statusFilter) ? state.statusFilter : "opportunities";
+  if (mode !== want.mode) return false;
+  const scope = ["title", "supplier", "buyer"].includes(state.keywordScope) ? state.keywordScope : null;
+  if (scope !== (want.scope || null)) return false;
+  const pick = want.portals ? want.portals.filter((id) => offered.includes(id)) : offered;
+  if (pick.length !== ticked.length || pick.some((id) => !ticked.includes(id))) return false;
+  const linked = SearchUrl.filtersFromSearch(link);
+  const mine = { ...f, counties: [...(f.counties || [])].sort() };
+  const theirs = { ...linked, counties: [...(linked.counties || [])].sort() };
+  if (!linked.company) delete mine.company; // the reader's own company is not part of a link that names none
+  if (mine.miles > 0 && mine.miles === theirs.miles && mine.from && theirs.from) mine.from = theirs.from; // the place as typed vs as found
+  return SearchUrl.filtersToParams(mine).toString() === SearchUrl.filtersToParams(theirs).toString();
+}
+
 // The search lives in the address (/?q=...&mode=awards&portals=...&scope=title) so a reload or a shared link repeats it (re-test T6);
 // initAll reads it back. Other parameters in the address (open=, source=, id=) are left alone.
 function syncSearchUrl() {
@@ -10038,14 +10123,13 @@ function syncSearchUrl() {
     // and the filters, so a shared link shows the same search (re-test C3). Not written while a link's own filters are
     // still being applied, or they would be wiped by the first redraw.
     if (SearchUrl.filtersToParams && !state._linkFilters) {
-      SearchUrl.filtersToParams({
-        counties: typeof activeCountySelection === "function" ? activeCountySelection() : [],
-        days: state.dateFilterPreset,
-        valueMin: state.valueMin, valueMax: state.valueMax, valueUnstated: state.valueIncludeUnstated !== false,
-        miles: state.distanceMiles, from: state.distanceOrigin && state.distanceOrigin.label,
-        distanceUnknown: !!state.distanceIncludeUnknown, distancePartly: state.distanceStrict === false,
-        company: state.activeProfileId,
-      }).forEach((v, k) => u.searchParams.set(k, v));
+      const f = _pageFilters();
+      // TF-R3: a link that was opened stays in the address as it is while the page shows that same search
+      if (state._openedLink != null) {
+        if (_sameAsOpenedLink(state._openedLink, asked, ticked, offered.map((p) => p.id), f)) return;
+        state._openedLink = null;
+      }
+      SearchUrl.filtersToParams(f).forEach((v, k) => u.searchParams.set(k, v));
     } else if (state._linkFilters) {
       return;
     }
@@ -29711,17 +29795,19 @@ function initAll() {
       return;
     }
 
-    if (qVal && typeof SearchUrl !== "undefined") {
-      // Mode, portals and keyword scope come back from the address with the query (re-test 3 T6).
+    if (!ownsQuery && _isSearchLink()) {
+      // Mode, portals and keyword scope come back from the address with the query (re-test 3 T6), and the filters, exactly
+      // as the link has them (TF-R3): a link with no counties searches all of the UK. The address stays as it was opened
+      // until the reader changes the search (see syncSearchUrl).
+      state._openedLink = location.search;
       const want = SearchUrl.fromSearch(location.search, PORTALS.map((p) => p.id));
       state.statusFilter = want.mode;
       syncStatusFilterUI();
-      if (want.portals) _selectedPortals = new Set(want.portals);
-      else if (want.all) _selectedPortals = null;
+      _selectedPortals = want.portals && want.portals.length < PORTALS.length ? new Set(want.portals) : null;
       syncNativeScope();
       if (typeof renderPortalChips === "function") renderPortalChips();
       if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
-      if (typeof applyLinkFilters === "function") applyLinkFilters(SearchUrl.filtersFromSearch ? SearchUrl.filtersFromSearch(location.search) : {});
+      if (typeof applyLinkFilters === "function") applyLinkFilters(SearchUrl.filtersFromSearch(location.search), true);
       if (want.scope) {
         state.keywordScope = want.scope;
         if ($("keywordScopeSelect")) $("keywordScopeSelect").value = want.scope;
@@ -32541,23 +32627,32 @@ function setResultsFullscreen(on) {
 
 // ── A shared search link's filters (client re-test 4 Dec, C3): counties, date, value, distance and company, applied once
 // when the page opens on a link that has them. The link is not rewritten until they are all in place.
-function applyLinkFilters(f) {
-  if (!f || !Object.keys(f).length) return;
+// Puts a link's or a saved search's filters on the page. f: SearchUrl.filtersFromSearch's shape.
+// exact (TF-R3): what f leaves out goes back to its default (no counties = all of the UK, no days = any date, no value or
+// distance = none), so the search is the one in the link, not the link plus the reader's last filters. Without exact,
+// only what f names changes. The counties are not remembered as the reader's own.
+function applyLinkFilters(f, exact, keepCounties) {
+  f = f || {};
+  if (!exact && !Object.keys(f).length) return;
   state._linkFilters = true;
+  state._applyingFilters = true;
   try {
-    if (f.counties && typeof UK_COUNTIES !== "undefined") {
+    if ((f.counties || exact) && !keepCounties && typeof UK_COUNTIES !== "undefined") {
       const known = new Set(UK_COUNTIES.map((c) => (typeof c === "object" ? c.name : c)));
-      const names = f.counties.filter((c) => known.has(c));
-      if (names.length) {
+      const names = (f.counties || []).filter((c) => known.has(c));
+      if (names.length || exact) {
         state.selectedUkCounties = names;
         if (typeof onCountySelectionChanged === "function") onCountySelectionChanged();
       }
     }
-    if (f.days) {
-      if (typeof syncAllDatePills === "function") syncAllDatePills(f.days);
-      ["rmDateAddedSelect", "rmQuickDate"].forEach((id) => { if ($(id)) $(id).value = f.days; });
+    if (f.days || exact) {
+      const days = f.days || "all";
+      if (typeof syncAllDatePills === "function") syncAllDatePills(days);
+      state.dateFilterPreset = days;
+      state.dateFilterActive = days !== "all";
+      ["rmDateAddedSelect", "rmQuickDate"].forEach((id) => { if ($(id)) $(id).value = days; });
     }
-    if (f.valueMin != null || f.valueMax != null) {
+    if (f.valueMin != null || f.valueMax != null || exact) {
       const ok = typeof checkValueRange === "function" ? checkValueRange(f.valueMin ?? null, f.valueMax ?? null) : true;
       state.valueMin = ok ? (f.valueMin ?? null) : null;
       state.valueMax = ok ? (f.valueMax ?? null) : null;
@@ -32575,6 +32670,7 @@ function applyLinkFilters(f) {
   } catch (err) {
     console.warn("A filter in the link could not be applied:", err);
   }
+  state._applyingFilters = false;
   const done = () => { state._linkFilters = false; if (typeof renderRows === "function") renderRows(); };
   if (f.miles && f.from && typeof applyDistanceControls === "function") {
     state.distanceFromManual = true;
@@ -32590,6 +32686,7 @@ function applyLinkFilters(f) {
     if ($("rmDistanceStrict")) $("rmDistanceStrict").checked = state.distanceStrict;
     Promise.resolve(applyDistanceControls()).catch(() => { /* the status line says why */ }).then(done);
   } else {
+    if (exact && state.distanceMiles > 0 && typeof resetDistanceFilter === "function") resetDistanceFilter();
     done();
   }
   if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();

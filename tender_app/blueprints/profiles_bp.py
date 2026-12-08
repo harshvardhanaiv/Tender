@@ -224,6 +224,8 @@ def api_saved_searches():
     query = (body.get("query") or "").strip()
     scope = (body.get("scope") or "all").strip()
     filters = body.get("filters") or {}
+    # TF-R3: a new saved search sends no emails until the user switches its alerts on
+    alerts = body.get("alerts_enabled") is True
     if not name or not query:
         return jsonify({"error": "name and query are required"}), 400
     conn = _get_db()
@@ -233,10 +235,10 @@ def api_saved_searches():
         cur.execute("DELETE FROM saved_searches WHERE username = %s AND name = %s", (username, name))
 
         cur.execute(
-            """INSERT INTO saved_searches (username, name, query, scope, filters_json)
-               VALUES (%s,%s,%s,%s,%s)
+            """INSERT INTO saved_searches (username, name, query, scope, filters_json, alerts_enabled)
+               VALUES (%s,%s,%s,%s,%s,%s)
                RETURNING id""",
-            (username, name, query, scope, json.dumps(filters)),
+            (username, name, query, scope, json.dumps(filters), alerts),
         )
         new_id = cur.fetchone()[0]
         conn.commit()
@@ -261,7 +263,7 @@ def api_saved_searches():
         return jsonify({"error": str(e)}), 500
     cur.close()
     conn.close()
-    return jsonify({"ok": True, "id": new_id})
+    return jsonify({"ok": True, "id": new_id, "emailAlertsEnabled": alerts})
 
 
 @profiles_bp.route("/api/saved-searches/<int:search_id>", methods=["DELETE"])
