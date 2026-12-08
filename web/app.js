@@ -32720,8 +32720,11 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
   function placeBelowChrome() {
     const head = document.querySelector(".tf-masthead");
     const rail = document.querySelector(".tf-rail");
-    const top = head ? Math.max(0, Math.round(head.getBoundingClientRect().bottom)) : 0;
-    const left = rail && rail.offsetParent !== null ? Math.max(0, Math.round(rail.getBoundingClientRect().right)) : 0;
+    // In full screen results the list covers the top bar and the menu, so the page takes the whole window; otherwise the
+    // list's header and the tender panel's header showed in the gap above and left of it.
+    const full = document.body.classList.contains("results-fullscreen");
+    const top = !full && head ? Math.max(0, Math.round(head.getBoundingClientRect().bottom)) : 0;
+    const left = !full && rail && rail.offsetParent !== null ? Math.max(0, Math.round(rail.getBoundingClientRect().right)) : 0;
     document.documentElement.style.setProperty("--ws-top", top + "px");
     document.documentElement.style.setProperty("--ws-left", left + "px");
     const wb = document.querySelector(".ws-page .ws-bar");
