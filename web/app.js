@@ -7969,7 +7969,7 @@ function buildResultCard(row) {
     // The notice gives no place, but a council's own name does: show it, labelled as the buyer's (re-test T7).
     bits.push(`<span class="result-card__meta-item badge" style="padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600;" title="The notice does not state where the work is; this is the buyer's area">📍 ${esc(_buyerPlace)} (buyer's area)</span>`);
   } else if (row.location_source && row.location) {
-    bits.push(`<span class="result-card__meta-item badge" style="padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600;" title="The notice does not state where the work is; this comes from its ${esc(row.location_source)}">📍 ${esc(row.location)} (${esc(row.location_source)})</span>`);
+    bits.push(`<span class="result-card__meta-item badge" style="padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600;" title="The notice does not state where the work is; this comes from its ${esc(row.location_source)}">📍 ${esc(typeof itlName === "function" ? itlName(row.location) : row.location)} (${esc(row.location_source)})</span>`);
   } else if (typeof placeLabel === "function" && !(typeof isLocationUnstated === "function" && isLocationUnstated(row)) && placeLabel(row)) {
     // the place the county filter matched on, so it is plain why a notice is in the list (client feedback R1.5)
     bits.push(`<span class="result-card__meta-item result-card__meta-item--place" title="Notice location: ${esc(row.location)}">📍 ${esc(placeLabel(row))}</span>`);
@@ -8889,11 +8889,17 @@ async function loadDetails(row) {
       }
       return;
     }
-    const data = await res.json();
+    const raw = await res.json();
+    const data = detailsOverRow(row, raw);
     // Merge fetched detail fields back into the list row so everything is current.
     const idx = state.rows.findIndex((r) => rowKey(r) === key);
     if (idx !== -1) {
-      Object.assign(state.rows[idx], data);
+      Object.assign(state.rows[idx], detailsOverRow(state.rows[idx], raw));
+    }
+    // TF-R4 F3: the portal did not answer and the row has no real title (a tender's own link, an old saved row): ask once more
+    if (raw && raw._stub && isStandInTitle((idx !== -1 ? state.rows[idx] : row).title) && !row._titleRetried) {
+      row._titleRetried = true;
+      setTimeout(() => { if (state.activeKey === key || (window._detailRow && rowKey(window._detailRow) === key)) loadDetails(idx !== -1 ? state.rows[idx] : row); }, 4000);
     }
     // Always use the enriched row from state for fit scoring (has description now).
     const enrichedRow = idx !== -1 ? state.rows[idx] : { ...row, ...data };
@@ -14069,7 +14075,7 @@ function populateFitProfileSelect() {
     s.innerHTML = hasProfiles
       ? '<option value="">Select Company Profile</option>'
       : '<option value="">None — select to score</option>';
-    for (const p of state.companyProfiles || []) {
+    for (const p of uniqueCompanyProfiles(state.companyProfiles || [], [prev])) {
       const opt = document.createElement("option");
       opt.value = p.id;
       opt.textContent = p.is_default ? `${p.name} (Default)` : p.name;
@@ -14289,8 +14295,12 @@ function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccou
   } else {
     if ($("fitProfileSelect")) $("fitProfileSelect").value = idStr;
     if ($("rmCompanyProfileSelect")) $("rmCompanyProfileSelect").value = idStr;
-    if ($("bidCompanyProfileSelect")) $("bidCompanyProfileSelect").value = idStr;
-    if ($("analyseCompanyProfileSelect")) $("analyseCompanyProfileSelect").value = idStr;
+    // TF-R4 F4: a tender's own bidding company is kept; the search bar's company only fills a picker for a tender with none
+    const pickFor = (row) => (row && typeof rememberedBidProfile === "function" ? rememberedBidProfile(rowKey(row)) : "");
+    const bidPick = pickFor(typeof _bidRow !== "undefined" ? _bidRow : null);
+    const analysePick = pickFor(typeof _analyseRow !== "undefined" ? _analyseRow : null);
+    if ($("bidCompanyProfileSelect")) $("bidCompanyProfileSelect").value = bidPick || idStr;
+    if ($("analyseCompanyProfileSelect")) $("analyseCompanyProfileSelect").value = analysePick || idStr;
     if (typeof syncAnalyseCompanyNameInput === "function") syncAnalyseCompanyNameInput();
   }
 
@@ -14566,11 +14576,30 @@ function openBidModal(row) {
 // D1 (client re-test 4 Dec): the client's original problem was a bid made as the default company without noticing. With
 // more than one company, the first time a tender is opened for a bid the page asks which company is bidding; the answer is
 // remembered for that tender, so it is asked once.
+// TF-R4: two profiles with the same name in different capitals ("Positive Contractors Ltd" / "POSITIVE CONTRACTORS LTD")
+// are one company in the lists: the one in use (keepIds), else the default, else the one with the most answers and
+// documents. Company profiles marks the other so it can be renamed or deleted.
+function companyNameKey(name) {
+  return String(name || "").toLowerCase().replace(/\blimited\b/g, "ltd").replace(/[^a-z0-9]+/g, " ").trim();
+}
+function uniqueCompanyProfiles(profiles, keepIds) {
+  const keep = new Set((keepIds || []).filter(Boolean).map(String));
+  const weight = (p) => (keep.has(String(p.id)) ? 1e9 : 0) + (p.is_default ? 1e8 : 0) + (Number(p.answer_count) || 0) + (Number(p.document_count) || 0);
+  const best = new Map();
+  for (const p of profiles || []) {
+    const k = companyNameKey(p.name) || "#" + p.id;
+    const had = best.get(k);
+    if (!had || weight(p) > weight(had)) best.set(k, p);
+  }
+  const chosen = new Set([...best.values()]);
+  return (profiles || []).filter((p) => chosen.has(p));
+}
+
 function askBiddingCompany(row) {
-  const profiles = state.companyProfiles || [];
+  const current = $("bidCompanyProfileSelect")?.value || state.activeProfileId || "";
+  const profiles = uniqueCompanyProfiles(state.companyProfiles || [], [current]);
   const key = rowKey(row);
   if (profiles.length < 2 || rememberedBidProfile(key) || document.getElementById("bidCompanyAsk")) return;
-  const current = $("bidCompanyProfileSelect")?.value || state.activeProfileId || "";
   const box = document.createElement("div");
   box.id = "bidCompanyAsk";
   box.className = "bid-company-ask";
@@ -16872,6 +16901,26 @@ function bidPreflight(row, uploads, pastedText, wbTitles, confirmedRecently, cos
 // Fresh portal details refresh the row, but never with a stand-in or an empty value: when Contracts Finder did not
 // answer, the server's stand-in ("Contracts Finder Notice #ocds-...", "UK Contracts Finder public notice #...") replaced
 // the real title and description, and the bid was written for the placeholder.
+// TF-R4 F3: the server's stand-in titles when a portal did not answer ("Find a Tender Notice #ocds-...").
+const STAND_IN_TITLE = /^(?:Find a Tender Notice|Contracts Finder Notice|ProContract Opportunity|Tender) #\S+$/i;
+function isStandInTitle(t) {
+  return !String(t || "").trim() || STAND_IN_TITLE.test(String(t).trim());
+}
+
+// A notice's details for the panel: a stand-in (the portal did not answer) never replaces what the row already has, so the
+// panel and Bid response keep "Domestic Heating Service" instead of "Find a Tender Notice #ocds-h6vhtk-07cbb8".
+function detailsOverRow(row, data) {
+  if (!data || typeof data !== "object") return {};
+  const out = { ...data };
+  if (data._stub) {
+    for (const k of ["title", "description", "procedure", "procurement_type", "detail_url"]) {
+      if (row && row[k] && String(row[k]).trim()) delete out[k];
+    }
+  }
+  if (isStandInTitle(out.title) && row && !isStandInTitle(row.title)) delete out.title;
+  return out;
+}
+
 function mergeFreshTenderDetails(row, fresh) {
   if (!fresh || typeof fresh !== "object" || fresh._stub || fresh.error) return row;
   const out = { ...row };
@@ -19729,6 +19778,7 @@ function renderCpProfilesList() {
       </div>
       ${Number.isFinite(p.document_count) ? `<div class="cp-profile-card__stats"><button type="button" data-cp-docs="${p.id}" title="Open the documents of ${esc(p.name)}"><b>${p.document_count}</b><span>Documents ›</span></button><button type="button" data-cp-answers="${p.id}" title="Open the Answer Bank of ${esc(p.name)}"><b>${p.answer_count || 0}</b><span>Answers ›</span></button></div>
       ${p.document_count === 0 ? `<div class="cp-profile-card__warn">No documents yet. Bids will lack certificates.</div>` : ""}` : ""}
+      ${profiles.some((o) => o !== p && companyNameKey(o.name) && companyNameKey(o.name) === companyNameKey(p.name)) ? `<div class="cp-profile-card__warn">Another profile has the same name. Rename or delete one: the company lists show it once.</div>` : ""}
       <div class="cp-profile-card__actions">
         ${defaultAction}
         <button class="cp-profile-card__btn cp-profile-card__btn--edit" title="Edit profile" data-id="${p.id}">
@@ -21302,7 +21352,7 @@ function populateCompanyProfileDropdown() {
     if (!state.companyProfiles || state.companyProfiles.length === 0) {
       select.innerHTML = '<option value="">-- No Profile Created --</option>';
     } else {
-      state.companyProfiles.forEach(p => {
+      uniqueCompanyProfiles(state.companyProfiles, [currentVal, tenderPick]).forEach(p => {
         const opt = document.createElement("option");
         opt.value = String(p.id);
         opt.textContent = p.is_default ? `${p.name} (Default)` : p.name;
@@ -21768,6 +21818,20 @@ async function downloadHistoryItem(id, title, type) {
   }
 }
 
+// TF-R4 F4: a run reopened from History shows the company this tender is bid as (set on Bid response, Clarifications or
+// Summary). A tender with no choice yet takes the company the run was made for, which is then remembered for it.
+function adoptTenderCompany(row, companyName) {
+  const key = row && rowKey(row);
+  if (!key) return;
+  const name = String(companyName || "").trim().toLowerCase();
+  if (!rememberedBidProfile(key) && name) {
+    const hit = (state.companyProfiles || []).find((p) => String(p.name || "").trim().toLowerCase() === name);
+    if (hit) rememberBidProfile(key, hit.id);
+  }
+  if (typeof populateCompanyProfileDropdown === "function") populateCompanyProfileDropdown();
+  if (typeof syncAnalyseCompanyNameInput === "function") syncAnalyseCompanyNameInput();
+}
+
 async function loadHistoryItem(id) {
   try {
     closeHistoryModal();
@@ -21786,6 +21850,7 @@ async function loadHistoryItem(id) {
           if (_analyseRow === reopened && $("modalTitle")) $("modalTitle").textContent = $("modalTitle").textContent;
         });
       }
+      adoptTenderCompany(_analyseRow, d.company);
       const rkey = rowKey(_analyseRow);
       const isRunning = state.tasks.some(t => t.id === "analysis-" + rkey && t.status === "running");
       _activeModalTaskId = isRunning ? "analysis-" + rkey : null;
@@ -21817,6 +21882,7 @@ async function loadHistoryItem(id) {
           if (_analyseRow === reopened && $("modalTitle")) $("modalTitle").textContent = $("modalTitle").textContent;
         });
       }
+      adoptTenderCompany(_analyseRow, d.company);
       const rkey = rowKey(_analyseRow);
       const isRunning = state.tasks.some(t => t.id === "analysis-" + rkey && t.status === "running");
       _activeModalTaskId = isRunning ? "analysis-" + rkey : null;
@@ -29786,7 +29852,7 @@ function initAll() {
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
           if (data && state.rows.length > 0 && rowKey(state.rows[0]) === `${sourceVal}:${idVal}`) {
-            Object.assign(state.rows[0], data);
+            Object.assign(state.rows[0], detailsOverRow(state.rows[0], data));
             renderRows();
           }
         })
