@@ -125,8 +125,25 @@ def _clean_entries(raw: Any, default_source: str) -> list[dict[str, str]]:
         value = str(value if value is not None else "").strip()
         if not value or value.lower() in ("null", "none", "n/a", "not stated", "not specified", "unknown"):
             continue
-        out.append({"value": value[:400], "source": str(source or default_source).strip()[:160]})
+        out.append({"value": value[:400], "source": str(source or default_source).strip()[:300]})
     return out
+
+
+_TIME_IN = re.compile(r"(\d{1,2})[:.](\d{2})|\bnoon\b|\bmidday\b|\b\d{1,2}\s*[ap]\.?m\b", re.I)
+
+
+def date_only(value: Any) -> bool:
+    """A date with no time of day ('18 December 2026', '11th December 26', or the AI's '2026-12-11T00:00' for one)."""
+    t = str(value or "")
+    m = _TIME_IN.search(t)
+    if not m:
+        return True
+    return bool(m.group(1)) and m.group(1) in ("0", "00") and m.group(2) == "00" and not re.search(r"midnight", t, re.I)
+
+
+def _day(value: Any) -> str:
+    d = parse_when(re.sub(r"[T ]00:00(?::00)?\b", "", str(value or "")).strip() if date_only(value) else value)
+    return d.strftime("%Y-%m-%d") if d else ""
 
 
 def _norm(key: str, value: str) -> str:
@@ -176,9 +193,15 @@ def build_fact_sheet(api_facts: dict | None, doc_facts: dict | None, row: dict |
         seeds["tender_deadline"] = _clean_entries(row.get("submission_deadline"), src)
         seeds["value_ex_vat"] = _clean_entries(row.get("estimated_value_eur"), src)
         seeds["procedure"] = _clean_entries(row.get("procedure"), src)
+    custom = row.get("source") == "custom" and not api
     for key, entries in (doc_facts or {}).items():
         if key in seeds:
-            seeds[key] += _clean_entries(entries, "Tender documents")
+            got = _clean_entries(entries, "Tender documents")
+            if custom:
+                # a custom tender has no notice: what the AI read from "Tender details (notice data)" is the user's own
+                # form echoed back (8 Dec: "Notice and Tender details (notice data) gives 8 Dec 2026" was asked of the buyer)
+                got = [e for e in got if not re.search(r"notice|tender details|custom tender|form\b", e["source"], re.I)]
+            seeds[key] += got
 
     sheet: dict[str, Any] = {}
     for key, label in FIELDS.items():
@@ -192,8 +215,25 @@ def build_fact_sheet(api_facts: dict | None, doc_facts: dict | None, row: dict |
                 merged[n] = dict(e)
         values = list(merged.values())
         if key in DATE_FIELDS:
+            # "18 December 2026" (Bidder Response) and "18 Dec 2026 12:00" (ITT) are one deadline, not a clash
+            timed_days = {_day(v["value"]): v for v in values if not date_only(v["value"])}
+            kept = []
             for v in values:
-                v["shown"] = show_when(parse_when(v["value"])) or v["value"]
+                twin = timed_days.get(_day(v["value"])) if date_only(v["value"]) else None
+                if twin is not None and twin is not v:
+                    if v["source"] not in twin["source"]:
+                        twin["source"] += f"; {v['source']}"
+                    continue
+                kept.append(v)
+            values = kept
+            for v in values:
+                if date_only(v["value"]):
+                    d = parse_when(re.sub(r"[T ]00:00(?::00)?\b", "", v["value"]).strip())
+                    v["shown"] = (f"{d.day} {d:%b %Y} (no time stated)" if d else v["value"])
+                    if d:
+                        v["value"] = d.strftime("%Y-%m-%d")  # read as the end of that day
+                else:
+                    v["shown"] = show_when(parse_when(v["value"])) or v["value"]
         # Several award criteria or insurance lines are one list, not a disagreement. Dates and channels are single facts.
         conflict = key in DATE_FIELDS + ("submission_method", "value_ex_vat") and len(values) > 1
         if key == "clarification_channel":
@@ -214,8 +254,19 @@ def form_clashes(sheet: dict[str, Any]) -> list[str]:
         typed = [v for v in vals if FORM in str(v.get("source"))]
         docs = [v for v in vals if FORM not in str(v.get("source"))]
         if typed and docs and f.get("conflict"):
+            from tender_app.clarify_packs import short_doc
+
+            def _src(v):
+                parts = []
+                for part in str(v["source"]).split(";"):
+                    p = part.strip()
+                    m = re.match(r"^(.*?\.(?:docx?|pdf|xlsx?|odt|rtf))\s*(.*)$", p, re.I)
+                    name = (short_doc(m.group(1)) + (f" {m.group(2)}" if m.group(2) else "")) if m else short_doc(p) if len(p) > 60 else p
+                    if name not in parts:
+                        parts.append(name)
+                return " and ".join(parts)
             out.append(f"{f.get('label')}: you entered {typed[0].get('shown') or typed[0]['value']}, but "
-                       + "; ".join(f"{v['source']} gives {v.get('shown') or v['value']}" for v in docs)
+                       + "; ".join(f"{_src(v)} gives {v.get('shown') or v['value']}" for v in docs)
                        + ". The documents' date is used; correct the tender details if they are right.")
     return out
 
@@ -416,22 +467,23 @@ def clarification_window(sheet: dict[str, Any], now: datetime | None = None) -> 
     dl = (sheet.get("clarification_deadline") or {}).get("values") or []
     dated = sorted(((parse_when(v["value"]), v) for v in dl if parse_when(v["value"])), key=lambda x: x[0])
     out: dict[str, Any] = {
-        "deadlines": [{"when": show_when(d), "iso": d.isoformat(), "source": v["source"]} for d, v in dated],
+        "deadlines": [{"when": v.get("shown") or show_when(d), "iso": d.isoformat(), "source": v["source"]} for d, v in dated],
         "deadline_conflict": len(dated) > 1,
         "status": "unknown",
         "deadline": "", "deadline_iso": "", "hours_left": None,
     }
     if dated:
         first = dated[0][0]
-        out.update(deadline=show_when(first), deadline_iso=first.isoformat(),
+        out.update(deadline=dated[0][1].get("shown") or show_when(first), deadline_iso=first.isoformat(),
                    hours_left=round((first - now).total_seconds() / 3600, 1))
         out["status"] = "closed" if first <= now else ("closing" if first - now <= _hours(48) else "open")
     # The tender deadline too: a custom tender often states only that one (spec N3: "No deadline stated" was shown)
     # the documents' date before the form's (Colchester review 2.1): the form said 15 Dec, the ITT 18 Dec 12:00
     _tvals = (sheet.get("tender_deadline") or {}).get("values") or []
     _tvals = [v for v in _tvals if FORM not in str(v.get("source"))] or _tvals
-    td = sorted((d for d in (parse_when(v["value"]) for v in _tvals) if d))
-    out["tender_deadline"] = show_when(td[0]) if td else ""
+    _tdated = sorted(((parse_when(v["value"]), v) for v in _tvals if parse_when(v["value"])), key=lambda x: x[0])
+    td = [d for d, _ in _tdated]
+    out["tender_deadline"] = (_tdated[0][1].get("shown") or show_when(td[0])) if td else ""
     out["tender_deadline_passed"] = bool(td and td[0] <= now)
 
     channels = (sheet.get("clarification_channel") or {}).get("values") or []

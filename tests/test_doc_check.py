@@ -85,8 +85,24 @@ def test_two_digit_years():
                                                   "clarification_deadline": ["11th December 26"]},
                                            {"source": "custom", "submission_deadline": "2026-12-15"})
     w = clarify_facts.clarification_window(sheet)
-    assert w["tender_deadline"] == "18 Dec 2026, 12:00" and w["deadline"] == "11 Dec 2026, 23:59", w
+    assert w["tender_deadline"] == "18 Dec 2026, 12:00" and w["deadline"] == "11 Dec 2026 (no time stated)", w
     print("ok: the ITT timetable's '18th December 26' is read, and wins over the form's 15 Dec")
+
+
+def test_no_false_deadline_clash():
+    """8 Dec screenshot: 'ITT gives 18 Dec 12:00; Bidder Response gives 18 Dec 00:00; Notice and Tender details (notice data)
+    gives 8 Dec' was asked of the buyer. A day with no time is the same deadline; a custom tender has no notice."""
+    from tender_app import clarify_facts
+    from tender_app.clarify_packs import fact_conflict_questions
+    sheet = clarify_facts.build_fact_sheet(None, {"tender_deadline": [
+        {"value": "2026-12-18T12:00", "source": FILES[0] + " 1 Next Steps for Bidders and section 5.2"},
+        {"value": "2026-12-18T00:00", "source": "Bidder Response"},
+        {"value": "2026-12-08T00:00", "source": "Notice and Tender details (notice data)"}]},
+        {"source": "custom", "submission_deadline": "2026-12-08"})
+    assert fact_conflict_questions(clarify_facts.without_form(sheet)) == []
+    note = clarify_facts.form_clashes(sheet)[0]
+    assert "ITT 1 Next Steps" in note and ".docx" not in note and "18 Dec 2026, 12:00" in note, note
+    print("ok: no false deadline clash is asked of the buyer")
 
 
 if __name__ == "__main__":
@@ -94,4 +110,5 @@ if __name__ == "__main__":
     test_uploaded_ones_are_not_listed()
     test_portal_helpdesk_is_not_the_clarification_route()
     test_two_digit_years()
+    test_no_false_deadline_clash()
     print("ALL PASSED")

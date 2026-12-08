@@ -10124,7 +10124,10 @@ function syncSearchUrl() {
     const matching = PORTALS.filter((p) => countries.includes(p.country));
     const offered = matching.length ? matching : PORTALS;
     const ticked = offered.filter((p) => !_selectedPortals || _selectedPortals.has(p.id)).map((p) => p.id);
-    const want = SearchUrl.toParams({ ...state, q: asked }, ticked.length && ticked.length < PORTALS.length ? ticked : null, true);
+    // every portal on offer ticked is "all" (portals=all), not a list: a list written while the account's countries were
+    // still loading left Ireland eTenders out, and a reload showed "8 of 9 portals selected" (8 Dec)
+    const allOffered = !_selectedPortals || offered.every((p) => _selectedPortals.has(p.id));
+    const want = SearchUrl.toParams({ ...state, q: asked }, ticked.length && !allOffered && ticked.length < PORTALS.length ? ticked : null, true);
     want.forEach((v, k) => u.searchParams.set(k, v));
     // and the filters, so a shared link shows the same search (re-test C3). Not written while a link's own filters are
     // still being applied, or they would be wiped by the first redraw.
@@ -11628,6 +11631,22 @@ function openAnalyseModal(row) {
   $("analyseModal").classList.remove("hidden");
 }
 
+/* A document's name as a bidder says it (8 Dec: the Clarifications page repeated
+   "0509-PA - Replacement Windows & Doors of Housing Stock - ITT & Bidder Guidance - SVP - PA23 v2 - Issued Nov 2026.docx"
+   everywhere): "ITT", "Bidder Response", "PSQ". The full name stays in the tooltip. Same rules as clarify_packs.short_doc. */
+function shortDocName(name) {
+  let n = String(name || "").replace(/\.(pdf|docx?|xlsx?|xlsm|txt|csv|rtf|odt)\b/ig, "").replace(/_/g, " ").replace(/\s+/g, " ").trim();
+  if (/^(itt|invitation to tender)\b/i.test(n)) return "ITT";
+  const kind = n.match(/\b(Bidder Response|Form of Tender|Pricing (?:Document|Schedule)|Specification|Preliminaries|Prelims|Compliance Matrix|Pre-?Construction Information|Design Risk Assessment)\b/i);
+  for (const t of ["ITT", "PSQ", "SQ"]) if (new RegExp(`(^|[^A-Za-z])${t}([^A-Za-z]|$)`).test(n)) return t === "ITT" && kind && /Bidder Response/i.test(kind[1]) ? kind[1] : t;
+  if (kind) return kind[1];
+  return n.length > 70 ? n.slice(0, 67).replace(/\s+\S*$/, "") + "…" : n;
+}
+// "<long file name>.docx, section 5.4 Bidder Clarification Question" -> "ITT, section 5.4 Bidder Clarification Question"
+function shortSource(src) {
+  return String(src || "").replace(/[^;|]*?\.(?:pdf|docx?|xlsx?|xlsm|odt|rtf)\b/ig, m => shortDocName(m.trim()));
+}
+
 /* The "Documents read" list: what was read with its page count, what was not and why, and where the pack is when it
    is not published with the notice. */
 function tenderPackHtml(pack) {
@@ -11639,7 +11658,7 @@ function tenderPackHtml(pack) {
     if (d.status === "not_read") details.push(`not read: ${d.note || "no text found"}`);
     else if (d.note) details.push(d.note);
     if (d.read_percent) details.push(`too long: first ${d.read_percent}% included`);
-    return `<li class="pack-doc${d.status === "not_read" ? " pack-doc--unread" : ""}">${esc(d.name)}${details.length ? ` <span>— ${esc(details.join(" · "))}</span>` : ""}</li>`;
+    return `<li class="pack-doc${d.status === "not_read" ? " pack-doc--unread" : ""}" title="${esc(d.name)}">${esc(shortDocName(d.name))}${details.length ? ` <span>— ${esc(details.join(" · "))}</span>` : ""}</li>`;
   }).join("");
   let html = pack.label ? `<div class="pack-label">${esc(pack.label)}</div>` : "";
   if (pack.message) html += `<div class="pack-message">${esc(pack.message)}</div>`;
@@ -12706,9 +12725,9 @@ function documentsCheckHtml(a) {
   const read = Array.isArray(a.documents_read) ? a.documents_read : [];
   const missing = Array.isArray(a.missing_documents) ? a.missing_documents : [];
   if (!read.length && !missing.length) return "";
-  const readList = read.map(n => `<li>📄 ${esc(n)}</li>`).join("");
+  const readList = read.map(n => `<li title="${esc(n)}">📄 ${esc(shortDocName(n))}</li>`).join("");
   const missList = missing.map(d => `<li class="clar-docs__missing">
-      <span>⚠️ <strong>${esc(d.name)}</strong>${d.cited_in ? ` <span class="clar-docs__cite">(referred to in ${esc(d.cited_in)})</span>` : ""}</span>
+      <span>⚠️ <strong>${esc(d.name)}</strong>${d.cited_in ? ` <span class="clar-docs__cite">(referred to in ${esc(shortSource(d.cited_in))})</span>` : ""}</span>
       <button type="button" class="btn btn--small" data-clar-upload="${esc(d.name)}">Upload</button></li>`).join("");
   return `<div class="analysis-section clar-docs${missing.length ? " clar-docs--partial" : ""}">
     <h3>${missing.length ? `<span class="clar-docs__badge">Partial: ${missing.length} document${missing.length === 1 ? "" : "s"} missing</span> ` : ""}Documents</h3>
@@ -12764,7 +12783,7 @@ function clarificationWindowHtml(a) {
   const chConflict = w.channel_conflict ? `<div class="clar-window__conflict">⚠ The notice and the documents name different places to send questions: the documents' one is used.</div>` : "";
   return `<div class="clar-window clar-window--${esc(w.status)}">
     <div>${when}</div>
-    <div>Send to: ${where}${ch && ch.source ? ` <span class="clar-src">(${esc(ch.source)})</span>` : ""}${w.addressee ? ` · Addressed to ${esc(w.addressee)}` : ""}</div>
+    <div>Send to: ${where}${ch && ch.source ? ` <span class="clar-src" title="${esc(ch.source)}">(${esc(shortSource(ch.source))})</span>` : ""}${w.addressee ? ` · Addressed to ${esc(w.addressee)}` : ""}</div>
     ${conflict}${chConflict}
   </div>`;
 }

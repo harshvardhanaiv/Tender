@@ -118,7 +118,7 @@ def test_window_tender_deadline():
     sheet = cf.build_fact_sheet(None, {}, {"submission_deadline": "2026-12-31", "contracting_authority": "Wokingham"})
     from datetime import datetime, timezone
     w = cf.clarification_window(sheet, now=datetime(2026, 12, 8, tzinfo=timezone.utc))
-    assert w["deadline"] == "" and w["tender_deadline"] == "31 Dec 2026, 23:59" and not w["tender_deadline_passed"], w
+    assert w["deadline"] == "" and w["tender_deadline"] == "31 Dec 2026 (no time stated)" and not w["tender_deadline_passed"], w
     print("ok: a custom tender's typed deadline reaches the clarification header (N3)")
 
 
@@ -214,7 +214,7 @@ def test_custom_tender_endpoint():
             a = body["analysis"]
             assert a["pack"]["message"] == "Using your pasted text / uploads (4 documents)", a["pack"]
             assert [d["name"] for d in a["pack"]["documents"]][3] == "Document 4 - Clarification log"
-            assert a["clarification_window"]["tender_deadline"] == "31 Dec 2026, 23:59", a["clarification_window"]
+            assert a["clarification_window"]["tender_deadline"] == "31 Dec 2026 (no time stated)", a["clarification_window"]
             assert not a["notice_only"], "pasted text is a full read"
             assert len(a["published_qa"]["pairs"]) >= 4
             avoid = [x for x in a["questions_to_avoid"] if x.get("published_question")]
