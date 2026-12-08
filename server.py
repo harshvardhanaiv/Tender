@@ -7451,8 +7451,9 @@ Extract and return this JSON:
                     deduped_q = deduped_q[:pm_total]  # the packs have no cap (spec stage 6)
                 pre_dropped = []
                 if pack_run is not None:
+                    _received = [d.get("name", "") for d in (pack_view.get("documents") or []) if d.get("name")] or list(doc_names or [])
                     deduped_q, pre_dropped = clarify_packs.screen(
-                        [q for q in deduped_q if isinstance(q, dict)], packs, doc_text or "")
+                        [q for q in deduped_q if isinstance(q, dict)], packs, doc_text or "", _received)
                     # The pack is read in parts, so several parts ask the same thing in other words: merge them
                     # before the "already answered?" check (spec R3.3)
                     _n_before = len(deduped_q)
@@ -7478,8 +7479,17 @@ Extract and return this JSON:
                 analysis["published_qa"] = {"documents": published_qa["documents"],
                                             "pairs": published_qa["pairs"][:400]}
                 if pack_run is not None:
-                    fin = clarify_packs.finalise(deduped_q, packs, doc_text or "")
+                    fin = clarify_packs.finalise(deduped_q, packs, doc_text or "", _received, pack_run.get("missing_documents"))
                     deduped_q = fin["questions"]
+                    # Colchester review, Block 1: documents the pack refers to that were not read are an upload prompt
+                    _have = {clarify_packs.short_doc(n).lower() for n in _received} | {str(n).lower() for n in _received}
+                    analysis["documents_read"] = _received
+                    analysis["missing_documents"] = [d for d in fin["missing_documents"]
+                                                     if not any(d["name"].lower() in h or h in d["name"].lower() for h in _have if len(h) > 3)]
+                    analysis["pack_status"] = "partial" if analysis["missing_documents"] else "complete"
+                    analysis["form_clashes"] = clarify_facts.form_clashes(fact_sheet or {})
+                    if fin.get("priority_note"):
+                        analysis["priority_note"] = fin["priority_note"]
                     cov = clarify_packs.coverage(deduped_q, pack_run["nothing_to_ask"], pack_run["headings"],
                                                 pack_unread=pack_view.get("status") == "portal")
                     analysis["coverage"] = cov
@@ -7487,7 +7497,7 @@ Extract and return this JSON:
                     analysis["dropped"] = pre_dropped + fin["dropped"]
                     analysis["send_first"] = [q["ref"] for q in deduped_q if q.get("send_first")]
                     analysis["executive_summary"] = clarify_packs.summary_text(
-                        deduped_q, cov, packs, notice_only=notice_only)
+                        deduped_q, cov, packs, notice_only=notice_only, missing=analysis.get("missing_documents"))
                     analysis.pop("checklist", None)
                 else:
                     for idx, q in enumerate(deduped_q, 1):
@@ -7718,10 +7728,13 @@ Extract and return this JSON:
 
                 if cached_row:
                     summary_data = json.loads(cached_row[0])
+                    # Colchester review 6.3: opening a saved Summary charged 3 credits (248 -> 245). Nothing new was made.
+                    _credit_back(username, CREDIT_COST_SUMMARY, "summary_cached")
                     return jsonify({
                         "ok": True,
                         "summary": summary_data,
-                        "cached": True
+                        "cached": True,
+                        "credits_used": 0,
                     })
             except Exception as e:
                 print("Failed to query summary cache:", e)
@@ -7729,8 +7742,25 @@ Extract and return this JSON:
         try:
             # Auto-fetch documents from portal
             _sum_view: dict = {}
+            # Colchester review 2.4: the Summary of a custom tender (or any tender with files kept) reads the uploaded
+            # documents and pasted text, not only the short form details
+            from tender_app import tender_files as _tf
+            _sum_uploads, _sum_pasted = [], ""
+            try:
+                import base64 as _b64
+                for f in _tf.load_files(get_db_connection, username, _tf.tender_key(tender)):
+                    if f.get("content") and f.get("filename") != _tf.QA_FILENAME:
+                        _sum_uploads.append((f["filename"], _b64.b64decode(f["content"])))
+                if source == "custom" and str(resource_id).startswith("custom-"):
+                    from tender_app import custom_tender as _ct
+                    _stored = _ct.load(get_db_connection, username, str(resource_id))
+                    _sum_pasted = _stored.get("text") or _ct.pasted_from_row(tender)
+                    tender = _ct.fill_row(tender, _stored.get("row") or {})
+            except Exception as _e:
+                print("Summary: kept files not read:", _e)
             doc_text, _, _ = fetch_tender_documents_and_extract(
-                source, resource_id, detail_url, max_chars=120000, report=_sum_view
+                source, resource_id, detail_url, max_chars=120000, report=_sum_view,
+                uploads=_sum_uploads or None, pasted_text=_sum_pasted,
             )
             # One request the AI service accepts (it drops ones much over ~100,000 characters): the notice, instructions,
             # scope, specification and contract first
@@ -7766,7 +7796,7 @@ Extract and return this JSON:
                 {
                     "key": "compliance",
                     "role": "Compliance Auditor",
-                    "instruction": "Extract mandatory pass/fail suitability requirements, required accreditations (ISO 27001, Cyber Essentials), legal & insurance minimums.",
+                    "instruction": "Extract mandatory pass/fail suitability requirements, required accreditations, legal & insurance minimums. List only accreditations the documents name: never add IT or data-security certifications (ISO 27001, Cyber Essentials) the documents do not ask for.",
                     "schema": '"eligibility": ["mandatory criterion 1", "accreditation requirement 2", "eligibility condition 3"]'
                 },
                 {
@@ -7872,7 +7902,7 @@ Your job is to dissect tender documents and any crawled notice links/documents w
 You extract only what is explicitly stated in the provided text. You NEVER invent, infer, or assume 
 requirements that are not clearly written. If something is ambiguous, you flag it as ambiguous — you do not guess.
 Do deep research on all provided documents and sub-link pages. Ensure you target specific clauses, financial values, 
-security accreditations (like ISO, Cyber Essentials), exact deadlines, and technical specifications. Avoid generalities.
+the accreditations and certifications the documents name (never ones they do not ask for), exact deadlines, and technical specifications. Avoid generalities.
 
 Spreadsheets appear as "[Sheet: <name> | <kind>]" blocks. A price_schedule sheet lists the line items the bidder must price (name every item and quantity in the dissection); a clarifications sheet holds the buyer's published questions and answers and its answers OVERRIDE the original tender text (put them in published_clarifications and clarification_rulings). Ignore sheets that are clearly about a different project (leftover tabs) and never price them. The buyer's own documents decide the buyer's name, the addressee and the time zone of every deadline.
 
@@ -8707,6 +8737,56 @@ Return ONLY this JSON structure:
                 _BID_PLAN_CACHE.pop(k, None)
         return jsonify({"ok": True, "plan": plan, "cached": False})
 
+    def _other_companies(username, profile_id, company_name=""):
+        """The account's other companies (names, people, emails, phones), by profile id or else by company name."""
+        from tender_app.company_guard import others
+        try:
+            conn = get_db_connection()
+            try:
+                cur = conn.cursor()
+                cur.execute("SELECT id, name, meta_json, profile_text FROM company_profiles WHERE username = %s", (username,))
+                rows = cur.fetchall()
+                cur.close()
+            finally:
+                conn.close()
+        except Exception as e:
+            print("Could not read company profiles for the company check:", e)
+            return {}
+        chosen = profile_id
+        if not str(chosen or "").isdigit():
+            want = str(company_name or "").strip().lower()
+            chosen = next((r[0] for r in rows if want and str(r[1] or "").strip().lower() == want), None)
+            if chosen is None:
+                return {}  # not knowing which company it is for, nothing is "another company"
+        return others(rows, chosen)
+
+    def _guard_company_parts(parts, foreign, bid_company, out):
+        from tender_app.company_guard import scrub, warning
+        found_all, fixed = [], []
+        for part in parts:
+            new, found = scrub(part, foreign, bid_company)
+            fixed.append(new)
+            found_all.extend(f for f in found if f not in found_all)
+        out["found"] = found_all
+        out["warning"] = warning(found_all, bid_company)
+        return tuple(fixed)
+
+    def guard_saved_proposal(p, foreign, bid_company):
+        """A stored draft checked the same way before it is shown or downloaded again."""
+        if not isinstance(p, dict) or not foreign:
+            return p
+        mix = {}
+        p["checklist"], p["bid_response"], p["clarifications"] = _guard_company_parts(
+            (p.get("checklist"), p.get("bid_response"), p.get("clarifications")), foreign, bid_company, mix)
+        if mix.get("warning"):
+            qa = p.get("qa_report") if isinstance(p.get("qa_report"), dict) else {"issues": []}
+            qa.setdefault("issues", [])
+            qa["issues"] = [i for i in qa["issues"] if not (isinstance(i, dict) and i.get("check") == "company")]
+            qa["issues"].insert(0, {"check": "company", "severity": "P1", "section": "Whole bid", "detail": mix["warning"]})
+            p["qa_report"] = qa
+            p["company_mixups"] = mix["found"]
+        return p
+
     @app.post("/api/proposal")
     @draft_gate
     @rate_limit(30, 3600)
@@ -8783,6 +8863,9 @@ Return ONLY this JSON structure:
             except Exception as e:
                 print("Failed to load company profile meta_json for proposal:", e)
         bid_company = company_label(company, profile_meta)
+        # 8 Dec: a Windows Etc draft named a Solitaire Group person. What identifies the account's other companies, so
+        # shared Answer Bank entries / past bids naming them are left out and the finished draft is checked.
+        _foreign = _other_companies(username, profile_id, company)
 
         # Load user documents by ID and append to company_files
         user_document_ids = body.get("user_document_ids") or []
@@ -8838,18 +8921,23 @@ Return ONLY this JSON structure:
                 cursor = conn.cursor()
                 if _pb_mode == "auto":
                     cursor.execute(
-                        "SELECT id, title, buyer, contract_year, extracted_text, outcome FROM winning_bids "
+                        "SELECT id, title, buyer, contract_year, extracted_text, outcome, profile_id FROM winning_bids "
                         "WHERE username = %s AND (profile_id IS NULL OR profile_id = %s) ORDER BY id DESC LIMIT 60",
                         (username, int(profile_id) if str(profile_id or "").isdigit() else -1)
                     )
                 else:
+                    # ticked bids too: only this company's own and the shared ones, never another company's
                     cursor.execute(
-                        "SELECT id, title, buyer, contract_year, extracted_text, outcome FROM winning_bids "
-                        "WHERE id = ANY(%s) AND username = %s ORDER BY id",
-                        (wb_ids, username)
+                        "SELECT id, title, buyer, contract_year, extracted_text, outcome, profile_id FROM winning_bids "
+                        "WHERE id = ANY(%s) AND username = %s AND (profile_id IS NULL OR %s < 0 OR profile_id = %s) ORDER BY id",
+                        (wb_ids, username, int(profile_id) if str(profile_id or "").isdigit() else -1,
+                         int(profile_id) if str(profile_id or "").isdigit() else -1)
                     )
+                _wb_rows = cursor.fetchall()
+                from tender_app.company_guard import mentions as _cg_mentions
+                _wb_rows = [r for r in _wb_rows if (len(r) > 6 and r[6] is not None) or not _cg_mentions(f"{r[1]} {r[4]}", _foreign)]
                 _lib = [{"id": r[0], "title": r[1], "buyer": r[2] or "", "year": r[3] or "",
-                         "text": r[4] or "", "outcome": r[5] or "unknown"} for r in cursor.fetchall()]
+                         "text": r[4] or "", "outcome": r[5] or "unknown"} for r in _wb_rows]
                 cursor.close()
                 conn.close()
                 _pb_title = str((body.get("tender") or {}).get("title") or body.get("title") or "")
@@ -8924,7 +9012,7 @@ Return ONLY this JSON structure:
                         cursor.close()
                         conn.close()
                         if cached_row:
-                            cached_proposal = json.loads(cached_row[0])
+                            cached_proposal = guard_saved_proposal(json.loads(cached_row[0]), _foreign, bid_company)
                             cached_proposal["company"] = company
                     except Exception as e:
                         print("Failed to query proposal cache:", e)
@@ -9346,11 +9434,19 @@ Return ONLY this JSON structure:
                     ab_conn = get_db_connection()
                     ab_cur = ab_conn.cursor()
                     ab_cur.execute(
-                        "SELECT category, question, answer, file_name, file_content FROM answer_bank WHERE username=%s AND (profile_id=%s OR profile_id IS NULL) ORDER BY category, id",
+                        "SELECT category, question, answer, file_name, file_content, profile_id FROM answer_bank WHERE username=%s AND (profile_id=%s OR profile_id IS NULL) ORDER BY category, id",
                         (username, int(profile_id) if profile_id else None)
                     )
                     ab_rows = ab_cur.fetchall()
                     ab_cur.close(); ab_conn.close()
+                    # Shared entries (no company) that name another of your companies' people are not this company's
+                    from tender_app.company_guard import mentions as _cg_mentions
+                    _ab_before = len(ab_rows)
+                    ab_rows = [r for r in ab_rows if (len(r) > 5 and r[5] is not None)
+                               or not _cg_mentions(f"{r[1]}\n{r[2]}\n{((r[4] if len(r) > 4 else '') or '')[:3000]}", _foreign)]
+                    if len(ab_rows) < _ab_before:
+                        _n = _ab_before - len(ab_rows)
+                        yield json.dumps({"status": "progress", "stage": 4, "message": f"Left out {_n} shared Answer Bank entr{'y' if _n == 1 else 'ies'} that name another of your companies."}) + "\n"
                     if ab_rows:
                         # Only entries that relate to this tender (a fintech case study is not offered to a
                         # community-centre bid), most relevant first (fix plan D2 / M11).
@@ -9826,6 +9922,11 @@ Return ONLY valid JSON with no markdown fences:
                                                 "detail": f"Profile field: {issue}. It was left out of the bid; correct it in your profile."})
                 qa_report["issues"].extend(decision_issues(bid_decision, passed_stages))
                 qa_report["issues"].extend(consistency_issues)
+                _mix = {}
+                stage2_result, stage3_result, stage4_result = _guard_company_parts(
+                    (stage2_result, stage3_result, stage4_result), _foreign, bid_company, _mix)
+                if _mix.get("warning"):
+                    qa_report["issues"].insert(0, {"check": "company", "severity": "P1", "section": "Whole bid", "detail": _mix["warning"]})
 
                 # Stage 5: Gantt timeline extraction
                 yield json.dumps({"status": "progress", "stage": 5, "message": "Extracting Gantt project timeline... (Stage 5/5)"}) + "\n"
@@ -9912,6 +10013,7 @@ Return ONLY valid JSON with no markdown fences:
                     "docs_used": doc_names,
                     "docs_unreadable": docs_failed,
                     "docs_cut": docs_cut,
+                    "company_mixups": _mix.get("found", []),
                 }
 
                 # Save to database cache
@@ -10129,6 +10231,14 @@ Return ONLY valid JSON with no markdown fences:
                     p_data = json.loads(p_json)
                 except Exception:
                     p_data = p_json
+                if isinstance(p_data, dict):
+                    # a draft saved before the company check: checked now against the company it was written for
+                    try:
+                        _pname = str(p_data.get("company") or "")
+                        p_data = guard_saved_proposal(p_data, _other_companies(username, None, _pname),
+                                                      str(p_data.get("bid_company") or _pname))
+                    except Exception as _g_err:
+                        print("Company check on saved draft failed:", _g_err)
                 return jsonify({
                     "ok": True,
                     "tender_key": t_key,

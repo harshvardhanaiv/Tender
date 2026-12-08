@@ -29,7 +29,7 @@ def manwood():
         q("P1", "Process and deadlines", "Please confirm the deadline and the address(es) tenders should be sent to.",
           "Critical", [{"doc": "Find a Tender notice"}, {"doc": "ITT", "section": "2.2"}, {"doc": "ITT", "section": "2.4"}],
           quote="13 Dec 2026, 23:59 | 11 Dec 2026, 17:00"),
-        q("P4", "Process and deadlines", "Annex I-03 is listed but has not been published. Please could it be issued?",
+        q("P4", "Process and deadlines", "Annex I-03 is listed in the ITT but its scope is unclear. Please confirm what it covers.",
           src=[{"doc": "ITT", "section": "7"}]),
         q("E1", "Eligibility and evaluation", "Please confirm that the intended test is Annual Turnover ÷ Tender Price ≥ 2.",
           "Critical", [{"doc": "ITT", "section": "6.1.1"}]),
@@ -65,7 +65,7 @@ def test_email_c41():
     assert body.startswith("Dear Clare Slightam,\n"), body[:40]
     assert "Sir Roger Manwood's School PSDS4 ASHP Project – ITT ref 25/1250 – Find a Tender notice 108691-2026" in body
     assert "before the clarification deadline of 2 Dec 2026, 17:00" in body and "shared with all tenderers" in body
-    assert "1. Tender process and deadlines\nP1. (Find a Tender notice; ITT 2.2 and 2.4) Please confirm the deadline" in body, body
+    assert "A. Tender process and documents\nP1. (Find a Tender notice; ITT 2.2 and 2.4) Please confirm the deadline" in body, body
     assert "\nE1. (ITT 6.1.1)" in body and "\nT2. (ITT 1.4.2; Annex A 10)" in body
     assert "confirm receipt of this request" in body
     assert body.rstrip().endswith("Kind regards,\nJane Smith\nBid Manager, Acme Heat Ltd\n01234 567890 · jane@acmeheat.co.uk"), body[-120:]
@@ -87,7 +87,7 @@ def test_untick_and_edit_c42():
     rows = co.log_rows(qs)
     assert [r[0] for r in rows] == ["P1", "E1", "T2"], "the log holds the ticked questions"
     assert rows[1][6].startswith("Could the Authority clarify")
-    assert [x["ref"] for x in qs] == ["P1", "P4", "E1", "T1", "T2", "L2"], "refs stay stable through edits"
+    assert [x["ref"] for x in qs] == ["P1", "P4", "E1", "T1", "L2", "T2"], "refs stay stable through edits"
     print("ok: C4.2 unticked and edited questions change the email and the log; refs do not move")
 
 
@@ -131,7 +131,7 @@ def test_portal_text():
     assert len(msgs) > 1 and all(len(m) <= 400 for m in msgs), [len(m) for m in msgs]
     assert msgs[0].startswith("Clarification request – Sir Roger Manwood's School PSDS4 ASHP Project (Ref 25/1250) – part 1 of")
     joined = "\n".join(msgs)
-    assert "1. Tender process" not in joined and all(f"{r}. (" in joined for r in ("P1", "E1", "T2"))
+    assert "A. Tender process" not in joined and all(f"{r}. (" in joined for r in ("P1", "E1", "T2"))
     one = co.portal_messages(a, title=TITLE)
     assert len(one) == 1 and "part" not in one[0].split("\n")[0]
     print("ok: portal text is plain, keeps the refs, and splits at the limit")

@@ -21,113 +21,216 @@ from typing import Any, Callable
 # The coverage checklist: 12 headings, each with the letter its questions are numbered by
 # ---------------------------------------------------------------------------
 
-HEADINGS: list[tuple[str, str]] = [
-    ("Process and deadlines", "P"),
-    ("Eligibility and evaluation", "E"),
-    ("Scope and specification", "T"),
-    ("Technical and design", "T"),
-    ("Site, access and safety", "S"),
-    ("Commercial and pricing", "C"),
-    ("Contract, liability and insurance", "L"),
-    ("Funding or grant conditions", "L"),
-    ("Programme and third-party dependencies", "T"),
-    ("Handover, warranty and maintenance", "H"),
-    ("Social value", "C"),
-    ("Staff transfer (TUPE)", "C"),
+# 8 Dec (Colchester review, rule 3): the questions sit in eleven sections, A to K, numbered within each (A1, A2 ... K5).
+SECTIONS: list[tuple[str, str]] = [
+    ("A", "Tender process and documents"),
+    ("B", "Eligibility (PSQ)"),
+    ("C", "Evaluation"),
+    ("D", "Scope and specification"),
+    ("E", "Quantities and pricing"),
+    ("F", "Contract and risk"),
+    ("G", "Residents, users and access"),
+    ("H", "Health, safety and CDM"),
+    ("I", "Programme and mobilisation"),
+    ("J", "Handover, warranty and compliance"),
+    ("K", "Payment and social value"),
 ]
+HEADINGS: list[tuple[str, str]] = [(name, letter) for letter, name in SECTIONS]
 LETTER = dict(HEADINGS)
-GROUP_TITLE = {"P": "Tender process and deadlines", "E": "Eligibility and evaluation", "T": "Scope and technical",
-               "S": "Site, safety and safeguarding", "C": "Commercial", "L": "Contract, risk and funding",
-               "H": "Handover, warranty and maintenance"}
-GROUP_ORDER = "PETSCLH"
+GROUP_TITLE = {letter: name for letter, name in SECTIONS}
+GROUP_ORDER = "".join(letter for letter, _ in SECTIONS)
+# Analyses saved before 8 Dec were grouped P, E, T, S, C, L, H: their outputs keep those titles
+LEGACY_GROUP_TITLE = {"P": "Tender process and deadlines", "E": "Eligibility and evaluation", "T": "Scope and technical",
+                      "S": "Site, safety and safeguarding", "C": "Commercial", "L": "Contract, risk and funding",
+                      "H": "Handover, warranty and maintenance"}
+LEGACY_GROUP_ORDER = "PETSCLH"
+
+# The packs were first written under twelve headings; each check is filed under its A-K section here, by its words.
+_OLD_TO_SECTION: dict[str, tuple[str, list[tuple[str, str]]]] = {
+    "Process and deadlines": ("A", []),
+    "Eligibility and evaluation": ("B", [(r"weight|scor|word or page|page limit|variant|abnormally low|tie|price/quality", "C")]),
+    "Scope and specification": ("D", [(r"quantit|volume|historic|provisional sum|daywork|pricing schedule|in the fixed price", "E")]),
+    "Technical and design": ("D", [(r"accreditation|registration", "B")]),
+    "Site, access and safety": ("H", [(r"\bcdm\b|asbestos|principal (designer|contractor)|fire", "H"),
+                                      (r"access|hours|occupied|in use|shared|key holding|parking|welfare|storage|deliver|"
+                                       r"dbs|safeguard|segregat|vetting|landscap|gritting", "G")]),
+    "Commercial and pricing": ("E", [(r"payment|invoic|valuation|retention", "K")]),
+    "Contract, liability and insurance": ("F", []),
+    "Funding or grant conditions": ("K", []),
+    "Programme and third-party dependencies": ("I", []),
+    "Handover, warranty and maintenance": ("J", []),
+    "Social value": ("K", []),
+    "Staff transfer (TUPE)": ("F", []),
+}
+
+
+def section_of(old_heading: str, prompt: str = "") -> str:
+    """The A-K section for a check written under one of the old headings (or a heading the AI returned)."""
+    h = str(old_heading or "").strip()
+    if h in LETTER:
+        return LETTER[h]
+    default, rules = _OLD_TO_SECTION.get(h, ("", []))
+    for pattern, letter in rules:
+        if re.search(pattern, prompt or "", re.I):
+            return letter
+    if default:
+        return default
+    low = h.lower()
+    for letter, name in SECTIONS:  # "Eligibility" / "Payment" ... from the AI's own wording
+        if low and (low in name.lower() or name.split()[0].lower().strip(",") in low):
+            return letter
+    return "D"
+
+
+def _to_sections(prompts: dict[str, list[str]]) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for old, items in prompts.items():
+        for item in items:
+            name = GROUP_TITLE[section_of(old, item)]
+            if item not in out.setdefault(name, []):
+                out[name].append(item)
+    return out
+
 
 COMMON = {
-    "Process and deadlines": [
-        "Do the notice and the ITT give the same tender deadline, time and submission address or portal?",
-        "Do they give the same clarification deadline and channel; who is the only permitted contact?",
-        "Is every document listed in the ITT's document register actually published?",
+    "Tender process and documents": [
+        "Do the notice, the ITT and the custom tender details give the same tender deadline, time and submission portal?",
+        "Is the clarification deadline stated, and the only channel and named contact for questions?",
+        "Are site visits or sample properties offered, when, and must they be booked?",
         "Is the procedure (open, competitive flexible, framework call-off, below threshold) stated consistently?",
         "If it is a framework call-off or further competition: which framework and lot must bidders be on?",
-        "Are site visits, interviews or presentations required, when, and are they scored?",
         "Are the submission format, file types, size limits and naming rules stated?",
         "Are tender validity period and the award and contract start dates stated?",
     ],
-    "Eligibility and evaluation": [
-        "Are pass/fail tests (turnover, ratios, credit scores, accreditations) stated so that they can be met as written?",
+    "Eligibility (PSQ)": [
+        "Are the insurance levels required (employer's, public, product liability, professional indemnity for design) "
+        "stated in the PSQ, and must they be held at tender or only at award?",
+        "Are the financial tests (turnover, ratios, credit score) stated so that they can be met as written, and what "
+        "happens if one is not met (parent guarantee, other evidence)?",
         "Is it clear what evidence is accepted for a company without audited accounts or a credit score?",
-        "Are the price/quality split, section weightings and sub-weightings stated, and do the numbers add up?",
-        "Is it clear how item scores (e.g. 0-5) convert to section points and weightings?",
+        "Which accreditations are mandatory (e.g. CHAS/SafeContractor, ISO 9001/14001/45001, trade schemes), and are "
+        "equivalents accepted?",
+        "Are subcontracting, consortium and supply-chain evidence rules stated?",
+        "Are the Procurement Act 2023 exclusion and debarment grounds, and self-cleaning evidence, explained?",
+    ],
+    "Evaluation": [
+        "Are the price/quality split, question weightings and sub-weightings stated, and do the numbers add up?",
+        "Is it clear how item scores (e.g. 0-5) convert to section points, and is there a minimum quality threshold?",
+        "Is it clear how price is scored (lowest price, formula), how abnormally low tenders are handled and how ties are broken?",
         "Are word or page limits, and whether appendices are allowed, stated for each scored question?",
+        "Is social value scored, with what weighting and which measures (e.g. TOMs)?",
         "Are variant or alternative bids allowed, and how are they evaluated against the base bid?",
-        "Is it clear how abnormally low tenders and price ties are handled?",
-        "Are consortium, subcontracting and parent-company-guarantee rules stated?",
     ],
 }
 
 PACKS: dict[str, dict[str, Any]] = {
     "works": {
-        "label": "Construction and building services (works)",
+        "label": "Construction and building works",
         "prompts": {
             "Scope and specification": [
-                "Are condition, asbestos and utility surveys provided, and are they current?",
+                "Are the materials, products and finishes specified, and are named products mandatory or may equivalents be offered?",
+                "Who surveys and measures, and who carries the risk if a measurement is wrong?",
+                "Are making good, builder's work, decoration and removal and disposal of redundant items in scope?",
                 "Where the documents say 'by others', is it clear who the others are and when they do it?",
                 "Does any 'by others' item appear elsewhere as 'the Contractor shall'?",
-                "Must named products or manufacturers be used, or are alternatives allowed (and where)?",
-                "Are quantities, plant sizes and duties stated, and consistent between the specification and drawings?",
-                "Are making good, builder's work, decoration and removal of redundant plant in scope?",
-                "Are provisional sums and daywork rates stated?",
+                "Are planning, conservation-area or listed-building consents in place, and who obtains any still needed?",
+                "Are waste, recycling and site-clearance requirements stated?",
             ],
-            "Technical and design": [
-                "Who designs what, and who carries design liability (including sizing done by the client's consultant)?",
-                "Are design standards, temperatures, noise limits and performance figures stated?",
-                "Are planning or listed-building consents in place, with conditions the Contractor must meet?",
-                "Are controls, metering and remote monitoring connections defined (who provides the network point)?",
-                "Are electrical supply capacity and any upgrade defined?",
+            "Quantities and pricing": [
+                "Are the quantities, property or unit numbers stated, and consistent between the documents?",
+                "Is the pricing basis (lump sum, schedule of rates) stated, and how are items missing from the schedule priced?",
+                "Are daywork, variation and provisional-sum rates stated?",
+                "Is price fixed for the whole term, or is there indexation for extension years?",
+                "Is the stated value annual or for the whole term, and does it include VAT and any fees?",
             ],
-            "Site, access and safety": [
-                "Who are the CDM Principal Designer and Principal Contractor? Are other contractors on site at the same time?",
-                "What working hours, access, deliveries and crane-lift rules apply in an occupied building?",
-                "Which areas stay in use during the works, and what segregation is required?",
-                "What DBS or safeguarding checks apply to operatives on a school or care site?",
-                "Is asbestos known, is a refurbishment survey available before tender, and who pays for removal?",
-                "Are compound, welfare, parking and storage areas provided?",
-            ],
-            "Commercial and pricing": [
-                "Is the pricing schedule complete; how are missing items to be raised and priced?",
-                "Is VAT treatment stated, and is the value given excluding or including VAT?",
-                "Are payment terms, valuations and retention stated?",
-                "Is price fixed for the contract period, or is there fluctuation or indexation?",
-            ],
-            "Contract, liability and insurance": [
-                "Which form of contract and special conditions apply, and are the amendments published?",
-                "Are liquidated damages stated (rate, cap, start date)?",
-                "Is the liability cap stated, and is indirect loss excluded?",
-                "Must the Contractor insure the works, and to what value; are the insurance levels stated?",
+            "Contract and risk": [
+                "Which form of contract applies, are the buyer's amendments published, and does it suit the way the work is called off?",
+                "Are liquidated damages stated (rate, cap, start)?",
+                "Are retention and the defects period stated?",
                 "Is a performance bond or parent company guarantee required?",
+                "Who carries design liability, and is design-and-build or professional indemnity cover needed?",
+                "Are the term, extension mechanism and break options stated?",
             ],
-            "Funding or grant conditions": [
-                "Are grant conditions and deadlines given (for example PSDS), and what happens if completion slips past them?",
-                "What evidence (metering, photographs, certificates) must the Contractor supply for the grant?",
+            "Health, safety and CDM": [
+                "Who are the CDM client, Principal Designer and Principal Contractor?",
+                "Is pre-construction information provided, including asbestos registers and refurbishment/demolition surveys?",
+                "Who pays for asbestos removal or unforeseen conditions found during the works?",
+                "Are scaffolding, access equipment and working-at-height requirements stated?",
+                "Is a design risk assessment provided?",
             ],
-            "Programme and third-party dependencies": [
-                "Do third-party works (DNO, gas, water, telecoms) sit on the critical path, and what happens if they are late?",
-                "Are start, completion and sectional completion dates consistent between the notice and the ITT?",
-                "Are school holidays or other fixed windows required for disruptive work?",
-                "Are long-lead items (heat pumps, switchgear) expected to be ordered before contract?",
+            "Residents, users and access": [
+                "What working hours, deliveries, storage and welfare arrangements apply?",
+                "Which areas stay in use during the works, and what segregation is required?",
+                "What DBS or safeguarding checks apply to operatives?",
             ],
-            "Handover, warranty and maintenance": [
-                "Are testing, commissioning, training and handover documents (O&M, as-builts) defined?",
-                "Are the defects period and retention release stated?",
-                "Are servicing visits and their number defined, and do any overlap?",
-                "Are minimum workmanship and equipment warranty periods stated?",
+            "Programme and mobilisation": [
+                "Are the start date, annual programme volumes and completion dates stated?",
+                "Are manufacturing lead times allowed for, and how and when are orders released?",
+                "Are KPIs and progress reporting required, and how often?",
+                "Do third-party works (DNO, gas, water) sit on the critical path, and what happens if they are late?",
             ],
-            "Social value": [
-                "Is social value scored, with which themes, measures and reporting?",
+            "Handover, warranty and compliance": [
+                "Which Building Regulations sign-offs and certificates must be supplied, and by whom?",
+                "Are product guarantees and workmanship warranties (length, backing, insurance) stated?",
+                "What goes in the handover pack, and is customer-satisfaction evidence required?",
+                "Are defects response times stated?",
+            ],
+            "Payment and social value": [
+                "How are payment applications and valuations made, and what evidence is needed for each property or stage?",
+                "Are payment terms and retention release stated?",
+                "Is registration or reporting through a social value platform required, and who pays its fee?",
+                "Are local labour, apprentices or other social value commitments required?",
             ],
         },
-        "off_topic": r"\btupe\b|staff transfer|\bkpis?\b|key performance indicator|service credit|first[- ]time[- ]fix|"
+        "off_topic": r"\btupe\b|staff transfer|service credit|first[- ]time[- ]fix|"
                      r"governance (board|model|structure)|project board|steering (group|committee)|\bapis?\b|"
-                     r"data quality|data standard|data (owner|ownership|retention)|sprint|agile|user stor",
+                     r"data quality|data standard|data (owner|ownership|retention)|sprint|agile|user stor|"
+                     r"iso ?27001|cyber essentials|encryption|penetration test",
+    },
+    "housing": {
+        "label": "Planned works in occupied homes (social housing)",
+        "prompts": {
+            "Residents, users and access": [
+                "What resident liaison is expected (named liaison officer, letters, notice periods before a visit)?",
+                "What is the no-access procedure, how many attempts are required, and who pays for aborted visits?",
+                "How are vulnerable residents identified and supported, and will the landlord share that information?",
+                "Are leaseholders included, and has any Section 20 consultation been done (or must the contractor support it)?",
+                "Are working hours in occupied homes, protection of furniture and daily clean-up stated?",
+            ],
+            "Quantities and pricing": [
+                "Is a property list with addresses and archetypes (house, flat, block, storeys) provided?",
+                "How many properties or units are expected in each year of the term, and is any volume guaranteed?",
+            ],
+            "Health, safety and CDM": [
+                "Are asbestos surveys provided for each property, and who arranges them for properties without one?",
+                "In blocks, which Building Safety Act duties apply and who is the Accountable Person?",
+            ],
+            "Handover, warranty and compliance": [
+                "Is resident satisfaction measured, and does it affect payment or KPIs?",
+            ],
+        },
+        "off_topic": r"\btupe\b|\bapis?\b|sprint|agile|iso ?27001|cyber essentials",
+    },
+    "windows": {
+        "label": "Windows and doors",
+        "prompts": {
+            "Scope and specification": [
+                "Which window and door types, materials (uPVC, aluminium, timber) and colours are required?",
+                "Which U-values and Part L standard must be met?",
+                "Is PAS 24 or Secured by Design security required for windows and doors?",
+                "Are trickle vents required to meet Part F, and where?",
+                "Are fire-rated flat entrance doors (FD30S) in scope, with what certification and third-party installation scheme?",
+                "Are cills, cavity closers, internal and external making good and redecoration included?",
+            ],
+            "Handover, warranty and compliance": [
+                "Must installations be certified through FENSA or Certass (or an equivalent competent person scheme)?",
+                "What product guarantee is required (e.g. 10 years), and must it be insurance-backed?",
+            ],
+            "Eligibility (PSQ)": [
+                "Is FENSA/Certass membership, or another competent person scheme, a pass/fail requirement?",
+            ],
+        },
+        "off_topic": r"\btupe\b|\bapis?\b|sprint|agile|iso ?27001|cyber essentials",
     },
     "fm": {
         "label": "Facilities management and maintenance services",
@@ -327,6 +430,16 @@ PACKS: dict[str, dict[str, Any]] = {
     },
 }
 
+COMMON = _to_sections(COMMON)
+for _p in PACKS.values():
+    _p["prompts"] = _to_sections(_p["prompts"])
+
+_WINDOWS_WORDS = re.compile(r"\bwindows?\b[^.]{0,40}\bdoors?\b|\bdoors?\b[^.]{0,40}\bwindows?\b|\bglazing\b|\bfenestration\b|"
+                            r"\b(fire|entrance|front) doors?\b", re.I)
+_HOUSING_WORDS = re.compile(r"housing stock|social housing|council (homes|housing|properties|dwellings)|housing association|"
+                            r"\btenanted\b|\bresidents?'? homes|\bleaseholders?\b|\bdwellings\b|occupied (homes|properties|dwellings)|"
+                            r"\bhousing (repairs|maintenance|improvement|programme)|decent homes", re.I)
+_WORKS_WORDS = re.compile(r"\b(works|replacement|refurbish|install|construction|roof|retrofit|repairs?)\b", re.I)
 _LEASE_WORDS = re.compile(r"heads of terms|\blease\b|\blandlord\b|\btenant'?s? (repair|covenant)|rent review", re.I)
 
 
@@ -358,8 +471,14 @@ def choose_packs(cpv: str, title: str = "", description: str = "", doc_text: str
         elif two == "85":
             add("health")
     text = f"{title} {description} {(doc_text or '')[:80000]}"
+    if any(c.startswith(("45421", "44221", "4542113", "4542114")) for c in codes) or _WINDOWS_WORDS.search(f"{title} {description}"):
+        add("works")
+        add("windows")
     if len(set(m.group(0).lower() for m in _LEASE_WORDS.finditer(text))) >= 2 or _LEASE_WORDS.search(f"{title} {description}"):
         add("lease")
+    if ("works" in packs or _WORKS_WORDS.search(f"{title} {description}")) and _HOUSING_WORDS.search(text):
+        add("works")
+        add("housing")
     if not packs:  # no usable CPV: from the words
         low = f"{title} {description}".lower()
         if re.search(r"\b(works|refurbish|install|construction|roof|heat pump|\bashp|\bpsds|boiler|heating|solar|\bev charg|retrofit|decarboni[sz])", low):
@@ -381,8 +500,6 @@ def pack_prompts(packs: list[str]) -> dict[str, list[str]]:
     for p in packs:
         for h, items in PACKS[p]["prompts"].items():
             out[h] += [x for x in items if x not in out[h]]
-    if not any(p in packs for p in ("fm", "health")):
-        out["Staff transfer (TUPE)"] = []
     return out
 
 
@@ -397,7 +514,9 @@ the documents provided, list every question a careful bidder should ask the buye
 3. ask one clear, neutral question that the buyer can answer definitively;
 4. state why the answer changes eligibility, price, programme, score or risk.
 Do not ask for information the documents already give. Do not reveal the bidder's price, solution or strategy; the
-answer will be shared with all bidders. Use the buyer's own terms. Only ask about staff transfer, KPIs, IT integration
+answer will be shared with all bidders. Use the buyer's own terms. Never ask the buyer to provide, issue or publish a
+document the pack refers to (the bidder downloads it from the portal); never assume a contract term, value or date the
+documents do not state (say what they state, e.g. "1 year + 1 + 1"). Only ask about staff transfer, KPIs, IT integration
 or data protection if the documents make them relevant. Return JSON matching the schema."""
 
 SCHEMA = """{"questions": [{"heading": "<one of the headings below>", "priority": "Critical|High|Medium|Low",
@@ -411,7 +530,10 @@ contradiction on deadlines or addresses. High = affects price, programme or scor
 
 CONTRADICTION_RULES = """Find, in the documents below, every place where:
 1. the same fact has different values in different places (dates, times, email addresses, values, durations);
-2. a document is listed in the pack (a document register or list of annexes) but is not among the documents received;
+2. (not a question) a document is listed or referred to in the pack (a document register, a list of annexes, "see the
+   Pricing Document") but is not among the documents received: add it to "missing_documents" as
+   {"name": "its name as the pack gives it", "cited_in": "document and section"} and do NOT write a question about it:
+   the bidder downloads it from the portal;
 3. responsibility conflicts: "by others" in one place, "the Contractor shall" in another;
 4. a named product is required, but alternatives are permitted elsewhere;
 5. a cost is covered by one party in one document and charged to the other in another;
@@ -421,8 +543,9 @@ CONTRADICTION_RULES = """Find, in the documents below, every place where:
 9. the procedure wording conflicts with the procedure type (e.g. "further competition" vs "open competition");
 10. numbering jumps or pages are missing;
 11. the notice's coded data conflicts with the documents (e.g. "Concession" or "not electronic" vs email submission).
-Each finding becomes ONE question that quotes BOTH sources (put both quotes in "quote", separated by " | ") and asks which
-applies or what is meant. Use the JSON schema below, with "rule": <number>. Return {"questions": []} if there are none."""
+Each other finding becomes ONE question that quotes BOTH sources (put both quotes in "quote", separated by " | ") and asks which
+applies or what is meant. Use the JSON schema below, with "rule": <number>, plus "missing_documents": [...].
+Return {"questions": [], "missing_documents": []} if there are none."""
 
 
 def _parse(raw: str) -> dict:
@@ -566,8 +689,10 @@ Return ONLY JSON.{lang_instruction}
         return kind, data
 
     errors: list[BaseException] = []
-    questions: list[dict] = fact_conflict_questions(sheet)
+    from tender_app.clarify_facts import without_form
+    questions: list[dict] = fact_conflict_questions(without_form(sheet or {}))
     nothing: list[str] = []
+    missing: list = []
     failed = 0
     asked_in: dict[str, int] = {}
     nothing_votes: dict[str, int] = {}
@@ -581,12 +706,16 @@ Return ONLY JSON.{lang_instruction}
                     q["origin"] = "contradiction" if kind == "contradiction" else q.get("origin") or "pack_prompt"
                     questions.append(q)
                     asked_in[str(q.get("heading") or "")] = 1
+            for d in data.get("missing_documents") or []:
+                if isinstance(d, (dict, str)):
+                    missing.append(d)
             for h in data.get("nothing_to_ask") or []:
                 if isinstance(h, str):
                     nothing_votes[h] = nothing_votes.get(h, 0) + 1
     # With the pack read in parts, a heading is "nothing to ask" only when no part raised a question under it
     nothing = [h for h in nothing_votes if h not in asked_in] if many else list(nothing_votes)
     return {"questions": questions, "nothing_to_ask": nothing, "headings": headings, "failed": failed, "calls": len(calls),
+            "missing_documents": missing,
             "error": errors[0] if errors else None}
 
 
@@ -629,6 +758,14 @@ def short_doc(name: str) -> str:
         return "ITT"
     m = _DOC_PREFIX.match(n)
     if m and re.search(r"\d", m.group(1)):
+        return m.group(1)
+    # "0509-PA Colchester ... ITT & Bidder Guidance - SVP - PA23 v2" -> "ITT"; "... PSQ - PA23 ..." -> "PSQ"
+    for token in ("ITT", "PSQ", "SQ"):
+        if re.search(rf"(?<![A-Za-z]){token}(?![A-Za-z])", n):
+            return token
+    m = re.search(r"\b(Bidder Response|Form of Tender|Pricing (?:Document|Schedule)|Specification|Preliminaries|Prelims|"
+                  r"Compliance Matrix|Pre-?Construction Information|Design Risk Assessment)\b", n, re.I)
+    if m:
         return m.group(1)
     head = n.split(" - ")[0].strip()
     return head if len(head) <= 40 else head[:40].rsplit(" ", 1)[0]
@@ -816,21 +953,72 @@ def _apply_groups(part: list[dict], groups: list) -> list[dict]:
 
 
 def _letter(q: dict) -> str:
-    h = str(q.get("heading") or "").strip()
-    if h in LETTER:
-        return LETTER[h]
-    low = h.lower()
-    for name, letter in HEADINGS:
-        if name.split()[0].lower() in low:
-            return letter
-    return "T"
+    return section_of(str(q.get("heading") or ""), f"{q.get('question') or ''} {q.get('issue') or ''}")
 
 
-def screen(questions: list[dict], packs: list[str], doc_text: str = "") -> tuple[list[dict], list[dict]]:
-    """Questions with no source in the documents, or outside every chosen pack, are dropped (spec stage 5).
-    Run before the "already answered?" check so that it is not spent on them."""
-    kept, dropped = [], []
+# 8 Dec (Colchester review, rule 1): a document the pack refers to is downloaded by the bidder from the portal, not
+# asked for. A question asking the buyer to provide, issue or publish one is moved to "referenced but not uploaded".
+_DOC_REQUEST = re.compile(
+    r"\b(provide|issue|publish|share|send|supply|upload|make available|release|confirm (?:where|when) .{0,30}(?:available|published))\b"
+    r"[^.?]{0,120}\b(document|schedule|specification|spec\b|pricing|prelim|preliminaries|matrix|drawings?|"
+    r"pre-construction information|\bpci\b|risk assessment|survey report|register|appendix|annex|form of tender|contract)", re.I)
+_DOC_NAME = re.compile(r"[\"'‘“]([^\"'’”]{4,90})[\"'’”]|\b((?:Annex|Appendix|Schedule|Document)\s*[A-Z0-9][\w.-]*)\b"
+                       r"|\b(the )?((?:[A-Z][\w&-]*\s+){0,5}(?:Document|Specification|Preliminaries|Prelims|Matrix|Information|"
+                       r"Assessment|Schedule|Drawings)(?:\s+20\d\d)?)\b")
+
+
+def document_request(q: dict) -> str:
+    """The document a question asks the buyer to provide ('' when it asks something else)."""
+    text = f"{q.get('question') or ''}"
+    if not _DOC_REQUEST.search(text):
+        return ""
+    m = _DOC_NAME.search(text)
+    if not m:
+        return "a referenced document"
+    return " ".join((m.group(1) or m.group(2) or m.group(4) or "").split()) or "a referenced document"
+
+
+def split_document_requests(questions: list[dict], missing: list[dict] | None = None) -> tuple[list[dict], list[dict]]:
+    """(questions, missing documents): requests for a document leave the question list (spec Block 1, test 1.2)."""
+    out_docs: list[dict] = []
+    seen: set[str] = set()
+    for d in missing or []:
+        name = " ".join(str((d or {}).get("name") or "").split()) if isinstance(d, dict) else " ".join(str(d).split())
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            out_docs.append({"name": name, "cited_in": str((d or {}).get("cited_in") or "") if isinstance(d, dict) else ""})
+    kept = []
     for q in questions:
+        name = document_request(q)
+        if not name:
+            kept.append(q)
+            continue
+        if name.lower() not in seen and name != "a referenced document":
+            seen.add(name.lower())
+            out_docs.append({"name": name, "cited_in": reference_of(q)})
+    return kept, out_docs
+
+
+def not_covered(received: list[str] | None) -> str:
+    names = []
+    for n in received or []:
+        short = short_doc(n)
+        if short and short not in names:
+            names.append(short)
+    return "Not covered in: " + ", ".join(names[:8]) if names else ""
+
+
+def screen(questions: list[dict], packs: list[str], doc_text: str = "",
+           received: list[str] | None = None) -> tuple[list[dict], list[dict]]:
+    """Questions outside every chosen pack are dropped (spec stage 5). A question on a checklist topic the pack is silent
+    on is kept, cited "Not covered in: ITT, PSQ ..." (Colchester review, rule 4); with no list of the documents read, a
+    question with no source is still dropped. Run before the "already answered?" check so that it is not spent on them."""
+    kept, dropped = [], []
+    silent = not_covered(received)
+    for q in questions:
+        if not has_source(q) and silent and str(q.get("heading") or "") in LETTER and q.get("origin") != "contradiction":
+            q["source"] = [silent]
+            q["not_covered"] = True
         if not has_source(q):
             dropped.append({"question": q.get("question", ""), "reason": "no source in the documents"})
         elif off_topic(q, packs, doc_text):
@@ -840,21 +1028,26 @@ def screen(questions: list[dict], packs: list[str], doc_text: str = "") -> tuple
     return kept, dropped
 
 
-def finalise(questions: list[dict], packs: list[str], doc_text: str = "") -> dict[str, Any]:
-    """Drop unsourced and off-pack questions, merge duplicates, rank, number by group and mark the top ten.
-    Returns {"questions": [...], "dropped": [{"question", "reason"}]}."""
-    kept, dropped = screen(questions, packs, doc_text)
+def finalise(questions: list[dict], packs: list[str], doc_text: str = "", received: list[str] | None = None,
+             missing: list[dict] | None = None) -> dict[str, Any]:
+    """Drop unsourced and off-pack questions, move document requests to "missing documents", merge duplicates, rank,
+    number by section (A1 ... K5) and mark the top ten.
+    Returns {"questions": [...], "dropped": [{"question", "reason"}], "missing_documents": [...], "priority_note": str}."""
+    kept, dropped = screen(questions, packs, doc_text, received)
+    kept, missing_docs = split_document_requests(kept, missing)
     kept = merge_duplicates(kept)
     for q in kept:
         p = str(q.get("priority") or "Medium").capitalize()
         q["priority"] = p if p in ("Critical", "High", "Medium", "Low") else "Medium"
-        if q.get("origin") == "contradiction" and _letter(q) == "P":
+        if q.get("origin") == "contradiction" and _letter(q) == "A":
             q["priority"] = "Critical"  # any contradiction on deadlines or addresses (spec stage 6)
         q["group"] = _letter(q)
         q["group_title"] = GROUP_TITLE[q["group"]]
         q["reference"] = reference_of(q)
         q["bid_impact"] = q.get("why_it_matters") or q.get("bid_impact") or ""
         q["category"] = q.get("heading") or q["group_title"]
+
+    priority_note = balance_priorities(kept)
 
     def order(q):
         return (_RANK[q["priority"].lower()], q.get("origin") != "contradiction")
@@ -870,7 +1063,27 @@ def finalise(questions: list[dict], packs: list[str], doc_text: str = "") -> dic
     final = sorted(kept, key=lambda q: (GROUP_ORDER.index(q["group"]), int(q["ref"][1:])))
     for i, q in enumerate(final, 1):
         q["no"] = i
-    return {"questions": final, "dropped": dropped}
+    return {"questions": final, "dropped": dropped, "missing_documents": missing_docs, "priority_note": priority_note}
+
+
+def balance_priorities(questions: list[dict]) -> str:
+    """Critical means "can't price, or a pass/fail risk" (Colchester review, rule 7). When more than a third are Critical,
+    the ones that are neither a contradiction nor about eligibility, the deadline or evaluation become High, the most
+    specific (cited) first kept. Returns a note when it had to do so."""
+    n = len(questions)
+    crit = [q for q in questions if q["priority"] == "Critical"]
+    limit = max(1, n // 3)
+    if n < 6 or len(crit) <= limit:  # a short list of genuinely critical points is left alone
+        return ""
+    keep_first = sorted(crit, key=lambda q: (q.get("origin") != "contradiction", q["group"] not in "AB", q.get("not_covered", False)))
+    for q in keep_first[limit:]:
+        if q.get("origin") == "contradiction":
+            continue
+        q["priority"] = "High"
+        q["priority_lowered"] = True
+    still = sum(1 for q in questions if q["priority"] == "Critical")
+    return (f"{len(crit)} of {n} questions were marked Critical; {len(crit) - still} were lowered to High so that Critical "
+            "stays for what you cannot price or could fail on.")
 
 
 def coverage(questions: list[dict], nothing_to_ask: list[str], headings: dict[str, list[str]],
@@ -888,16 +1101,23 @@ def coverage(questions: list[dict], nothing_to_ask: list[str], headings: dict[st
     return out
 
 
-def summary_text(questions: list[dict], cov: list[dict], packs: list[str], notice_only: bool) -> str:
+def summary_text(questions: list[dict], cov: list[dict], packs: list[str], notice_only: bool,
+                 missing: list[dict] | None = None) -> str:
     n = len(questions)
     contra = sum(1 for q in questions if q.get("origin") == "contradiction")
     crit = sum(1 for q in questions if q.get("priority") == "Critical")
     groups = len({q.get("group") for q in questions})
     labels = " and ".join(PACKS[p]["label"] for p in packs)
-    text = (f"{n} question{'s' if n != 1 else ''} across {groups} group{'s' if groups != 1 else ''}, "
+    covered = sum(1 for c in cov if c.get("count") or c.get("status") == "nothing to ask")
+    text = (f"{n} question{'s' if n != 1 else ''} across {groups} section{'s' if groups != 1 else ''} "
+            f"(sections covered {covered}/{len(cov)}), "
             f"checked against the {labels} pack{'s' if len(packs) > 1 else ''}. "
             f"{contra} come{'s' if contra == 1 else ''} from contradictions between documents; {crit} "
             f"{'is' if crit == 1 else 'are'} critical. The ten marked \"Send first\" matter most.")
+    if missing:
+        text = (f"Partial: {len(missing)} referenced document{'s are' if len(missing) != 1 else ' is'} missing "
+                f"({', '.join(d['name'] for d in missing[:6])}{' …' if len(missing) > 6 else ''}). Upload "
+                f"{'them' if len(missing) != 1 else 'it'} for a complete analysis. ") + text
     if notice_only:
         text += (" Only the notice could be read, so there are fewer questions than the full tender pack would give: "
                  "upload the pack for a full analysis.")
@@ -919,16 +1139,28 @@ def align_count(text: str, n: int) -> str:
     return (f"{n} {word} listed. " + text).strip()
 
 
+def is_legacy(questions: list[dict]) -> bool:
+    """Grouped the pre-8 Dec way (P, E, T, S, C, L, H)? A saved analysis keeps its own groups and titles."""
+    groups = [q.get("group") for q in questions]
+    if not groups or not all(g in LEGACY_GROUP_TITLE for g in groups):
+        return False
+    if any(g in "PTSL" for g in groups):
+        return True
+    return any(q.get("group_title") == LEGACY_GROUP_TITLE[q["group"]] for q in questions)
+
+
 def letter_body(questions: list[dict]) -> list[str]:
     """The questions for the email: under group headings, numbered by ref, the source in brackets first (spec section 6)."""
     lines: list[str] = []
     n = 0
-    for g in GROUP_ORDER:
+    legacy = is_legacy(questions)
+    order, titles = (LEGACY_GROUP_ORDER, LEGACY_GROUP_TITLE) if legacy else (GROUP_ORDER, GROUP_TITLE)
+    for g in order:
         group = [q for q in questions if q.get("group") == g]
         if not group:
             continue
         n += 1
-        lines.append(f"{n}. {GROUP_TITLE[g]}")
+        lines.append(f"{g}. {titles[g]}" if not legacy else f"{n}. {titles[g]}")
         for q in group:
             src = q.get("reference") or ""
             text = q.get("question", "")

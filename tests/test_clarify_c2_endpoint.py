@@ -57,15 +57,15 @@ def fake_ai(system="", user="", **kw):
              "source": [{"doc": "ITT", "section": "1.4.2", "page": 3}]},
         ]})
     assert "You are a UK public-sector bid manager" in user, user[:80]  # a pack call
-    if "## Contract, liability and insurance" in user:
+    if "## Contract and risk" in user:
         return json.dumps({"questions": [
-            {"heading": "Contract, liability and insurance", "priority": "Critical",
+            {"heading": "Contract and risk", "priority": "Critical",
              "question": "Please confirm the liquidated damages rate and cap.", "source": [{"doc": "ITT", "section": "3.4"}]},
-            {"heading": "Contract, liability and insurance", "priority": "High",
+            {"heading": "Contract and risk", "priority": "High",
              "question": "Will TUPE apply to the school's site staff?", "source": [{"doc": "ITT", "section": "3.9"}]},
-            {"heading": "Contract, liability and insurance", "priority": "High",
+            {"heading": "General", "priority": "High",
              "question": "Please confirm the warranty bond amount.", "source": []},
-        ], "nothing_to_ask": ["Funding or grant conditions"]})
+        ], "nothing_to_ask": ["Payment and social value"]})
     return json.dumps({"questions": [], "nothing_to_ask": []})
 
 
@@ -113,25 +113,25 @@ def main():
         assert w["channel"]["addresses"] == ["contracts@reenergisegroup.com"]
         qs = [q["question"] for q in a["questions_table"]]
         assert len(qs) == 2 and "clarification deadline" in qs[0] and qs[1] == "Please confirm the liquidated damages rate and cap.", qs
-        assert [(q["no"], q["ref"]) for q in a["questions_table"]] == [(1, "P1"), (2, "L1")]
+        assert [(q["no"], q["ref"]) for q in a["questions_table"]] == [(1, "A1"), (2, "F1")]
         assert all(q["send_first"] for q in a["questions_table"])
         # C3: the packs, the coverage list, and what was dropped
         assert [x["id"] for x in a["packs"]] == ["works"], a["packs"]
         cov = {c["heading"]: c for c in a["coverage"]}
-        assert cov["Funding or grant conditions"]["status"] == "nothing to ask" and "Staff transfer (TUPE)" not in cov
-        assert cov["Contract, liability and insurance"]["count"] == 1
+        assert cov["Payment and social value"]["status"] == "nothing to ask" and "Staff transfer (TUPE)" not in cov
+        assert cov["Contract and risk"]["count"] == 1
         reasons = sorted(d["reason"] for d in a["dropped"])
         assert reasons == ["no source in the documents", "outside this tender's sector"], a["dropped"]
-        assert a["send_first"] == ["P1", "L1"] and "checklist" not in a
-        assert "2 questions across 2 groups" in a["executive_summary"], a["executive_summary"]
+        assert a["send_first"] == ["A1", "F1"] and "checklist" not in a
+        assert "2 questions across 2 sections" in a["executive_summary"], a["executive_summary"]
         avoid = {x["question"]: x for x in a["questions_to_avoid"]}
         assert "Please confirm the payment terms." in avoid and "Who installs the network upgrade?" in avoid, avoid
         assert a["answered_check"] == {"checked": 4, "dropped": 2, "already_asked": 0, "against_documents": True}, a["answered_check"]
         assert a["priority_questions"]["critical"] == qs and not a["priority_questions"]["high"], "counts match the list"
-        assert "1. Tender process and deadlines" in a["final_draft"] and "\nL1. (ITT 3.4) Please confirm the liquidated" in a["final_draft"]
+        assert "A. Tender process and documents" in a["final_draft"] and "\nF1. (ITT 3.4) Please confirm the liquidated" in a["final_draft"]
         assert a["final_draft"].startswith("To: contracts@reenergisegroup.com"), a["final_draft"][:120]
         assert "Dear Clare Slightam," in a["final_draft"] and "[Legal]" not in a["final_draft"]
-        assert a["mode"] == "assumptions" and "(ref P1). We assume item" in a["assumptions_draft"], a.get("assumptions_draft")
+        assert a["mode"] == "assumptions" and "(ref A1). We assume item" in a["assumptions_draft"], a.get("assumptions_draft")
         assert "Ref 25/1250" in a["assumptions_draft"]
         assert "_documents" not in a["pack"] and "_facts" not in a["pack"], "the pack text is not saved"
         assert "contracts@reenergisegroup.com" in a["submission_instructions"]["where_to_submit"]

@@ -18,7 +18,8 @@ import re
 from datetime import date
 from typing import Any, Callable
 
-from tender_app.clarify_packs import GROUP_ORDER, GROUP_TITLE, _key_words, reference_of, short_cite
+from tender_app.clarify_packs import (GROUP_ORDER, GROUP_TITLE, LEGACY_GROUP_ORDER, LEGACY_GROUP_TITLE, _key_words,
+                                      is_legacy, reference_of, short_cite)
 
 STATUSES = ("draft", "sent", "answered")
 LOG_COLUMNS = ["Ref", "Priority", "Category", "Document", "Section / page", "What the documents say", "Question",
@@ -178,11 +179,28 @@ def _line(q: dict) -> str:
 
 
 def _grouped(questions: list[dict]) -> list[tuple[str, list[dict]]]:
+    """[(heading line, questions)]: "A. Tender process and documents" ... (8 Dec); an analysis saved with the older
+    groups (P, E, T ...) keeps its titles, numbered 1, 2 ...; one from before the packs is one list."""
+    if is_legacy(questions):
+        groups = [(LEGACY_GROUP_TITLE[g], [q for q in questions if q["group"] == g]) for g in LEGACY_GROUP_ORDER
+                  if any(q["group"] == g for q in questions)]
+        return [(f"{n}. {t}", qs) for n, (t, qs) in enumerate(groups, 1)]
     if all(q.get("group") in GROUP_TITLE for q in questions):
-        return [(GROUP_TITLE[g], [q for q in questions if q["group"] == g]) for g in GROUP_ORDER
+        return [(f"{g}. {GROUP_TITLE[g]}", [q for q in questions if q["group"] == g]) for g in GROUP_ORDER
                 if any(q["group"] == g for q in questions)]
     # an analysis from before the packs: one list, as numbered
     return [("Questions", questions)] if questions else []
+
+
+def reference_from_names(names: list[str]) -> str:
+    """'0509-PA' when the buyer's files share it ('0509-PA ... ITT ....docx', '0509-PA ... PSQ ....docx')."""
+    counts: dict[str, int] = {}
+    for n in names or []:
+        m = re.match(r"\s*([A-Za-z]{0,6}\d[\w/.]*(?:-[A-Za-z0-9]+)*)", str(n))
+        if m and len(m.group(1)) >= 3:
+            counts[m.group(1)] = counts.get(m.group(1), 0) + 1
+    best = max(counts.items(), key=lambda kv: kv[1], default=("", 0))
+    return best[0] if best[1] >= 2 else ""
 
 
 def sign_off(sender: dict | None, company: str) -> list[str]:
@@ -200,7 +218,8 @@ def email(analysis: dict, *, title: str, company: str, sender: dict | None = Non
     ch = window.get("channel") or {}
     title = tidy_name(title)
     ref = first_value(analysis, "buyer_reference")
-    sref = short_reference(analysis)
+    sref = short_reference(analysis) or reference_from_names(analysis.get("documents_read") or [])
+    ref = ref or sref
     notice = notice_number(analysis)
     batch = next_batch(analysis.get("questions_table") or [])
     to = ", ".join(ch.get("addresses") or []) if ch.get("kind") == "email" else ""
@@ -213,8 +232,8 @@ def email(analysis: dict, *, title: str, company: str, sender: dict | None = Non
              "We are preparing a tender for the above and would be grateful for clarification on the points below"
              + (f", submitted before the clarification deadline of {deadline}." if deadline else ".")
              + " We understand that questions and responses may be anonymised and shared with all tenderers.", ""]
-    for n, (heading, group) in enumerate(_grouped(questions), 1):
-        lines.append(f"{n}. {heading}")
+    for heading, group in _grouped(questions):
+        lines.append(heading)
         lines += [_line(q) for q in group]
         lines.append("")
     lines += ["We would be grateful if you could confirm receipt of this request.", ""] + sign_off(sender, company)
