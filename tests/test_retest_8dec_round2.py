@@ -106,9 +106,47 @@ def test_tupe_kept_when_the_itt_raises_it():
     print("ok: TUPE is asked when the ITT raises it, and the drop reason says why otherwise")
 
 
+INSURANCE_TEXT = """Employer's (Compulsory) Liability Insurance* = £10m
+*There is a legal requirement for certain employers to hold Employer's (Compulsory) Liability Insurance of £5 million as a minimum.
+Public Liability Insurance = £10m
+Professional Indemnity Insurance = £5m
+"""
+
+
+def test_legal_minimum_footnote_is_not_a_question():
+    qs = [{"question": "Is Employer's Liability insurance required at £10m or £5m?"},
+          {"question": "Is Professional Indemnity £5m per claim or in aggregate?"}]
+    kept, answered = cp.drop_legal_minimum_misreads(qs, INSURANCE_TEXT)
+    assert [q["question"] for q in kept] == ["Is Professional Indemnity £5m per claim or in aggregate?"]
+    assert "£10m" in answered[0]["answer"] and "legal minimum" in answered[0]["answer"]
+    print("ok: the £5m legal-minimum footnote does not make an EL question")
+
+
+TIMETABLE_TEXT = """Milestones | Date
+Issue of PSQ/ ITT | 19th December 26
+Deadline for receipt of Bidder Clarification questions | 11th December 26
+Deadline for receipt of PSQ/ ITT from Bidders | 12:00 (noon) 18th December 26
+Earliest issue of Formal Acceptance of Offer | 15th February 27
+"""
+
+
+def test_timetable_clash_says_why():
+    vague = [{"heading": "Tender process and documents", "question": "Please confirm the correct issue date of the PSQ/ITT"}]
+    assert cp.ask_timetable_clash(vague, TIMETABLE_TEXT) == []
+    assert "19 December 2026" in vague[0]["question"] and "18 December 2026 deadline for returns" in vague[0]["question"]
+    added = cp.ask_timetable_clash([], TIMETABLE_TEXT)
+    assert len(added) == 1 and added[0]["quote"].startswith("Issue of PSQ/ ITT")
+    ok = TIMETABLE_TEXT.replace("19th December 26", "1st December 26")
+    assert cp.ask_timetable_clash([], ok) == []
+    fin = cp.finalise([], ["works"], TIMETABLE_TEXT)
+    assert any("deadline for returns" in q["question"] for q in fin["questions"])
+    print("ok: the timetable clash is asked and says why")
+
+
 if __name__ == "__main__":
     for fn in (test_one_route_is_not_a_contradiction, test_questions_about_missing_documents_wait,
                test_must_ask_points_are_raised_every_run, test_job_title_from_company_text,
-               test_already_answered_list_is_tidy, test_tupe_kept_when_the_itt_raises_it):
+               test_already_answered_list_is_tidy, test_tupe_kept_when_the_itt_raises_it,
+               test_legal_minimum_footnote_is_not_a_question, test_timetable_clash_says_why):
         fn()
     print("ALL PASSED")

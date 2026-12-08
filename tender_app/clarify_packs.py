@@ -1483,6 +1483,133 @@ def must_ask(questions: list[dict], packs: list[str], doc_text: str, also: list[
     return out
 
 
+# Round 2 (8 Dec), run 1 asked "Is EL insurance £10m or £5m?": the documents ask for £10m, and £5m is the legal
+# minimum named in a footnote. A question that offers two amounts, one of them only ever a legal minimum in the
+# documents, is answered by the documents.
+_MONEY = re.compile(r"£\s?(\d+(?:[.,]\d+)?)\s*(m\b|million|k\b|thousand)?", re.I)
+_LEGAL_MIN = re.compile(r"(?:legal|statutory|by law|law requires|legislation)[^.\n]{0,160}minimum|minimum[^.\n]{0,160}(?:legal|statutory|by law)", re.I)
+
+
+def _amount(num: str, unit: str | None) -> float:
+    v = float(num.replace(",", ""))
+    u = (unit or "").lower()
+    return v * 1_000_000 if u.startswith("m") else v * 1_000 if u.startswith(("k", "t")) else v
+
+
+def _pounds(v: float) -> str:
+    return f"£{v / 1_000_000:g}m" if v >= 1_000_000 else f"£{v:,.0f}"
+
+
+_INSURANCE_KIND = re.compile(r"employer|public|product|professional|motor|contract works|contractor.?s all risk", re.I)
+
+
+def drop_legal_minimum_misreads(questions: list[dict], doc_text: str) -> tuple[list[dict], list[dict]]:
+    """(kept, answered). Answered items carry "answered_in" and "answer" for the "Already answered" list. The amounts
+    are compared within one kind of cover: PI at £5m does not make £5m an Employer's Liability requirement."""
+    lines = [" ".join(x.split()) for x in re.split(r"\n+|(?<=[.!?])\s+", doc_text or "") if _MONEY.search(x)]
+    kept, answered = [], []
+    for q in questions:
+        qt = str(q.get("question") or "")
+        kind = _INSURANCE_KIND.search(qt)
+        amounts: list[float] = []
+        for m in _MONEY.finditer(qt):
+            a = _amount(m.group(1), m.group(2))
+            if a not in amounts:
+                amounts.append(a)
+        if kind and len(amounts) == 2 and re.search(r"\bor\b|which", qt, re.I):
+            word = kind.group(0).lower()[:8]
+            minimums: set[float] = set()
+            required: dict[float, str] = {}
+            for line in lines:
+                if word not in line.lower():
+                    continue
+                found = [_amount(m.group(1), m.group(2)) for m in _MONEY.finditer(line)]
+                if _LEGAL_MIN.search(line):
+                    minimums.update(found)
+                else:
+                    for a in found:
+                        required.setdefault(a, line[:160])
+            low = [a for a in amounts if a in minimums and a not in required]
+            high = [a for a in amounts if a in required]
+            if low and high:
+                answered.append({**q, "answered_in": "the tender documents",
+                                 "answer": f"The documents require {_pounds(high[0])} ({required[high[0]]}). "
+                                           f"{_pounds(low[0])} is only the legal minimum named in a footnote."})
+                continue
+        kept.append(q)
+    return kept, answered
+
+
+# Round 2 (8 Dec): the timetable gives the PSQ/ITT issue date (19 Dec) after the deadline for returns (18 Dec), and the
+# question asked was only "Please confirm the correct issue date of the PSQ/ITT", without saying why.
+_MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+_TT_DATE = re.compile(r"(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+(\d{4}|\d{2})\b", re.I)
+
+
+def _tt_date(s: str):
+    m = _TT_DATE.search(s or "")
+    if not m:
+        return None
+    y = int(m.group(3))
+    y = y + 2000 if y < 100 else y
+    try:
+        import datetime as _dt
+        return _dt.date(y, _MONTHS[m.group(2).lower()[:3]], int(m.group(1)))
+    except ValueError:
+        return None
+
+
+def _nice(d) -> str:
+    return f"{d.day} {d.strftime('%B %Y')}"
+
+
+def timetable_clash(doc_text: str) -> dict | None:
+    """The documents' timetable with the issue of the tender after the deadline for returns, or None."""
+    issue = ret = clar = None
+    for line in (doc_text or "").splitlines():
+        if "|" not in line:
+            continue
+        label, _, rest = line.partition("|")
+        d = _tt_date(rest)
+        if not d:
+            continue
+        lab = label.lower()
+        if re.search(r"clarification", lab):
+            clar = clar or (label.strip(), d, line.strip())
+        elif re.search(r"\bissue of\b|\bpublication of\b|(?:itt|tender|psq) (?:issued|published)", lab) and not re.search(r"accept|award|contract|notif", lab):
+            issue = issue or (label.strip(), d, line.strip())
+        elif re.search(r"deadline for (?:receipt|return|submission)|tender return|return of|submission (?:deadline|of (?:bids|tenders))", lab):
+            ret = ret or (label.strip(), d, line.strip())
+    if not (issue and ret and issue[1] > ret[1]):
+        return None
+    extra = f" and after the {_nice(clar[1])} deadline for clarification questions" if clar and issue[1] > clar[1] else ""
+    question = (f"The procurement timetable gives the issue of the PSQ/ITT as {_nice(issue[1])}, after the "
+                f"{_nice(ret[1])} deadline for returns{extra}. Please confirm the correct dates for the issue, the "
+                f"clarification deadline and the return deadline.")
+    return {"question": question, "quote": issue[2].replace(" | ", ": "),
+            "why_it_matters": "If the deadline is earlier than the documents' own issue date, bidders cannot tell how long "
+                              "they have to prepare and ask questions, or which date the buyer will enforce."}
+
+
+_TT_COVERED = re.compile(r"issue date|date of issue|issue of (?:the )?(?:PSQ|ITT|tender)|timetable|(?:PSQ|ITT)[^?]{0,40}issued", re.I)
+
+
+def ask_timetable_clash(questions: list[dict], doc_text: str, also: list[dict] | None = None) -> list[dict]:
+    """Rewrites a vague question on the clash so it says why; adds one when none covers it. Returns what to add."""
+    clash = timetable_clash(doc_text)
+    if not clash:
+        return []
+    for q in list(questions) + list(also or []):
+        if _TT_COVERED.search(f"{q.get('question') or ''} {q.get('issue') or ''}"):
+            q["question"] = clash["question"]
+            q["why_it_matters"] = clash["why_it_matters"]
+            if not q.get("quote"):
+                q["quote"] = clash["quote"]
+            return []
+    return [{"heading": "Tender process and documents", "priority": "High", "question": clash["question"],
+             "why_it_matters": clash["why_it_matters"], "quote": clash["quote"], "origin": "pack_check", "source": []}]
+
+
 def finalise(questions: list[dict], packs: list[str], doc_text: str = "", received: list[str] | None = None,
              missing: list[dict] | None = None, documents: list[dict] | None = None,
              uploads_only: bool = False) -> dict[str, Any]:
@@ -1495,6 +1622,7 @@ def finalise(questions: list[dict], packs: list[str], doc_text: str = "", receiv
     kept, held = hold_for_missing(kept, missing_docs)
     kept = merge_duplicates(kept)
     kept += must_ask(kept, packs, doc_text, held)
+    kept += ask_timetable_clash(kept, doc_text, held)
     tidy_citations(kept, received, documents)
     for q in kept:
         p = str(q.get("priority") or "Medium").capitalize()

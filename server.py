@@ -7542,9 +7542,10 @@ Extract and return this JSON:
                                          provider=_s1_creds[0], api_key=_s1_creds[1], model=_s1_creds[2]))
                 deduped_q = checked["kept"]
                 deduped_q, _route_same = clarify_facts.drop_false_route_contradictions(deduped_q, fact_sheet)
+                deduped_q, _legal_min = clarify_packs.drop_legal_minimum_misreads(deduped_q, doc_text or "")
                 answered_list = [a for a in (analysis.get("questions_to_avoid") or []) if isinstance(a, dict)]
                 analysis["questions_to_avoid"] = clarify_packs.tidy_answered(
-                    answered_list + already_asked + checked["answered"] + _route_same,
+                    answered_list + already_asked + checked["answered"] + _route_same + _legal_min,
                     [d.get("name", "") for d in (pack_view.get("documents") or []) if d.get("name")] or list(doc_names or []))
                 analysis["answered_check"] = {"checked": checked["checked"] + len(already_asked),
                                               "dropped": len(checked["answered"]) + len(already_asked),

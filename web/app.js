@@ -32606,13 +32606,18 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
 // The existing overlays keep their content and logic (see workspace.css); this adds one header with the tender and four tabs.
 (function () {
   // 8 Dec re-test T3: the Summary tab runs as soon as it opens, so its cost is on the tab
-  function wsTabCost(view) {
+  // The tab's tooltip. The prices can arrive after the header is drawn, so it is filled again on hover (round 2: the
+  // Summary tab showed an empty tooltip).
+  function wsTabHow(view) {
     const kind = { summary: "summary", clarifications: "analyse", bid: "proposal" }[view];
     const cost = kind && typeof creditCostText === "function" ? creditCostText(kind) : "";
-    if (!cost) return "";
-    const how = view === "summary" ? `Opening the Summary uses ${cost} the first time; a saved Summary is shown again free.`
-      : `A run here uses ${cost}; opening the page is free.`;
-    return ` title="${esc(how)}"`;
+    if (view === "summary") return cost ? `Opening the Summary uses ${cost} the first time; a saved Summary is shown again free.`
+      : "The tender's key facts, fit and deadlines. A saved Summary is shown again free.";
+    if (view === "analysis") return "A deeper read of the tender documents, section by section.";
+    return cost ? `A run here uses ${cost}; opening the page is free.` : "Opening the page is free; you are told the cost before a run.";
+  }
+  function wsTabCost(view) {
+    return ` title="${esc(wsTabHow(view))}"`;
   }
   const VIEWS = [
     ["summary", "Summary", "btnSummary"],
@@ -32712,6 +32717,7 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
         ${VIEWS.map(v => `<button type="button" class="ws-tab" role="tab" data-ws-view="${v[0]}" aria-selected="${v[0] === view}"${wsTabCost(v[0])}>${v[1]}</button>`).join("")}
       </div>`;
     bar.querySelector("[data-ws-back]").addEventListener("click", () => closeOverlay(overlay.id));
+    bar.querySelectorAll("[data-ws-view]").forEach(b => b.addEventListener("mouseenter", () => { b.setAttribute(b.hasAttribute("title") ? "title" : "data-tip", wsTabHow(b.dataset.wsView)); }));
     bar.querySelectorAll("[data-ws-view]").forEach(b => b.addEventListener("click", () => {
       if (b.dataset.wsView !== view) openView(b.dataset.wsView, overlay.id);
     }));
