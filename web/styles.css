@@ -14872,3 +14872,10 @@ th.col-select input, .result-select {
 .ws-count { font-size: 11px; font-weight: 700; color: var(--muted); background: var(--bg); border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; letter-spacing: 0; }
 .ws-fold.ws-extra { padding: 0; margin-top: 8px; }
 .ws-fold.ws-extra > summary { padding: 11px 14px; }
+
+/* 8 Dec re-test T4: a long list (12 missing documents) scrolls inside the dialog instead of being cut to 10 */
+#customConfirmMessage { max-height: 60vh; overflow-y: auto; }
+.td-hero__edit { display: block; margin-top: 4px; padding: 0; border: 0; background: none; color: var(--primary, #2563eb);
+  font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: underline; }
+.td-hero__edit:hover { opacity: .8; }
+.hs-row__company { font-weight: 500; color: var(--text-muted, #64748b); }

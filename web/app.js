@@ -8853,6 +8853,26 @@ async function loadDetails(row) {
   const btnD = $("btnDeepAnalysis");
   if (btnD) btnD.disabled = true;
 
+  const enableRunButtons = () => ["btnAnalyse", "btnSummary", "btnReadyBid", "btnDeepAnalysis"].forEach(id => { const b = $(id); if (b) b.disabled = false; });
+  // 8 Dec re-test T2: a custom tender has no notice to fetch (GET /api/tender/custom/... is a 404, which left every run
+  // button disabled when it was opened from the Pipeline). Its details are kept with the tender: show those.
+  if (isCustomTender(row)) {
+    await hydrateCustomTender(row);
+    if (state.activeKey !== key) return;
+    window._detailRow = row;
+    $("details").innerHTML = detailsHeroHtml(row) + getDeadlinePassedBannerHtml(row) + fitPanelHtml(row) + trackPanelHtml(row) + renderSnippetDetails(row);
+    bindTrackPanelNotes(row);
+    enableRunButtons();
+    syncExpandActionButtons();
+    renderRows();
+    if (!$("expandModal")?.classList.contains("hidden")) {
+      const dest = $("expandDetails");
+      if (dest) dest.innerHTML = $("details").innerHTML;
+    }
+    if (state.autoExpandDetails) { state.autoExpandDetails = false; openExpandModal(); }
+    return;
+  }
+
   let url;
   const langParam = state.lang ? `?lang=${state.lang}` : "";
   if (source === "etenders_ie" && rid) {
@@ -8881,6 +8901,7 @@ async function loadDetails(row) {
         btnTab.href = fallbackUrl;
         btnTab.classList.remove("hidden");
       }
+      enableRunButtons();
       syncExpandActionButtons();
       renderRows();
       if (!$("expandModal")?.classList.contains("hidden")) {
@@ -9602,7 +9623,8 @@ function detailsHeroHtml(row) {
     ${auth && auth !== "Not available" ? `<div class="td-hero__auth">${esc(displayName(auth))}</div>` : ""}
     ${linkedHtml}
     <div class="td-hero__cards">
-      <div class="td-hero__card"><small>TIMING</small><b>${esc(timing)}</b></div>
+      <div class="td-hero__card"><small>TIMING</small><b>${esc(timing)}</b>${isCustomTender(row) && !isAwardNotice(row)
+        ? `<button type="button" class="td-hero__edit" data-edit-deadline title="Correct the deadline of this tender: the date you enter is used everywhere from now on">Change deadline</button>` : ""}</div>
       <div class="td-hero__card"><small>FIT</small><b>${esc(fit)}</b></div>
     </div>
   </div>`;
@@ -11528,10 +11550,52 @@ async function hydrateCustomTender(row) {
     const blank = v => v == null || /^\s*(—|-|n\/a|unknown)?\s*$/i.test(String(v));
     Object.entries(data.row || {}).forEach(([k, v]) => { if (blank(row[k]) && !blank(v)) row[k] = v; });
     const r = data.row || {};
-    if (r.deadline_source === "documents") applyKeptDeadline(row, { value: r.submission_deadline, source: "documents", form: r.form_deadline });
+    // the date kept with the tender wins over the copy on a Pipeline card or a History row (8 Dec re-test T6)
+    if (r.submission_deadline) applyKeptDeadline(row, r.deadline_source === "documents"
+      ? { value: r.submission_deadline, source: "documents", form: r.form_deadline } : { value: r.submission_deadline, source: "form" });
     return { pasted: data.pasted || [], files: data.files || [] };
   } catch (e) { return null; }
 }
+// 8 Dec re-test T6: a custom tender's deadline can be corrected after it was created; the date is kept with the tender
+// and on its Pipeline card, and used by every view and run from then on.
+function parseTypedDeadline(text) {
+  const t = String(text || "").trim();
+  let m = t.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2}|\d{4})(?:[ ,T]+(?:at\s+)?(\d{1,2})[:.](\d{2}))?$/i);
+  if (m) {
+    const y = m[3].length === 2 ? "20" + m[3] : m[3];
+    return `${y}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` + (m[4] ? ` ${m[4].padStart(2, "0")}:${m[5]}` : "");
+  }
+  m = t.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?$/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}` + (m[4] ? ` ${m[4]}:${m[5]}` : "");
+  return "";
+}
+async function changeCustomDeadline(row) {
+  if (!isCustomTender(row)) return;
+  const cur = String(row.submission_deadline || "");
+  const typed = await window.showPrompt("New deadline, as DD/MM/YYYY with an optional time (for example 20/12/2026 12:00).",
+    cur ? cur.replace(/^(\d{4})-(\d{2})-(\d{2})/, "$3/$2/$1") : "", "Change the tender deadline");
+  if (typed == null) return;
+  const value = parseTypedDeadline(typed);
+  if (!value) { if (typeof showToast === "function") showToast("Please enter the date as DD/MM/YYYY, e.g. 20/12/2026 12:00", "error"); return; }
+  try {
+    const res = await fetch(`/api/custom-tender/${encodeURIComponent(row.resource_id)}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ row: { submission_deadline: value }, text: "", correction: true }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || "not saved");
+    applyKeptDeadline(row, { value: (data.row || {}).submission_deadline || value, source: "form" });
+    if (typeof showToast === "function") showToast("Deadline changed: it is used everywhere from now on.", "success");
+  } catch (e) {
+    if (typeof showToast === "function") showToast("The deadline could not be saved: " + e.message, "error");
+  }
+}
+document.addEventListener("click", e => {
+  const b = e.target && e.target.closest && e.target.closest("[data-edit-deadline]");
+  if (!b) return;
+  e.preventDefault();
+  const row = window._detailRow || (typeof _analyseRow !== "undefined" ? _analyseRow : null);
+  if (row) changeCustomDeadline(row);
+});
 function customDocsHtml(own, extraFiles = []) {
   const names = [...(own ? own.pasted : []), ...(own ? own.files : []), ...extraFiles.filter(n => !(own && own.files.includes(n)))];
   if (!names.length) return `<span class="doc-status-none">📝 No tender text yet: paste the tender text on the Bid response tab or upload the documents here.</span>`;
@@ -11804,6 +11868,16 @@ async function openSummaryModal(row, isRefresh = false) {
     if (data.summary && data.summary.tender_deadline) applyKeptDeadline(activeRow, data.summary.tender_deadline);
 
     $("modalBody").innerHTML = renderSummary(data.summary, activeRow);
+    // 8 Dec re-test T3: after a live run the Re-run button (with its cost) is offered, as on a Summary reopened from History
+    const reSum = $("btnReRunSummary");
+    if (reSum && _analyseRow === row) {
+      reSum.disabled = false;
+      reSum.textContent = "🔄 Re-run Summary";
+      reSum.title = "Makes a new Summary from the documents (charged). Opening the Summary again shows the saved one free.";
+      reSum.onclick = () => openSummaryModal(_analyseRow, true);
+      reSum.classList.remove("hidden");
+      try { watchCostedButtons(); } catch (_) { /* label only */ }
+    }
   } catch (err) {
     $("modalBody").innerHTML = `<p style="color:#b91c1c;padding:10px 0">Error: ${esc(String(err))}</p>`;
   } finally {
@@ -11861,7 +11935,7 @@ async function confirmMissingDocuments(row, files) {
   } catch (e) { return true; }
   if (!missing.length) return true;
   const cost = creditCostText("analyse");
-  const list = missing.slice(0, 10).map(d => `• ${d.name}`).join("\n") + (missing.length > 10 ? `\n• … and ${missing.length - 10} more` : "");
+  const list = missing.slice(0, 25).map(d => `• ${d.name}`).join("\n") + (missing.length > 25 ? `\n• … and ${missing.length - 25} more` : "");
   const msg = `${missing.length} referenced document${missing.length === 1 ? " is" : "s are"} missing. The documents you uploaded refer to:\n${list}\n\n`
     + `Download ${missing.length === 1 ? "it" : "them"} from the buyer's portal and upload ${missing.length === 1 ? "it" : "them"} for a complete analysis, `
     + `or run now on what you have (the result is marked Partial${cost ? `; it uses ${cost}` : ""}).`;
@@ -12387,7 +12461,7 @@ function clarOverviewHtml(a, windowHtml) {
   const by = p => qs.filter(q => String(q.priority || "Medium").toLowerCase() === p).length;
   const missing = (a.missing_documents || []).length;
   const cov = Array.isArray(a.coverage) && a.coverage.length
-    ? `${a.coverage.filter(c => c.count || c.status === "nothing to ask").length}/${a.coverage.length} sections covered` : "";
+    ? `${a.coverage.filter(c => (c.count || c.status === "nothing to ask") && !c.waiting_for).length}/${a.coverage.length} sections covered` : "";
   const packs = (a.packs || []).map(p => p.label).join(", ");
   const chips = [
     `<span class="ws-stat"><strong>${qs.length}</strong> question${qs.length === 1 ? "" : "s"}</span>`,
@@ -12468,7 +12542,9 @@ function clarCardsHtml(a) {
   const qs = a.questions_table;
   const groups = [];
   for (const q of qs) {
-    const g = q.group_title || q.category || "Questions";
+    const t = q.group_title || q.category || "Questions";
+    // "A. Tender process and documents", as the email lists them (8 Dec re-test 5a)
+    const g = q.group_title && /^[A-K]$/.test(String(q.group || "")) && !/^[A-K]\.\s/.test(t) ? `${q.group}. ${t}` : t;
     let last = groups[groups.length - 1];
     if (!last || last.title !== g) groups.push(last = { title: g, items: [] });
     last.items.push(q);
@@ -12724,8 +12800,20 @@ function documentsCheckHtml(a) {
     ${read.length && !missing.length ? `<p class="clar-docs__label">Documents read (${read.length})</p><ul class="clar-docs__list">${readList}</ul>` : ""}
     ${missing.length ? `<p class="clar-docs__label">Referenced but not uploaded (${missing.length})</p><ul class="clar-docs__list">${missList}</ul>
       <p class="clar-docs__note">These are referred to in the documents you uploaded. Download them from the buyer's portal and upload them here, then re-run for a complete analysis. They are not asked for in the questions below. If one is not on the portal, ask the buyer in section A.</p>` : ""}
+    ${heldHtml(a)}
     ${a.priority_note ? `<p class="clar-docs__note">${esc(a.priority_note)}</p>` : ""}
   </div>`;
+}
+// 8 Dec re-test: questions a missing document normally answers (the pricing basis, dayworks, volumes when the Pricing
+// Document was not uploaded) wait for it instead of going to the buyer
+function heldHtml(a) {
+  const held = Array.isArray(a.held_for_documents) ? a.held_for_documents : [];
+  if (!held.length) return "";
+  const byDoc = new Map();
+  held.forEach(h => { if (!byDoc.has(h.document)) byDoc.set(h.document, []); byDoc.get(h.document).push(h.question); });
+  return `<details class="ws-fold clar-held"><summary>${held.length} question${held.length === 1 ? "" : "s"} held back until you read the missing documents</summary>
+    ${[...byDoc].map(([doc, qs]) => `<p class="clar-docs__label">${esc(shortDocName(doc))} may answer:</p><ul class="clar-docs__list">${qs.map(q => `<li>${esc(q)}</li>`).join("")}</ul>`).join("")}
+    <p class="clar-docs__note">Upload the document and re-run: anything it leaves open is then asked.</p></details>`;
 }
 document.addEventListener("click", (e) => {
   const b = e.target.closest && e.target.closest("[data-clar-upload]");
@@ -12738,11 +12826,13 @@ document.addEventListener("click", (e) => {
 function coverageHtml(a) {
   const packs = (a.packs || []).map(p => esc(p.label)).join(" and ");
   const cells = a.coverage.map(c => {
-    const cls = c.count ? "has" : (c.status === "nothing to ask" ? "none" : "open");
-    const what = c.count ? `${c.count} question${c.count === 1 ? "" : "s"}` : (c.status === "nothing to ask" ? "Covered by the pack" : c.status === "upload the pack to check" ? "Upload the pack to check" : "No questions");
-    return `<div class="clar-cov clar-cov--${cls}"><strong>${c.letter && /^[A-K]$/.test(c.letter) ? esc(c.letter) + ". " : ""}${esc(c.heading)}</strong><span>${what}</span></div>`;
+    const cls = c.waiting_for && !c.count ? "open" : c.count ? "has" : (c.status === "nothing to ask" ? "none" : "open");
+    let what = c.count ? `${c.count} question${c.count === 1 ? "" : "s"}` : (c.status === "nothing to ask" ? "Covered by the pack" : c.status === "upload the pack to check" ? "Upload the pack to check" : "No questions");
+    // 8 Dec re-test: a section whose own document was not uploaded is not "covered by the pack"
+    if (c.waiting_for) what = (c.count ? what + ". " : "") + `Not fully checked: upload ${shortDocName(c.waiting_for)}`;
+    return `<div class="clar-cov clar-cov--${cls}"${c.waiting_for ? ` title="${esc(c.waiting_for)}"` : ""}><strong>${c.letter && /^[A-K]$/.test(c.letter) ? esc(c.letter) + ". " : ""}${esc(c.heading)}</strong><span>${esc(what)}</span></div>`;
   }).join("");
-  const done = a.coverage.filter(c => c.count || c.status === "nothing to ask").length;
+  const done = a.coverage.filter(c => (c.count || c.status === "nothing to ask") && !c.waiting_for).length;
   return `<div class="analysis-section">
     <h3>What was checked <span class="clar-packs">· Sections covered ${done}/${a.coverage.length}</span></h3>
     ${packs ? `<p class="clar-packs">Checked against the ${packs} question pack${(a.packs || []).length > 1 ? "s" : ""}.</p>` : ""}
@@ -16905,7 +16995,8 @@ function bidPreflight(row, uploads, pastedText, wbTitles, confirmedRecently, cos
     const fit = fitCheck.fit_score != null ? ` (fit ${fitCheck.fit_score}/100)` : "";
     const gaps = (fitCheck.capability_gaps || []).slice(0, 3);
     // Two sentences of the reasoning are enough here; the full advice is on the draft's card.
-    const brief = (String(fitCheck.summary || "").match(/[^.!?]+[.!?]+/g) || [String(fitCheck.summary || "")]).slice(0, 2).join("").trim();
+    // sentences end at ". " before a capital, not at the point in "£6.5m" (8 Dec re-test: "...and a £6.")
+    const brief = (String(fitCheck.summary || "").split(/(?<=[.!?])\s+(?=[A-Z"'(])/).slice(0, 2).join(" ").trim());
     const line = `Fit check from the notice, before any credits: ${fitCheck.verdict}${fit}. ${brief}`
       + (gaps.length ? ` Not shown in your profile: ${gaps.join("; ")}.` : "")
       + " The full check runs again on the documents while drafting.";
@@ -17139,10 +17230,22 @@ async function classifyBidUploadsFull(uploads) {
 // Colchester review 2.1: one tender deadline. A custom tender's runs return the date the documents give
 // ({value: "2026-12-18 12:00", source: "documents", form}); it replaces the form's date on every open copy of the row,
 // the Pipeline card and the page header, so no view shows another date.
+// A date typed on the form ("2026-12-15") as the user typed it: no "23:59" the user never entered
+function enteredDate(v) {
+  const t = String(v || "").trim();
+  const m = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  return typeof noticeDate === "function" ? noticeDate(t) : t;
+}
 function applyKeptDeadline(row, dl) {
-  if (!row || !dl || !dl.value || dl.source !== "documents") return;
+  if (!row || !dl || !dl.value || (dl.source !== "documents" && dl.source !== "form")) return;
   const key = rowKey(row);
-  const set = r => { if (r && rowKey(r) === key) { r.submission_deadline = dl.value; r.deadline_source = "documents"; if (dl.form) r.form_deadline = dl.form; } };
+  const set = r => {
+    if (!r || rowKey(r) !== key) return;
+    r.submission_deadline = dl.value;
+    if (dl.source === "documents") { r.deadline_source = "documents"; if (dl.form) r.form_deadline = dl.form; }
+    else { delete r.deadline_source; delete r.form_deadline; }  // the user's own correction (8 Dec re-test T6)
+  };
   set(row);
   [window._detailRow, typeof _analyseRow !== "undefined" ? _analyseRow : null, typeof _bidRow !== "undefined" ? _bidRow : null,
    window._deepPageRow, typeof _deepRow !== "undefined" ? _deepRow : null].forEach(set);
@@ -17302,7 +17405,7 @@ function analyseCostTitle() {
 
 // Colchester review 6.1: every button that spends credits says how many, whatever text it is given later
 // (the Summary and Bid response buttons are relabelled in many places: "Generating…", "Re-run Summary" ...).
-const COSTED_BUTTONS = { btnReRunSummary: "summary", btnRunBidAssistant: "proposal", btnReRunBidAssistant: "proposal" };
+const COSTED_BUTTONS = { btnSummary: "summary", btnReRunSummary: "summary", btnRunBidAssistant: "proposal", btnReRunBidAssistant: "proposal" };
 function labelCostedButton(b) {
   const cost = creditCostText(COSTED_BUTTONS[b.id]);
   const text = b.textContent || "";
@@ -21876,7 +21979,7 @@ function renderHistoryList() {
         html += `<div class="hs-row" data-id="${item.id}">
           <span class="hs-badge hs-badge--${esc(item.type || "other")}">${esc(badge)}</span>
           <div class="hs-row__main">
-            <div class="hs-row__title">${esc(label)}</div>
+            <div class="hs-row__title">${esc(label)}${item.company ? ` <span class="hs-row__company" title="Made for this company">· ${esc(item.company)}</span>` : ""}</div>
             <div class="hs-row__time">${esc(timeOf(item.created_at))}${earlier.length ? ` <button type="button" class="history-card__runs" data-runs-toggle="${item.id}" aria-expanded="false">${group.runs.length} runs</button>` : ""}</div>
             ${earlier.length ? `<div class="history-card__earlier hidden" data-runs-for="${item.id}">${earlier.map(r => `<div class="history-card__earlier-row"><span>${esc(new Date(r.created_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</span> <button type="button" class="btn-history-view" data-id="${r.id}">Open</button></div>`).join("")}</div>` : ""}
           </div>
@@ -21990,9 +22093,15 @@ function adoptTenderCompany(row, companyName) {
   const key = row && rowKey(row);
   if (!key) return;
   const name = String(companyName || "").trim().toLowerCase();
-  if (!rememberedBidProfile(key) && name) {
+  // 8 Dec re-test T9: a run reopened from History shows the company it was made for (a Windows Etc run showed Solitaire,
+  // the company last used on the Bid response, so a Re-run would have quietly run as the other company)
+  if (name) {
     const hit = (state.companyProfiles || []).find((p) => String(p.name || "").trim().toLowerCase() === name);
-    if (hit) rememberBidProfile(key, hit.id);
+    const before = rememberedBidProfile(key);
+    if (hit && String(before || "") !== String(hit.id)) {
+      rememberBidProfile(key, hit.id);
+      if (before && typeof showToast === "function") showToast(`This run was made for ${hit.name}: shown with that company.`, "info");
+    }
   }
   if (typeof populateCompanyProfileDropdown === "function") populateCompanyProfileDropdown();
   if (typeof syncAnalyseCompanyNameInput === "function") syncAnalyseCompanyNameInput();
@@ -32454,6 +32563,15 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
 // ── Tender workspace: Summary, Clarifications, Bid response and Deep analysis open as full pages ──
 // The existing overlays keep their content and logic (see workspace.css); this adds one header with the tender and four tabs.
 (function () {
+  // 8 Dec re-test T3: the Summary tab runs as soon as it opens, so its cost is on the tab
+  function wsTabCost(view) {
+    const kind = { summary: "summary", clarifications: "analyse", bid: "proposal" }[view];
+    const cost = kind && typeof creditCostText === "function" ? creditCostText(kind) : "";
+    if (!cost) return "";
+    const how = view === "summary" ? `Opening the Summary uses ${cost} the first time; a saved Summary is shown again free.`
+      : `A run here uses ${cost}; opening the page is free.`;
+    return ` title="${esc(how)}"`;
+  }
   const VIEWS = [
     ["summary", "Summary", "btnSummary"],
     ["clarifications", "Clarifications", "btnAnalyse"],
@@ -32546,10 +32664,10 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
         ${(() => { const b = (row && row.contracting_authority) || (typeof _lastProposal !== "undefined" && _lastProposal && _lastProposal.buyer_name) || ""; return b ? `<span class="ws-chip">${esc(b)}</span>` : ""; })()}
         ${row && row.source_label ? `<span class="ws-chip">${esc(row.source_label)}</span>` : (row && row.source ? `<span class="ws-chip">${esc(row.source)}</span>` : "")}
         ${notice ? `<span class="ws-chip ws-chip--notice" title="A pre-market notice: nothing can be submitted yet">Notice · not open for bids</span>`
-          : (when ? `<span class="ws-chip ws-chip--when"${row && row.form_deadline && row.deadline_source === "documents" ? ` title="From the tender documents (you entered ${esc(noticeDate(row.form_deadline))})"` : ""}>Closes ${esc(typeof noticeDate === "function" ? noticeDate(when) : when)}</span>` : `<span class="ws-chip">No deadline stated</span>`)}
+          : (when ? `<span class="ws-chip ws-chip--when"${row && row.form_deadline && row.deadline_source === "documents" ? ` title="From the tender documents (you entered ${esc(enteredDate(row.form_deadline))})"` : ""}>Closes ${esc(typeof noticeDate === "function" ? noticeDate(when) : when)}</span>` : `<span class="ws-chip">No deadline stated</span>`)}
       </div>
       <div class="ws-tabs" role="tablist" aria-label="Tender views">
-        ${VIEWS.map(v => `<button type="button" class="ws-tab" role="tab" data-ws-view="${v[0]}" aria-selected="${v[0] === view}">${v[1]}</button>`).join("")}
+        ${VIEWS.map(v => `<button type="button" class="ws-tab" role="tab" data-ws-view="${v[0]}" aria-selected="${v[0] === view}"${wsTabCost(v[0])}>${v[1]}</button>`).join("")}
       </div>`;
     bar.querySelector("[data-ws-back]").addEventListener("click", () => closeOverlay(overlay.id));
     bar.querySelectorAll("[data-ws-view]").forEach(b => b.addEventListener("click", () => {

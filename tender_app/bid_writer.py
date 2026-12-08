@@ -12,6 +12,7 @@ Everything is pure Python with the AI call passed in, so it is tested without a 
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Callable
 
@@ -491,6 +492,48 @@ _CONTACT_FIELD = {"contact_name": "name", "contact": "name", "name": "name", "em
                   "role": "role", "position": "role", "contact_role": "role"}
 
 
+_ROLE_WORDS = (r"director|manager|managing|head|chief|officer|lead|owner|founder|partner|ceo|coo|cfo|cto|md\b|"
+               r"supervisor|coordinator|co-ordinator|surveyor|engineer|estimator|secretary|chair|principal|administrator")
+
+
+def role_in_profile(meta: Any, name: str) -> str:
+    """The job title the profile gives a named person anywhere ("Tom Price, Managing Director", "Tom Price (Contracts
+    Manager)", {"name": "Tom Price", "role": "..."}); '' when none."""
+    if not name:
+        return ""
+    texts: list[str] = []
+
+    def walk(v):
+        if isinstance(v, dict):
+            nm = str(v.get("name") or v.get("full_name") or "").strip()
+            role = str(v.get("role") or v.get("job_title") or v.get("title") or v.get("position") or "").strip()
+            if nm.lower() == name.lower() and role and len(role) <= 60:
+                texts.append(f"{name}, {role}")
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                walk(x)
+        elif isinstance(v, str):
+            if v.strip().startswith(("{", "[")):
+                try:
+                    walk(json.loads(v))
+                    return
+                except ValueError:
+                    pass
+            texts.append(v)
+    walk(meta or {})
+    pat = re.compile(r"(?i:" + re.escape(name) + r")\s*(?:,|\(|–|-|—|:|is (?:our|the))\s*((?:(?:[A-Z][\w&/-]*|of|and|for)\s*){1,6})")
+    for t in texts:
+        for m in pat.finditer(t):
+            role = " ".join(m.group(1).split()).rstrip(",.;)")
+            role = re.split(r"\s+and\s+(?=[A-Z][a-z]+\s+[A-Z])", role)[0]  # "... Director and Sarah Mills"
+            role = re.sub(r"\s+(?:and|of|for)$", "", role)
+            if re.search(_ROLE_WORDS, role, re.I) and len(role) <= 60:
+                return role
+    return ""
+
+
 def bid_contact(meta: dict | None) -> tuple[dict, str]:
     """One signatory for the whole bid (fix plan R4: the letter was signed by one person with another person's
     email and phone). Profiles hold numbered contact sets (contact_name/email/phone, contact_name_2/...); the first
@@ -508,6 +551,12 @@ def bid_contact(meta: dict | None) -> tuple[dict, str]:
         chosen = next((g for _, g in sorted(groups.items()) if real(g.get("email"))), {})
     name = chosen.get("name") if real(chosen.get("name")) else "[NEEDS INPUT: signatory full name]"
     who = name if real(chosen.get("name")) else "the signatory"
+    if real(chosen.get("name")) and not real(chosen.get("role")):
+        # 8 Dec re-test: the profile names the person's role elsewhere (staff list, about text: "Tom Price, Managing
+        # Director"), so the draft does not ask for it
+        found = role_in_profile(meta, chosen["name"])
+        if found:
+            chosen = {**chosen, "role": found}
     contact = {
         "name": name,
         "role": chosen.get("role") if real(chosen.get("role")) else f"[NEEDS INPUT: job title of {who}]",

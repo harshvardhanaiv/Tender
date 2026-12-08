@@ -543,7 +543,9 @@ def final_export_blockers(bid_response: dict, qa: dict | None = None) -> list:
 
 # ---- R1 / pilot: what the uploaded documents show before any credits are spent -----------------------------------------
 
-_FIN_Q = re.compile(r"financial(?:ly)?\s+(?:sustainab|viab|model|plan|proposal|standing|projection|forecast)|business plan|"
+# "financial standing" is the PSQ's pass/fail test, not a scored question (8 Dec re-test: "a score of 50% on the financial
+# standing assessment model" was reported as "a question worth about 50% of the marks is financial")
+_FIN_Q = re.compile(r"financial(?:ly)?\s+(?:sustainab|viab|model|plan|proposal|projection|forecast)|business plan|"
                     r"profit and loss|\bP\s?&\s?L\b|income and (?:cost|expenditure)|cash ?flow|financial sustainability", re.I)
 _PCT = re.compile(r"(?<![\d.])(\d{1,3})(?:\.\d+)?\s?%")
 
@@ -555,8 +557,13 @@ def financial_question_weight(text: str) -> int:
     head = (text or "")[:200000]
     for m in _FIN_Q.finditer(head):
         window = head[max(0, m.start() - 160): m.end() + 260]
+        if not re.search(r"weight|marks|evaluat|scored", window, re.I):
+            continue
         for p in _PCT.finditer(window):
             n = int(p.group(1))
+            before = window[max(0, p.start() - 50): p.start()]
+            if re.search(r"pass|threshold|minimum|at least|score of|ratio|fee|turnover|credit", before, re.I):
+                continue
             if 25 <= n <= 100:
                 best = max(best, n)
     return best

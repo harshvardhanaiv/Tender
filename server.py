@@ -7546,7 +7546,9 @@ Extract and return this JSON:
                 except Exception as _e:
                     print("[analyse] deadline not kept:", _e)
                 if pack_run is not None:
-                    fin = clarify_packs.finalise(deduped_q, packs, doc_text or "", _received, pack_run.get("missing_documents"))
+                    fin = clarify_packs.finalise(deduped_q, packs, doc_text or "", _received, pack_run.get("missing_documents"),
+                                                 documents=pack_view.get("_documents"),
+                                                 uploads_only=bool(_pack_uploads or pasted_text or source == "custom"))
                     deduped_q = fin["questions"]
                     # Colchester review, Block 1: documents the pack refers to that were not read are an upload prompt
                     _have = {clarify_packs.short_doc(n).lower() for n in _received} | {str(n).lower() for n in _received}
@@ -7554,11 +7556,13 @@ Extract and return this JSON:
                     analysis["missing_documents"] = [d for d in fin["missing_documents"]
                                                      if not any(d["name"].lower() in h or h in d["name"].lower() for h in _have if len(h) > 3)]
                     analysis["pack_status"] = "partial" if analysis["missing_documents"] else "complete"
+                    analysis["held_for_documents"] = fin.get("held_for_documents") or []
                     analysis["form_clashes"] = clarify_facts.form_clashes(fact_sheet or {})
                     if fin.get("priority_note"):
                         analysis["priority_note"] = fin["priority_note"]
                     cov = clarify_packs.coverage(deduped_q, pack_run["nothing_to_ask"], pack_run["headings"],
-                                                pack_unread=pack_view.get("status") == "portal")
+                                                pack_unread=pack_view.get("status") == "portal",
+                                                missing=analysis["missing_documents"])
                     analysis["coverage"] = cov
                     analysis["packs"] = [{"id": p, "label": clarify_packs.PACKS[p]["label"]} for p in packs]
                     analysis["dropped"] = pre_dropped + fin["dropped"]
@@ -7668,7 +7672,12 @@ Extract and return this JSON:
             if ch and not pre_market:
                 sub_inst["where_to_submit"] = (
                     f"By email to {', '.join(ch['addresses'])}" if ch["kind"] == "email" else f"Through {ch['text']}"
-                ) + f" (from {ch['source']})" + (f", before {clar_window['deadline']}" if clar_window.get("deadline") else "") + "."
+                ) + f" (from {clarify_packs.short_sources(ch['source'])})" + (f", before {clar_window['deadline']}" if clar_window.get("deadline") else "") + "."
+                # 8 Dec re-test 5c: one route only ("...portal messaging area or via email" contradicted the Email tab)
+                sub_inst["how_to_submit"] = (
+                    f"Send clarification questions in writing by email to {', '.join(ch['addresses'])}" if ch["kind"] == "email"
+                    else f"Send clarification questions in writing through {ch['text']}, not by email") + (
+                    f", before {clar_window['deadline']}." if clar_window.get("deadline") else ".")
             # The window has closed: the questions become assumptions for the tender itself (stage 7)
             if clar_window.get("status") == "closed" and not pre_market:
                 analysis["mode"] = "assumptions"
@@ -7856,13 +7865,13 @@ Extract and return this JSON:
                 {
                     "key": "executive",
                     "role": "Executive Analyst",
-                    "instruction": "Analyze the high-level objective, strategic buyer intent, procedure, and core project goals.",
+                    "instruction": "Analyze the high-level objective, strategic buyer intent, procedure, and core project goals. If the documents give the price/quality/social value weighting differently in different places (e.g. Quality 50% in one, 60% in another), say so in the overview, giving both figures and where each is stated.",
                     "schema": '"overview": "A clear 3-4 sentence executive overview of what this tender is about, buyer goals, and project scope."'
                 },
                 {
                     "key": "technical",
                     "role": "Technical Specialist",
-                    "instruction": "Extract all technical specifications, scope items, key deliverables, technology stack, hosting model, and data specifications.",
+                    "instruction": "Extract the scope of work from the documents: what is to be done, where, for how long, the contract form and term, the products and standards, and the key deliverables (at least five items when the documents give them). Do not write 'refer to the tender documentation'.",
                     "schema": '"scope_of_work": ["scope item 1", "scope item 2", "deliverable 3"], "requirements": ["technical requirement 1", "operational requirement 2"]'
                 },
                 {
@@ -7914,6 +7923,15 @@ Return ONLY valid JSON with no markdown fences:
                 for future in as_completed(futures):
                     k, res_obj = future.result()
                     summary_parts[k] = res_obj if isinstance(res_obj, dict) else {}
+            # 8 Dec re-test: one run's scope came back empty and showed only "Refer to tender documentation for full
+            # scope"; a part that returns nothing usable is asked once more
+            _main_key = {"executive": "overview", "technical": "scope_of_work", "compliance": "eligibility", "commercial": "key_deadlines"}
+            _retry = [ag for ag in summary_agents if not (summary_parts.get(ag["key"]) or {}).get(_main_key[ag["key"]])]
+            if _retry and len(_retry) < len(summary_agents):
+                with ThreadPoolExecutor(max_workers=len(_retry)) as executor:
+                    for k, res_obj in executor.map(_run_summary_agent, _retry):
+                        if isinstance(res_obj, dict) and res_obj.get(_main_key[k]):
+                            summary_parts[k] = res_obj
 
             # If the AI service failed for (nearly) every agent, the summary would be the notice text dressed up as an analysis. Fail
             # instead: the credit is refunded (5xx) and nothing is cached or put in History.
@@ -10278,8 +10296,25 @@ Return ONLY valid JSON with no markdown fences:
         if not username or not str(resource_id).startswith("custom-"):
             return jsonify({"ok": False, "error": "A custom tender is required."}), 400
         row = body.get("row") if isinstance(body.get("row"), dict) else {}
-        custom_tender.save(get_db_connection, username, resource_id, row, str(body.get("text") or ""))
-        return jsonify({"ok": True})
+        custom_tender.save(get_db_connection, username, resource_id, row, str(body.get("text") or ""),
+                           correction=bool(body.get("correction")))
+        stored = custom_tender.load(get_db_connection, username, resource_id)["row"]
+        if stored.get("submission_deadline"):
+            # 8 Dec re-test T6: the Pipeline card shows the tender's own deadline (a corrected date showed 18 Dec there
+            # and 20 Dec in History)
+            conn = get_db_connection()
+            try:
+                cur = conn.cursor()
+                cur.execute("UPDATE pipeline SET submission_deadline = %s WHERE username = %s AND tender_key = %s "
+                            "AND COALESCE(submission_deadline, '') <> %s",
+                            (stored["submission_deadline"], username, f"custom:{resource_id}", stored["submission_deadline"]))
+                conn.commit()
+                cur.close()
+            except Exception as e:
+                print("custom tender: pipeline deadline not updated:", e)
+            finally:
+                conn.close()
+        return jsonify({"ok": True, "row": stored})
 
     @app.post("/api/proposals/save")
     def api_save_proposal():
