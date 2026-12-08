@@ -60,8 +60,8 @@ class _CappedPortals:
 # notices are part of every search, so stopping the live check loses nothing that was already found.
 DEFAULT_UNCAPPED_PORTALS = "pcs"
 QUICK_PORTALS = _CappedPortals(os.environ.get("SEARCH_UNCAPPED_PORTALS", DEFAULT_UNCAPPED_PORTALS))
-# 45 s since 4 Dec 2026 (was 30 s, the client's R1.1/R1.6 figure): a little more time for the other portals to answer in full
-QUICK_PORTAL_SEC = float(os.environ.get("SEARCH_QUICK_PORTAL_SEC", "45"))
+# 30 s, the client's figure (TF-R2, R2.1: "every portal finishes or stops within 30 s"). It was 45 s from 4 Dec to 7 Dec.
+QUICK_PORTAL_SEC = float(os.environ.get("SEARCH_QUICK_PORTAL_SEC", "30"))
 # Find a Tender's own, shorter limit: the client asked for its live check to stop at 30 s
 FIND_TENDER_LIMIT_SEC = float(os.environ.get("SEARCH_FIND_TENDER_SEC", "30"))
 
@@ -913,6 +913,11 @@ def _one_edit_apart(a: str, b: str) -> bool:
     return short[i:] == long_[i + 1:]
 
 
+def _plural_pair(a: str, b: str) -> bool:
+    """"boiler" / "boilers": the same word, not a typo. Asking a portal again for the plural only cost time (TF-R2)."""
+    return a + "s" == b or b + "s" == a
+
+
 def spelling_variants(query: str, rows: list[dict[str, Any]], limit: int = 2) -> list[str]:
     """The query respelled the way a result's title spells it. A buyer who writes "Mathewsgreen" is found by a
     search for "Matthewsgreen" on the portal that matched the description, and the other portals, which match titles
@@ -927,7 +932,7 @@ def spelling_variants(query: str, rows: list[dict[str, Any]], limit: int = 2) ->
             if len(tw) < 5:
                 continue
             for w in words:
-                if _one_edit_apart(w, tw):
+                if _one_edit_apart(w, tw) and not _plural_pair(w, tw):
                     variant = re.sub(r"(?<![A-Za-z0-9])" + re.escape(w) + r"(?![A-Za-z0-9])", tw, query.lower()).strip()
                     if variant and variant != query.lower() and variant not in out:
                         out.append(variant)
@@ -937,7 +942,7 @@ def spelling_variants(query: str, rows: list[dict[str, Any]], limit: int = 2) ->
     # no result's title shows the right spelling.
     for w in [w for w in re.findall(r"[a-z]+", (query or "").lower()) if len(w) >= 5 and w not in SEARCH_VOCAB]:
         for v in sorted(SEARCH_VOCAB):
-            if _one_edit_apart(w, v):
+            if _one_edit_apart(w, v) and not _plural_pair(w, v):
                 variant = re.sub(r"(?<![A-Za-z0-9])" + re.escape(w) + r"(?![A-Za-z0-9])", v, query.lower()).strip()
                 if variant and variant not in out:
                     out.append(variant)
@@ -979,6 +984,7 @@ def _spelling_worker(job: SearchJob, source_id: str, cfg: dict[str, str], varian
 
 
 EARLY_SPELLING_AFTER_SEC = 12.0
+_SPELLING_MIN_LEFT_SEC = 6.0
 EARLY_SPELLING_SHARE = 0.7
 
 
@@ -1009,10 +1015,29 @@ def _start_spelling_pass(job: SearchJob, sources: dict[str, dict[str, str]], ear
              and sid not in NO_SPELLING_RETRY]
     if not empty:
         return False
+    # A capped portal's retry is part of the same 30 s as its first answer (TF-R2, R2.1): one with too little of it left
+    # is not asked again. The time shown is the time the portal spent working, not the wait for the others in between.
+    now = time.monotonic()
+    phrases = len(split_terms(job.query))
+    times = job.meta.setdefault("_portal_times", {})
+    asked_at = job.meta.get("_first_asked") or {}
+    ready = []
+    for sid in empty:
+        t = times.get(sid, {})
+        asked = asked_at.get(sid, t.get("start", now))
+        if sid in QUICK_PORTALS and full_list_budget(sid, phrases) - (now - asked) < _SPELLING_MIN_LEFT_SEC:
+            continue
+        ready.append(sid)
+    if not ready:
+        return False
+    empty = ready
     job.meta["spelling_variant"] = variants[0]
     for sid in empty:
+        t = times.get(sid, {})
+        asked = asked_at.get(sid, t.get("start", now))
+        job.meta.setdefault("_spent_before", {})[sid] = max(0.0, t.get("end", now) - asked)
         progress[sid] = "loading"
-        job.meta.setdefault("_portal_times", {})[sid] = {"start": time.monotonic()}
+        times[sid] = {"start": now, "limit_from": asked if sid in QUICK_PORTALS else now}
         threading.Thread(target=_spelling_worker, args=(job, sid, sources[sid], variants[0], sources),
                          name=f"spelling-{job.job_id}-{sid}", daemon=True).start()
     _finalize_job_meta(job, sources, by_source)
@@ -1067,6 +1092,7 @@ def _reset_portal(job: SearchJob, source_id: str, sources: dict[str, dict[str, s
     job.meta.setdefault("_gave_up", set()).discard(source_id)
     job.meta.setdefault("_portal_times", {}).pop(source_id, None)  # not timed again until its worker starts
     job.meta.setdefault("_first_asked", {}).pop(source_id, None)
+    job.meta.setdefault("_spent_before", {}).pop(source_id, None)
     job.meta.setdefault("_kept", {})[source_id] = list(_rows_by_source(job.rows, sources).get(source_id) or [])
     job.meta["source_progress"][source_id] = "pending"
     _PORTAL_RESULTS_CACHE.pop((job.query.strip().lower(), source_id), None)
@@ -1154,7 +1180,7 @@ def _check_time_limits(job: SearchJob, sources: dict[str, dict[str, str]], now: 
     phrases = len(split_terms(job.query))
     for sid in sources:
         state = progress.get(sid)
-        started = times.get(sid, {}).get("start")
+        started = times.get(sid, {}).get("limit_from", times.get(sid, {}).get("start"))
         if state not in UNSETTLED_STATES or started is None:
             continue
         waited = now - started
@@ -1292,8 +1318,9 @@ def build_portal_results(
         count = len(live.get(sid, []))
         t = times.get(sid, {})
         end = t.get("end", now if "start" in t else None)
-        since = (meta.get("_first_asked") or {}).get(sid, t.get("start"))
-        duration = int((end - since) * 1000) if end is not None and "start" in t else None
+        before = (meta.get("_spent_before") or {}).get(sid)
+        since = t.get("start") if before is not None else (meta.get("_first_asked") or {}).get(sid, t.get("start"))
+        duration = int((end - since + (before or 0.0)) * 1000) if end is not None and "start" in t else None
         partial = False
         if state == "pending":
             status = "pending"
@@ -1420,6 +1447,7 @@ def resume_all_search(job_id: str) -> bool:
         for sid in sources_to_resume:
             job.cancelled_sources.discard(sid)
             job.meta.setdefault("_first_asked", {}).pop(sid, None)  # asked again by the reader: a new wait
+            job.meta.setdefault("_spent_before", {}).pop(sid, None)
             job.meta["source_progress"][sid] = "pending"
             if sid not in job.meta.setdefault("loading_sources", []):
                 job.meta["loading_sources"].append(sid)
@@ -1442,6 +1470,7 @@ def resume_source_search(job_id: str, source_id: str) -> bool:
         job.status = "loading"
         job.cancelled_sources.discard(source_id)
         job.meta.setdefault("_first_asked", {}).pop(source_id, None)  # asked again by the reader: a new wait
+        job.meta.setdefault("_spent_before", {}).pop(source_id, None)
         job.meta["source_progress"][source_id] = "pending"
         if source_id not in job.meta.setdefault("loading_sources", []):
             job.meta["loading_sources"].append(source_id)

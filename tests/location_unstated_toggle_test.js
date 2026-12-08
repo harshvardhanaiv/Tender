@@ -67,7 +67,7 @@ test("ticking the box sets the state, saves it and re-renders; unticking restore
 });
 
 test("filteredAndSortedRows drops unstated rows only while the toggle is on and a county filter is active", () => {
-  const src = cutFunction("filteredAndSortedRows");
+  const src = cutFunction("_filteredAndSortedRows"); // filteredAndSortedRows remembers its answer and calls this (TF-R2, F6)
   const m = src.match(/  \/\/ Filter out location not stated[\s\S]*?\n  \}\n/);
   assert.ok(m, "the hide-unstated block is missing from filteredAndSortedRows");
   const run = (on) => {

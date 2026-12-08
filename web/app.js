@@ -4093,7 +4093,21 @@ function updateCountyFilterNote() {
 function currentPortalList() {
   if (typeof SearchStatus === "undefined") return [];
   if (state._starting) return state._starting; // Search pressed, the server has not answered yet
-  return SearchStatus.portalList(state.meta, (id) => SOURCES_LABEL[id] || id);
+  const list = SearchStatus.portalList(state.meta, (id) => SOURCES_LABEL[id] || id);
+  // One count (TF-R2, F7): each portal says how many of its tenders the table shows and how many the filters hide, the same
+  // figures as the table and the "N results found" line, not the size of the portal's raw answer.
+  try {
+    if ((state.q || "").trim() && state.rows && state.rows.length) {
+      const by = (rows) => { const n = {}; for (const r of rows) if (r && r.source) n[r.source] = (n[r.source] || 0) + 1; return n; };
+      const shown = by(filteredAndSortedRows());
+      const found = by(rowsWithoutFilters());
+      for (const p of list) {
+        p.inTable = shown[p.id] || 0;
+        p.hiddenByFilters = Math.max(0, (found[p.id] || 0) - p.inTable);
+      }
+    }
+  } catch (e) { /* the raw counts stay */ }
+  return list;
 }
 
 function renderPortalSummary() {
@@ -6731,10 +6745,28 @@ function splitQueryOperators(query) {
 // so an "M&E" search matched nothing on the page while the server counted every notice with words starting m and e
 // (3 Dec 2026). Applied to the search and to the row text alike, so "m&e", "M & E" and "m&amp;e" all become "mx26xe".
 function joinAbbrev(text) {
-  return String(text || "").replace(/(^|[^a-z0-9])([a-z0-9]{1,2})\s*(?:&amp;|&#0*38;|&)\s*([a-z0-9]{1,2})(?=$|[^a-z0-9])/g, "$1$2x26x$3");
+  const t = String(text || "");
+  if (!t.includes("&")) return t; // no "&", nothing to join: skips the costly expression on almost every row (TF-R2, F6)
+  return t.replace(/(^|[^a-z0-9])([a-z0-9]{1,2})\s*(?:&amp;|&#0*38;|&)\s*([a-z0-9]{1,2})(?=$|[^a-z0-9])/g, "$1$2x26x$3");
+}
+
+// The page re-checks every row against the same search on every poll (TF-R2, F6: 96 shown of several thousand rows froze the
+// page for ~45 s). What depends only on the search, or only on a notice's own text, is worked out once and remembered.
+var _MATCH_MEMO = { alts: new Map(), ops: new Map(), stemRx: new Map(), text: new Map() };
+function _memo(map, key, make, max = 500) {
+  if (!map) return make();
+  if (map.has(key)) return map.get(key);
+  const v = make();
+  if (map.size >= max) map.clear();
+  map.set(key, v);
+  return v;
 }
 
 function queryAlternatives(query) {
+  return _memo(_MATCH_MEMO && _MATCH_MEMO.alts, String(query || ""), () => _queryAlternatives(query));
+}
+
+function _queryAlternatives(query) {
   return joinAbbrev(splitQueryOperators(query).text.toLowerCase())
     .split(/[,;|]+/)
     .map((part) => part.split(/[^a-z0-9]+/).filter((w) => w.length >= 2 && !QUERY_STOPWORDS.has(w)).map(queryWordStem))
@@ -6745,11 +6777,20 @@ function queryAlternatives(query) {
 // found inside "cardio", "care", "carpet" and "Scarborough" (Re-test 6: "cars" listed a cardio contract). Longer stems still match inside a word.
 function stemInText(hay, w) {
   if (w.length > 4) return hay.includes(w);
-  const rx = new RegExp("(^|[^a-z0-9])" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(s|es|ed|ing|er|ers)?($|[^a-z0-9])");
+  if (!hay.includes(w)) return false;
+  const rx = _memo(_MATCH_MEMO && _MATCH_MEMO.stemRx, w, () => new RegExp("(^|[^a-z0-9])" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(s|es|ed|ing|er|ers)?($|[^a-z0-9])"));
   return rx.test(hay);
 }
 
 function rowSearchText(row) {
+  if (!row) return "";
+  // A poll brings fresh row objects for the same notices: remembered by the notice and its text, not by the object
+  const d = String(row.description || "");
+  const key = `${row.source || ""}|${row.resource_id || row.id || ""}|${row.title || row.tender_title || row.name || ""}|${d.length}:${d.slice(0, 40)}:${d.slice(-40)}|${row.contracting_authority || ""}|${row.supplier_name || ""}|${row.awarded_supplier || ""}`;
+  return _memo(_MATCH_MEMO && _MATCH_MEMO.text, key, () => _rowSearchText(row), 20000);
+}
+
+function _rowSearchText(row) {
   const parts = [
     row.title, row.tender_title, row.name, row.description, row.abstract, row.procurement_description,
     row.summary, row.scope, row.contracting_authority, row.authority_name, row.buyer, row.cpv_description,
@@ -6810,7 +6851,27 @@ function rowHasTerm(row, term) {
   return words.every((w) => stemInText(hay, w));
 }
 
+// One poll draws the list several times over (the total, the table, the "hidden by" counts): each row is checked against the
+// search once per task, then the answer and its reason are reused (TF-R2, F6).
+var _keywordMemo = null;
+var _countyMemo = null;
 function matchRowToKeyword(row, query, scope = "all") {
+  if (!row || typeof row !== "object") return _matchRowToKeyword(row, query, scope);
+  if (!_keywordMemo) {
+    _keywordMemo = new WeakMap();
+    setTimeout(() => { _keywordMemo = null; }, 0);
+  }
+  const k = `${query}\u0001${scope}\u0001${state.keywordScope || ""}`;
+  let mine = _keywordMemo.get(row);
+  if (!mine) { mine = new Map(); _keywordMemo.set(row, mine); }
+  const hit = mine.get(k);
+  if (hit) { row._match_reason = hit.reason; return hit.ok; }
+  const ok = _matchRowToKeyword(row, query, scope);
+  mine.set(k, { ok, reason: row._match_reason });
+  return ok;
+}
+
+function _matchRowToKeyword(row, query, scope = "all") {
   if (!row) return false;
   row._match_reason = null;
 
@@ -6936,7 +6997,53 @@ function matchRowToKeyword(row, query, scope = "all") {
   return false;
 }
 
+// The results total, the table and the portal line each ask for the filtered list while one poll is drawn (TF-R2, F6: the page
+// froze on big result sets). The most recent answer is reused for the same rows and the same settings, within the same task only:
+// a caller that changes a filter to count what it hides gets a fresh answer, and so does the call that puts the filter back.
+var _filteredMemo = null; // var: the page asks for the list before this line has run
+function _filterStateKey() {
+  const bits = [];
+  for (const k of Object.keys(state)) {
+    if (k === "rows" || k === "meta") continue;
+    const v = state[k];
+    if (v == null || typeof v !== "object") { if (typeof v !== "function") bits.push(k + "=" + String(v)); }
+    else if (Array.isArray(v) && v.length < 300 && v.every((x) => x == null || typeof x !== "object")) bits.push(k + "=[" + v.join("|") + "]");
+  }
+  try { if (_selectedPortals) bits.push("portals=" + [..._selectedPortals].join("|")); } catch (_) { /* not set up yet */ }
+  return bits.join("\n");
+}
+// Filtering also leaves labels on each row (why it matched, loose or partial match, distance). Every answer keeps a copy of
+// them, and an answer reused after a different one puts its own back, so each call leaves the rows exactly as working the list
+// out again would.
+const _ROW_FLAGS = ["_match_reason", "_distance", "_loose", "_partial", "_unchecked"];
 function filteredAndSortedRows() {
+  const key = _filterStateKey();
+  const rows = state.rows || [];
+  let m = _filteredMemo;
+  if (!m || m.rows !== state.rows || m.n !== rows.length) {
+    if (!m) setTimeout(() => { _filteredMemo = null; }, 0);
+    m = _filteredMemo = { rows: state.rows, n: rows.length, entries: new Map(), applied: null };
+  }
+  const hit = m.entries.get(key);
+  if (hit) {
+    if (m.applied !== key) {
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i], f = hit.flags[i];
+        if (r && f) for (let j = 0; j < _ROW_FLAGS.length; j++) r[_ROW_FLAGS[j]] = f[j];
+      }
+      m.applied = key;
+    }
+    return hit.out.slice();
+  }
+  const out = _filteredAndSortedRows();
+  const flags = rows.map((r) => (r && typeof r === "object" ? _ROW_FLAGS.map((k) => r[k]) : null));
+  if (m.entries.size >= 8) m.entries.clear();
+  m.entries.set(key, { out, flags });
+  m.applied = key;
+  return out.slice();
+}
+
+function _filteredAndSortedRows() {
   let rows = state.rows;
 
   // If a single tender was loaded directly from an email link or deep link, always display it
@@ -7034,7 +7141,21 @@ function filteredAndSortedRows() {
 
   // Filter by UK / Ireland Counties
   if (activeCountySelection().length > 0 && typeof matchRowToCounties === "function") {
-    rows = rows.filter((row) => matchRowToCounties(row, activeCountySelection()));
+    const picked = activeCountySelection();
+    const pickedKey = picked.join("|");
+    if (!_countyMemo) {
+      _countyMemo = new WeakMap();
+      setTimeout(() => { _countyMemo = null; }, 0);
+    }
+    const memo = _countyMemo;
+    rows = rows.filter((row) => {
+      // checked once per row per task, however often the list is drawn (TF-R2, F6)
+      const was = row && typeof row === "object" ? memo.get(row) : null;
+      if (was && was.key === pickedKey) return was.ok;
+      const ok = matchRowToCounties(row, picked);
+      if (row && typeof row === "object") memo.set(row, { key: pickedKey, ok });
+      return ok;
+    });
   }
 
   // Within N miles of the reader's own place.
@@ -7926,6 +8047,12 @@ document.addEventListener("click", (e) => {
   search();
 });
 
+// Has a search for the words in the box run (or is one running)? A link or a reload that searches by itself counts too.
+function _searchedThisText() {
+  const norm = (v) => String(v || "").trim().toLowerCase().replace(/\s+/g, " ");
+  return Boolean(norm(state.searchedQ)) && norm(state.searchedQ) === norm(state.q);
+}
+
 function renderEmptyState(container, asCard) {
   const loading = state.searchPhase === "loading";
   const hasQuery = Boolean((state.q || "").trim());
@@ -7958,6 +8085,11 @@ function renderEmptyState(container, asCard) {
     icon = "🎯";
     title = "Select a company profile";
     msg = "Choose a company profile in the filter bar above to see how well each tender fits your business.";
+  } else if (hasQuery && state.rows.length === 0 && !_searchedThisText()) {
+    // Typed but not searched yet (TF-R2, F5): "No tenders found" only once a search for these words has run
+    icon = "🔍";
+    title = "Press Search to look for these words";
+    msg = `Press Search to look for “${esc(state.q.trim())}”.`;
   } else if (hasQuery && state.rows.length === 0) {
     icon = "📭";
     title = "No tenders found";
@@ -8120,7 +8252,8 @@ function updateFitColumnVisibility() {
 
 // With rows in hand and none showing: how many the filters hide, and what lifting each one alone would bring back.
 // null when no filter is the reason (the rows simply do not match the words).
-function hiddenByFilters() {
+// The filters that can hide results, each with the settings that switch it off.
+function _activeHidingFilters() {
   const filters = [];
   if (state.valueMin != null || state.valueMax != null) filters.push({ key: "value", off: { valueMin: null, valueMax: null } });
   if (state.dateFilterPreset !== "all") filters.push({ key: "date", off: { dateFilterPreset: "all" } });
@@ -8128,6 +8261,21 @@ function hiddenByFilters() {
   if (state.fitMin != null) filters.push({ key: "fit", off: { fitMin: null } });
   if (activeCountySelection().length > 0) filters.push({ key: "county", off: { selectedUkCounties: [] } });
   if (typeof distanceFilterOn === "function" && distanceFilterOn()) filters.push({ key: "distance", off: { distanceMiles: 0 } });
+  return filters;
+}
+
+// The list with every one of those filters switched off: what the search found (the "N results found" figure).
+function rowsWithoutFilters() {
+  const filters = _activeHidingFilters();
+  if (!filters.length) return filteredAndSortedRows();
+  const patch = Object.assign({}, ...filters.map((f) => f.off));
+  const before = {};
+  Object.keys(patch).forEach((k) => { before[k] = state[k]; state[k] = patch[k]; });
+  try { return filteredAndSortedRows(); } finally { Object.assign(state, before); filteredAndSortedRows(); }
+}
+
+function hiddenByFilters() {
+  const filters = _activeHidingFilters();
   if (!filters.length) return null;
   const countWith = (patch) => {
     const before = {};
