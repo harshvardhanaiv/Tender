@@ -390,6 +390,14 @@ function sanitizeManagedCountries(list) {
   return cleaned.length > 0 ? cleaned : [...DEFAULT_MANAGED_COUNTRIES];
 }
 
+// TF-R3 (F2/C.3): the search page opened from a link (?q=..., or only filters such as ?days=60&counties=Kent). Such a visit
+// uses exactly the link's filters; the reader's remembered ones are for a plain visit and are left as they were.
+function _isSearchLink() {
+  if (typeof SearchUrl === "undefined" || !SearchUrl.isLink) return false;
+  if (!(location.pathname === "/" || /^\/index\.html$/.test(location.pathname))) return false;
+  return SearchUrl.isLink(location.search);
+}
+
 function loadPrefs() {
   const savedCountries = lsGet(LS_MANAGED_COUNTRIES, null);
   const cleanedCountries = sanitizeManagedCountries(savedCountries);
@@ -415,7 +423,7 @@ function loadPrefs() {
   state.statusFilter = ["opportunities", "awards", "all"].includes(savedStatus) ? savedStatus : "opportunities";
   // These saved choices are read once the account is known, after the link was: the link's own tab and counties win
   // (re-test C3: a shared "All" link opened on Opportunities, and a Kent link on the reader's own counties).
-  if (typeof SearchUrl !== "undefined" && /[?&]q=/.test(location.search)) {
+  if (_isSearchLink()) {
     state.statusFilter = SearchUrl.fromSearch(location.search).mode;
     const linked = SearchUrl.linkCounties(location.search);
     const known = typeof UK_COUNTIES !== "undefined" ? new Set(UK_COUNTIES.map((c) => (typeof c === "object" ? c.name : c))) : null;
@@ -2078,7 +2086,10 @@ function pushRecentSearch(q, scope) {
   }).catch(() => {/* non-critical */ });
 }
 
+// What a saved search keeps besides its words (TF-R3, B.2): the notice type, portals, counties, date, value and distance,
+// all put back when it is run (savedSearchFilters).
 function currentFilterSnapshot() {
+  const f = _pageFilters();
   return {
     sourceFilter: state.sourceFilter,
     statusFilter: state.statusFilter,
@@ -2087,7 +2098,45 @@ function currentFilterSnapshot() {
     valueMin: state.valueMin,
     valueMax: state.valueMax,
     valueIncludeUnstated: state.valueIncludeUnstated,
+    counties: f.counties,
+    portals: _selectedPortals ? [..._selectedPortals] : null,
+    distance: f.miles > 0 && f.from ? { miles: f.miles, from: f.from, unknown: f.distanceUnknown, partly: f.distancePartly } : null,
   };
+}
+
+// A saved search's snapshot in applyLinkFilters's shape. Searches saved before TF-R3 kept no counties: theirs stay as
+// they are on the page (exact is false for them).
+function savedSearchFilters(snap) {
+  snap = snap || {};
+  const f = {};
+  if (Array.isArray(snap.counties) && snap.counties.length) f.counties = snap.counties;
+  if (snap.dateFilterPreset && snap.dateFilterPreset !== "all" && snap.dateFilterPreset !== "custom") f.days = String(snap.dateFilterPreset);
+  if (snap.valueMin != null) f.valueMin = Number(snap.valueMin);
+  if (snap.valueMax != null) f.valueMax = Number(snap.valueMax);
+  if (snap.valueIncludeUnstated === false) f.valueUnstated = false;
+  const d = snap.distance;
+  if (d && d.miles > 0 && d.from) Object.assign(f, { miles: d.miles, from: d.from, distanceUnknown: !!d.unknown, distancePartly: !!d.partly });
+  return { filters: f, exact: Array.isArray(snap.counties) };
+}
+
+// Running a saved search puts its filters back first, so the cache key and the search use them.
+function applySavedSearchFilters(entry) {
+  const snap = entry && entry.filters;
+  if (!snap || typeof snap !== "object") return;
+  const { filters, exact } = savedSearchFilters(snap);
+  if (["opportunities", "awards", "all"].includes(snap.statusFilter) && snap.statusFilter !== state.statusFilter) {
+    state.statusFilter = snap.statusFilter;
+    if (typeof syncStatusFilterUI === "function") syncStatusFilterUI();
+  }
+  if (Array.isArray(snap.portals) || exact) {
+    const valid = new Set(PORTALS.map((p) => p.id));
+    const ids = (snap.portals || []).filter((id) => valid.has(id));
+    _selectedPortals = ids.length && ids.length < PORTALS.length ? new Set(ids) : null;
+    if (typeof syncNativeScope === "function") syncNativeScope();
+    if (typeof renderPortalsInCountries === "function") renderPortalsInCountries();
+  }
+  // older saved searches: date, value and distance (date and value were always kept), the counties left as they are
+  applyLinkFilters(filters, true, !exact);
 }
 
 async function loadServerRecentSearches() {
@@ -2218,7 +2267,8 @@ async function saveCurrentSearch() {
       fetch(`/api/saved-searches/${toRemove.id}`, { method: "DELETE" }).catch(() => { });
     }
   } else {
-    const entry = { q, name, scope, filters, savedAt: Date.now(), emailAlertsEnabled: true }; // alerts are on unless switched off
+    // TF-R3: a new saved search sends no emails until the user switches its alerts on
+    const entry = { q, name, scope, filters, savedAt: Date.now(), emailAlertsEnabled: false };
     state.savedSearches = [entry, ...state.savedSearches].slice(0, 30);
     lsSet(LS_SAVED, state.savedSearches);
     renderSearchChips();
@@ -2227,7 +2277,7 @@ async function saveCurrentSearch() {
       const res = await fetch("/api/saved-searches", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, query: q, scope, filters }),
+        body: JSON.stringify({ name, query: q, scope, filters, alerts_enabled: false }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.id) throw new Error(data.error || `the server answered ${res.status}`);
@@ -2236,7 +2286,7 @@ async function saveCurrentSearch() {
       lsSet(LS_SAVED, state.savedSearches);
       renderSearchChips(); // rename and alerts need the id
       renderSavedSearchesModal();
-      _showToast(`Saved "${q}" search preset!`, "success");
+      _showToast(`Saved "${q}" with its filters. Email alerts are off: switch them on in Saved searches.`, "success");
     } catch (err) {
       // not stored on the account: it must not look saved (re-test 4 Dec, B2: gone after a reload)
       state.savedSearches = state.savedSearches.filter(s => s !== entry);
@@ -2885,14 +2935,13 @@ function savePortalSelection() {
 }
 
 function loadPortalPrefs() {
-  // A shared link names its portals (or portals=all): they win over what this account saved (Re-test 5 TN5).
-  if (typeof SearchUrl !== "undefined" && /[?&]q=/.test(location.search)) {
+  // A shared link names its portals (or portals=all): they win over what this account saved (Re-test 5 TN5). A link that
+  // names none searches every portal, not the reader's own choice (TF-R3).
+  if (_isSearchLink()) {
     const want = SearchUrl.fromSearch(location.search, PORTALS.map((p) => p.id));
-    if (want.portals || want.all) {
-      _selectedPortals = want.portals && want.portals.length < PORTALS.length ? new Set(want.portals) : null;
-      syncNativeScope();
-      return;
-    }
+    _selectedPortals = want.portals && want.portals.length < PORTALS.length ? new Set(want.portals) : null;
+    syncNativeScope();
+    return;
   }
   const savedPortals = lsGet(LS_PORTAL, null);
   if (Array.isArray(savedPortals) && savedPortals.length > 0) {
@@ -3259,7 +3308,8 @@ function onCountySelectionChanged() {
   const sidebarBody = document.querySelector(".filter-sidebar__body");
   const sidebarScroll = sidebarBody ? sidebarBody.scrollTop : null;
 
-  lsSet(LS_UK_COUNTIES, state.selectedUkCounties);
+  // a link's or a saved search's counties are for this search: the counties the reader picked stay remembered
+  if (!state._applyingFilters) lsSet(LS_UK_COUNTIES, state.selectedUkCounties);
   if (typeof applyCountyRegionPortalScoping === "function") applyCountyRegionPortalScoping();
   renderCountyFilterList($("countyFilterSearchInput")?.value || "");
   updateCountyFilterSummary();
@@ -3277,7 +3327,7 @@ function onCountySelectionChanged() {
   if (typeof updateFocusPillSummaries === "function") {
     updateFocusPillSummaries();
   }
-  if (typeof savePrefsToServer === "function") {
+  if (typeof savePrefsToServer === "function" && !state._applyingFilters) {
     savePrefsToServer({ selected_uk_counties: JSON.stringify(state.selectedUkCounties) });
   }
 
@@ -4609,6 +4659,9 @@ async function _backgroundRefreshCachedSearch(kind, searchId, token) {
 }
 
 function openSavedSearch(searchId, q, scope) {
+  const entry = (state.savedSearches || []).find((s) => searchId != null && String(s.id) === String(searchId))
+    || (state.savedSearches || []).find((s) => s.q === q && (s.scope || "all") === (scope || "all"));
+  try { applySavedSearchFilters(entry); } catch (err) { console.warn("The saved search's filters could not be applied:", err); }
   return _openCachedSearch("saved", searchId, q, scope);
 }
 
@@ -4834,8 +4887,7 @@ $("savedSearchesModal")?.addEventListener("click", async (e) => {
   if (runBtn) {
     closeSavedSearchesModal();
     const id = runBtn.dataset.savedRun;
-    if (id) openSavedSearch(id, runBtn.dataset.q, runBtn.dataset.scope);
-    else runChipSearch(runBtn.dataset.q, runBtn.dataset.scope);
+    openSavedSearch(id || null, runBtn.dataset.q, runBtn.dataset.scope);
     return;
   }
   const renameBtn = e.target.closest("[data-saved-rename]");
@@ -7917,7 +7969,7 @@ function buildResultCard(row) {
     // The notice gives no place, but a council's own name does: show it, labelled as the buyer's (re-test T7).
     bits.push(`<span class="result-card__meta-item badge" style="padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600;" title="The notice does not state where the work is; this is the buyer's area">📍 ${esc(_buyerPlace)} (buyer's area)</span>`);
   } else if (row.location_source && row.location) {
-    bits.push(`<span class="result-card__meta-item badge" style="padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600;" title="The notice does not state where the work is; this comes from its ${esc(row.location_source)}">📍 ${esc(row.location)} (${esc(row.location_source)})</span>`);
+    bits.push(`<span class="result-card__meta-item badge" style="padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600;" title="The notice does not state where the work is; this comes from its ${esc(row.location_source)}">📍 ${esc(typeof itlName === "function" ? itlName(row.location) : row.location)} (${esc(row.location_source)})</span>`);
   } else if (typeof placeLabel === "function" && !(typeof isLocationUnstated === "function" && isLocationUnstated(row)) && placeLabel(row)) {
     // the place the county filter matched on, so it is plain why a notice is in the list (client feedback R1.5)
     bits.push(`<span class="result-card__meta-item result-card__meta-item--place" title="Notice location: ${esc(row.location)}">📍 ${esc(placeLabel(row))}</span>`);
@@ -8837,11 +8889,17 @@ async function loadDetails(row) {
       }
       return;
     }
-    const data = await res.json();
+    const raw = await res.json();
+    const data = detailsOverRow(row, raw);
     // Merge fetched detail fields back into the list row so everything is current.
     const idx = state.rows.findIndex((r) => rowKey(r) === key);
     if (idx !== -1) {
-      Object.assign(state.rows[idx], data);
+      Object.assign(state.rows[idx], detailsOverRow(state.rows[idx], raw));
+    }
+    // TF-R4 F3: the portal did not answer and the row has no real title (a tender's own link, an old saved row): ask once more
+    if (raw && raw._stub && isStandInTitle((idx !== -1 ? state.rows[idx] : row).title) && !row._titleRetried) {
+      row._titleRetried = true;
+      setTimeout(() => { if (state.activeKey === key || (window._detailRow && rowKey(window._detailRow) === key)) loadDetails(idx !== -1 ? state.rows[idx] : row); }, 4000);
     }
     // Always use the enriched row from state for fit scoring (has description now).
     const enrichedRow = idx !== -1 ? state.rows[idx] : { ...row, ...data };
@@ -10018,6 +10076,39 @@ function renderDetailsHtml(d, row) {
   return html;
 }
 
+// The filters on the page, in SearchUrl.filtersToParams's shape
+function _pageFilters() {
+  return {
+    counties: typeof activeCountySelection === "function" ? activeCountySelection() : [],
+    days: state.dateFilterPreset,
+    valueMin: state.valueMin, valueMax: state.valueMax, valueUnstated: state.valueIncludeUnstated !== false,
+    miles: state.distanceMiles, from: state.distanceOrigin && state.distanceOrigin.label,
+    distanceUnknown: !!state.distanceIncludeUnknown, distancePartly: state.distanceStrict === false,
+    company: state.activeProfileId,
+  };
+}
+
+// Whether the page still shows the search in the link it was opened from (TF-R3: the address is left as it was opened,
+// not rewritten with "portals=a,b,c" for "all" or with the reader's company). link: the opened location.search.
+function _sameAsOpenedLink(link, asked, ticked, offered, f) {
+  const norm = (t) => String(t || "").toLowerCase().replace(/\s+/g, " ").trim();
+  const p = new URLSearchParams(link);
+  if (norm(p.get("q")) !== norm(asked)) return false;
+  const want = SearchUrl.fromSearch(link, PORTALS.map((x) => x.id));
+  const mode = ["awards", "all"].includes(state.statusFilter) ? state.statusFilter : "opportunities";
+  if (mode !== want.mode) return false;
+  const scope = ["title", "supplier", "buyer"].includes(state.keywordScope) ? state.keywordScope : null;
+  if (scope !== (want.scope || null)) return false;
+  const pick = want.portals ? want.portals.filter((id) => offered.includes(id)) : offered;
+  if (pick.length !== ticked.length || pick.some((id) => !ticked.includes(id))) return false;
+  const linked = SearchUrl.filtersFromSearch(link);
+  const mine = { ...f, counties: [...(f.counties || [])].sort() };
+  const theirs = { ...linked, counties: [...(linked.counties || [])].sort() };
+  if (!linked.company) delete mine.company; // the reader's own company is not part of a link that names none
+  if (mine.miles > 0 && mine.miles === theirs.miles && mine.from && theirs.from) mine.from = theirs.from; // the place as typed vs as found
+  return SearchUrl.filtersToParams(mine).toString() === SearchUrl.filtersToParams(theirs).toString();
+}
+
 // The search lives in the address (/?q=...&mode=awards&portals=...&scope=title) so a reload or a shared link repeats it (re-test T6);
 // initAll reads it back. Other parameters in the address (open=, source=, id=) are left alone.
 function syncSearchUrl() {
@@ -10038,14 +10129,13 @@ function syncSearchUrl() {
     // and the filters, so a shared link shows the same search (re-test C3). Not written while a link's own filters are
     // still being applied, or they would be wiped by the first redraw.
     if (SearchUrl.filtersToParams && !state._linkFilters) {
-      SearchUrl.filtersToParams({
-        counties: typeof activeCountySelection === "function" ? activeCountySelection() : [],
-        days: state.dateFilterPreset,
-        valueMin: state.valueMin, valueMax: state.valueMax, valueUnstated: state.valueIncludeUnstated !== false,
-        miles: state.distanceMiles, from: state.distanceOrigin && state.distanceOrigin.label,
-        distanceUnknown: !!state.distanceIncludeUnknown, distancePartly: state.distanceStrict === false,
-        company: state.activeProfileId,
-      }).forEach((v, k) => u.searchParams.set(k, v));
+      const f = _pageFilters();
+      // TF-R3: a link that was opened stays in the address as it is while the page shows that same search
+      if (state._openedLink != null) {
+        if (_sameAsOpenedLink(state._openedLink, asked, ticked, offered.map((p) => p.id), f)) return;
+        state._openedLink = null;
+      }
+      SearchUrl.filtersToParams(f).forEach((v, k) => u.searchParams.set(k, v));
     } else if (state._linkFilters) {
       return;
     }
@@ -13985,7 +14075,7 @@ function populateFitProfileSelect() {
     s.innerHTML = hasProfiles
       ? '<option value="">Select Company Profile</option>'
       : '<option value="">None — select to score</option>';
-    for (const p of state.companyProfiles || []) {
+    for (const p of uniqueCompanyProfiles(state.companyProfiles || [], [prev])) {
       const opt = document.createElement("option");
       opt.value = p.id;
       opt.textContent = p.is_default ? `${p.name} (Default)` : p.name;
@@ -14205,8 +14295,12 @@ function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccou
   } else {
     if ($("fitProfileSelect")) $("fitProfileSelect").value = idStr;
     if ($("rmCompanyProfileSelect")) $("rmCompanyProfileSelect").value = idStr;
-    if ($("bidCompanyProfileSelect")) $("bidCompanyProfileSelect").value = idStr;
-    if ($("analyseCompanyProfileSelect")) $("analyseCompanyProfileSelect").value = idStr;
+    // TF-R4 F4: a tender's own bidding company is kept; the search bar's company only fills a picker for a tender with none
+    const pickFor = (row) => (row && typeof rememberedBidProfile === "function" ? rememberedBidProfile(rowKey(row)) : "");
+    const bidPick = pickFor(typeof _bidRow !== "undefined" ? _bidRow : null);
+    const analysePick = pickFor(typeof _analyseRow !== "undefined" ? _analyseRow : null);
+    if ($("bidCompanyProfileSelect")) $("bidCompanyProfileSelect").value = bidPick || idStr;
+    if ($("analyseCompanyProfileSelect")) $("analyseCompanyProfileSelect").value = analysePick || idStr;
     if (typeof syncAnalyseCompanyNameInput === "function") syncAnalyseCompanyNameInput();
   }
 
@@ -14482,11 +14576,30 @@ function openBidModal(row) {
 // D1 (client re-test 4 Dec): the client's original problem was a bid made as the default company without noticing. With
 // more than one company, the first time a tender is opened for a bid the page asks which company is bidding; the answer is
 // remembered for that tender, so it is asked once.
+// TF-R4: two profiles with the same name in different capitals ("Positive Contractors Ltd" / "POSITIVE CONTRACTORS LTD")
+// are one company in the lists: the one in use (keepIds), else the default, else the one with the most answers and
+// documents. Company profiles marks the other so it can be renamed or deleted.
+function companyNameKey(name) {
+  return String(name || "").toLowerCase().replace(/\blimited\b/g, "ltd").replace(/[^a-z0-9]+/g, " ").trim();
+}
+function uniqueCompanyProfiles(profiles, keepIds) {
+  const keep = new Set((keepIds || []).filter(Boolean).map(String));
+  const weight = (p) => (keep.has(String(p.id)) ? 1e9 : 0) + (p.is_default ? 1e8 : 0) + (Number(p.answer_count) || 0) + (Number(p.document_count) || 0);
+  const best = new Map();
+  for (const p of profiles || []) {
+    const k = companyNameKey(p.name) || "#" + p.id;
+    const had = best.get(k);
+    if (!had || weight(p) > weight(had)) best.set(k, p);
+  }
+  const chosen = new Set([...best.values()]);
+  return (profiles || []).filter((p) => chosen.has(p));
+}
+
 function askBiddingCompany(row) {
-  const profiles = state.companyProfiles || [];
+  const current = $("bidCompanyProfileSelect")?.value || state.activeProfileId || "";
+  const profiles = uniqueCompanyProfiles(state.companyProfiles || [], [current]);
   const key = rowKey(row);
   if (profiles.length < 2 || rememberedBidProfile(key) || document.getElementById("bidCompanyAsk")) return;
-  const current = $("bidCompanyProfileSelect")?.value || state.activeProfileId || "";
   const box = document.createElement("div");
   box.id = "bidCompanyAsk";
   box.className = "bid-company-ask";
@@ -16788,6 +16901,26 @@ function bidPreflight(row, uploads, pastedText, wbTitles, confirmedRecently, cos
 // Fresh portal details refresh the row, but never with a stand-in or an empty value: when Contracts Finder did not
 // answer, the server's stand-in ("Contracts Finder Notice #ocds-...", "UK Contracts Finder public notice #...") replaced
 // the real title and description, and the bid was written for the placeholder.
+// TF-R4 F3: the server's stand-in titles when a portal did not answer ("Find a Tender Notice #ocds-...").
+const STAND_IN_TITLE = /^(?:Find a Tender Notice|Contracts Finder Notice|ProContract Opportunity|Tender) #\S+$/i;
+function isStandInTitle(t) {
+  return !String(t || "").trim() || STAND_IN_TITLE.test(String(t).trim());
+}
+
+// A notice's details for the panel: a stand-in (the portal did not answer) never replaces what the row already has, so the
+// panel and Bid response keep "Domestic Heating Service" instead of "Find a Tender Notice #ocds-h6vhtk-07cbb8".
+function detailsOverRow(row, data) {
+  if (!data || typeof data !== "object") return {};
+  const out = { ...data };
+  if (data._stub) {
+    for (const k of ["title", "description", "procedure", "procurement_type", "detail_url"]) {
+      if (row && row[k] && String(row[k]).trim()) delete out[k];
+    }
+  }
+  if (isStandInTitle(out.title) && row && !isStandInTitle(row.title)) delete out.title;
+  return out;
+}
+
 function mergeFreshTenderDetails(row, fresh) {
   if (!fresh || typeof fresh !== "object" || fresh._stub || fresh.error) return row;
   const out = { ...row };
@@ -19645,6 +19778,7 @@ function renderCpProfilesList() {
       </div>
       ${Number.isFinite(p.document_count) ? `<div class="cp-profile-card__stats"><button type="button" data-cp-docs="${p.id}" title="Open the documents of ${esc(p.name)}"><b>${p.document_count}</b><span>Documents ›</span></button><button type="button" data-cp-answers="${p.id}" title="Open the Answer Bank of ${esc(p.name)}"><b>${p.answer_count || 0}</b><span>Answers ›</span></button></div>
       ${p.document_count === 0 ? `<div class="cp-profile-card__warn">No documents yet. Bids will lack certificates.</div>` : ""}` : ""}
+      ${profiles.some((o) => o !== p && companyNameKey(o.name) && companyNameKey(o.name) === companyNameKey(p.name)) ? `<div class="cp-profile-card__warn">Another profile has the same name. Rename or delete one: the company lists show it once.</div>` : ""}
       <div class="cp-profile-card__actions">
         ${defaultAction}
         <button class="cp-profile-card__btn cp-profile-card__btn--edit" title="Edit profile" data-id="${p.id}">
@@ -21218,7 +21352,7 @@ function populateCompanyProfileDropdown() {
     if (!state.companyProfiles || state.companyProfiles.length === 0) {
       select.innerHTML = '<option value="">-- No Profile Created --</option>';
     } else {
-      state.companyProfiles.forEach(p => {
+      uniqueCompanyProfiles(state.companyProfiles, [currentVal, tenderPick]).forEach(p => {
         const opt = document.createElement("option");
         opt.value = String(p.id);
         opt.textContent = p.is_default ? `${p.name} (Default)` : p.name;
@@ -21684,6 +21818,20 @@ async function downloadHistoryItem(id, title, type) {
   }
 }
 
+// TF-R4 F4: a run reopened from History shows the company this tender is bid as (set on Bid response, Clarifications or
+// Summary). A tender with no choice yet takes the company the run was made for, which is then remembered for it.
+function adoptTenderCompany(row, companyName) {
+  const key = row && rowKey(row);
+  if (!key) return;
+  const name = String(companyName || "").trim().toLowerCase();
+  if (!rememberedBidProfile(key) && name) {
+    const hit = (state.companyProfiles || []).find((p) => String(p.name || "").trim().toLowerCase() === name);
+    if (hit) rememberBidProfile(key, hit.id);
+  }
+  if (typeof populateCompanyProfileDropdown === "function") populateCompanyProfileDropdown();
+  if (typeof syncAnalyseCompanyNameInput === "function") syncAnalyseCompanyNameInput();
+}
+
 async function loadHistoryItem(id) {
   try {
     closeHistoryModal();
@@ -21702,6 +21850,7 @@ async function loadHistoryItem(id) {
           if (_analyseRow === reopened && $("modalTitle")) $("modalTitle").textContent = $("modalTitle").textContent;
         });
       }
+      adoptTenderCompany(_analyseRow, d.company);
       const rkey = rowKey(_analyseRow);
       const isRunning = state.tasks.some(t => t.id === "analysis-" + rkey && t.status === "running");
       _activeModalTaskId = isRunning ? "analysis-" + rkey : null;
@@ -21733,6 +21882,7 @@ async function loadHistoryItem(id) {
           if (_analyseRow === reopened && $("modalTitle")) $("modalTitle").textContent = $("modalTitle").textContent;
         });
       }
+      adoptTenderCompany(_analyseRow, d.company);
       const rkey = rowKey(_analyseRow);
       const isRunning = state.tasks.some(t => t.id === "analysis-" + rkey && t.status === "running");
       _activeModalTaskId = isRunning ? "analysis-" + rkey : null;
@@ -29703,7 +29853,7 @@ function initAll() {
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
           if (data && state.rows.length > 0 && rowKey(state.rows[0]) === `${sourceVal}:${idVal}`) {
-            Object.assign(state.rows[0], data);
+            Object.assign(state.rows[0], detailsOverRow(state.rows[0], data));
             renderRows();
           }
         })
@@ -29712,17 +29862,19 @@ function initAll() {
       return;
     }
 
-    if (qVal && typeof SearchUrl !== "undefined") {
-      // Mode, portals and keyword scope come back from the address with the query (re-test 3 T6).
+    if (!ownsQuery && _isSearchLink()) {
+      // Mode, portals and keyword scope come back from the address with the query (re-test 3 T6), and the filters, exactly
+      // as the link has them (TF-R3): a link with no counties searches all of the UK. The address stays as it was opened
+      // until the reader changes the search (see syncSearchUrl).
+      state._openedLink = location.search;
       const want = SearchUrl.fromSearch(location.search, PORTALS.map((p) => p.id));
       state.statusFilter = want.mode;
       syncStatusFilterUI();
-      if (want.portals) _selectedPortals = new Set(want.portals);
-      else if (want.all) _selectedPortals = null;
+      _selectedPortals = want.portals && want.portals.length < PORTALS.length ? new Set(want.portals) : null;
       syncNativeScope();
       if (typeof renderPortalChips === "function") renderPortalChips();
       if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
-      if (typeof applyLinkFilters === "function") applyLinkFilters(SearchUrl.filtersFromSearch ? SearchUrl.filtersFromSearch(location.search) : {});
+      if (typeof applyLinkFilters === "function") applyLinkFilters(SearchUrl.filtersFromSearch(location.search), true);
       if (want.scope) {
         state.keywordScope = want.scope;
         if ($("keywordScopeSelect")) $("keywordScopeSelect").value = want.scope;
@@ -32542,23 +32694,32 @@ function setResultsFullscreen(on) {
 
 // ── A shared search link's filters (client re-test 4 Dec, C3): counties, date, value, distance and company, applied once
 // when the page opens on a link that has them. The link is not rewritten until they are all in place.
-function applyLinkFilters(f) {
-  if (!f || !Object.keys(f).length) return;
+// Puts a link's or a saved search's filters on the page. f: SearchUrl.filtersFromSearch's shape.
+// exact (TF-R3): what f leaves out goes back to its default (no counties = all of the UK, no days = any date, no value or
+// distance = none), so the search is the one in the link, not the link plus the reader's last filters. Without exact,
+// only what f names changes. The counties are not remembered as the reader's own.
+function applyLinkFilters(f, exact, keepCounties) {
+  f = f || {};
+  if (!exact && !Object.keys(f).length) return;
   state._linkFilters = true;
+  state._applyingFilters = true;
   try {
-    if (f.counties && typeof UK_COUNTIES !== "undefined") {
+    if ((f.counties || exact) && !keepCounties && typeof UK_COUNTIES !== "undefined") {
       const known = new Set(UK_COUNTIES.map((c) => (typeof c === "object" ? c.name : c)));
-      const names = f.counties.filter((c) => known.has(c));
-      if (names.length) {
+      const names = (f.counties || []).filter((c) => known.has(c));
+      if (names.length || exact) {
         state.selectedUkCounties = names;
         if (typeof onCountySelectionChanged === "function") onCountySelectionChanged();
       }
     }
-    if (f.days) {
-      if (typeof syncAllDatePills === "function") syncAllDatePills(f.days);
-      ["rmDateAddedSelect", "rmQuickDate"].forEach((id) => { if ($(id)) $(id).value = f.days; });
+    if (f.days || exact) {
+      const days = f.days || "all";
+      if (typeof syncAllDatePills === "function") syncAllDatePills(days);
+      state.dateFilterPreset = days;
+      state.dateFilterActive = days !== "all";
+      ["rmDateAddedSelect", "rmQuickDate"].forEach((id) => { if ($(id)) $(id).value = days; });
     }
-    if (f.valueMin != null || f.valueMax != null) {
+    if (f.valueMin != null || f.valueMax != null || exact) {
       const ok = typeof checkValueRange === "function" ? checkValueRange(f.valueMin ?? null, f.valueMax ?? null) : true;
       state.valueMin = ok ? (f.valueMin ?? null) : null;
       state.valueMax = ok ? (f.valueMax ?? null) : null;
@@ -32576,6 +32737,7 @@ function applyLinkFilters(f) {
   } catch (err) {
     console.warn("A filter in the link could not be applied:", err);
   }
+  state._applyingFilters = false;
   const done = () => { state._linkFilters = false; if (typeof renderRows === "function") renderRows(); };
   if (f.miles && f.from && typeof applyDistanceControls === "function") {
     state.distanceFromManual = true;
@@ -32591,6 +32753,7 @@ function applyLinkFilters(f) {
     if ($("rmDistanceStrict")) $("rmDistanceStrict").checked = state.distanceStrict;
     Promise.resolve(applyDistanceControls()).catch(() => { /* the status line says why */ }).then(done);
   } else {
+    if (exact && state.distanceMiles > 0 && typeof resetDistanceFilter === "function") resetDistanceFilter();
     done();
   }
   if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();

@@ -44,7 +44,7 @@ function cutStatement(firstLine) {
 
 const FUNCTIONS = [
   "savePortalSelection", "reconcilePortalCatalogue", "countyRegionPortals", "countyAllowedPortals", "isPortalEnabled", "isPortalChosen",
-  "applyCountyRegionPortalScoping", "populateFitProfileSelect", "autoSelectFitProfile", "handleCompanyProfileSelectionChange",
+  "applyCountyRegionPortalScoping", "companyNameKey", "uniqueCompanyProfiles", "populateFitProfileSelect", "autoSelectFitProfile", "handleCompanyProfileSelectionChange",
 ];
 const CODE = [
   cutStatement("const PORTALS_PAUSED = "),

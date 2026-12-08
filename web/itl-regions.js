@@ -115,16 +115,36 @@
   "UKI74":["Harrow and Hillingdon",51.56,-0.4,9],
   "UKI75":["Hounslow and Richmond upon Thames",51.45,-0.34,7]
 }/*ITL-JSON-END*/;
-  /* "UKJ44" or "UKJ44 - East Kent" -> "East Kent"; anything else as it came */
+  /* The name of a code, from the most detailed level the table has: "UKI31" (not listed) -> "Inner London West" (UKI3). */
+  function codeName(code, broad) {
+    let c = String(code || "").toUpperCase().replace(/-/g, "");
+    if (broad && c.length > 4) c = c.slice(0, 4); // after a place: "Basildon, UKH37" -> "Basildon, Essex"
+    for (; c.length >= 3; c = c.slice(0, -1)) if (ITL_REGIONS[c]) return ITL_REGIONS[c][0];
+    return "";
+  }
+  /* "UKJ44" or "UKJ44 - East Kent" -> "East Kent"; codes inside a place line are named too (TF-R4, E2):
+     "Basildon, UKH37" -> "Basildon, Essex", "County Hall, Maidstone, UK-J4" -> "County Hall, Maidstone, Kent".
+     Anything else as it came. */
+  const CODE_RE = /\bUK-?([C-N](?:[0-9][0-9A-Z]{0,2})?)\b/g;
   function itlName(text) {
-    const m = /^\s*(UK[C-N][0-9A-Z]{0,3})\s*(?:-\s*(.*))?$/i.exec(String(text || ""));
-    if (!m) return String(text || "").trim();
-    const own = (m[2] || "").trim();
-    if (own) return own;
-    const hit = ITL_REGIONS[m[1].toUpperCase()];
-    return hit ? hit[0] : m[1].toUpperCase();
+    const str = String(text || "");
+    const m = /^\s*(UK-?[C-N][0-9A-Z]{0,3})\s*(?:-\s*(.*))?$/.exec(str);
+    if (m) {
+      const own = (m[2] || "").trim();
+      if (own) return own;
+      return codeName(m[1]) || m[1].toUpperCase();
+    }
+    if (!CODE_RE.test(str)) return str.trim();
+    CODE_RE.lastIndex = 0;
+    const seen = str.toLowerCase();
+    const out = str.replace(CODE_RE, (whole, code) => {
+      const name = codeName("UK" + code, true);
+      if (!name) return whole;
+      return seen.includes(name.toLowerCase()) ? "" : name; // "Kent, UKJ4" -> "Kent"
+    });
+    return out.replace(/\s*[,;]\s*(?=[,;]|$)/g, "").replace(/^\s*[,;]\s*/, "").replace(/\s{2,}/g, " ").trim();
   }
   root.ITL_REGIONS = ITL_REGIONS;
   root.itlName = itlName;
-  if (typeof module !== "undefined" && module.exports) module.exports = { ITL_REGIONS, itlName };
+  if (typeof module !== "undefined" && module.exports) module.exports = { ITL_REGIONS, itlName, codeName };
 })(typeof window !== "undefined" ? window : globalThis);

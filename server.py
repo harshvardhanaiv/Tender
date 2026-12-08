@@ -2474,6 +2474,32 @@ def scrape_tender_url_text(url: str, max_chars: int = 8000) -> str:
         return ""
 
 
+# TF-R4 F3: the stand-ins used when a portal does not answer. A tender is never saved under one when its real title is known.
+_STAND_IN_TITLE_RE = re.compile(r"^(?:Find a Tender Notice|Contracts Finder Notice|ProContract Opportunity|Tender) #\S+$", re.I)
+
+
+def is_stand_in_title(title) -> bool:
+    text = str(title or "").strip()
+    return not text or bool(_STAND_IN_TITLE_RE.match(text))
+
+
+def real_tender_title(source, resource_id, title, ask_portal: bool = True) -> str:
+    """`title`, or, when it is empty or a stand-in, the notice's real title: the stored row first, then the portal."""
+    if not is_stand_in_title(title) or not resource_id:
+        return title
+    try:
+        row = _find_tender_in_cache(str(source or ""), str(resource_id))
+        if row and not is_stand_in_title(row.get("title")):
+            return str(row.get("title"))
+        if ask_portal and source in SOURCES:
+            details = _get_tender_details_dict(str(source), str(resource_id)) or {}
+            if not details.get("_stub") and not is_stand_in_title(details.get("title")):
+                return str(details.get("title"))
+    except Exception as exc:  # the title is a nicety: never fail a save for it
+        print(f"[title] could not look up {source}:{resource_id}: {exc}")
+    return title
+
+
 def _find_tender_in_cache(source: str, resource_id: str) -> dict[str, Any] | None:
     # 1. Search in SEARCH_CACHE
     for cache_key, (rows, meta) in SEARCH_CACHE.items():
@@ -6559,7 +6585,7 @@ Include every question, in the form's order."""
                     "id": row[0],
                     "source": row[1],
                     "resource_id": row[2],
-                    "tender_title": clean_history_title(row[3], HISTORY_TITLE_FALLBACK),   # titles saved before the clean-up show tidy too
+                    "tender_title": clean_history_title(real_tender_title(row[1], row[2], row[3], ask_portal=False), HISTORY_TITLE_FALLBACK),   # titles saved before the clean-up show tidy too
                     "company": row[4],
                     "type": row[5],
                     "created_at": row[6].isoformat() if hasattr(row[6], "isoformat") else str(row[6])
@@ -7606,7 +7632,7 @@ Extract and return this JSON:
                 cursor = conn.cursor()
                 cursor.execute(
                     "INSERT INTO analyses (username, source, resource_id, tender_title, company, files_json, type, analysis_json) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-                    (username, source, resource_id, clean_history_title(title, HISTORY_TITLE_FALLBACK), company, files_json, analysis_type, json.dumps(analysis))
+                    (username, source, resource_id, clean_history_title(real_tender_title(source, resource_id, title), HISTORY_TITLE_FALLBACK), company, files_json, analysis_type, json.dumps(analysis))
                 )
                 analysis_id = cursor.fetchone()[0]
                 conn.commit()
@@ -7817,7 +7843,7 @@ Return ONLY valid JSON with no markdown fences:
                 cursor = conn.cursor()
                 cursor.execute(
                     "INSERT INTO analyses (username, source, resource_id, tender_title, company, files_json, type, analysis_json) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-                    (username, source, resource_id, clean_history_title(title, HISTORY_TITLE_FALLBACK), summary_company, "[]", summary_type, json.dumps(summary_data))
+                    (username, source, resource_id, clean_history_title(real_tender_title(source, resource_id, title), HISTORY_TITLE_FALLBACK), summary_company, "[]", summary_type, json.dumps(summary_data))
                 )
                 conn.commit()
                 cursor.close()
@@ -9894,7 +9920,7 @@ Return ONLY valid JSON with no markdown fences:
                     cursor = conn.cursor()
                     cursor.execute(
                         "INSERT INTO analyses (username, source, resource_id, tender_title, company, files_json, type, analysis_json) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-                        (username, source, resource_id, clean_history_title(title, HISTORY_TITLE_FALLBACK), company, files_json, prop_type, json.dumps(proposal_data))
+                        (username, source, resource_id, clean_history_title(real_tender_title(source, resource_id, title), HISTORY_TITLE_FALLBACK), company, files_json, prop_type, json.dumps(proposal_data))
                     )
                     conn.commit()
                     cursor.close()
@@ -12514,7 +12540,7 @@ Return ONLY valid JSON with no markdown fences:
             cursor.execute(
                 f"INSERT INTO analyses (username, source, resource_id, tender_title, company, files_json, type, analysis_json) "
                 f"VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})",
-                (username, source, resource_id, clean_history_title(title, HISTORY_TITLE_FALLBACK), company, files_json, prop_type, json.dumps(existing_proposal))
+                (username, source, resource_id, clean_history_title(real_tender_title(source, resource_id, title), HISTORY_TITLE_FALLBACK), company, files_json, prop_type, json.dumps(existing_proposal))
             )
             conn.commit()
             cursor.close()

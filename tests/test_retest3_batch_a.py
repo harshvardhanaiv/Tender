@@ -71,8 +71,8 @@ def test_hs2_bad_history_titles_are_not_saved():
 def test_hs2_every_history_insert_cleans_the_title_and_the_list_tidies_old_ones():
     src = open(os.path.join(os.path.dirname(__file__), "..", "server.py"), encoding="utf-8").read()
     inserts = [seg for seg in src.split("INSERT INTO analyses")[1:]]
-    assert len(inserts) == 4 and all("clean_history_title(title, HISTORY_TITLE_FALLBACK)" in seg[:600] for seg in inserts)
-    assert '"tender_title": clean_history_title(row[3], HISTORY_TITLE_FALLBACK)' in src
+    assert len(inserts) == 4 and all("clean_history_title(real_tender_title(source, resource_id, title), HISTORY_TITLE_FALLBACK)" in seg[:600] for seg in inserts)
+    assert '"tender_title": clean_history_title(real_tender_title(row[1], row[2], row[3], ask_portal=False), HISTORY_TITLE_FALLBACK)' in src
 
 
 def test_hs2_the_cleanup_script_proposes_titles_and_defaults_to_a_dry_run():

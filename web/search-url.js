@@ -77,15 +77,22 @@
     return out;
   }
 
-  // The counties a link asks for. null: not a copied search (no portals in it), so the reader's own counties stand.
-  // [] : a copied search made with no county filter.
-  function linkCounties(search) {
-    const counties = filtersFromSearch(search).counties;
-    if (counties) return counties;
-    return new URLSearchParams(search || "").has("portals") ? [] : null;
+  // A link that says what to search or how to filter it (TF-R3, F2/C.3): opening one uses exactly its filters, and what
+  // the reader picked on an earlier visit is kept for a plain visit to the search page. A link with only filters
+  // (?days=60&counties=Kent) counts too.
+  function isLink(search) {
+    const p = new URLSearchParams(search || "");
+    return ["q", "mode", "portals", "scope", ...FILTER_KEYS].some((k) => p.has(k) && p.get(k) !== "");
   }
 
-  const api = { toParams, fromSearch, filtersToParams, filtersFromSearch, linkCounties, FILTER_KEYS };
+  // The counties a link asks for: [] when it names none (all of the UK, not the reader's last counties).
+  // null: not a link, so the reader's own counties stand.
+  function linkCounties(search) {
+    if (!isLink(search)) return null;
+    return filtersFromSearch(search).counties || [];
+  }
+
+  const api = { toParams, fromSearch, filtersToParams, filtersFromSearch, linkCounties, isLink, FILTER_KEYS };
   root.SearchUrl = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);
