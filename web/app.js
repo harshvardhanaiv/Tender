@@ -24317,7 +24317,8 @@ async function updateSupplierScraperStatus() {
       const order = ["Contracts Finder", "Find a Tender", "Public Contracts Scotland", "Sell2Wales", "eTenders NI", "eTenders Ireland"];
       const shown = order.filter((p) => by[p] != null).map((p) => `${p} ${Number(by[p]).toLocaleString()}`);
       const thin = order.slice(2).filter((p) => by[p] != null && by[p] < 1000);
-      covEl.textContent = `Awards held: ${shown.join(" · ")}.` + (thin.length ? " Scotland and Wales are only partly covered. The Northern Ireland and Ireland portals do not publish who won, so those awards are not included." : "");
+      const names = thin.length > 1 ? `${thin.slice(0, -1).join(", ")} and ${thin[thin.length - 1]}` : thin[0];
+      covEl.textContent = `Awards held: ${shown.join(" · ")}.` + (thin.length ? ` ${names} ${thin.length > 1 ? "are" : "is"} only partly covered.` : "");
     }
 
     // Update last sync timestamp
