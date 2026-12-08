@@ -2709,7 +2709,13 @@ tbody tr:hover td {
   color: var(--text);
   white-space: pre-wrap;
   word-break: break-word;
+  /* N10: a long message (the "do not bid" advice) scrolls inside the dialog instead of being cut off */
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1 1 auto;
 }
+.modal--dialog { max-height: calc(100vh - 48px); }
+.modal--dialog > .modal__actions-row { flex: 0 0 auto; padding: 0 20px 16px; box-sizing: border-box; }
 .modal__footer--dialog {
   display: flex;
   justify-content: flex-end;
@@ -14788,3 +14794,11 @@ th.col-select input, .result-select {
 #clarOutputs .clar-out__tab.is-active { background: #1e3a8a; color: #fff; border-color: #1e3a8a; }
 .clar-out__actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; font-size: 12px; }
 .clar-portal-msg { margin-bottom: 12px; }
+
+/* N10: a small spinner on the Run button while the fit check runs */
+.btn .btn-spinner:empty {
+  display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -2px;
+  border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+  animation: btnSpin 0.7s linear infinite;
+}
+@keyframes btnSpin { to { transform: rotate(360deg); } }

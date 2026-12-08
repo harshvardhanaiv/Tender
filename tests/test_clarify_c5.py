@@ -46,7 +46,7 @@ def clean():
             pass
 
 
-def notice_only_fetch(source, resource_id, detail_url, max_chars=120000, uploads=None, report=None):
+def notice_only_fetch(source, resource_id, detail_url, max_chars=120000, uploads=None, report=None, pasted_text=""):
     if report is not None:
         report.update({"status": "portal", "label": "The pack is on the buyer's portal", "documents": [],
                        "_documents": [], "_facts": c2.FACTS})

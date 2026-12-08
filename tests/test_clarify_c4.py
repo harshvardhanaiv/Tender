@@ -65,8 +65,8 @@ def test_email_c41():
     assert body.startswith("Dear Clare Slightam,\n"), body[:40]
     assert "Sir Roger Manwood's School PSDS4 ASHP Project – ITT ref 25/1250 – Find a Tender notice 108691-2026" in body
     assert "before the clarification deadline of 2 Dec 2026, 17:00" in body and "shared with all tenderers" in body
-    assert "1. Tender process and deadlines\nP1. (Find a Tender notice; ITT 2.2; ITT 2.4) Please confirm the deadline" in body, body
-    assert "\nE1. (ITT 6.1.1)" in body and "\nT2. (ITT 1.4.2, p 3; Annex A 10)" in body
+    assert "1. Tender process and deadlines\nP1. (Find a Tender notice; ITT 2.2 and 2.4) Please confirm the deadline" in body, body
+    assert "\nE1. (ITT 6.1.1)" in body and "\nT2. (ITT 1.4.2; Annex A 10)" in body
     assert "confirm receipt of this request" in body
     assert body.rstrip().endswith("Kind regards,\nJane Smith\nBid Manager, Acme Heat Ltd\n01234 567890 · jane@acmeheat.co.uk"), body[-120:]
     assert "[" not in body.replace("[NEEDS", ""), "no category tags"

@@ -107,8 +107,9 @@ def test_portal_and_notice_only():
     pack = {"portal": tp.portal_from(kent), "facts": {}, "notice_url": tp.notice_url("ocds-h6vhtk-07c632")}
     view = tp.view([tp.notice_doc("Find a Tender notice", "x")], pack)
     assert view["status"] == "portal" and view["label"] == "Notice only — limited analysis", view
-    assert view["message"] == ("The tender documents for this opportunity are on the Kent Business Portal. "
-                               "Register or sign in there, download the pack and drop it here for a full analysis.")
+    assert view["message"].startswith("The tender documents for this opportunity are on the Kent Business Portal. "
+                                      "Register or sign in there, download the pack and drop it here for a full analysis.")
+    assert "clarification log or Q&A" in view["message"], view["message"]
     assert view["notice_url"] == "https://www.find-tender.service.gov.uk/procurement/ocds-h6vhtk-07c632"
     assert tp.notice_url("108691-2026").endswith("/Notice/108691-2026")
     uploaded = tp.view([tp.notice_doc("Find a Tender notice", "x")] + tp.read_file("ITT.pdf", _pdf(["1. Introduction here"])), pack)

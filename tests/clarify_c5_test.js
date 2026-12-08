@@ -95,6 +95,38 @@ test("C5.4 the Ask the buyer box is built for the Clarifications tender and rebu
   assert.equal(c.tidyName("Thanet District Council"), "Thanet District Council");
 });
 
+test("R5.4 Thanet after Manwood: the box names Thanet, is filled, and holds nothing of Manwood", () => {
+  const start = lines.findIndex((l) => /^  function askBuyerDraft\(/.test(l));
+  assert.ok(start >= 0, "askBuyerDraft is in app.js");
+  let end = start;
+  while (!/^  \}\s*$/.test(lines[end])) end += 1;
+  const c = sandbox();
+  vm.runInContext(lines.slice(start, end + 1).join("\n").replace(/^  /gm, ""), c);
+  const el = (sel) => ({ querySelector: (q) => (q === sel ? {} : null) });
+  const noAnalysis = { querySelector: () => null };
+  const manwood = { title: "SIR ROGER MANWOOD'S SCHOOL - SIXTH FORM HEAT PUMP PROJECT", contracting_authority: "SIR ROGER MANWOOD'S SCHOOL" };
+  c.state.lastAnalysis = {
+    clarification_window: { addressee: "Clare Slightam, Project Manager", deadline: "2 Dec 2026, 17:00", status: "closed" },
+    fact_sheet: { buyer_reference: { values: [{ value: "25/1250 ITT-01" }] } },
+    questions_table: [{ question: "Please confirm the completion date.", send_first: true, status: "draft" }],
+  };
+  const m = c.askBuyerDraft(manwood, el(".analysis-section"), null);
+  assert.match(m, /^Dear Clare Slightam,/);
+  assert.match(m, /Regarding "Sir Roger Manwood's School - Sixth Form Heat Pump Project" \(Ref 25\/1250 ITT-01\)/);
+  assert.match(m, /1\. Please confirm the completion date\./);
+  // Thanet opened next: Manwood's analysis is still in memory but not on this page
+  const thanet = { title: "Thanet DC - Electrical Services Framework", contracting_authority: "THANET DISTRICT COUNCIL", reference: "TDC/2026/41" };
+  const t = c.askBuyerDraft(thanet, noAnalysis, null);
+  assert.match(t, /^Dear Thanet District Council,/);
+  assert.match(t, /Regarding "Thanet DC - Electrical Services Framework" \(Ref TDC\/2026\/41\)/);
+  assert.match(t, /1\. \[Write your question here\]/);
+  assert.doesNotMatch(t, /Manwood|Slightam|25\/1250|the tender"/i);
+  // A row without a title: the page header's title is used
+  const header = { querySelector: (q) => (q === ".ws-bar__title" ? { textContent: "Thanet DC - Electrical Services Framework" } : null) };
+  assert.match(c.askBuyerDraft({}, noAnalysis, header), /Regarding "Thanet DC - Electrical Services Framework"/);
+  assert.match(c.askBuyerDraft({}, noAnalysis, null), /Regarding this tender, could you/);
+});
+
 (async () => {
   let failed = 0;
   for (const [name, fn] of tests) {

@@ -8,11 +8,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from tender_app.county_match import place_unstated
+
 _FAT_NOTICE = re.compile(r"(?<![0-9])(\d{6}-\d{4})(?![0-9])")
 _VAGUE_PLACES = {"", "uk", "united kingdom", "gb", "great britain", "not specified", "n/a", "-"}
 _FILL = ("contracting_authority", "description", "location", "location_text", "region", "postcode", "submission_deadline",
          "date_published", "estimated_value_eur", "estimated_value", "value", "cpv_codes", "notice_type", "procedure",
-         "procurement_type", "detail_url", "value_vat")
+         "procurement_type", "detail_url", "value_vat", "buyer_locality", "buyer_postcode", "buyer_region_code", "nuts",
+         "nuts_code", "region_code")
 _PLACE_FIELDS = ("location", "location_text", "region")
 
 
@@ -22,7 +25,8 @@ def _norm(text: Any) -> str:
 
 def _blank(field: str, value: Any) -> bool:
     if field in _PLACE_FIELDS:
-        return str(value or "").strip().lower() in _VAGUE_PLACES
+        # "Location not specified" and "UK - United Kingdom" are no place: the saved copy's place is kept (TF-R1, F1)
+        return str(value or "").strip().lower() in _VAGUE_PLACES or place_unstated(value)
     return value is None or str(value).strip() == ""
 
 

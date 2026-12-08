@@ -1,0 +1,104 @@
+"""A custom tender (pasted or uploaded, not from search), kept with the tender on the server.
+
+Clarification spec, 7 Dec re-test: N1 (pasted text lost on a re-run from History: "scope entirely undefined"),
+N3 (the deadline typed on the custom tender page was not used). The details and the pasted text are saved when the
+tender is created and on every run; a run that arrives without them (a reopen from History sends only the title and
+id) gets them back from here. The files are kept by the bid assistant in bid_uploads under "custom:<id>".
+"""
+from __future__ import annotations
+
+import json
+from typing import Any, Callable
+
+# The details the custom tender page collects, as the row fields the rest of the app reads
+ROW_FIELDS = ("title", "contracting_authority", "submission_deadline", "end_of_clarification_period",
+              "estimated_value_eur", "estimated_value", "url", "detail_url", "cpv_codes", "procedure")
+_EMPTY = {"", "—", "-", "n/a", "unknown", "analyzing custom tender...", "analyzing pasted details...",
+          "analyzing documents...", "custom tender", "custom tender opportunity", "custom uploaded/pasted tender opportunity"}
+MAX_TEXT = 2_000_000
+
+
+def blank(value: Any) -> bool:
+    return str(value if value is not None else "").strip().lower() in _EMPTY
+
+
+def pasted_from_row(row: dict[str, Any]) -> str:
+    """The custom tender page puts the pasted text in the description; a placeholder is not text."""
+    desc = str(row.get("description") or "").strip()
+    return "" if blank(desc) else desc
+
+
+def load(connect: Callable, username: str, resource_id: str) -> dict[str, Any]:
+    """{"row": {...}, "text": "..."} as last saved, or empty."""
+    if not username or not resource_id:
+        return {"row": {}, "text": ""}
+    conn = connect()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT row_json, pasted_text FROM custom_tenders WHERE username = %s AND resource_id = %s",
+                    (username, str(resource_id)[:200]))
+        got = cur.fetchone()
+        cur.close()
+    finally:
+        conn.close()
+    if not got:
+        return {"row": {}, "text": ""}
+    try:
+        row = json.loads(got[0] or "{}")
+    except ValueError:
+        row = {}
+    return {"row": row if isinstance(row, dict) else {}, "text": got[1] or ""}
+
+
+def save(connect: Callable, username: str, resource_id: str, row: dict[str, Any], text: str) -> None:
+    """Keep what is known now; a field or text that arrives empty never wipes a saved one."""
+    if not username or not resource_id:
+        return
+    old = load(connect, username, resource_id)
+    merged = dict(old["row"])
+    for k in ROW_FIELDS:
+        if not blank(row.get(k)):
+            merged[k] = row[k]
+    text = (text or "").strip()[:MAX_TEXT] or old["text"]
+    conn = connect()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO custom_tenders (username, resource_id, row_json, pasted_text, updated_at) "
+            "VALUES (%s, %s, %s, %s, CURRENT_TIMESTAMP) ON CONFLICT (username, resource_id) DO UPDATE SET "
+            "row_json = EXCLUDED.row_json, pasted_text = EXCLUDED.pasted_text, updated_at = CURRENT_TIMESTAMP",
+            (username, str(resource_id)[:200], json.dumps(merged), text))
+        conn.commit()
+        cur.close()
+    finally:
+        conn.close()
+
+
+def fill_row(row: dict[str, Any], stored_row: dict[str, Any]) -> dict[str, Any]:
+    """The row as sent, with every blank detail taken from the saved custom tender."""
+    out = dict(row)
+    for k, v in (stored_row or {}).items():
+        if k in ROW_FIELDS and blank(out.get(k)) and not blank(v):
+            out[k] = v
+    return out
+
+
+def stored_files(connect: Callable, username: str, resource_id: str) -> list[tuple[str, bytes]]:
+    """The files kept for this custom tender by the bid assistant (bid_uploads, key "custom:<id>")."""
+    import base64
+    conn = connect()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT filename, content FROM bid_uploads WHERE username = %s AND tender_key = %s ORDER BY uploaded_at, filename",
+                    (username, f"custom:{resource_id}"))
+        rows = cur.fetchall()
+        cur.close()
+    finally:
+        conn.close()
+    out = []
+    for name, content in rows:
+        try:
+            out.append((name, base64.b64decode(content)))
+        except Exception:  # noqa: BLE001 - one bad file must not lose the others
+            continue
+    return out

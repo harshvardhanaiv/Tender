@@ -520,6 +520,18 @@ def init_db():
                 PRIMARY KEY (username, tender_key, filename)
             );
         """)
+        # Clarification spec N1/N3: a custom tender's details and pasted text, kept with the tender so every re-run (and
+        # a reopen from History) reads the same text and deadline. Its files are in bid_uploads under "custom:<id>".
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS custom_tenders (
+                username VARCHAR(100) NOT NULL,
+                resource_id VARCHAR(200) NOT NULL,
+                row_json TEXT NOT NULL DEFAULT '{}',
+                pasted_text TEXT NOT NULL DEFAULT '',
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (username, resource_id)
+            );
+        """)
         # Release 8 (F3): one brand kit per company profile (profile_id 0 = the account-wide kit).
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS brand_kits (
@@ -1138,14 +1150,18 @@ def call_chat_api(system: str, user: str, max_tokens: int = 4000, temperature: f
     if call is None:
         raise ValueError(f"Unsupported AI provider: {p}")
     from tender_app.plain_errors import is_connection_error
-    try:
-        return call(system, user, k, m, max_tokens, temperature, response_format_json)
-    except Exception as err:
-        # One dropped line must not lose a whole bid: ask once more. A timeout already waited long enough.
-        if not is_connection_error(err) or "timed out" in str(err).lower():
-            raise
-        print("[AI] connection dropped, trying once more:", err)
-        return call(system, user, k, m, max_tokens, temperature, response_format_json)
+    # A dropped line must not lose a whole bid: the provider sheds parallel calls under load
+    # ("Remote end closed connection"), so ask again up to three times, waiting a little longer each time.
+    # A timeout already waited long enough.
+    import time as _time
+    for attempt in range(4):
+        try:
+            return call(system, user, k, m, max_tokens, temperature, response_format_json)
+        except Exception as err:
+            if attempt == 3 or not is_connection_error(err) or "timed out" in str(err).lower():
+                raise
+            print(f"[AI] connection dropped, trying again ({attempt + 1}/3):", err)
+            _time.sleep((2, 5, 10)[attempt])
 
 
 def call_deepseek_insight(system: str, user: str, max_tokens: int = 500, temperature: float = 0.2, timeout: float = 25) -> str:
@@ -2122,7 +2138,8 @@ def gather_tender_pack(source: str, resource_id: str, detail_url: str) -> tuple[
         pack = tender_pack.collect_find_tender(resource_id)
         if not pack:
             return None
-        notice = tender_pack.notice_doc("Find a Tender notice", tender_pack.facts_block(pack["facts"]))
+        notice = tender_pack.notice_doc("Find a Tender notice", "\n\n".join(
+            x for x in (tender_pack.facts_block(pack["facts"]), pack.get("history") or "") if x))
         return [notice] + [dict(d) for d in pack["documents"]], pack
     if cfg.get("type") != "contracts_finder":
         return None
@@ -2148,10 +2165,11 @@ def gather_tender_pack(source: str, resource_id: str, detail_url: str) -> tuple[
 
 def fetch_tender_documents_and_extract(source: str, resource_id: str, detail_url: str, max_chars: int = 120000,
                                        uploads: list[tuple[str, bytes]] | None = None,
-                                       report: dict | None = None) -> tuple[str, list[str], list[dict[str, str]]]:
+                                       report: dict | None = None,
+                                       pasted_text: str = "") -> tuple[str, list[str], list[dict[str, str]]]:
     """Retrieve all available documents from the portal, add the user's uploads and extract text content.
     Returns (combined_text, list_of_filenames, list_of_docs_meta). For Find a Tender and Contracts Finder, ``report``
-    is filled with the "Documents read" view of the pack.
+    is filled with the "Documents read" view of the pack; for a custom tender, with the user's own text and files.
     """
     from tender_app import tender_pack
     cfg = SOURCES.get(source) if source else None
@@ -2159,7 +2177,16 @@ def fetch_tender_documents_and_extract(source: str, resource_id: str, detail_url
     with tender_pack.ocr_budget():  # one time limit for the uploads and the portal's documents together
         for name, data in uploads or []:
             uploaded.extend(tender_pack.read_file(name, data))
-        gathered = gather_tender_pack(source, resource_id, detail_url)
+        tender_pack.mark_qa(uploaded)  # the buyer's clarification log, downloaded from the portal by the user
+        uploaded = tender_pack.pasted_documents(pasted_text) + uploaded
+        gathered = None if source == "custom" else gather_tender_pack(source, resource_id, detail_url)
+    if source == "custom":
+        # A custom tender (pasted or uploaded): its own documents, said as such (spec N4), checked like a pack (C2)
+        if report is not None:
+            report.update(tender_pack.own_view(uploaded))
+            report["_documents"] = uploaded
+        names = [d["name"] for d in uploaded if d["status"] != "not_read"]
+        return tender_pack.render(uploaded, budget=TENDER_TEXT_LIMIT - 5_000), names, []
     if gathered:
         documents, pack = gathered
         documents += uploaded
@@ -2177,6 +2204,7 @@ def fetch_tender_documents_and_extract(source: str, resource_id: str, detail_url
             # for the fact sheet and the "already answered?" check (Clarification spec, batch C2); never saved
             report["_documents"] = documents
             report["_facts"] = (pack or {}).get("facts") or {}
+            report["_crawl"] = crawl_block  # the notice's linked pages: read with the first slice of the pack
         return f"{crawl_block}\n\n{body}".strip(), names, []
 
     uploaded_text = tender_pack.render(uploaded, budget=150_000)
@@ -3855,13 +3883,20 @@ def _our_clarification_answers(username: str, source: str, resource_id: str) -> 
     out, seen = [], set()
     for (raw,) in rows:
         try:
-            qs = (json.loads(raw) or {}).get("questions_table") or []
+            data = json.loads(raw) or {}
+            qs = data.get("questions_table") or []
         except Exception:  # noqa: BLE001
             continue
         for item in clarify_outputs.answered_for_bid([q for q in qs if isinstance(q, dict)]):
             if item["question"] not in seen:
                 seen.add(item["question"])
                 out.append(item)
+        # The buyer's published answers to other bidders' questions bind every tender too
+        for p in ((data.get("published_qa") or {}).get("pairs") or [])[:200]:
+            if isinstance(p, dict) and p.get("question") and p.get("answer") and p["question"] not in seen:
+                seen.add(p["question"])
+                out.append({"question": p["question"], "answer": p["answer"],
+                            "source": f"Buyer's published clarification log ({p.get('doc') or 'log'}), Q{p.get('n')}"})
     return out
 
 
@@ -5118,16 +5153,9 @@ def create_app() -> Flask:
     }
 
     def is_location_unstated(r):
-        if not r:
-            return True
-        loc = str(r.get("location") or "").strip().lower()
-        reg = str(r.get("region") or "").strip().lower()
-        combined = f"{loc} {reg}".strip()
-        if not combined:
-            return True
-        if combined in ("location not stated", "not stated", "unspecified", "location not specified", "not specified", "n/a", "uk", "united kingdom", "unknown"):
-            return True
-        return False
+        # one rule with the merge and the page: "Location not specified" and "UK - United Kingdom" name no place (TF-R1)
+        from tender_app.county_match import row_place_unstated
+        return row_place_unstated(r)
 
     def count_by_source(rows):
         counts: dict[str, int] = {}
@@ -5184,6 +5212,10 @@ def create_app() -> Flask:
                     return True, False
 
         if is_location_unstated(r):
+            # a Public Contracts Scotland notice, or National Museums Scotland, is in Scotland: out of a Kent search (TF-R1)
+            from tender_app.county_match import nation_elsewhere
+            if nation_elsewhere(r, county_list):
+                return False, False
             return True, True
 
         return False, False
@@ -5540,12 +5572,18 @@ def create_app() -> Flask:
                 total = len(rows)
 
         # A notice with no location of its own takes it from its region code or the buyer's postcode, and says which (re-test 3 T7).
+        # TF-R1: first the buyer's county (its address, or a council's own name: Kent County Council, County Hall, Maidstone
+        # -> Kent), which is what the county filter goes by; only then a region, before the notice is called "no location".
         from tender_app.regions import infer_notice_location
+        from tender_app.county_match import place_from_buyer
         for r in rows:
-            if is_location_unstated(r):
-                found = infer_notice_location(r)
-                if found:
-                    r["location"], r["location_source"] = found
+            if not is_location_unstated(r):
+                continue
+            if (r.get("source") or "").lower() in UK_IE_SOURCE_IDS and place_from_buyer(r, _county_places):
+                continue
+            found = infer_notice_location(r)
+            if found:
+                r["location"], r["location_source"] = found
 
         # Where each UK / Ireland notice is, for the county filter here and in the page
         for r in rows:
@@ -6752,6 +6790,25 @@ Include every question, in the form's order."""
         tender = body.get("tender") or {}
         company = (body.get("company") or "").strip()
         uploaded_files = body.get("files") or []
+        pasted_text = str(body.get("text") or "").strip()
+        custom_files: list[tuple[str, bytes]] = []
+        if tender.get("source") == "custom" and tender.get("resource_id"):
+            # N1/N3: the custom tender's details and pasted text are kept with it, so a re-run (or a reopen from
+            # History, which sends only the title and id) reads the same text, deadline and buyer as the first run.
+            from tender_app import custom_tender
+            _cuser, _crid = session.get("username", "admin"), str(tender.get("resource_id"))
+            try:
+                pasted_text = pasted_text or custom_tender.pasted_from_row(tender)
+                custom_tender.save(get_db_connection, _cuser, _crid, tender, pasted_text)
+                _stored = custom_tender.load(get_db_connection, _cuser, _crid)
+                tender = custom_tender.fill_row(tender, _stored["row"])
+                pasted_text = pasted_text or _stored["text"]
+                if not any(f.get("content") for f in uploaded_files):
+                    custom_files = custom_tender.stored_files(get_db_connection, _cuser, _crid)
+            except Exception as exc:  # noqa: BLE001 - the run goes on with what was sent
+                print(f"[analyse] custom tender {_crid} not kept: {exc}")
+            if pasted_text and len(str(tender.get("description") or "")) > 1500:
+                tender = {**tender, "description": "Custom tender: the full text is in the documents below."}
 
         title      = tender.get("title", "Unknown tender")
         description= tender.get("description", "")
@@ -6824,17 +6881,37 @@ Include every question, in the form's order."""
                         uploads.append((f.get("filename") or "uploaded_file", base64.b64decode(f["content"])))
                     except Exception as e:
                         print(f"Uploaded file {f.get('filename')} could not be decoded: {e}")
+            uploads += custom_files
             pack_view: dict = {}
             doc_text, doc_names, _ = fetch_tender_documents_and_extract(
-                source, resource_id, detail_url, max_chars=120000, uploads=uploads, report=pack_view
+                source, resource_id, detail_url, max_chars=120000, uploads=uploads, report=pack_view,
+                pasted_text=pasted_text,
             )
 
             # Notice only: no tender documents were read (no pack, no uploads, nothing downloaded from the portal)
             _visible = {k: v for k, v in pack_view.items() if not k.startswith("_")}
-            notice_only = not (_visible.get("status") == "documents" or uploads or (not _visible and doc_names))
+            notice_only = not (_visible.get("status") == "documents" or uploads or pasted_text or (not _visible and doc_names))
             company_ctx = f"The company considering this tender is: {company}.\n" if company else ""
-            doc_ctx = (f"\n\nTENDER DOCUMENTS CONTENT (a tag like [document | page 4 | section 2.1] says where a passage "
-                       f"comes from):\n{doc_text[:TENDER_TEXT_LIMIT]}\n") if doc_text else ""
+            # The AI service drops a request over ~100,000 characters, so the pack is read in slices: every page is read
+            # by one call or another (8 Dec benchmark: on Manwood's full pack stage 1 and most question calls failed).
+            from tender_app import tender_pack as _tp
+            _docs_all = [d for d in (pack_view.get("_documents") or []) if d.get("chunks")]
+            _crawl = str(pack_view.get("_crawl") or "")[:8000]
+            if _docs_all:
+                pack_slices = _tp.slices(_docs_all, _tp.SLICE_CHARS - len(_crawl))
+                pack_core = _tp.core_text(_docs_all, _tp.SLICE_CHARS - len(_crawl))
+                if _crawl:
+                    pack_slices = [f"{_crawl}\n\n{pack_slices[0]}" if pack_slices else _crawl] + pack_slices[1:]
+                    pack_core = f"{_crawl}\n\n{pack_core}"
+                for d in pack_view.get("documents") or []:
+                    d.pop("read_percent", None)  # read in full across the slices
+            else:
+                _t = str(doc_text or "")
+                pack_slices = [_t[i:i + _tp.SLICE_CHARS] for i in range(0, len(_t), _tp.SLICE_CHARS)]
+                pack_core = _t[:_tp.SLICE_CHARS]
+            pack_slices = pack_slices[:12]  # about 700,000 characters: a pack larger than that is cut, and says so
+            _docs_head = "\n\nTENDER DOCUMENTS CONTENT (a tag like [document | page 4 | section 2.1] says where a passage comes from)"
+            doc_ctx = (f"{_docs_head}:\n{pack_core}\n") if pack_core else ""
 
             lang_names = {
                 "fr": "French (Français)",
@@ -6857,10 +6934,16 @@ Include every question, in the form's order."""
 - Clarification Deadline: {clarif_end}
 - Contract Duration: {duration}
 {company_ctx}{doc_ctx}"""
+            tender_header = tender_context[: len(tender_context) - len(doc_ctx)] if doc_ctx else tender_context
+            n_slices = len(pack_slices)
+            slice_contexts = [
+                f"{tender_header}{_docs_head}"
+                + (f" - PART {i + 1} OF {n_slices} of the pack; the other parts are read separately" if n_slices > 1 else "")
+                + f":\n{s}\n" for i, s in enumerate(pack_slices)] or [tender_context]
 
             # ── STAGE 1: Ground-Truth Metadata & Requirement Extraction ───────────────
             stage1_prompt = f"""You are a senior Procurement Analyst. Read the tender documents and extract verified ground-truth metadata and core facts about this tender. Return ONLY valid JSON with no markdown or code fences. Escape all newlines as \\n inside string values.
-{tender_context}
+{{TENDER_CONTEXT}}
 
 Extract and return this JSON:
 {{
@@ -6876,12 +6959,32 @@ Extract and return this JSON:
   "fact_sheet": {json.dumps(clarify_facts.EXTRACT_SCHEMA)}
 }}
 {clarify_facts.EXTRACT_RULES}"""
-            try:
-                stage1_response = call_chat_api(system="", user=stage1_prompt, max_tokens=4000, temperature=0.0)
-                stage1_data = _parse_json_robust(stage1_response) if stage1_response else {}
-            except Exception as st1_err:
-                print(f"[Stage 1 Error]: {st1_err}")
-                stage1_data = {}
+            # one call per slice of the pack, together; the fact sheets are joined (the same fact from two parts is one)
+            _s1_creds = get_ai_credentials()  # read here: the worker threads have no request
+
+            def _stage1(ctx):
+                try:
+                    raw = call_chat_api(system="", user=stage1_prompt.replace("{TENDER_CONTEXT}", ctx), max_tokens=4000,
+                                        temperature=0.0, provider=_s1_creds[0], api_key=_s1_creds[1], model=_s1_creds[2])
+                    got = _parse_json_robust(raw) if raw else {}
+                    return got if isinstance(got, dict) else {}
+                except Exception as st1_err:
+                    print(f"[Stage 1 Error]: {st1_err}")
+                    return {}
+            with ThreadPoolExecutor(max_workers=min(4, len(slice_contexts))) as _pool:
+                _s1_parts = list(_pool.map(_stage1, slice_contexts))
+            stage1_data = {}
+            for part in _s1_parts:
+                for k, v in part.items():
+                    if k == "fact_sheet" and isinstance(v, dict):
+                        fs = stage1_data.setdefault("fact_sheet", {})
+                        for fk, fv in v.items():
+                            fs.setdefault(fk, [])
+                            fs[fk] += fv if isinstance(fv, list) else [fv]
+                    elif isinstance(v, list):
+                        stage1_data[k] = list(dict.fromkeys([*(stage1_data.get(k) or []), *[x for x in v if isinstance(x, str)]]))
+                    elif v and not stage1_data.get(k) and not (isinstance(v, str) and v.startswith("Unknown")):
+                        stage1_data[k] = v
 
             verified_auth = stage1_data.get("verified_authority") or authority
             notice_status = stage1_data.get("notice_status") or "Live Opportunity (Open for Bids)"
@@ -6890,8 +6993,21 @@ Extract and return this JSON:
             tech_stack_str = ", ".join(stage1_data.get("technology_stack", [])) if stage1_data.get("technology_stack") else "None explicitly listed"
 
             # Batch C2: the fact sheet (notice data first, then the documents; disagreements kept with both sources)
-            fact_sheet = clarify_facts.build_fact_sheet(pack_view.get("_facts"), stage1_data.get("fact_sheet"), tender)
+            # The ITT's own address and contact, read from the text, when the AI reading did not return them (a dropped
+            # call must not send the questions to the notice's buyer contact instead of the ITT's address)
+            _doc_fs = dict(stage1_data.get("fact_sheet") or {})
+            for _k, _v in clarify_facts.contact_facts(pack_view.get("_documents")).items():
+                if not _doc_fs.get(_k) or (_k == "clarification_addressee"
+                                           and clarify_facts.role_only(_doc_fs.get(_k), _v)):
+                    _doc_fs[_k] = _v
+            fact_sheet = clarify_facts.build_fact_sheet(pack_view.get("_facts"), _doc_fs, tender)
             clar_window = clarify_facts.clarification_window(fact_sheet)
+            # The questions other bidders already asked, from the buyer's published clarification log(s) in the pack
+            published_qa = clarify_facts.published_qa(
+                pack_view.get("_documents"),
+                lambda prompt: call_chat_api(system="", user=prompt, max_tokens=6000, temperature=0.0))
+            known_facts = "\n\n".join(x for x in (clarify_facts.known_facts_block(fact_sheet),
+                                                  clarify_facts.published_qa_block(published_qa)) if x)
 
             ground_truth_header = f"""VERIFIED GROUND TRUTH (STAGE 1 FACT BASE):
 - Contracting Authority: {verified_auth}
@@ -6899,7 +7015,7 @@ Extract and return this JSON:
 - Contractual Structure: {contract_struct} (Prime Contractor: {prime_name or 'N/A'})
 - Explicit Technology Mentioned: {tech_stack_str}
 
-{clarify_facts.known_facts_block(fact_sheet)}"""
+{known_facts}"""
 
             # ── STAGE 2: 8 Specialist Agents ──────────────────────────────────────────
             specialist_agents = [
@@ -6967,6 +7083,12 @@ Extract and return this JSON:
             # questions from the specialists who matter, not 25-30 across every category.
             from tender_app.notice_kind import is_pre_market, clarification_rules
             pre_market = is_pre_market(description, str(doc_text or "")[:6000], fields=(title, procedure, proc_type, notice_status))
+            # N6: the notice's own procedure data decides (Manwood is an Open procedure with a tender deadline, not
+            # "market engagement"); the guess from the text is used only when the notice does not say.
+            _api_facts = pack_view.get("_facts") or {}
+            if pre_market and (_api_facts.get("procurement_method") in ("open", "selective", "limited")
+                               or (_api_facts.get("tender_deadline") and _api_facts.get("procedure"))):
+                pre_market = False
             pm_rule = clarification_rules().replace("\n", " ") if pre_market else ""
             pm_cap, pm_total = (3, 6) if pre_market else (4, 30)
             coverage_task = (
@@ -7002,9 +7124,13 @@ Extract and return this JSON:
                 pack_run = clarify_packs.generate(
                     lambda prompt: call_chat_api(system="", user=prompt, max_tokens=6000, temperature=0.2,
                                                  provider=_prov, api_key=_key, model=_model),
-                    tender_context=tender_context, known_facts=clarify_facts.known_facts_block(fact_sheet),
+                    tender_context=tender_context, known_facts=known_facts,
                     packs=packs, documents_received=[d.get("name", "") for d in (pack_view.get("documents") or [])] or list(doc_names or []),
-                    sheet=fact_sheet, lang_instruction=lang_instruction, extra_rules=closed_rule)
+                    sheet=fact_sheet, lang_instruction=lang_instruction, extra_rules=closed_rule,
+                    slice_contexts=slice_contexts if n_slices > 1 else None,
+                    notice_only_portal=pack_view.get("status") == "portal")
+                print(f"[clarify] {pack_run['calls']} calls over {n_slices} part(s) of the pack, {pack_run['failed']} failed, "
+                      f"{len(pack_run['questions'])} raw questions")
                 if pack_run["failed"] == pack_run["calls"] and not pack_run["questions"]:
                     # every call failed: say why (a refused key reads differently from a busy service)
                     raise pack_run["error"] or AIServiceError("The AI service did not answer. Please try again in a minute.", 503)
@@ -7267,19 +7393,33 @@ Extract and return this JSON:
                 if pack_run is not None:
                     deduped_q, pre_dropped = clarify_packs.screen(
                         [q for q in deduped_q if isinstance(q, dict)], packs, doc_text or "")
+                    # The pack is read in parts, so several parts ask the same thing in other words: merge them
+                    # before the "already answered?" check (spec R3.3)
+                    _n_before = len(deduped_q)
+                    deduped_q = clarify_packs.consolidate(
+                        deduped_q, lambda prompt: call_chat_api(system="", user=prompt, max_tokens=3000, temperature=0.0))
+                    print(f"[clarify] consolidated {_n_before} -> {len(deduped_q)} questions")
+                # Already asked by another bidder: out, with the buyer's published answer
+                deduped_q, already_asked = clarify_facts.drop_already_asked(
+                    [q for q in deduped_q if isinstance(q, dict)], published_qa)
                 # Batch C2: drop what the pack already answers, reword what it partly answers (stage 5)
                 checked = clarify_facts.check_answered(
                     [q for q in deduped_q if isinstance(q, dict)], pack_view.get("_documents"), fact_sheet,
                     lambda prompt: call_chat_api(system="", user=prompt, max_tokens=3500, temperature=0.0))
                 deduped_q = checked["kept"]
                 answered_list = [a for a in (analysis.get("questions_to_avoid") or []) if isinstance(a, dict)]
-                analysis["questions_to_avoid"] = answered_list + checked["answered"]
-                analysis["answered_check"] = {"checked": checked["checked"], "dropped": len(checked["answered"]),
+                analysis["questions_to_avoid"] = answered_list + already_asked + checked["answered"]
+                analysis["answered_check"] = {"checked": checked["checked"] + len(already_asked),
+                                              "dropped": len(checked["answered"]) + len(already_asked),
+                                              "already_asked": len(already_asked),
                                               "against_documents": checked["by_model"]}
+                analysis["published_qa"] = {"documents": published_qa["documents"],
+                                            "pairs": published_qa["pairs"][:400]}
                 if pack_run is not None:
                     fin = clarify_packs.finalise(deduped_q, packs, doc_text or "")
                     deduped_q = fin["questions"]
-                    cov = clarify_packs.coverage(deduped_q, pack_run["nothing_to_ask"], pack_run["headings"])
+                    cov = clarify_packs.coverage(deduped_q, pack_run["nothing_to_ask"], pack_run["headings"],
+                                                pack_unread=pack_view.get("status") == "portal")
                     analysis["coverage"] = cov
                     analysis["packs"] = [{"id": p, "label": clarify_packs.PACKS[p]["label"]} for p in packs]
                     analysis["dropped"] = pre_dropped + fin["dropped"]
@@ -7412,6 +7552,16 @@ Extract and return this JSON:
             analysis["notice"] = {"notice_id": _nid, "url": pack_view.get("notice_url") or ""}
             clarify_outputs.ensure_fields([q for q in analysis.get("questions_table") or [] if isinstance(q, dict)],
                                           clar_window.get("status") or "")
+            # CQ-R4: the email shown straight after the run is the section 6 email (subject, references, headings,
+            # short citations, named sign-off), the same one the Send tab builds from the ticked questions
+            if pack_run is not None and not pre_market and analysis.get("questions_table"):
+                try:
+                    _mail = clarify_outputs.email(analysis, title=title, company=company or "",
+                                                  sender=_clar_sender(username, company or ""))
+                    analysis["final_draft"] = (clarify_outputs.email_text(_mail) if not _mail["portal_only"] else
+                                               "\n\n".join(clarify_outputs.portal_messages(analysis, title=title)))
+                except Exception as _e:  # noqa: BLE001
+                    print("[clarify] email not built:", _e)
 
             # Save to database cache
             analysis_id = None
@@ -7516,11 +7666,17 @@ Extract and return this JSON:
 
         try:
             # Auto-fetch documents from portal
+            _sum_view: dict = {}
             doc_text, _, _ = fetch_tender_documents_and_extract(
-                source, resource_id, detail_url, max_chars=120000
+                source, resource_id, detail_url, max_chars=120000, report=_sum_view
             )
-
-            doc_ctx = f"\n\nTENDER DOCUMENTS CONTENT:\n{doc_text[:TENDER_TEXT_LIMIT]}\n" if doc_text else ""
+            # One request the AI service accepts (it drops ones much over ~100,000 characters): the notice, instructions,
+            # scope, specification and contract first
+            from tender_app import tender_pack as _tp
+            _sum_docs = [d for d in (_sum_view.get("_documents") or []) if d.get("chunks")]
+            if _sum_docs:
+                doc_text = _tp.core_text(_sum_docs, _tp.SLICE_CHARS)
+            doc_ctx = f"\n\nTENDER DOCUMENTS CONTENT:\n{doc_text[:_tp.SLICE_CHARS]}\n" if doc_text else ""
 
             lang_names = {
                 "fr": "French (Français)",
@@ -9814,6 +9970,39 @@ Return ONLY valid JSON with no markdown fences:
         finally:
             conn.close()
         return jsonify({"ok": True, "kept": len([c for c in clean.values() if c])})
+
+    @app.get("/api/custom-tender/<path:resource_id>")
+    def api_custom_tender_get(resource_id):
+        """Clarification spec N1/N3/N4: a custom tender's saved details, and what it has to read (pasted text, files)."""
+        from tender_app import custom_tender
+        username = session.get("username") or ""
+        if not username or not str(resource_id).startswith("custom-"):
+            return jsonify({"ok": False, "error": "A custom tender is required."}), 400
+        stored = custom_tender.load(get_db_connection, username, resource_id)
+        conn = get_db_connection()
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT filename FROM bid_uploads WHERE username = %s AND tender_key = %s ORDER BY uploaded_at, filename",
+                        (username, f"custom:{resource_id}"))
+            files = [r[0] for r in cur.fetchall()]
+            cur.close()
+        finally:
+            conn.close()
+        from tender_app import tender_pack
+        pasted = [d["name"] for d in tender_pack.pasted_documents(stored["text"])]
+        return jsonify({"ok": True, "row": stored["row"], "text_chars": len(stored["text"]), "pasted": pasted, "files": files})
+
+    @app.put("/api/custom-tender/<path:resource_id>")
+    def api_custom_tender_put(resource_id):
+        """Save a custom tender's details and pasted text the moment it is created (and whenever they change)."""
+        from tender_app import custom_tender
+        username = session.get("username") or ""
+        body = request.get_json(silent=True) or {}
+        if not username or not str(resource_id).startswith("custom-"):
+            return jsonify({"ok": False, "error": "A custom tender is required."}), 400
+        row = body.get("row") if isinstance(body.get("row"), dict) else {}
+        custom_tender.save(get_db_connection, username, resource_id, row, str(body.get("text") or ""))
+        return jsonify({"ok": True})
 
     @app.post("/api/proposals/save")
     def api_save_proposal():

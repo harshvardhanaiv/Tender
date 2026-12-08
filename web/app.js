@@ -3788,9 +3788,31 @@ function normalizeRow(row) {
   if (!source && state.scope && state.scope !== "all") {
     source = state.scope;
   }
+  // One name per portal, however old the row (a saved "Find a Tender" row next to a live "Find a Tender (UK)" one, TF-R1)
   const source_label =
-    row.source_label || (source ? SOURCES_LABEL[source] : "") || source || "Unknown";
+    (source ? SOURCES_LABEL[source] : "") || row.source_label || source || "Unknown";
   return { ...row, source, source_label };
+}
+
+// TF-R1 (F1): a copy of a notice that names no place ("Location not specified", as Find a Tender's live rows do) never
+// replaces the place already known for it (County Hall, Maidstone), so a finished live check cannot hide it.
+function keepKnownPlaces(incoming, known) {
+  if (!known || !known.length || typeof SearchCache === "undefined" || typeof isLocationUnstated !== "function") return incoming;
+  const byId = new Map();
+  for (const r of known) {
+    if (r && !isLocationUnstated(r)) byId.set(SearchCache.rowIdentity(r), r);
+  }
+  if (!byId.size) return incoming;
+  return incoming.map((r) => {
+    if (!r || !isLocationUnstated(r)) return r;
+    const old = byId.get(SearchCache.rowIdentity(r));
+    if (!old) return r;
+    const out = { ...r, location: old.location, region: old.region || r.region, location_not_stated: false };
+    for (const k of ["location_source", "place", "buyer_locality", "buyer_postcode", "buyer_region_code"]) {
+      if (old[k] && (k === "place" || k === "location_source" || !r[k])) out[k] = old[k];
+    }
+    return out;
+  });
 }
 
 function rowKey(row) {
@@ -7042,7 +7064,10 @@ function filteredAndSortedRows() {
   // Filter out location not stated when toggle is enabled
   const beforeUnstated = rows.length;
   if (state.hideLocationNotStated && activeCountySelection().length > 0) {
-    rows = rows.filter((row) => !row.location_not_stated && (typeof isLocationUnstated !== "function" || !isLocationUnstated(row)));
+    // A notice the county filter placed by its buyer (Kent County Council) is shown, whatever its own location says (TF-R1)
+    const counties = activeCountySelection();
+    rows = rows.filter((row) => (typeof placedByBuyer === "function" && placedByBuyer(row, counties))
+      || (!row.location_not_stated && (typeof isLocationUnstated !== "function" || !isLocationUnstated(row))));
   }
   state.unstatedHidden = beforeUnstated - rows.length;
   renderUnstatedHiddenHint(state.unstatedHidden);
@@ -10275,7 +10300,7 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
     // Searched before: show those results at once and keep searching the portals underneath.
     const hit = typeof SearchCache !== "undefined" ? SearchCache.lookup(engQ, scope, cacheCountiesKey) : null;
     if (hit) {
-      state.rows = hit.rows.map((r) => ({ ...r }));
+      state.rows = hit.rows.map(normalizeRow);
       state.total = hit.total;
       _lastSettledRowCount = state.rows.length;
       state.instantFrom = hit.at;
@@ -10325,7 +10350,7 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
     return;
   }
   if (isPoll) state._pollFailures = 0; // answered, whoever asked: the count of failures starts again
-  const incomingRows = (data.rows || []).map(normalizeRow);
+  const incomingRows = keepKnownPlaces((data.rows || []).map(normalizeRow), (state.rows || []).concat(state._instantRows || []));
   const incomingPhase = data.searchPhase || "complete";
   // asking a finished search for the answers of portals that ran past their time
   const followingLate = isPoll && state.searchPhase === "complete" && state.lateUntil > 0;
@@ -11241,6 +11266,36 @@ function startLoadingTextRotation(elementId, messages) {
 
 let _analyseRow = null;
 
+// Clarification spec N1/N3/N4: a custom tender's details and pasted text live on the server with the tender.
+function isCustomTender(row) { return Boolean(row && row.source === "custom" && String(row.resource_id || "").startsWith("custom-")); }
+function saveCustomTender(row, text) {
+  if (!isCustomTender(row)) return Promise.resolve();
+  const keep = {};
+  ["title", "contracting_authority", "submission_deadline", "estimated_value_eur", "estimated_value", "url"].forEach(k => { keep[k] = row[k]; });
+  return fetch(`/api/custom-tender/${encodeURIComponent(row.resource_id)}`, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ row: keep, text: text || "" }),
+  }).catch(() => { /* the run still sends what is on screen */ });
+}
+// Fills the blank details of a custom tender row (a reopen from History has only its title and id) and says what the run
+// will read. Resolves to {pasted: [names], files: [names]} or null.
+async function hydrateCustomTender(row) {
+  if (!isCustomTender(row)) return null;
+  try {
+    const res = await fetch(`/api/custom-tender/${encodeURIComponent(row.resource_id)}`);
+    const data = await res.json();
+    if (!res.ok || !data.ok) return null;
+    const blank = v => v == null || /^\s*(—|-|n\/a|unknown)?\s*$/i.test(String(v));
+    Object.entries(data.row || {}).forEach(([k, v]) => { if (blank(row[k]) && !blank(v)) row[k] = v; });
+    return { pasted: data.pasted || [], files: data.files || [] };
+  } catch (e) { return null; }
+}
+function customDocsHtml(own, extraFiles = []) {
+  const names = [...(own ? own.pasted : []), ...(own ? own.files : []), ...extraFiles.filter(n => !(own && own.files.includes(n)))];
+  if (!names.length) return `<span class="doc-status-none">📝 No tender text yet: paste the tender text on the Bid response tab or upload the documents here.</span>`;
+  return `<span class="doc-status-found">📝 Using your pasted text / uploads (${names.length} document${names.length > 1 ? "s" : ""}):</span>`
+    + `<div class="file-list" style="margin-top:6px">${names.map(n => `<span class="file-chip">📄 ${esc(n)}</span>`).join("")}</div>`;
+}
+
 function openAnalyseModal(row) {
   const rkey = rowKey(row);
   const existing = state.tasks.find(t => t.id === "analysis-" + rkey);
@@ -11260,7 +11315,9 @@ function openAnalyseModal(row) {
   }
   $("btnReRunSummary")?.classList.add("hidden");
   $("btnReRunAnalysis")?.classList.add("hidden");
-  $("modalBody").innerHTML = '<p class="modal-placeholder">Click Run Clarification Analysis — documents will be fetched automatically from the portal.</p>';
+  $("modalBody").innerHTML = isCustomTender(row)
+    ? '<p class="modal-placeholder">Click Run Clarification Analysis — your pasted text and uploaded documents will be read.</p>'
+    : '<p class="modal-placeholder">Click Run Clarification Analysis — documents will be fetched automatically from the portal.</p>';
 
   // Reset inputs and uploaded files state
   state.uploadedFiles = [];
@@ -11280,6 +11337,16 @@ function openAnalyseModal(row) {
     docRow.innerHTML = `<span class="doc-status-loading">⏳ ${readsPack ? "Reading the tender documents…" : "Checking for tender documents on portal…"}</span>`;
     docRow.classList.remove("hidden");
     _checkPortalDocs(source, rid, docRow, row.detail_url || "");
+  } else if (isCustomTender(row)) {
+    // N4: a custom tender reads the user's own text and files; nothing is fetched from a portal
+    docRow.className = "modal__doc-status";
+    docRow.innerHTML = `<span class="doc-status-loading">⏳ Checking your tender text…</span>`;
+    docRow.classList.remove("hidden");
+    hydrateCustomTender(row).then(own => {
+      if (_analyseRow !== row) return;
+      docRow.innerHTML = customDocsHtml(own, (state.uploadedFiles || []).map(f => f.filename));
+      if ($("modalTitle")) $("modalTitle").textContent = $("modalTitle").textContent; // redraws the header (deadline)
+    });
   } else {
     docRow.classList.add("hidden");
   }
@@ -11431,7 +11498,10 @@ async function openSummaryModal(row, isRefresh = false) {
     const res = await fetch(`/api/summary${langParam}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tender: activeRow, refresh: isRefresh, company: (($("companyName")?.value || "") || getActiveProfile()?.name || "").trim() }),
+      body: JSON.stringify({ tender: activeRow, refresh: isRefresh, company: (
+        // N2/F4: the company this tender is bid as, the same on Summary, Clarifications and Bid response
+        ((state.companyProfiles || []).find(p => String(p.id) === String(rememberedBidProfile(rowKey(activeRow)))) || {}).name
+        || ($("companyName")?.value || "") || getActiveProfile()?.name || "").trim() }),
     });
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || "Failed to generate summary");
@@ -11511,9 +11581,18 @@ function renderSummary(s, row) {
   return html;
 }
 
+// N10: the fit check before a run takes a few seconds; the Run buttons say so at once instead of looking dead.
+async function analyseFitCheckBusy(check) {
+  const btns = ["btnRunAnalysis", "btnReRunAnalysis"].map(id => $(id)).filter(b => b && !b.classList.contains("hidden"));
+  const before = btns.map(b => [b.textContent, b.disabled]);
+  btns.forEach(b => { b.disabled = true; b.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span> Checking fit…`; });
+  try { return await check(); }
+  finally { btns.forEach((b, i) => { b.textContent = before[i][0]; b.disabled = before[i][1]; }); }
+}
+
 async function runAnalysis() {
   if (!_analyseRow) return;
-  if (!(await confirmFitBeforeSpend(_analyseRow, "The clarification analysis", $("analyseCompanyProfileSelect")?.value || ""))) return;
+  if (!(await analyseFitCheckBusy(() => confirmFitBeforeSpend(_analyseRow, "The clarification analysis", $("analyseCompanyProfileSelect")?.value || "")))) return;
   const company = ($("companyName")?.value || "").trim();
   const files = state.uploadedFiles || [];
 
@@ -11772,6 +11851,8 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
       : nUploaded ? " uploaded by you" : " fetched from the portal";
     const names = docNames.map(n => `<span class="file-chip">📄 ${esc(n)}${uploadedNames.has(n) ? " (uploaded)" : ""}</span>`).join("");
     html += `<div class="analysis-doc-badge">📋 Analysis based on <strong>${docCount}</strong> tender document${docCount > 1 ? "s" : ""}${origin}${names ? `:<div class="file-list" style="margin-top:6px">${names}</div>` : ""}</div>`;
+  } else if (isCustomTender(row)) {
+    html += `<div class="analysis-doc-badge analysis-doc-badge--none">ℹ️ No tender text was found for this custom tender — paste it or upload the documents and run again</div>`;
   } else {
     html += `<div class="analysis-doc-badge analysis-doc-badge--none">ℹ️ No tender documents found on portal — analysis based on tender description</div>`;
   }
@@ -11942,18 +12023,31 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
   // Questions to Avoid
   if (a.questions_to_avoid && a.questions_to_avoid.length) {
     html += `<div class="analysis-section">
-      <h3>Already answered in the documents (${a.questions_to_avoid.length}): not sent</h3>
+      <h3>Questions to avoid (already answered) (${a.questions_to_avoid.length}): not sent</h3>
       <div class="avoid-box">`;
     a.questions_to_avoid.forEach(q => {
       html += `<div class="avoid-item">
         <div style="font-weight: 600; color: #64748b; text-decoration: line-through; font-size: 12px;">${esc(q.question)}</div>
         <div style="font-size: 11px; margin-top: 6px; color: #0f766e; background: #f0fdfa; border: 1px solid #ccfbf1; padding: 6px 10px; border-radius: 6px; line-height: 1.4;">
           <strong>Answered in:</strong> ${esc(q.answered_in)}<br>
+          ${q.published_question ? `<strong>Asked by another bidder:</strong> ${esc(q.published_question)}<br>` : ""}
           <strong>Answer:</strong> ${esc(q.answer)}
         </div>
       </div>`;
     });
     html += `</div></div>`;
+  }
+
+  // The buyer's published clarification log: what other bidders have already asked, and the answers
+  const pqa = a.published_qa || {};
+  if ((pqa.pairs || []).length) {
+    html += `<details class="analysis-section published-qa"><summary><h3 style="display:inline">Already asked by other bidders (${pqa.pairs.length})</h3>
+      <span class="clar-src">from ${esc((pqa.documents || []).join(", "))}: not asked again; the answers are used</span></summary>
+      <div class="avoid-box">${pqa.pairs.map(p => `<div class="avoid-item">
+        <div style="font-weight:600;font-size:12px">Q${esc(String(p.n))}. ${esc(p.question)}</div>
+        <div style="font-size:12px;margin-top:4px;color:#334155"><strong>Answer:</strong> ${esc(p.answer)}</div></div>`).join("")}</div></details>`;
+  } else if (a.pack && !(pqa.documents || []).length) {
+    html += `<div class="analysis-doc-badge analysis-doc-badge--none">ℹ️ No published clarification log was found${a.pack.portal ? ` on Find a Tender. Questions other bidders asked are usually in the ${esc(a.pack.portal.name)} message area: download them and add them here` : ". If the buyer has published answers to other bidders' questions, upload or paste the log"} so they are not asked again.</div>`;
   }
 
   // The window has closed: the assumptions for the tender come first; the email stays one click away
@@ -12309,6 +12403,10 @@ function clarificationWindowHtml(a) {
     const h = Number(w.hours_left);
     const left = h >= 48 ? `${Math.floor(h / 24)} days left` : `${Math.max(0, Math.floor(h))} hours left`;
     when = `Send questions by <strong>${esc(w.deadline)}</strong> (${left})${w.status === "closing" ? ": send the most important ones first" : ""}.`;
+  } else if (w.tender_deadline) {
+    when = w.tender_deadline_passed
+      ? `No separate clarification deadline is stated. <strong>The tender deadline (${esc(w.tender_deadline)}) has passed.</strong>`
+      : `No separate clarification deadline is stated. Tender deadline: <strong>${esc(w.tender_deadline)}</strong>: send questions well before it.`;
   } else when = "The clarification deadline is not stated in the notice or the documents.";
   const conflict = w.deadline_conflict
     ? `<div class="clar-window__conflict">⚠ The sources give different deadlines: ${w.deadlines.map(d => `${esc(d.when)} (${esc(d.source)})`).join(" and ")}. The earliest is used.</div>` : "";
@@ -18741,6 +18839,9 @@ window.startCustomBid = function (d) {
     url: d.link || "",
   };
   _bidRow = row;
+  // Clarification spec N1/N3: the details and pasted text are kept with the tender on the server, so every later run
+  // (and a reopen from History) reads the same text and deadline.
+  saveCustomTender(row, d.text || "");
   if (d.profileId) {
     setBidProfile(d.profileId);
     rememberBidProfile(rowKey(row), d.profileId);
@@ -20916,9 +21017,12 @@ function populateCompanyProfileDropdown() {
     // for bidCompanyProfileSelect below, even overwrite) the company chosen
     // via the main "Target/Filter" dropdown.
     // The bid picker keeps its own choice across a rebuild; the other pickers follow the active company.
-    const tenderPick = select.id === "analyseCompanyProfileSelect" && _analyseRow ? rememberedBidProfile(rowKey(_analyseRow)) : "";
-    const currentVal = (select.id === "bidCompanyProfileSelect" && select.value && select.value !== "__add_new__")
-      ? select.value : (tenderPick || savedProfile);
+    // N2/F4: one bidding company per tender. The tender's own choice comes first on every page; the bid picker's
+    // leftover value (the last tender's company) used to win, so Thanet went back to Solitaire.
+    const tenderPick = select.id === "analyseCompanyProfileSelect" && _analyseRow ? rememberedBidProfile(rowKey(_analyseRow))
+      : (select.id === "bidCompanyProfileSelect" && _bidRow ? rememberedBidProfile(rowKey(_bidRow)) : "");
+    const currentVal = tenderPick || ((select.id === "bidCompanyProfileSelect" && select.value && select.value !== "__add_new__")
+      ? select.value : savedProfile);
     select.innerHTML = "";
 
     if (!state.companyProfiles || state.companyProfiles.length === 0) {
@@ -21401,6 +21505,13 @@ async function loadHistoryItem(id) {
     const d = data.analysis;
     if (d.type === "analysis") {
       _analyseRow = { title: d.tender_title, source: d.source, resource_id: d.resource_id };
+      // N1/N3: a custom tender gets its deadline, buyer and text back (a re-run used to be "scope undefined")
+      if (isCustomTender(_analyseRow)) {
+        const reopened = _analyseRow;
+        hydrateCustomTender(reopened).then(() => {
+          if (_analyseRow === reopened && $("modalTitle")) $("modalTitle").textContent = $("modalTitle").textContent;
+        });
+      }
       const rkey = rowKey(_analyseRow);
       const isRunning = state.tasks.some(t => t.id === "analysis-" + rkey && t.status === "running");
       _activeModalTaskId = isRunning ? "analysis-" + rkey : null;
@@ -21425,6 +21536,13 @@ async function loadHistoryItem(id) {
       wireQuestionnaireButtons();
     } else if (d.type === "summary") {
       _analyseRow = { title: d.tender_title, source: d.source, resource_id: d.resource_id };
+      // N1/N3: a custom tender gets its deadline, buyer and text back (a re-run used to be "scope undefined")
+      if (isCustomTender(_analyseRow)) {
+        const reopened = _analyseRow;
+        hydrateCustomTender(reopened).then(() => {
+          if (_analyseRow === reopened && $("modalTitle")) $("modalTitle").textContent = $("modalTitle").textContent;
+        });
+      }
       const rkey = rowKey(_analyseRow);
       const isRunning = state.tasks.some(t => t.id === "analysis-" + rkey && t.status === "running");
       _activeModalTaskId = isRunning ? "analysis-" + rkey : null;
@@ -21514,7 +21632,7 @@ async function reRunAnalysis(row, company, files) {
   // Batch C5: the company shown on the screen now, and its fit check, not the one from the last run
   const shown = ($("companyName")?.value || "").trim();
   if (shown) company = shown;
-  if (!(await confirmFitBeforeSpend(row, "The clarification analysis", $("analyseCompanyProfileSelect")?.value || ""))) return;
+  if (!(await analyseFitCheckBusy(() => confirmFitBeforeSpend(row, "The clarification analysis", $("analyseCompanyProfileSelect")?.value || "")))) return;
   let activeRow = { ...row };
   try {
     const source = row.source;
@@ -31139,6 +31257,9 @@ function rememberBidProfile(tenderKey, id) {
   keys.slice(0, Math.max(0, keys.length - BID_PROFILE_KEEP)).forEach((k) => delete map[k]);
   const text = JSON.stringify(map);
   lsSet(BID_PROFILE_PREF, text);
+  // bidProfileMap() reads the prefs loaded at sign-in first: without this the choice just made read back as the old one
+  // (N2: Thanet set to Priority Plumbing showed Solitaire again on the next page)
+  if (state.userPrefs && typeof state.userPrefs === "object") state.userPrefs[BID_PROFILE_PREF] = text;
   savePrefsToServer({ [BID_PROFILE_PREF]: text });
 }
 
@@ -31944,11 +32065,33 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
       if (open) { any = true; buildBar(o); }
     });
     if (document.body.classList.contains("ws-open") !== any) document.body.classList.toggle("ws-open", any);
+    try { enhanceView(); } catch (_) { /* the page works without the extra block */ }   // the header may name a new tender
   }
   // The three views each get one extra block from the design: Summary a key-facts card, Clarifications an "Ask the buyer" box,
   // Deep analysis a row of counts. They are added to what the existing renderers draw, so those stay as they are.
   function factRow(label, value) {
     return value ? `<div class="ws-fact"><span class="ws-fact__k">${esc(label)}</span><span class="ws-fact__v">${esc(String(value))}</span></div>` : "";
+  }
+  // CQ-R5.4: the "Ask the buyer" box is for the tender on this page: its title as the page header shows it, the
+  // buyer's own reference, the named contact and deadline, and the first question not yet sent, once the analysis of
+  // this tender is on screen. Never the last tender opened, never an empty "Regarding the tender".
+  function askBuyerDraft(row, body, overlay) {
+    const barTitle = ((overlay && overlay.querySelector(".ws-bar__title")) || {}).textContent || "";
+    const title = tidyName(row.title || row.tender_title || row.name || (barTitle.trim() !== "Tender" ? barTitle.trim() : ""));
+    const shown = body.querySelector(".analysis-section");
+    const a = state.lastAnalysis && shown ? state.lastAnalysis : null;
+    const w = (a && a.clarification_window) || {};
+    const refs = (a && a.fact_sheet && a.fact_sheet.buyer_reference && a.fact_sheet.buyer_reference.values) || [];
+    const ref = (refs[0] && refs[0].value) || row.reference || row.buyer_reference || "";
+    const named = w.addressee && !/@/.test(w.addressee) ? String(w.addressee).split(/\s*[,(]/)[0] : "";
+    const to = tidyName(named || row.contracting_authority || row.authority_name || row.authority || row.buyer || "");
+    const qs = ((a && a.questions_table) || []).filter(q => q && q.include !== false && (q.status || "draft") === "draft");
+    const first = qs.find(q => q.send_first) || qs[0];
+    const ask = first ? String(first.question || "").replace(/\s+/g, " ").trim() : "[Write your question here]";
+    const deadline = w.deadline && w.status !== "closed" ? ` We note the clarification deadline of ${w.deadline}.` : "";
+    return `Dear ${to || "Procurement Team"},\n\n`
+      + `${title ? `Regarding "${title}"` : "Regarding this tender"}${ref ? ` (Ref ${ref})` : ""}, could you please clarify the following?${deadline}\n\n`
+      + `1. ${ask}\n\nKind regards`;
   }
   function enhanceView() {
     const body = $("modalBody");
@@ -31957,7 +32100,8 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
     const view = activeView("analyseModal");
     // Batch C5: the tender this page is for (the Clarifications row), not the last tender opened elsewhere
     const row = (typeof _analyseRow !== "undefined" && _analyseRow) || currentRow() || {};
-    const key = rowKey(row) || String(row.title || "");
+    const shownTitle = ((overlay.querySelector(".ws-bar__title") || {}).textContent || "").trim();
+    const key = (rowKey(row) || String(row.title || row.tender_title || "")) + "|" + shownTitle;
     const have = body.querySelector(":scope > .ws-extra");
     if (have && have.dataset.view === view && have.dataset.key === key) return;
     body.querySelectorAll(":scope > .ws-extra").forEach(e => e.remove());
@@ -31975,13 +32119,7 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
       if (!rows && !noticeBanner) return;
       html = noticeBanner + (rows ? `<div class="ws-extra ws-extra--facts" data-view="summary" data-key="${esc(key)}"><h3 class="ws-extra__h">Key facts</h3><div class="ws-facts">${rows}</div></div>` : "");
     } else if (view === "clarifications") {
-      // the analysis of this tender, when it is on screen, knows the named contact and the buyer's own reference
-      const a = state.lastAnalysis && body.querySelector(".analysis-section") ? state.lastAnalysis : null;
-      const w = (a && a.clarification_window) || {};
-      const sheetRef = a && a.fact_sheet && a.fact_sheet.buyer_reference && (a.fact_sheet.buyer_reference.values || [])[0];
-      const ref = (sheetRef && sheetRef.value) || row.reference || "";
-      const to = tidyName(w.addressee && !/@/.test(w.addressee) ? w.addressee : (row.contracting_authority || row.authority_name || ""));
-      const draft = `Dear ${to || "Procurement Team"},\n\nRegarding "${tidyName(row.title || "the tender")}"${ref ? " (Ref " + ref + ")" : ""}: could you please clarify the following?\n\n1. \n\nKind regards`;
+      const draft = askBuyerDraft(row, body, overlay);
       html = noticeBanner + `<div class="ws-extra ws-extra--ask" data-view="clarifications" data-key="${esc(key)}"><h3 class="ws-extra__h">Ask the buyer</h3>
         <p class="ws-extra__p">Write your question here, copy it, and send it through the buyer's portal message area. TenderFlow does not send messages to buyers.</p>
         <textarea class="ws-ask__text" rows="6" aria-label="Question for the buyer">${esc(draft)}</textarea>

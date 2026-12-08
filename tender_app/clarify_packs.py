@@ -458,20 +458,35 @@ def fact_conflict_questions(sheet: dict[str, Any]) -> list[dict]:
             "submission_method": "Please confirm how and where tenders must be submitted.",
             "clarification_channel": "Please confirm where clarification questions must be sent.",
             "value_ex_vat": "Please confirm the estimated value and whether it includes VAT."}
+    what = {"clarification_deadline": "clarification deadline", "tender_deadline": "tender deadline",
+            "submission_method": "submission method", "clarification_channel": "address for questions",
+            "value_ex_vat": "estimated value"}
+
+    def short_value(v: dict) -> str:
+        text = " ".join(str(v.get("shown") or v["value"]).split())
+        return text if len(text) <= 160 else text[:157].rsplit(" ", 1)[0] + " …"
+
+    def who(v: dict) -> str:
+        names = []
+        for part in str(v["source"]).split(";"):
+            doc, secs = _split_where(part.strip())
+            name = short_doc(doc) + (f" {' and '.join(secs)}" if secs else "")
+            if name not in names:
+                names.append(name)
+        return " and ".join(names)
     for key, ask in asks.items():
         f = sheet.get(key)
         if not f or not f.get("conflict"):
             continue
         vals = f["values"]
-        said = "; ".join(f"{v['source']} gives {v.get('shown') or v['value']}" for v in vals)
+        said = "; ".join(f"{who(v)} gives {short_value(v)}" for v in vals)
         out.append({
             "heading": "Process and deadlines" if key != "value_ex_vat" else "Commercial and pricing",
             "priority": "Critical" if key != "value_ex_vat" else "High",
             "source": [{"doc": v["source"]} for v in vals],
             "quote": " | ".join(str(v.get("shown") or v["value"]) for v in vals),
             "issue": f"The {f['label'].lower()} differs between the sources",
-            "question": f"({'; '.join(v['source'] for v in vals)}) The {f['label'].lower()} is not the same in every "
-                        f"document: {said}. {ask}",
+            "question": f"The sources give different values for the {what[key]}: {said}. {ask}",
             "why_it_matters": "Missing the real deadline or address can disqualify the tender." if key != "value_ex_vat"
             else "The price is judged against the stated value.",
             "origin": "contradiction",
@@ -479,12 +494,27 @@ def fact_conflict_questions(sheet: dict[str, Any]) -> list[dict]:
     return out
 
 
+NOTICE_ONLY_RULES = """THE TENDER PACK HAS NOT BEEN READ: it is on the buyer's portal behind a login, and only the notice is
+below. Ask ONLY about what the notice itself states and leaves contradictory or unclear (procedure and eligibility,
+deadlines, the channel, a right reserved by the buyer, dates that do not agree). Do NOT ask for anything the tender pack
+normally contains (specification, drawings, surveys, pricing schedule, contract terms, insurance, payment, warranties,
+evaluation sub-criteria, word limits, file formats): those are answered by the pack, so list those headings under
+"nothing_to_ask". Never ask about the value, VAT or the price/quality weighting the notice states."""
+
+
 def generate(ask: Callable[[str], str], *, tender_context: str, known_facts: str, packs: list[str],
              documents_received: list[str], sheet: dict[str, Any], lang_instruction: str = "",
-             extra_rules: str = "") -> dict[str, Any]:
-    """Run the contradiction scan and the pack-guided generation in parallel. Returns
+             extra_rules: str = "", slice_contexts: list[str] | None = None, notice_only_portal: bool = False,
+             max_workers: int = 10) -> dict[str, Any]:
+    """Run the contradiction scan and the pack-guided generation in parallel. ``tender_context`` holds the core of the
+    pack (for comparing documents); ``slice_contexts`` the whole pack in parts that the AI service accepts, each worked
+    through against every heading. Returns
     {"questions": [...], "nothing_to_ask": [...], "headings": {heading: prompts}, "failed": n}."""
     headings = pack_prompts(packs)
+    slice_contexts = slice_contexts or [tender_context]
+    if notice_only_portal:
+        extra_rules = f"{extra_rules}\n{NOTICE_ONLY_RULES}".strip()
+        slice_contexts = slice_contexts[:1]
     calls: list[tuple[str, str]] = []
     received = "\n".join(f"- {n}" for n in documents_received) or "- (none: the notice only)"
     calls.append(("contradiction", f"""{CONTRADICTION_RULES}
@@ -500,13 +530,18 @@ Use "heading" from: {", ".join(h for h, _ in HEADINGS)}.
 Return ONLY JSON.{lang_instruction}
 
 {tender_context}"""))
-    for group in _batches(headings):
-        checks = "\n".join(f"## {h}\n" + "\n".join(f"- {p}" for p in headings[h]) for h in group)
-        calls.append(("pack", f"""{GENERATOR}
+    many = len(slice_contexts) > 1
+    for part, context in enumerate(slice_contexts):
+        part_rule = (f"These documents are PART {part + 1} OF {len(slice_contexts)} of the pack; the other parts are checked "
+                     "separately. Ask about what THIS part leaves open, unclear or contradictory; only list a heading under "
+                     "\"nothing_to_ask\" if this part settles every check in it.") if many else ""
+        for group in _batches(headings, 2 if many else 3):
+            checks = "\n".join(f"## {h}\n" + "\n".join(f"- {p}" for p in headings[h]) for h in group)
+            calls.append(("pack", f"""{GENERATOR}
 
 Work through each heading below. For every check, look in the documents: ask a question only where the documents leave
 it open, unclear or contradictory. List a heading under "nothing_to_ask" when the documents settle every check in it.
-Ask as many questions as the documents need: there is no limit.
+Ask as many questions as the documents need: there is no limit. {part_rule}
 
 {checks}
 
@@ -518,7 +553,7 @@ SCHEMA: {SCHEMA}
 Use "heading" from: {", ".join(group)}.
 Return ONLY JSON.{lang_instruction}
 
-{tender_context}"""))
+{context}"""))
 
     def run(call):
         kind, prompt = call
@@ -534,7 +569,9 @@ Return ONLY JSON.{lang_instruction}
     questions: list[dict] = fact_conflict_questions(sheet)
     nothing: list[str] = []
     failed = 0
-    with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+    asked_in: dict[str, int] = {}
+    nothing_votes: dict[str, int] = {}
+    with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(calls)))) as pool:
         for kind, data in pool.map(run, calls):
             if data is None:
                 failed += 1
@@ -543,7 +580,12 @@ Return ONLY JSON.{lang_instruction}
                 if isinstance(q, dict) and str(q.get("question") or "").strip():
                     q["origin"] = "contradiction" if kind == "contradiction" else q.get("origin") or "pack_prompt"
                     questions.append(q)
-            nothing += [h for h in data.get("nothing_to_ask") or [] if isinstance(h, str)]
+                    asked_in[str(q.get("heading") or "")] = 1
+            for h in data.get("nothing_to_ask") or []:
+                if isinstance(h, str):
+                    nothing_votes[h] = nothing_votes.get(h, 0) + 1
+    # With the pack read in parts, a heading is "nothing to ask" only when no part raised a question under it
+    nothing = [h for h in nothing_votes if h not in asked_in] if many else list(nothing_votes)
     return {"questions": questions, "nothing_to_ask": nothing, "headings": headings, "failed": failed, "calls": len(calls),
             "error": errors[0] if errors else None}
 
@@ -567,6 +609,64 @@ def reference_of(q: dict) -> str:
             parts.append(s.strip())
     ref = "; ".join(dict.fromkeys(parts))
     return ref or str(q.get("reference") or "").strip()
+
+
+_DOC_PREFIX = re.compile(r"^((?:Annex|Appendix|Schedule|Attachment|Document|Doc|Lot)\s*(?:No\.?\s*)?[A-Z]?[\w]*(?:[-.][\w]+)?)\b", re.I)
+_CLAUSE = re.compile(r"^(?:section|clause|para(?:graph)?|cl\.?)?\s*(\d+(?:\.\d+)*[a-z]?|schedule \d+|[A-Z]\d+(?:\.\d+)*)$", re.I)
+
+
+def short_doc(name: str) -> str:
+    """A document's name as a bidder cites it in an email: 'ITT - Sir Roger Manwood's School PSDS4.pdf' -> 'ITT',
+    'Annex C-01 Draft Contract.docx' -> 'Annex C-01', 'Find a Tender notice data (published fields)' -> 'Find a Tender
+    notice'."""
+    n = re.sub(r"\.(pdf|docx?|xlsx?|xlsm|txt|csv|rtf|odt)\b", "", " ".join(str(name or "").split()), flags=re.I).strip()
+    low = n.lower()
+    if low.startswith("find a tender") or low.startswith("contracts finder"):
+        return "Find a Tender notice" if low.startswith("find") else "Contracts Finder notice"
+    if low == "notice" or low.startswith("notice "):
+        return "Notice"
+    if re.match(r"^(itt|invitation to tender)\b", low):
+        return "ITT"
+    m = _DOC_PREFIX.match(n)
+    if m and re.search(r"\d", m.group(1)):
+        return m.group(1)
+    head = n.split(" - ")[0].strip()
+    return head if len(head) <= 40 else head[:40].rsplit(" ", 1)[0]
+
+
+def _split_where(doc: str) -> tuple[str, list[str]]:
+    """'ITT.pdf | page 4 | section 2.2' or 'ITT.pdf, page 4, section 2.2' -> ('ITT.pdf', ['2.2'])."""
+    parts = re.split(r"\s*\|\s*|,\s*(?=(?:page|p|section|clause|sections?)\b)", str(doc))
+    sections = []
+    for p in parts[1:]:
+        m = re.match(r"^(?:section|clause|sections?)\s+(.+)$", p.strip(), re.I)
+        if m:
+            sections += [x for x in re.split(r"\s+and\s+|,\s*", m.group(1)) if x]
+    return parts[0], sections
+
+
+def short_cite(q: dict, max_docs: int = 4) -> str:
+    """'(ITT 2.2 and 2.4; Annex A-01 10)': each document once, by its short name, with its clause numbers. Pages and
+    field names are left out (spec section 6, rule 6: cite the document and section)."""
+    order: dict[str, list[str]] = {}
+    for s in q.get("source") or []:
+        if isinstance(s, dict) and s.get("doc"):
+            doc, secs = _split_where(s["doc"])
+            if s.get("section"):
+                secs = secs + [x for x in re.split(r"\s+and\s+|,\s*", str(s["section"])) if x]
+        elif isinstance(s, str) and s.strip():
+            doc, secs = _split_where(s)
+        else:
+            continue
+        for d in [x for x in str(doc).split(";") if x.strip()]:
+            short = short_doc(d)
+            got = order.setdefault(short, [])
+            for sec in secs:
+                m = _CLAUSE.match(sec.strip())
+                if m and m.group(1) not in got:
+                    got.append(m.group(1))
+    bits = [d + (" " + " and ".join(secs[:3]) if secs else "") for d, secs in list(order.items())[:max_docs]]
+    return "; ".join(bits) or str(q.get("reference") or "").strip()
 
 
 _NO_SOURCE = re.compile(r"^(|n/?a|none|not (mentioned|stated|specified)( in (the )?documents)?|general|unknown)$", re.I)
@@ -632,6 +732,89 @@ def merge_duplicates(questions: list[dict], threshold: float = 0.6) -> list[dict
     return out
 
 
+CONSOLIDATE_PROMPT = """These are draft clarification questions to one buyer, written by several readers of the same tender
+pack, so many ask the buyer the same thing in other words. Group the questions that would get the SAME answer from the
+buyer: the same clause, date, address, document or requirement (for example three questions about which email address
+takes tenders, or four about the completion date). Questions on different points stay apart, even if they are on one
+topic (the planning permission copy and the DSO programme are two questions). A question saying a date or address
+differs between the sources and a question asking to confirm that same date or address are one group.
+
+Return ONLY JSON: {"groups": [[ids], ...]} listing only groups of two or more ids. Every id at most once.
+
+QUESTIONS:
+"""
+
+
+def consolidate(questions: list[dict], ask: Callable[[str], str] | None, batch: int = 120) -> list[dict]:
+    """Merge questions that ask the buyer the same thing in other words (spec R3.3, N9). Word matching first; then,
+    when an AI service is given and there is more than a handful, one call per batch groups the paraphrases, and each
+    group keeps its clearest question with the sources combined (``_better``). A failed call keeps the list as it is."""
+    questions = merge_duplicates(questions)
+    if ask is None or len(questions) < 4:
+        return questions
+    # One batch per heading (split when very long), so the paraphrases of one point are always seen together;
+    # small headings share a batch
+    by_heading: dict[str, list[dict]] = {}
+    for q in questions:
+        by_heading.setdefault(str(q.get("heading") or ""), []).append(q)
+    parts: list[list[dict]] = []
+    small: list[dict] = []
+    for items in by_heading.values():
+        if len(items) < 4:
+            small.extend(items)
+            continue
+        for start in range(0, len(items), batch):
+            parts.append(items[start:start + batch])
+    for start in range(0, len(small), batch):
+        parts.append(small[start:start + batch])
+
+    def run(part: list[dict]) -> list[dict]:
+        if len(part) < 2:
+            return part
+        lines = "\n".join(f"{i}. [{q.get('heading') or ''}] {str(q.get('question') or '').strip()[:400]}"
+                          for i, q in enumerate(part))
+        try:
+            groups = _parse(ask(CONSOLIDATE_PROMPT + lines)).get("groups") or []
+        except Exception as exc:  # noqa: BLE001
+            print(f"[clarify] consolidation call failed: {exc}")
+            return part
+        return _apply_groups(part, groups)
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(run, parts))
+    return [q for r in results for q in r]
+
+
+def _apply_groups(part: list[dict], groups: list) -> list[dict]:
+    """Merge each group the AI returned (ids into ``part``); invalid or repeated ids are ignored."""
+    out: list[dict] = []
+    used: set[int] = set()
+    merged_into: dict[int, dict] = {}
+    for g in groups:
+        ids = []
+        for x in g if isinstance(g, list) else []:
+            try:
+                i = int(x)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= i < len(part) and i not in used and i not in ids:
+                ids.append(i)
+        if len(ids) < 2:
+            continue
+        keep = part[ids[0]]
+        for i in ids[1:]:
+            keep = _better(keep, part[i])
+        used.update(ids)
+        merged_into[ids[0]] = keep
+    for i, q in enumerate(part):
+        if i in merged_into:
+            out.append(merged_into[i])
+        elif i not in used:
+            out.append(q)
+    return out
+
+
 def _letter(q: dict) -> str:
     h = str(q.get("heading") or "").strip()
     if h in LETTER:
@@ -690,14 +873,17 @@ def finalise(questions: list[dict], packs: list[str], doc_text: str = "") -> dic
     return {"questions": final, "dropped": dropped}
 
 
-def coverage(questions: list[dict], nothing_to_ask: list[str], headings: dict[str, list[str]]) -> list[dict]:
-    """Each heading of the checklist: how many questions, or that it was checked and nothing needed asking."""
+def coverage(questions: list[dict], nothing_to_ask: list[str], headings: dict[str, list[str]],
+             pack_unread: bool = False) -> list[dict]:
+    """Each heading of the checklist: how many questions, or that it was checked and nothing needed asking. When the
+    pack is on the buyer's portal and was not read, a heading with no question says "upload the pack to check"."""
     out = []
     for h, letter in HEADINGS:
         if not headings.get(h):
             continue
         n = sum(1 for q in questions if (q.get("heading") or "") == h)
-        status = "questions" if n else ("nothing to ask" if h in nothing_to_ask else "no questions")
+        status = ("questions" if n else "upload the pack to check" if pack_unread
+                  else ("nothing to ask" if h in nothing_to_ask else "no questions"))
         out.append({"heading": h, "letter": letter, "count": n, "status": status})
     return out
 

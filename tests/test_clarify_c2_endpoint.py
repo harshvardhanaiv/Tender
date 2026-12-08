@@ -25,7 +25,7 @@ FACTS = {"buyer": "Sir Roger Manwood's School", "contact_email": "D.Bowles@SRMS.
          "award_criteria": "Price 40; Quality 60", "value": 178000}
 
 
-def fake_fetch(source, resource_id, detail_url, max_chars=120000, uploads=None, report=None):
+def fake_fetch(source, resource_id, detail_url, max_chars=120000, uploads=None, report=None, pasted_text=""):
     if report is not None:
         report.update({"status": "documents", "label": "", "documents": [{"name": "ITT", "status": "read", "pages": 20}],
                        "_documents": DOCS, "_facts": FACTS})
@@ -126,7 +126,7 @@ def main():
         assert "2 questions across 2 groups" in a["executive_summary"], a["executive_summary"]
         avoid = {x["question"]: x for x in a["questions_to_avoid"]}
         assert "Please confirm the payment terms." in avoid and "Who installs the network upgrade?" in avoid, avoid
-        assert a["answered_check"] == {"checked": 4, "dropped": 2, "against_documents": True}
+        assert a["answered_check"] == {"checked": 4, "dropped": 2, "already_asked": 0, "against_documents": True}, a["answered_check"]
         assert a["priority_questions"]["critical"] == qs and not a["priority_questions"]["high"], "counts match the list"
         assert "1. Tender process and deadlines" in a["final_draft"] and "\nL1. (ITT 3.4) Please confirm the liquidated" in a["final_draft"]
         assert a["final_draft"].startswith("To: contracts@reenergisegroup.com"), a["final_draft"][:120]

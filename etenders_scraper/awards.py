@@ -686,20 +686,22 @@ def ingest_award_record(contract_record: dict[str, Any], conn: Any, overwrite: b
                 except Exception:
                     pass
 
-        # Upsert supplier
+        # Upsert supplier. A notice that says nothing about a detail ('' as much as NULL) leaves the
+        # stored one alone; "UK" is only the starting region of a new supplier.
         _db_execute(cursor, conn, """
             INSERT INTO suppliers (company_number, name, address, email, phone, website, region, sme_status, vcse_status)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(company_number) DO UPDATE SET 
+            ON CONFLICT(company_number) DO UPDATE SET
                 name = EXCLUDED.name,
-                address = COALESCE(EXCLUDED.address, suppliers.address),
-                email = COALESCE(EXCLUDED.email, suppliers.email),
-                phone = COALESCE(EXCLUDED.phone, suppliers.phone),
-                website = COALESCE(EXCLUDED.website, suppliers.website),
-                region = COALESCE(EXCLUDED.region, suppliers.region),
-                sme_status = COALESCE(EXCLUDED.sme_status, suppliers.sme_status),
-                vcse_status = COALESCE(EXCLUDED.vcse_status, suppliers.vcse_status);
-        """, (cnum, supplier_name, address, email, phone, website, region, sme_status, vcse_status))
+                address = COALESCE(NULLIF(EXCLUDED.address, ''), suppliers.address),
+                email = COALESCE(NULLIF(EXCLUDED.email, ''), suppliers.email),
+                phone = COALESCE(NULLIF(EXCLUDED.phone, ''), suppliers.phone),
+                website = COALESCE(NULLIF(EXCLUDED.website, ''), suppliers.website),
+                region = COALESCE(NULLIF(?, ''), NULLIF(suppliers.region, ''), EXCLUDED.region),
+                sme_status = COALESCE(NULLIF(EXCLUDED.sme_status, ''), suppliers.sme_status),
+                vcse_status = COALESCE(NULLIF(EXCLUDED.vcse_status, ''), suppliers.vcse_status);
+        """, (cnum, supplier_name, address, email, phone, website, region, sme_status, vcse_status,
+              contract_record.get("region")))
 
         # Fetch supplier ID
         _db_execute(cursor, conn, "SELECT id FROM suppliers WHERE company_number = ?;", (cnum,))

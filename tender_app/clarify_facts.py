@@ -129,6 +129,13 @@ def _norm(key: str, value: str) -> str:
     if key == "clarification_channel":
         emails = sorted(set(e.lower() for e in _EMAIL.findall(value)))
         return "email:" + ",".join(emails) if emails else "portal"
+    if key == "value_ex_vat":
+        # '£178,000', '178000 GBP' and '178000' are one value
+        m = re.search(r"\d[\d,]*(?:\.\d+)?\s*(k|m|million|thousand)?\b", value.lower())
+        if m:
+            n = float(re.sub(r"[^\d.]", "", m.group(0).split()[0].rstrip("km")) or 0)
+            n *= {"k": 1e3, "thousand": 1e3, "m": 1e6, "million": 1e6}.get(m.group(1) or "", 1)
+            return f"value:{round(n)}"
     return re.sub(r"[^a-z0-9£%.]+", " ", value.lower()).strip()
 
 
@@ -189,6 +196,69 @@ def build_fact_sheet(api_facts: dict | None, doc_facts: dict | None, row: dict |
     return sheet
 
 
+_ASK_WORDS = re.compile(r"clarification|quer(y|ies)|questions|communications?|further information|additional information", re.I)
+_CONTACT = re.compile(r"\b([A-Z][a-z]+(?: [A-Z][a-z'\-]+){1,2})\s*\(([A-Za-z][A-Za-z &/\-]{2,40})\)")
+
+
+def _chunks(doc: dict) -> list[tuple]:
+    out = []
+    for c in doc.get("chunks") or []:
+        if isinstance(c, (list, tuple)) and len(c) >= 3:
+            out.append((c[0], c[1], str(c[2] or "")))
+        elif isinstance(c, dict):
+            out.append((c.get("page"), c.get("section"), str(c.get("text") or "")))
+    return out
+
+
+def contact_facts(documents: list[dict] | None) -> dict[str, list[dict]]:
+    """Where to send questions, and to whom, read straight from the documents' text: the address named in the same
+    sentence as clarifications, queries or communications (ITT 2.1 / 2.5: "Any requests for clarification ... by email
+    to contracts@..."), and the named person whose role that section names ("directed through the ReEnergise Project
+    Manager" -> "Clare Slightam (Project Manager)"). A fallback for when the AI reading of the documents fails, so the
+    notice's buyer contact is not used in place of the ITT's address. Returns fact-sheet entries."""
+    votes: dict[str, list] = {}
+    contacts: list[tuple[str, str, str]] = []
+    ask_text = []
+    for doc in documents or []:
+        name = str(doc.get("name") or "")
+        if not name or name.startswith(NOTICE) or doc.get("kind") == "qa_log":
+            continue
+        for page, section, text in _chunks(doc):
+            where = name + (f" {section}" if section else "") + (f", p {page}" if page else "")
+            for m in _EMAIL.finditer(text):
+                before = text[max(0, m.start() - 260): m.start()]
+                # the sentence holding the address
+                sentence = re.split(r"(?<=[.!?])\s+(?=[A-Z])", before)[-1]
+                if _ASK_WORDS.search(sentence):
+                    votes.setdefault(m.group(0).lower().rstrip("."), []).append(where)
+                    ask_text.append(text[max(0, m.start() - 500): m.end() + 200])
+            for c in _CONTACT.finditer(text):
+                if _EMAIL.search(text[c.end(): c.end() + 120]):
+                    contacts.append((c.group(1), c.group(2).strip(), where))
+    out: dict[str, list[dict]] = {}
+    if votes:
+        best = max(votes, key=lambda e: len(votes[e]))
+        out["clarification_channel"] = [{"value": f"email: {best}", "source": votes[best][0]}]
+    asked = " ".join(ask_text).lower()
+    for person, role, where in contacts:
+        if role.lower() in asked:
+            out["clarification_addressee"] = [{"value": f"{person}, {role}", "source": where}]
+            break
+    return out
+
+
+def role_only(found, named: list[dict]) -> bool:
+    """True when the addressee the AI reading found is only the role ("ReEnergise Project Manager") of the person the
+    documents name for it ("Clare Slightam, Project Manager"), so the named person should be used instead."""
+    if not named:
+        return False
+    person, _, role = str(named[0].get("value") or "").partition(", ")
+    items = found if isinstance(found, list) else [found]
+    texts = [str((x.get("value") if isinstance(x, dict) else x) or "").lower() for x in items]
+    texts = [t for t in texts if t]
+    return bool(role and texts) and all(role.lower() in t and person.lower() not in t for t in texts)
+
+
 def known_facts_block(sheet: dict[str, Any]) -> str:
     """The fact sheet for the question writers: what is already known, so it is not asked again."""
     lines = []
@@ -226,6 +296,10 @@ def clarification_window(sheet: dict[str, Any], now: datetime | None = None) -> 
         out.update(deadline=show_when(first), deadline_iso=first.isoformat(),
                    hours_left=round((first - now).total_seconds() / 3600, 1))
         out["status"] = "closed" if first <= now else ("closing" if first - now <= _hours(48) else "open")
+    # The tender deadline too: a custom tender often states only that one (spec N3: "No deadline stated" was shown)
+    td = sorted((d for d in (parse_when(v["value"]) for v in (sheet.get("tender_deadline") or {}).get("values") or []) if d))
+    out["tender_deadline"] = show_when(td[0]) if td else ""
+    out["tender_deadline_passed"] = bool(td and td[0] <= now)
 
     channels = (sheet.get("clarification_channel") or {}).get("values") or []
     # The ITT's communications section decides; the notice only when the documents say nothing.
@@ -271,7 +345,7 @@ def passages(documents: list[dict], width: int = 1400) -> list[dict]:
             for start in range(0, max(1, len(text)), width):
                 piece = text[start:start + width].strip()
                 if len(piece) > 40:
-                    where = doc["name"] + (f", section {section}" if section else "") + (
+                    where = ("Published clarification log " if doc.get("kind") == "qa_log" else "") + doc["name"] + (f", section {section}" if section else "") + (
                         f", {'sheet' if doc.get('unit') == 'sheets' else 'page'} {page}" if page is not None else "")
                     out.append({"where": where, "text": piece, "words": set(_words(piece))})
     return out
@@ -316,6 +390,9 @@ _FACT_TOPICS = (
      ("clarification_deadline", "clarification_channel")),
 )
 _ASKS_ABOUT_CONFLICT = re.compile(r"differ|conflict|inconsisten|discrepanc|\bvs\.?\b|whereas|while the|but the|two (dates|addresses)", re.I)
+# Asks how a stated figure works, not what it is: "how do the 0-5 item scores convert to the 20/15/15/10% weightings"
+# is the gold-standard E3 question, and the notice's "Quality 60, Price 40" does not answer it.
+_ASKS_HOW_IT_WORKS = re.compile(r"\bconvert|\bscal(e|ed|ing)\b|formula|0\s*[-–]\s*5|sub-?weight|sub-?criteri|minimum (quality )?threshold", re.I)
 
 
 def answered_by_facts(question: dict, sheet: dict[str, Any]) -> dict | None:
@@ -325,6 +402,8 @@ def answered_by_facts(question: dict, sheet: dict[str, Any]) -> dict | None:
         return None
     for pattern, keys in _FACT_TOPICS:
         if not pattern.search(question.get("question") or ""):
+            continue
+        if keys == ("award_criteria",) and _ASKS_HOW_IT_WORKS.search(question.get("question") or ""):
             continue
         found = [sheet[k] for k in keys if k in sheet]
         if found and not any(f["conflict"] for f in found):
@@ -340,6 +419,10 @@ are given the passages of the tender pack most like it. Decide, from those passa
 - PARTLY: the passages say something relevant but leave room for doubt. Rewrite the question as
   "Please confirm our understanding that <what the passages say> (<document> <section>)." and quote the words.
 - NOT_ANSWERED: the passages do not answer it.
+A question that points out two passages that disagree, or a formula or test that cannot work as written, is
+NOT_ANSWERED when the passages show that disagreement or that wording: the buyer must say which applies.
+A passage from the buyer's published clarification log (its answer to another bidder's question) is part of the tender:
+when it answers the question, the verdict is ANSWERED and "where" names the log and the question number.
 For EVERY question also write "assumption": the assumption the bidder will state in its tender if the buyer never
 answers, in the first person plural, one sentence (e.g. "Our price assumes the network upgrade is complete by 1 March
 2027; any delay is treated as a relevant event.").
@@ -414,12 +497,90 @@ def check_answered(questions: list[dict], documents: list[dict] | None, sheet: d
             answered.append({"question": q.get("question", ""), "answered_in": str(r.get("where") or "the tender pack"),
                              "answer": str(r.get("quote") or "")})
             continue
-        if verdict == "PARTLY" and str(r.get("rewritten") or "").strip():
+        # A contradiction quotes both sources and asks which applies: "confirm our understanding" of one side would
+        # take the buyer's side for them (8 Dec run: the turnover test was "confirmed" as written, the wrong way round)
+        if verdict == "PARTLY" and str(r.get("rewritten") or "").strip() and q.get("origin") != "contradiction":
             q["original_question"] = q.get("question", "")
             q["question"] = str(r["rewritten"]).strip()
             q["check"] = "partly answered"
         kept.append(q)
     return {"kept": kept, "answered": answered, "checked": len(questions), "by_model": by_model}
+
+
+# ---------------------------------------------------------------------------
+# Questions other bidders already asked (the buyer's published clarification log)
+# ---------------------------------------------------------------------------
+
+def published_qa(documents: list[dict] | None, ask: Callable[[str], str] | None = None) -> dict[str, Any]:
+    """Every question and answer in the published clarification logs of the pack (a Find a Tender "clarifications"
+    attachment, or a log the user downloaded from the portal and uploaded or pasted). Each pair keeps its document and
+    number. Returns {"documents": [names], "pairs": [{"n", "question", "answer", "doc"}]}."""
+    from tender_app.clarify_outputs import _QA_TEXT, EXTRACT_QA
+    logs = [d for d in documents or [] if d.get("kind") == "qa_log"]
+    pairs: list[dict] = []
+    for doc in logs:
+        text = "\n".join(t for _, _, t in doc.get("chunks") or [])
+        found = [{"question": " ".join(q.split()), "answer": " ".join(a.split())} for q, a in _QA_TEXT.findall(text)]
+        if not found and ask and text.strip():
+            try:
+                raw = ask(EXTRACT_QA + text[:60000])
+                m = re.search(r"\{.*\}", raw or "", re.S)
+                got = json.loads(m.group(0)) if m else {}
+                found = [{"question": str(p["question"]).strip(), "answer": str(p["answer"]).strip()}
+                         for p in got.get("pairs") or [] if isinstance(p, dict) and p.get("question") and p.get("answer")]
+            except Exception as exc:  # noqa: BLE001 - the log is still read as a document by the other checks
+                print(f"[clarify] clarification log {doc.get('name')} not split into questions: {exc}")
+        for p in found:
+            pairs.append({"n": len(pairs) + 1, "doc": doc["name"], **p})
+    return {"documents": [d["name"] for d in logs], "pairs": pairs}
+
+
+def published_qa_block(qa: dict[str, Any], limit: int = 25_000) -> str:
+    """For the question writers: what other bidders asked and the buyer answered. Never asked again."""
+    if not qa.get("pairs"):
+        return ""
+    lines = ["ALREADY ASKED BY OTHER BIDDERS (the buyer's published clarification log). These answers are part of the "
+             "tender: do NOT ask any of these again. Ask a follow-up only where an answer itself is unclear or contradicts "
+             "the documents, and then cite the log entry:"]
+    size = 0
+    for p in qa["pairs"]:
+        line = f"- [{p['doc']} Q{p['n']}] Q: {p['question'][:500]} | A: {p['answer'][:700]}"
+        size += len(line)
+        if size > limit:
+            lines.append(f"- ... and {len(qa['pairs']) - p['n'] + 1} more in {p['doc']}")
+            break
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def drop_already_asked(questions: list[dict], qa: dict[str, Any], threshold: float = 0.75) -> tuple[list[dict], list[dict]]:
+    """Questions another bidder has already asked, taken out with the buyer's published answer. (kept, answered)
+    Only a clear match is taken out here (most of the words of the shorter question, at least four); the "already
+    answered?" check that follows reads the log's passages too and judges the rest."""
+    from tender_app.clarify_packs import _key_words
+    pairs = [(p, _key_words({"question": p["question"]})) for p in qa.get("pairs") or []]
+    if not pairs:
+        return questions, []
+    kept, answered = [], []
+    for q in questions:
+        if _ASKS_ABOUT_CONFLICT.search(f"{q.get('question') or ''}") and "log" in str(q.get("reference") or "").lower():
+            kept.append(q)  # a follow-up on a published answer, written as such
+            continue
+        words = _key_words({"question": q.get("question", "")})
+        best, hit = 0.0, None
+        for p, w in pairs:
+            # most of the other bidder's question is in ours (a short one, "Will there be a schedule of condition?",
+            # counts when all its key words are there)
+            if words and len(w) >= 2 and len(words & w) >= min(4, len(w)):
+                score = len(words & w) / len(w)
+                if score > best:
+                    best, hit = score, p
+        if hit and best >= threshold:
+            answered.append({"question": q.get("question", ""), "answered_in": f"{hit['doc']}, Q{hit['n']} (asked by another bidder)",
+                             "answer": hit["answer"][:600], "published_question": hit["question"][:400]})
+        else:
+            kept.append(q)
+    return kept, answered
 
 
 # ---------------------------------------------------------------------------
@@ -436,7 +597,7 @@ def email_lines(window: dict[str, Any], buyer: str) -> tuple[list[str], str]:
         head.append(f"Send through: {ch['text']} (the buyer's portal message area; not by email)")
     if window.get("deadline"):
         head.append(f"Clarification deadline: {window['deadline']}")
-    name = (window.get("addressee") or "").strip()
+    name = re.split(r"\s*[,(]", (window.get("addressee") or "").strip())[0].strip()  # "Clare Slightam, Project Manager"
     greeting = f"Dear {name}," if name and not _EMAIL.search(name) else "Dear Procurement Team,"
     return head, greeting
 

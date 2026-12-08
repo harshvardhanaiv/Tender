@@ -18,7 +18,7 @@ import re
 from datetime import date
 from typing import Any, Callable
 
-from tender_app.clarify_packs import GROUP_ORDER, GROUP_TITLE, _key_words, reference_of
+from tender_app.clarify_packs import GROUP_ORDER, GROUP_TITLE, _key_words, reference_of, short_cite
 
 STATUSES = ("draft", "sent", "answered")
 LOG_COLUMNS = ["Ref", "Priority", "Category", "Document", "Section / page", "What the documents say", "Question",
@@ -150,11 +150,31 @@ def first_value(analysis: dict, field: str) -> str:
 # The email (section 6: rules and template)
 # ---------------------------------------------------------------------------
 
+_LEAD_CITE = re.compile(r"^\((?:[^()]|\([^()]*\))*\)\s*")
+
+
+def short_reference(analysis: dict) -> str:
+    """The reference for the subject line: the one most of the buyer's documents share ('25/1250' from '25/1250 ITT-01',
+    'RePP 25/1250' and '25/1250'), or the first one given."""
+    vals = [str(v.get("value") or "").strip() for v in
+            ((analysis.get("fact_sheet") or {}).get("buyer_reference") or {}).get("values") or []]
+    vals = [v for v in vals if v]
+    if not vals:
+        return ""
+    tokens: dict[str, int] = {}
+    for v in vals:
+        for t in set(re.findall(r"[A-Za-z]*\d[\w/.-]*\d|\d+", v)):
+            tokens[t] = tokens.get(t, 0) + 1
+    best = max(tokens.items(), key=lambda kv: (kv[1], len(kv[0])), default=("", 0))
+    return best[0] if best[1] >= 2 else vals[0]
+
+
 def _line(q: dict) -> str:
-    src = q.get("reference") or reference_of(q)
-    text = str(q.get("question") or "").strip()
-    cite = f"({src}) " if src and not text.startswith("(") else ""
-    return f"{key(q)}. {cite}{text}"
+    text = " ".join(str(q.get("question") or "").split())
+    cite = short_cite(q)
+    if cite:
+        text = _LEAD_CITE.sub("", text)  # a long citation the writer put first gives way to the short one
+    return f"{key(q)}. {f'({cite}) ' if cite else ''}{text}"
 
 
 def _grouped(questions: list[dict]) -> list[tuple[str, list[dict]]]:
@@ -180,11 +200,12 @@ def email(analysis: dict, *, title: str, company: str, sender: dict | None = Non
     ch = window.get("channel") or {}
     title = tidy_name(title)
     ref = first_value(analysis, "buyer_reference")
+    sref = short_reference(analysis)
     notice = notice_number(analysis)
     batch = next_batch(analysis.get("questions_table") or [])
     to = ", ".join(ch.get("addresses") or []) if ch.get("kind") == "email" else ""
-    subject = f"Clarification request – {title}{f' (Ref {ref})' if ref else ''} – Batch {batch}"
-    addressee = tidy_name(window.get("addressee") or "")
+    subject = f"Clarification request – {title}{f' (Ref {sref})' if sref else ''} – Batch {batch}"
+    addressee = tidy_name(re.split(r"\s*[,(]", (window.get("addressee") or "").strip())[0])  # the name, not the role
     greeting = f"Dear {addressee}," if addressee and "@" not in addressee else "Dear Procurement Team,"
     refs = " – ".join(x for x in (title, f"ITT ref {ref}" if ref else "", f"Find a Tender notice {notice}" if notice else "") if x)
     deadline = window.get("deadline") or ""
@@ -216,7 +237,7 @@ def portal_messages(analysis: dict, *, title: str, limit: int = PORTAL_LIMIT) ->
     questions = selected(analysis.get("questions_table") or [])
     if not questions:
         return []
-    ref = first_value(analysis, "buyer_reference")
+    ref = short_reference(analysis)
     head = f"Clarification request – {tidy_name(title)}{f' (Ref {ref})' if ref else ''}"
     items = [_line(q) for q in questions]
     limit = max(300, int(limit or PORTAL_LIMIT))

@@ -115,6 +115,12 @@
 
   function rowIdentity(row) {
     if (!row) return "";
+    // A Find a Tender notice is saved under its OCDS id and arrives live under its notice number: both name the number
+    // (in the id or the address), so the two copies are one row, not two (TF-R1)
+    if (row.source === "find_tender") {
+      const m = `${row.resource_id || ""} ${row.detail_url || row.url || ""}`.match(/(?:^|[^0-9])(\d{6}-\d{4})(?![0-9])/);
+      if (m) return `find_tender:${m[1]}`;
+    }
     return String(row.tender_key || row.resource_id || row.detail_url || row.url || "")
       || `${row.source || ""}|${String(row.title || "").toLowerCase()}|${String(row.contracting_authority || "").toLowerCase()}`;
   }

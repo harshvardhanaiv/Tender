@@ -30,7 +30,43 @@ _POSTCODE_COUNTY = {"CT": "Kent", "ME": "Kent", "SS": "Essex"}
 _POSTCODE = re.compile(r"\b([A-Z]{1,2})\d[A-Z\d]?\s*\d[A-Z]{2}\b")
 _BROAD = re.compile(r"^\s*(UK\s*-|UK[C-N]\s*-)|^\s*(united kingdom|great britain|england|scotland|wales|northern ireland)\s*$", re.I)
 _ITL1 = re.compile(r"\bUK[C-N](?=\s*-|\b)")
-_PUBLIC = re.compile(r"\b(county council|borough council|district council|city council|council|constabulary|police|fire (and|&) rescue)\b", re.I)
+# Bodies that work where their name says: "London Borough of Merton", "Diocese of Norwich" (TF-R1: with no place of their own
+# these were counted as "no location stated" in a Kent search). Not NHS trusts: North East London NHS Foundation Trust also
+# runs services in Essex, so its name is no guide; its address is read instead.
+_PUBLIC = re.compile(r"\b(county council|borough council|district council|city council|council|constabulary|police|fire (and|&) rescue"
+                     r"|london borough|royal borough|borough of|university|diocese|combined authority)\b", re.I)
+# Portals that carry one nation's notices: a notice there that names no place is in that nation
+NATION_PORTALS = {"pcs": "Scotland", "sell2wales": "Wales", "etenders_ni": "Northern Ireland", "etenders_ie": "Ireland"}
+_NATION_IN_NAME = (("Northern Ireland", re.compile(r"\bnorthern ireland\b|\bhsc\b", re.I)),
+                   ("Scotland", re.compile(r"\bscot(land|tish)\b", re.I)),
+                   ("Wales", re.compile(r"\bwales\b|\bwelsh\b|\bcymru\b", re.I)))
+
+
+def _county_nations() -> dict[str, str]:
+    """County -> nation, read from the page's county list (web/uk_counties.js) so the two never differ."""
+    import os
+    path = os.path.join(os.path.dirname(__file__), "..", "web", "uk_counties.js")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return {}
+    return {m.group(1).lower(): m.group(2) for m in re.finditer(r'\{\s*name:\s*"([^"]+)",\s*region:\s*"([^"]+)"', text)}
+
+
+COUNTY_NATION = _county_nations()
+
+
+def nation_elsewhere(row: dict[str, Any], selected: Iterable[str]) -> bool:
+    """A notice that names no place, but whose portal (Public Contracts Scotland) or buyer's name (National Museums
+    Scotland) puts it in a nation none of whose counties is selected: it is somewhere else, not "no location" (TF-R1)."""
+    nation = NATION_PORTALS.get(str(row.get("source") or "").lower())
+    if not nation:
+        name = str(row.get("contracting_authority") or "")
+        nation = next((n for n, rx in _NATION_IN_NAME if rx.search(name)), None)
+    if not nation:
+        return False
+    return not any(COUNTY_NATION.get(c.lower()) == nation for c in selected)
 
 
 class CountyPlaces:
@@ -85,6 +121,46 @@ class CountyPlaces:
             "public": bool(_PUBLIC.search(buyer_name)),
             "buyer": self.named_in(buyer_address),
         }
+
+
+_UNSTATED = re.compile(r"^(?:location\s+)?(?:not\s+(?:stated|specified|available|known|provided)|unspecified|unknown|n/?a|none|-+)$"
+                       r"|^(?:uk\s*-\s*)?(?:uk|united kingdom|gb|great britain)(?:\s*\(uk\))?$", re.I)
+
+
+def place_unstated(text: Any) -> bool:
+    """The text names no place: empty, "Location not specified", "UK - United Kingdom" (TF-R1: Find a Tender's live rows
+    say "Location not specified" where the saved copy says "County Hall, Maidstone"). Several entries ("a; b") are
+    unstated only when every one of them is."""
+    parts = [p.strip() for p in str(text or "").split(";") if p.strip()]
+    return not parts or all(_UNSTATED.match(p) for p in parts)
+
+
+def row_place_unstated(row: dict[str, Any] | None) -> bool:
+    """Neither the notice's location nor its region names a place."""
+    if not row:
+        return True
+    return place_unstated(row.get("location")) and place_unstated(row.get("region"))
+
+
+def buyer_counties(place: dict[str, Any]) -> list[str]:
+    """The counties a notice with no place of its own is in by its buyer: the buyer's address, or a council / police /
+    fire body's own name (Kent County Council -> Kent)."""
+    return list(place.get("buyer") or []) or (list(place.get("own") or []) if place.get("public") else [])
+
+
+def place_from_buyer(row: dict[str, Any], places: "CountyPlaces") -> bool:
+    """A notice that names no place of its own takes its buyer's county as its location, with the buyer's town when it is
+    known ("Maidstone, Kent", from "buyer's address"), before it is called "no location" (TF-R1). True when set."""
+    if not row_place_unstated(row):
+        return False
+    counties = buyer_counties(places.place_of(row))
+    if not counties:
+        return False
+    town = str(row.get("buyer_locality") or "").strip()
+    lower = {c.lower() for c in counties}
+    row["location"] = ", ".join(([town.title() if town.isupper() else town] if town and town.lower() not in lower else []) + counties)
+    row["location_source"] = "buyer's address" if row.get("buyer_locality") or row.get("buyer_postcode") else "buyer"
+    return True
 
 
 def is_nationwide(location: str) -> bool:

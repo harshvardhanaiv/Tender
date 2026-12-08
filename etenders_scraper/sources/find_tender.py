@@ -551,15 +551,17 @@ def _read_buyer_address(session: requests.Session, rid: str) -> dict[str, str] |
 
 def attach_buyer_places(rows: list[dict[str, Any]], *, max_lookups: int = 8, budget_sec: float = 6.0) -> int:
     """Set buyer_locality / buyer_postcode / buyer_region_code on open notices whose location covers the whole country
-    (Sir Roger Manwood's School lists every UK region; only its address says Kent). Returns how many pages were read."""
-    from tender_app.county_match import is_nationwide
+    (Sir Roger Manwood's School lists every UK region; only its address says Kent), or that state no location at all
+    ("Location not specified": Green Park school's address is County Hall, Maidstone; TF-R1). Returns how many pages were read."""
+    from tender_app.county_match import is_nationwide, place_unstated
 
     started = time.monotonic()
     session = None
     read = 0
     for row in rows:
         rid = str(row.get("resource_id") or "")
-        if not re.fullmatch(r"\d{6}-\d{4}", rid) or not is_nationwide(row.get("location")) or not _still_open(row):
+        loc = row.get("location")
+        if not re.fullmatch(r"\d{6}-\d{4}", rid) or not (is_nationwide(loc) or place_unstated(loc)) or not _still_open(row):
             continue
         found = _BUYER_PLACES.get(rid)
         if found is None:
@@ -593,7 +595,8 @@ def fetch_find_tender_details(resource_id: str) -> dict[str, Any] | None:
         if tender_pack.is_ocid(resource_id):
             release = tender_pack.fetch_record(resource_id, session)
         else:
-            resp = session.get(url, timeout=20)
+            # retried when Find a Tender is busy: one 429 used to replace the real title with "Find a Tender Notice #..."
+            resp = _request(session, "GET", url, retries=3, timeout=20)
             resp.raise_for_status()
             releases = resp.json().get("releases", [])
             release = releases[0] if releases else None

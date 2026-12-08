@@ -330,7 +330,7 @@ def _fair_shares(sizes: dict[int, int], budget: int) -> dict[int, int]:
     return share
 
 
-def render(documents: list[dict[str, Any]], budget: int = 170_000) -> str:
+def render(documents: list[dict[str, Any]], budget: int = 170_000, mark: bool = True) -> str:
     """The documents as text, each chunk tagged with where it came from. When the pack is longer than the budget,
     surveys and drawings are cut first, then the longest documents; each keeps a part and is marked as cut, so none
     disappears from the analysis."""
@@ -347,10 +347,88 @@ def render(documents: list[dict[str, Any]], budget: int = 170_000) -> str:
     for index, (doc, body) in enumerate(bodies):
         take = share[index]
         if take < len(body):
-            doc["read_percent"] = max(1, round(100 * take / len(body)))
+            if mark:
+                doc["read_percent"] = max(1, round(100 * take / len(body)))
             body = body[:take] + f"\n[{doc['name']}: cut here; the rest was too long to include]"
-        out.append(f"=== Document: {doc['name']} ===\n{body}")
+        head = (f"=== Published clarification log: {doc['name']} (questions other bidders already asked, with the "
+                f"buyer's answers; these answers are part of the tender and must not be asked again) ==="
+                if doc.get("kind") == "qa_log" else f"=== Document: {doc['name']} ===")
+        out.append(f"{head}\n{body}")
     return "\n\n".join(out)
+
+
+# The AI service closes the connection on a request much over ~100,000 characters (measured 8 Dec 2026: 60,000 answered,
+# 120,000 dropped every time), so a pack is read in slices of this size: every page is read, by one call or another.
+SLICE_CHARS = 60_000
+# The documents a cross-document check needs first (instructions, scope, specification, pricing, contract, heads of terms)
+_CORE_NAME = re.compile(r"\bitt\b|invitation|instruction|tender notice|notice|scope|specification|statement of (work|requirement)|"
+                        r"employer'?s requirements|pricing|price schedule|contract|heads of terms|lease|expression of interest|"
+                        r"\beoi\b|questionnaire|clarification|addend|update|document register", re.I)
+
+
+def _tagged_lines(doc: dict[str, Any]) -> list[str]:
+    return [f"{_tag(doc['name'], p, s, doc['unit'])}\n{t}" for p, s, t in doc["chunks"] if str(t or "").strip()]
+
+
+def _head(doc: dict[str, Any], part: int = 0) -> str:
+    if doc.get("kind") == "qa_log":
+        head = (f"=== Published clarification log: {doc['name']} (questions other bidders already asked, with the "
+                "buyer's answers; these answers are part of the tender and must not be asked again) ===")
+    else:
+        head = f"=== Document: {doc['name']} ==="
+    return head[:-4] + f" (continued, part {part + 1}) ===" if part else head
+
+
+def slices(documents: list[dict[str, Any]], size: int = SLICE_CHARS) -> list[str]:
+    """The whole pack as texts of at most ``size`` characters, in document order, each passage keeping its
+    [document | page | section] tag. A long document runs over several slices (marked "continued"); a passage longer
+    than a slice is cut. Nothing is left out."""
+    out: list[str] = []
+    cur: list[str] = []
+    used = 0
+
+    def flush():
+        nonlocal cur, used
+        if cur:
+            out.append("\n".join(cur))
+        cur, used = [], 0
+
+    for doc in documents:
+        lines = _tagged_lines(doc)
+        if not lines:
+            continue
+        part = 0
+        head = _head(doc)
+        if used and used + len(head) + len(lines[0]) + 2 > size:
+            flush()
+        cur.append(head)
+        used += len(head) + 1
+        for line in lines:
+            line = line[: size - 400]
+            if used + len(line) + 1 > size:
+                flush()
+                part += 1
+                head = _head(doc, part)
+                cur.append(head)
+                used = len(head) + 1
+            cur.append(line)
+            used += len(line) + 1
+        cur.append("")
+    flush()
+    return out
+
+
+def core_text(documents: list[dict[str, Any]], budget: int = SLICE_CHARS) -> str:
+    """One text for a check that compares documents: the notice, instructions, scope, specification, pricing, contract
+    and any published clarification log first (each a fair share), surveys and drawings only if room is left."""
+    core = [d for d in documents if d.get("kind") in ("notice", "qa_log") or _CORE_NAME.search(d["name"])]
+    core = [d for d in core if not _REFERENCE_NAME.search(d["name"])]
+    rest = [d for d in documents if d not in core]
+    text = render(core, budget=budget, mark=False) if core else ""
+    left = budget - len(text)
+    if rest and left > 5_000:
+        text += "\n\n" + render(rest, budget=left - 200, mark=False)
+    return text[:budget]
 
 
 def summary(documents: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -398,8 +476,8 @@ def _get(session, url: str, timeout: int = 60, **kwargs):
     return response
 
 
-def fetch_record(resource_id: str, session=None) -> dict[str, Any] | None:
-    """The compiled release of the whole procurement, from a notice number or an OCID."""
+def fetch_full_record(resource_id: str, session=None) -> dict[str, Any] | None:
+    """The whole record of the procurement: {"compiledRelease": ..., "releases": [every published notice version]}."""
     session = session or _session()
     rid = str(resource_id or "").strip()
     if not is_ocid(rid):
@@ -410,16 +488,82 @@ def fetch_record(resource_id: str, session=None) -> dict[str, Any] | None:
         if not is_ocid(rid):
             return None
     records = _get(session, f"{_API}/ocdsRecordPackages/{rid}").json().get("records") or []
-    return (records[0].get("compiledRelease") if records else None) or None
+    record = records[0] if records else {}
+    return record if record.get("compiledRelease") else None
 
 
-def _notice_id(release: dict) -> str:
-    """The Find a Tender notice number, e.g. 108691-2026, from the release id (ocds-...-108691-2026)."""
+def fetch_record(resource_id: str, session=None) -> dict[str, Any] | None:
+    """The compiled release of the whole procurement, from a notice number or an OCID."""
+    record = fetch_full_record(resource_id, session)
+    return (record or {}).get("compiledRelease") or None
+
+
+def _notice_id(release: dict, versions: list[dict] | None = None) -> str:
+    """The Find a Tender notice number, e.g. 108691-2026: from the release id (ocds-...-108691-2026), else the latest
+    published notice version (the compiled release's id is a date, so Manwood's number was blank)."""
     m = re.search(r"(\d{6}-\d{4})$", str(release.get("id") or ""))
-    return m.group(1) if m else ""
+    if m:
+        return m.group(1)
+    for v in reversed(versions or []):
+        if _NOTICE_ID.match(str(v.get("id") or "")):
+            return str(v["id"])
+    return ""
 
 
-def record_facts(release: dict[str, Any]) -> dict[str, Any]:
+def _day(value: Any) -> str:
+    text = str(value or "")
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?", text)
+    if not m:
+        return text
+    y, mo, d, hh, mm = m.groups()
+    months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+    return f"{int(d)} {months[int(mo) - 1]} {y}" + (f" {hh}:{mm}" if hh and f"{hh}:{mm}" != "00:00" else "")
+
+
+_DOC_TYPES_SKIPPED = {"tenderNotice", "awardNotice", "contractNotice", "contractSigned", "conflictOfInterest"}
+QA_DOC_TYPES = {"clarifications"}
+_QA_NAME = re.compile(r"clarification|q\s*&\s*a\b|q and a|questions? and answers?|tender quer|bidder quer|"
+                      r"supplier quer|faq|frequently asked|addend", re.I)
+_QA_TEXT = re.compile(r"(?:^|\n)\s*(?:Q(?:uestion)?\s*\d+\s*[.:)\-]|Query\s*\d+\s*[.:)\-]|Clarification\s*(?:No\.?\s*)?\d+\s*[.:)\-])", re.I)
+
+
+def is_qa_log(doc: dict[str, Any]) -> bool:
+    """A published clarification log: questions other bidders asked and the buyer's answers. By its Find a Tender
+    document type, its name, or (for a text with no telling name) at least three numbered "Q1." / "Query 2:" items."""
+    if doc.get("doc_type") in QA_DOC_TYPES or doc.get("kind") == "qa_log":
+        return True
+    name = str(doc.get("name") or "")
+    if _QA_NAME.search(name) and not re.search(r"\b(itt|instructions|specification|pricing|contract)\b", name, re.I):
+        return True
+    text = "\n".join(t for _, _, t in (doc.get("chunks") or [])[:40])
+    return len(_QA_TEXT.findall(text)) >= 3 and bool(re.search(r"(?:^|\n)\s*(?:A(?:nswer)?\s*\d*\s*[.:)\-]|Response\b)", text, re.I))
+
+
+def notice_history(record: dict[str, Any]) -> str:
+    """Every published version of the notice (the original and each change notice) with what it said about the
+    deadlines and how to submit, and the buyer's stated reason for each change. The model sees both values when a
+    change notice moved a date (Manwood: 13 Dec in the first notices, 11 Dec in change notice 115680-2026)."""
+    versions = [r for r in record.get("releases") or [] if isinstance(r, dict)]
+    if len(versions) < 2 and not ((record.get("compiledRelease") or {}).get("tender") or {}).get("amendments"):
+        return ""
+    lines = ["=== Find a Tender notice history (every published version, oldest first) ==="]
+    for v in versions:
+        t = v.get("tender") or {}
+        tag = ", ".join(v.get("tag") or [])
+        kind = "change notice" if "Update" in tag or "amendment" in tag.lower() else ("original notice" if tag == "tender" else tag)
+        lines.append(f"Notice {v.get('id')} ({kind}, published {_day(v.get('date'))}):")
+        for label, value in (("Tender deadline", (t.get("tenderPeriod") or {}).get("endDate")),
+                             ("Clarification deadline", (t.get("enquiryPeriod") or {}).get("endDate")),
+                             ("How to submit", " ".join(str(t.get("submissionMethodDetails") or "").split()))):
+            if value:
+                lines.append(f"  {label}: {_day(value) if 'deadline' in label else value}")
+        for a in t.get("amendments") or []:
+            if a.get("description") or a.get("rationale"):
+                lines.append(f"  Change stated by the buyer: {a.get('description') or a.get('rationale')}")
+    return "\n".join(lines)
+
+
+def record_facts(release: dict[str, Any], versions: list[dict] | None = None) -> dict[str, Any]:
     """What the notice states about deadlines and how to submit, as published."""
     tender = release.get("tender") or {}
     buyer_id = (release.get("buyer") or {}).get("id")
@@ -439,11 +583,20 @@ def record_facts(release: dict[str, Any]) -> dict[str, Any]:
         for c in [item.get("classification")] + list(item.get("additionalClassifications") or []):
             if c and c.get("id"):
                 cpv[c["id"]] = f"{c['id']} {c.get('description') or ''}".strip()
+    periods = [(lot.get("contractPeriod") or {}) for lot in tender.get("lots") or []] + [tender.get("contractPeriod") or {}]
+    period = next((p for p in periods if p.get("startDate") or p.get("endDate")), {})
+    policy = str(((tender.get("submissionTerms") or {}).get("electronicSubmissionPolicy")) or "")
     return {
+        "special_regime": ", ".join(str(x) for x in tender.get("specialRegime") or []),
+        "electronic_submission": {"notAllowed": "Not allowed", "allowed": "Allowed", "required": "Required"}.get(policy, policy),
+        "contract_start": _day(period.get("startDate")) if period.get("startDate") else "",
+        "contract_end": _day(period.get("endDate")) if period.get("endDate") else "",
+        "procurement_method": str(tender.get("procurementMethod") or ""),
+        "category": str(tender.get("mainProcurementCategory") or ""),
         "award_criteria": "; ".join(dict.fromkeys(criteria)),
         "cpv_codes": ", ".join(cpv.values()),
         "ocid": release.get("ocid") or "",
-        "notice_id": _notice_id(release),
+        "notice_id": _notice_id(release, versions),
         "title": tender.get("title") or "",
         "description": tender.get("description") or "",
         "buyer": (release.get("buyer") or {}).get("name") or "",
@@ -511,15 +664,23 @@ def _collect(resource_id: str, key: str) -> dict[str, Any] | None:
         return hit[1]
     session = _session()
     try:
-        release = fetch_record(resource_id, session)
+        record = fetch_full_record(resource_id, session)
     except Exception as exc:  # noqa: BLE001
         print(f"[tender_pack] record for {resource_id} not read: {exc}")
         return None
-    if not release:
+    if not record:
         return None
-    facts = record_facts(release)
-    wanted = [d for d in (release.get("tender") or {}).get("documents") or []
-              if d.get("documentType") == "biddingDocuments" and _is_fat_url(d.get("url"))]
+    release = record["compiledRelease"]
+    facts = record_facts(release, record.get("releases"))
+    # Every file the buyer attached (bidding documents, clarification answers, specifications, drafts ...), not only
+    # "biddingDocuments": a clarification log published on Find a Tender holds the questions other bidders already asked.
+    wanted, seen = [], set()
+    for d in (release.get("tender") or {}).get("documents") or []:
+        url = d.get("url") or ""
+        if d.get("documentType") in _DOC_TYPES_SKIPPED or not _is_fat_url(url) or "/Notice/Attachment/" not in url or url in seen:
+            continue
+        seen.add(url)
+        wanted.append(d)
     documents: list[dict[str, Any]] = []
     failed = False
     spent = 0.0  # time spent downloading, not reading
@@ -532,13 +693,20 @@ def _collect(resource_id: str, key: str) -> dict[str, Any] | None:
             if data is None:
                 documents.append(_doc(_filename(response, fallback), "not_read", note="File is too large"))
                 continue
-            documents.extend(read_file(_filename(response, fallback), data))
+            got = read_file(_filename(response, fallback), data)
+            for doc in got:
+                doc["doc_type"] = item.get("documentType") or ""
+                if is_qa_log(doc):
+                    doc["kind"] = "qa_log"
+                    doc["note"] = doc.get("note") or "questions already asked by bidders, with the buyer's answers"
+            documents.extend(got)
         except Exception as exc:  # noqa: BLE001
             spent += time.monotonic() - started
             failed = True
             why = "Find a Tender was too slow; run again to retry" if isinstance(exc, TimeoutError) else f"Download failed ({type(exc).__name__})"
             documents.append(_doc(fallback, "not_read", note=why))
-    pack = {"facts": facts, "documents": documents, "listed": len(wanted),
+    history = notice_history(record)
+    pack = {"facts": facts, "documents": documents, "listed": len(wanted), "history": history,
             "portal": None if wanted else portal_from(facts["submission_method_details"]),
             "notice_url": notice_url(resource_id, facts["ocid"])}
     if not failed:  # a download that failed is tried again next time
@@ -570,18 +738,82 @@ def view(documents: list[dict[str, Any]], pack: dict[str, Any] | None = None) ->
     }
     if portal and not read:
         out["message"] = (f"The tender documents for this opportunity are on the {portal['name']}. "
-                          "Register or sign in there, download the pack and drop it here for a full analysis.")
+                          "Register or sign in there, download the pack and drop it here for a full analysis. "
+                          "Add the portal's clarification log or Q&A too (the questions other bidders have asked): "
+                          "those questions are then not asked again, and their answers are used.")
     elif not read:
         out["message"] = "No tender documents could be read. Upload the pack (PDF, Word, Excel or ZIP) for a full analysis."
     return out
 
 
+def mark_qa(documents: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Mark the published clarification logs among documents the user gave (an upload, or pasted text)."""
+    for doc in documents:
+        if doc.get("kind") != "notice" and doc.get("status") != "not_read" and is_qa_log(doc):
+            doc["kind"] = "qa_log"
+            doc["note"] = doc.get("note") or "questions already asked by bidders, with the buyer's answers"
+    return documents
+
+
+# A line that starts a new document in pasted text: "Document 2 - Heads of Terms", "Doc 3:", "=== Annex A ===",
+# "----- Clarification log -----".
+_PASTE_SPLIT = re.compile(r"^\s*(?:(?:document|doc)\s*\d+\b[^\n]{0,120}|={3,}\s*[^=\n]{3,120}?\s*={3,}|-{4,}\s*[^-\n]{3,120}?\s*-{4,})\s*$",
+                          re.I | re.M)
+
+
+def pasted_documents(text: str, name: str = "Your pasted text") -> list[dict[str, Any]]:
+    """Text the user pasted, read like a document: split into one document per "Document 2 - ..." heading when the
+    user pasted several, so "Documents read" lists each of them and citations name the right one."""
+    text = (text or "").strip()
+    if not text:
+        return []
+    marks = list(_PASTE_SPLIT.finditer(text))
+    parts: list[tuple[str, str]] = []
+    if len(marks) >= 2 or (marks and marks[0].start() == 0):
+        if text[:marks[0].start()].strip():
+            parts.append((name, text[:marks[0].start()]))
+        for i, m in enumerate(marks):
+            title = re.sub(r"^[=\-\s]+|[=\-\s]+$", "", m.group(0)).strip()[:120] or f"{name} {i + 1}"
+            body = text[m.end(): marks[i + 1].start() if i + 1 < len(marks) else len(text)]
+            if body.strip():
+                parts.append((title, body))
+    else:
+        parts.append((name, text))
+    out = []
+    for title, body in parts:
+        chunks, _ = _split_sections(None, body.strip(), "")
+        out.append(_doc(title, "read" if chunks else "not_read", chunks=chunks, note="pasted by you"))
+    return mark_qa(out)
+
+
+def own_view(documents: list[dict[str, Any]]) -> dict[str, Any]:
+    """The "Documents read" view of a custom tender: the user's own text and files, never "fetched from the portal"."""
+    read = [d for d in documents if d["status"] in ("read", "partly_read")]
+    return {
+        "status": "documents" if read else "notice_only",
+        "label": "" if read else "No tender text — limited analysis",
+        "documents": summary(documents),
+        "portal": None,
+        "message": (f"Using your pasted text / uploads ({len(read)} document{'s' if len(read) != 1 else ''})" if read else
+                    "Paste the tender text or upload the documents (PDF, Word, Excel or ZIP) for a full analysis."),
+        "notice_url": "",
+        "own": True,
+        "clarification_deadline": "",
+        "tender_deadline": "",
+    }
+
+
 def facts_block(facts: dict[str, Any]) -> str:
     """The notice's own structured data, so the model takes deadlines and the channel from the data."""
     lines = ["=== Find a Tender notice data (published fields) ==="]
-    for label, key in (("Title", "title"), ("Buyer", "buyer"), ("Buyer contact email", "contact_email"),
+    for label, key in (("Title", "title"), ("Notice number", "notice_id"), ("Buyer", "buyer"),
+                       ("Buyer contact email", "contact_email"),
                        ("Clarification (enquiry) deadline", "clarification_deadline"), ("Tender deadline", "tender_deadline"),
-                       ("Submission method", "submission_method_details"), ("Procedure", "procedure"),
+                       ("Submission method", "submission_method_details"),
+                       ("Tenders may be submitted electronically", "electronic_submission"),
+                       ("Procedure", "procedure"), ("Procurement method", "procurement_method"),
+                       ("Special regime", "special_regime"), ("Main category", "category"),
+                       ("Contract start", "contract_start"), ("Contract end", "contract_end"),
                        ("Award criteria", "award_criteria"), ("CPV codes", "cpv_codes"),
                        ("Value excluding VAT", "value"), ("Value including VAT", "value_gross"), ("Description", "description")):
         if facts.get(key) not in (None, ""):

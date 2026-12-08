@@ -364,14 +364,27 @@
     });
   }
 
+  // Keep in step with place_unstated in tender_app/county_match.py: "Location not specified" and "UK - United Kingdom"
+  // name no place; "a; b" names none only when no entry does (TF-R1).
+  const UNSTATED_PLACE = /^(?:location\s+)?(?:not\s+(?:stated|specified|available|known|provided)|unspecified|unknown|n\/?a|none|-+)$|^(?:uk\s*-\s*)?(?:uk|united kingdom|gb|great britain)(?:\s*\(uk\))?$/i;
+  function placeUnstated(text) {
+    const parts = String(text || "").split(";").map((p) => p.trim()).filter(Boolean);
+    return !parts.length || parts.every((p) => UNSTATED_PLACE.test(p));
+  }
+
   function isLocationUnstated(row) {
     if (!row) return true;
-    const loc = (row.location || "").trim().toLowerCase();
-    const reg = (row.region || "").trim().toLowerCase();
-    const combined = `${loc} ${reg}`.trim();
-    if (!combined) return true;
-    if (["location not stated", "not stated", "unspecified", "location not specified", "not specified", "n/a", "uk", "united kingdom", "unknown"].includes(combined)) return true;
-    return false;
+    return placeUnstated(row.location) && placeUnstated(row.region);
+  }
+
+  // The county filter placed this notice by its buyer (its address, or a council's own name: Kent County Council),
+  // so it is not "a notice with no location" even when the notice itself names no place (TF-R1).
+  function placedByBuyer(row, selectedCounties) {
+    const place = row && row.place;
+    if (!place || !Array.isArray(selectedCounties) || !selectedCounties.length) return false;
+    const chosen = new Set(selectedCounties.map((c) => c.toLowerCase()));
+    const hit = (list) => (list || []).some((c) => chosen.has(c.toLowerCase()));
+    return hit(place.at) || hit(place.buyer) || (Boolean(place.public) && hit(place.own));
   }
 
   function matchRowToCounties(row, selectedCounties) {
@@ -417,11 +430,28 @@
     }
 
     if (isLocationUnstated(row)) {
+      if (nationElsewhere(row, selectedCounties)) return false;
       row.location_not_stated = true;
       return true;
     }
 
     return false;
+  }
+
+  // Keep in step with nation_elsewhere in tender_app/county_match.py: a notice that names no place, from a one-nation portal
+  // (Public Contracts Scotland) or a buyer named for a nation (National Museums Scotland), is in that nation (TF-R1).
+  const NATION_PORTALS = { pcs: "Scotland", sell2wales: "Wales", etenders_ni: "Northern Ireland", etenders_ie: "Ireland" };
+  const NATION_IN_NAME = [["Northern Ireland", /\bnorthern ireland\b|\bhsc\b/i], ["Scotland", /\bscot(land|tish)\b/i],
+    ["Wales", /\bwales\b|\bwelsh\b|\bcymru\b/i]];
+  function nationElsewhere(row, selectedCounties) {
+    let nation = NATION_PORTALS[String(row.source || "").toLowerCase()];
+    if (!nation) {
+      const hit = NATION_IN_NAME.find(([, rx]) => rx.test(String(row.contracting_authority || "")));
+      nation = hit ? hit[0] : null;
+    }
+    if (!nation) return false;
+    const nationOf = new Map(UK_COUNTIES.map((c) => [c.name.toLowerCase(), c.region]));
+    return !selectedCounties.some((c) => nationOf.get(String(c).toLowerCase()) === nation);
   }
 
   // The place a result is matched on, short enough for a row: "East Kent", "Kent, Medway +2 more",
@@ -452,4 +482,5 @@
   window.getCountyRegex = getCountyRegex;
   window.matchRowToCounties = matchRowToCounties;
   window.isLocationUnstated = isLocationUnstated;
+  window.placedByBuyer = placedByBuyer;
 })();
