@@ -9576,7 +9576,7 @@ function detailsHeroHtml(row) {
     timing = dl && !/:\s*$/.test(String(dl)) ? "Ends " + noticeDate(dl) : "No deadline";
     // N5: with a clock time, say whether the zone is known (from a draft's buyer documents) or not stated by the notice.
     const zone = recalledDeadlineZone(row);
-    if (zone) timing = "Ends " + zone;
+    if (zone && !(row && row.deadline_source === "documents")) timing = "Ends " + zone;
     else if (/\d{1,2}:\d{2}/.test(String(dl))) timing += " (time zone not stated in the notice)";
   }
   // The quick score only counts keyword overlap with the profile, so it is labelled as such: "Strong fit · 96" on a
@@ -11524,6 +11524,8 @@ async function hydrateCustomTender(row) {
     if (!res.ok || !data.ok) return null;
     const blank = v => v == null || /^\s*(—|-|n\/a|unknown)?\s*$/i.test(String(v));
     Object.entries(data.row || {}).forEach(([k, v]) => { if (blank(row[k]) && !blank(v)) row[k] = v; });
+    const r = data.row || {};
+    if (r.deadline_source === "documents") applyKeptDeadline(row, { value: r.submission_deadline, source: "documents", form: r.form_deadline });
     return { pasted: data.pasted || [], files: data.files || [] };
   } catch (e) { return null; }
 }
@@ -11780,6 +11782,7 @@ async function openSummaryModal(row, isRefresh = false) {
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || "Failed to generate summary");
     refreshCredits();
+    if (data.summary && data.summary.tender_deadline) applyKeptDeadline(activeRow, data.summary.tender_deadline);
 
     $("modalBody").innerHTML = renderSummary(data.summary, activeRow);
   } catch (err) {
@@ -11868,9 +11871,34 @@ async function analyseFitCheckBusy(check) {
   }
 }
 
+// Colchester review 6.2: before credits are spent, say which documents the uploaded pack refers to but were not
+// uploaded, and let the user upload them first. Free; a failed check never blocks the run.
+async function confirmMissingDocuments(row, files) {
+  let missing = [];
+  try {
+    const res = await fetch("/api/clarify-precheck", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tender: { source: row.source, resource_id: row.resource_id }, files: (files || []).filter(f => f && f.filename && f.content) }) });
+    const data = await res.json().catch(() => ({}));
+    missing = (res.ok && data && Array.isArray(data.missing)) ? data.missing : [];
+  } catch (e) { return true; }
+  if (!missing.length) return true;
+  const cost = creditCostText("analyse");
+  const list = missing.slice(0, 10).map(d => `• ${d.name}`).join("\n") + (missing.length > 10 ? `\n• … and ${missing.length - 10} more` : "");
+  const msg = `${missing.length} referenced document${missing.length === 1 ? " is" : "s are"} missing. The documents you uploaded refer to:\n${list}\n\n`
+    + `Download ${missing.length === 1 ? "it" : "them"} from the buyer's portal and upload ${missing.length === 1 ? "it" : "them"} for a complete analysis, `
+    + `or run now on what you have (the result is marked Partial${cost ? `; it uses ${cost}` : ""}).`;
+  const go = typeof window.showConfirm === "function"
+    ? await window.showConfirm(msg, `${missing.length} referenced document${missing.length === 1 ? "" : "s"} missing: run anyway?`,
+        { okText: "Run anyway", cancelText: "Upload them first", danger: false })
+    : window.confirm(msg);
+  if (!go) { const input = $("tenderFiles"); if (input) input.scrollIntoView({ block: "center" }); }
+  return !!go;
+}
+
 async function runAnalysis() {
   if (!_analyseRow) return;
   if (!(await analyseFitCheckBusy(() => confirmFitBeforeSpend(_analyseRow, "The clarification analysis", $("analyseCompanyProfileSelect")?.value || "")))) return;
+  if (!(await confirmMissingDocuments(_analyseRow, state.uploadedFiles))) return;
   const company = ($("companyName")?.value || "").trim();
   const files = state.uploadedFiles || [];
 
@@ -11978,6 +12006,7 @@ async function executeAnalysisTask(task) {
     if (!data.ok) throw analyseError(data, res.status);
 
     task.analysis = data.analysis;
+    if (data.analysis && data.analysis.tender_deadline) applyKeptDeadline(task.row, data.analysis.tender_deadline);
     if (data.analysis_id) task.analysis._id = data.analysis_id;  // batch C4: the cards save to this run
     task.docs_found = data.docs_found || 0;
     task.docs_used = data.docs_used || [];
@@ -17098,8 +17127,38 @@ async function classifyBidUploadsFull(uploads) {
 
 // N5: the notice carries no time zone, but the buyer's documents do. After a draft is made, the deadline with its zone
 // (and UK time) is remembered per tender and shown in the details panel.
+// Colchester review 2.1: one tender deadline. A custom tender's runs return the date the documents give
+// ({value: "2026-12-18 12:00", source: "documents", form}); it replaces the form's date on every open copy of the row,
+// the Pipeline card and the page header, so no view shows another date.
+function applyKeptDeadline(row, dl) {
+  if (!row || !dl || !dl.value || dl.source !== "documents") return;
+  const key = rowKey(row);
+  const set = r => { if (r && rowKey(r) === key) { r.submission_deadline = dl.value; r.deadline_source = "documents"; if (dl.form) r.form_deadline = dl.form; } };
+  set(row);
+  [window._detailRow, typeof _analyseRow !== "undefined" ? _analyseRow : null, typeof _bidRow !== "undefined" ? _bidRow : null,
+   window._deepPageRow, typeof _deepRow !== "undefined" ? _deepRow : null].forEach(set);
+  if (state.pipeline && state.pipeline[key] && state.pipeline[key].submission_deadline !== dl.value) {
+    state.pipeline[key].submission_deadline = dl.value;
+    if (typeof renderPipelineBoard === "function") renderPipelineBoard();
+  }
+  const hero = document.querySelector("#details .td-hero");
+  if (hero && window._detailRow && rowKey(window._detailRow) === key) {
+    const tmp = document.createElement("div");
+    tmp.innerHTML = detailsHeroHtml(window._detailRow);
+    if (tmp.firstElementChild) hero.replaceWith(tmp.firstElementChild);
+  }
+  if ($("modalTitle")) $("modalTitle").textContent = $("modalTitle").textContent; // redraws the page header
+}
 function rememberDeadlineZone(row, proposal) {
+  if (proposal && proposal.tender_deadline) applyKeptDeadline(row, proposal.tender_deadline);
   try {
+    // a draft's own reading of the deadline is not remembered when the documents' kept date is another day
+    const kept = proposal && proposal.tender_deadline && proposal.tender_deadline.source === "documents" ? String(proposal.tender_deadline.value || "") : "";
+    const shownDay = proposal && /^(\d{2})\/(\d{2})\/(\d{4})/.exec(String(proposal.deadline_display || ""));
+    if (kept && shownDay && kept.slice(0, 10) !== `${shownDay[3]}-${shownDay[2]}-${shownDay[1]}`) {
+      lsSet("tf_deadline_zone_" + String(rowKey(row)).replace(/[^A-Za-z0-9:_-]/g, "_").slice(0, 100), "");
+      return;
+    }
     if (row && proposal && proposal.deadline_display) lsSet("tf_deadline_zone_" + String(rowKey(row)).replace(/[^A-Za-z0-9:_-]/g, "_").slice(0, 100), proposal.deadline_display);
   } catch (e) { /* optional */ }
 }
@@ -17232,7 +17291,29 @@ function analyseCostTitle() {
     + ". Not charged if the run fails, or when an earlier run of the same tender is shown again.";
 }
 
+// Colchester review 6.1: every button that spends credits says how many, whatever text it is given later
+// (the Summary and Bid response buttons are relabelled in many places: "Generating…", "Re-run Summary" ...).
+const COSTED_BUTTONS = { btnReRunSummary: "summary", btnRunBidAssistant: "proposal", btnReRunBidAssistant: "proposal" };
+function labelCostedButton(b) {
+  const cost = creditCostText(COSTED_BUTTONS[b.id]);
+  const text = b.textContent || "";
+  if (!cost || /credit/.test(text) || /Generating|Checking|…|\.\.\./.test(text) || !text.trim()) return;
+  b.textContent = `${text.trim()} (${cost})`;
+  b.title = `Uses ${cost}. Not charged if the run fails, or when a saved result is shown again.`;
+}
+function watchCostedButtons() {
+  Object.keys(COSTED_BUTTONS).forEach(id => {
+    const b = $(id);
+    if (!b) return;
+    labelCostedButton(b);
+    if (b.dataset.costWatch) return;
+    b.dataset.costWatch = "1";
+    new MutationObserver(() => labelCostedButton(b)).observe(b, { childList: true, characterData: true, subtree: true });
+  });
+}
+
 function refreshAnalyseButtons() {
+  try { watchCostedButtons(); } catch (e) { /* labels only */ }
   const run = $("btnRunAnalysis"), re = $("btnReRunAnalysis");
   if (run && !run.disabled) run.textContent = analyseRunLabel();
   if (re && !re.disabled && /Re-run (Clarification )?Analysis/.test(re.textContent)) re.textContent = analyseRunLabel(true);
@@ -22049,6 +22130,7 @@ async function reRunAnalysis(row, company, files) {
   const shown = ($("companyName")?.value || "").trim();
   if (shown) company = shown;
   if (!(await analyseFitCheckBusy(() => confirmFitBeforeSpend(row, "The clarification analysis", $("analyseCompanyProfileSelect")?.value || "")))) return;
+  if (!(await confirmMissingDocuments(row, state.uploadedFiles))) return;
   let activeRow = { ...row };
   try {
     const source = row.source;
@@ -22170,6 +22252,7 @@ async function reRunAnalysis(row, company, files) {
     if (!data.ok) throw analyseError(data, res.status);
 
     task.analysis = data.analysis;
+    if (data.analysis && data.analysis.tender_deadline) applyKeptDeadline(task.row, data.analysis.tender_deadline);
     if (data.analysis_id) task.analysis._id = data.analysis_id;  // batch C4: the cards save to this run
     task.docs_found = data.docs_found || 0;
     task.docs_used = data.docs_used || [];
@@ -32454,7 +32537,7 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
         ${(() => { const b = (row && row.contracting_authority) || (typeof _lastProposal !== "undefined" && _lastProposal && _lastProposal.buyer_name) || ""; return b ? `<span class="ws-chip">${esc(b)}</span>` : ""; })()}
         ${row && row.source_label ? `<span class="ws-chip">${esc(row.source_label)}</span>` : (row && row.source ? `<span class="ws-chip">${esc(row.source)}</span>` : "")}
         ${notice ? `<span class="ws-chip ws-chip--notice" title="A pre-market notice: nothing can be submitted yet">Notice · not open for bids</span>`
-          : (when ? `<span class="ws-chip ws-chip--when">Closes ${esc(when)}</span>` : `<span class="ws-chip">No deadline stated</span>`)}
+          : (when ? `<span class="ws-chip ws-chip--when"${row && row.form_deadline && row.deadline_source === "documents" ? ` title="From the tender documents (you entered ${esc(noticeDate(row.form_deadline))})"` : ""}>Closes ${esc(typeof noticeDate === "function" ? noticeDate(when) : when)}</span>` : `<span class="ws-chip">No deadline stated</span>`)}
       </div>
       <div class="ws-tabs" role="tablist" aria-label="Tender views">
         ${VIEWS.map(v => `<button type="button" class="ws-tab" role="tab" data-ws-view="${v[0]}" aria-selected="${v[0] === view}">${v[1]}</button>`).join("")}

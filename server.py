@@ -6809,6 +6809,40 @@ Include every question, in the form's order."""
         return jsonify({"ok": True, "found": len(pairs), "matched": matches, "questions_table": qs,
                         **_clar_outputs(rec, username)})
 
+    @app.post("/api/clarify-precheck")
+    @rate_limit(60, 3600)
+    def api_clarify_precheck():
+        """Colchester review 6.2: free, before a paid run. The documents the uploaded pack refers to that are not among
+        the files (read as text, no AI), so the user can upload them first or run anyway."""
+        import base64 as _b64
+        from tender_app import doc_check, tender_files, tender_pack
+        username = session.get("username") or ""
+        body = request.get_json(silent=True) or {}
+        tender = body.get("tender") or {}
+        if not username:
+            return jsonify({"ok": False, "error": "Please sign in."}), 401
+        files = {}
+        for f in tender_files.load_files(get_db_connection, username, tender_files.tender_key(tender)):
+            files[f["filename"]] = f["content"]
+        for f in body.get("files") or []:
+            if isinstance(f, dict) and f.get("filename") and f.get("content"):
+                files[str(f["filename"])] = str(f["content"])
+        if not files:
+            return jsonify({"ok": True, "files": [], "missing": []})
+        docs = []
+        try:
+            with tender_pack.ocr_budget(0):  # a quick look: no text recognition of scanned pages
+                for name, content in list(files.items())[:20]:
+                    try:
+                        docs += tender_pack.read_file(name, _b64.b64decode(content))
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"[precheck] {name} not read: {exc}")
+            missing = doc_check.referenced_missing(docs, list(files))
+        except Exception as exc:  # noqa: BLE001 - the check is advice: a failure never blocks the run
+            print(f"[precheck] failed: {exc}")
+            missing = []
+        return jsonify({"ok": True, "files": list(files), "missing": missing})
+
     @app.post("/api/analyse")
     @require_credits(CREDIT_COST_ANALYSE, "analyse", get_db_connection)
     def api_analyse():
@@ -7059,7 +7093,10 @@ Extract and return this JSON:
                 if not _doc_fs.get(_k) or (_k == "clarification_addressee"
                                            and clarify_facts.role_only(_doc_fs.get(_k), _v)):
                     _doc_fs[_k] = _v
-            fact_sheet = clarify_facts.build_fact_sheet(pack_view.get("_facts"), _doc_fs, tender)
+            # 2.1: the form's own date (kept as form_deadline once the documents' date replaced it) is the form fact
+            fact_sheet = clarify_facts.build_fact_sheet(
+                pack_view.get("_facts"), _doc_fs,
+                {**tender, "submission_deadline": tender.get("form_deadline")} if tender.get("form_deadline") else tender)
             clar_window = clarify_facts.clarification_window(fact_sheet)
             # The questions other bidders already asked, from the buyer's published clarification log(s) in the pack
             published_qa = clarify_facts.published_qa(
@@ -7489,6 +7526,15 @@ Extract and return this JSON:
                                               "against_documents": checked["by_model"]}
                 analysis["published_qa"] = {"documents": published_qa["documents"],
                                             "pairs": published_qa["pairs"][:400]}
+                # 2.1: the documents' tender deadline is kept with the tender and shown by every view
+                try:
+                    from tender_app import tender_deadline as _tdl
+                    _dl = _tdl.record(get_db_connection, session.get("username", "admin"), tender,
+                                      _tdl.from_fact_sheet(fact_sheet))
+                    if _dl:
+                        analysis["tender_deadline"] = _dl
+                except Exception as _e:
+                    print("[analyse] deadline not kept:", _e)
                 if pack_run is not None:
                     fin = clarify_packs.finalise(deduped_q, packs, doc_text or "", _received, pack_run.get("missing_documents"))
                     deduped_q = fin["questions"]
@@ -7767,6 +7813,11 @@ Extract and return this JSON:
                     _stored = _ct.load(get_db_connection, username, str(resource_id))
                     _sum_pasted = _stored.get("text") or _ct.pasted_from_row(tender)
                     tender = _ct.fill_row(tender, _stored.get("row") or {})
+                    # 2.1: the deadline kept with the tender (the documents' date once read) is the one the Summary states
+                    deadline = tender.get("submission_deadline") or deadline
+                    if (_stored.get("row") or {}).get("deadline_source") == "documents":
+                        from tender_app.tender_deadline import shown as _dl_shown
+                        deadline = f"{_dl_shown(deadline)} (from the tender documents: use this date)"
             except Exception as _e:
                 print("Summary: kept files not read:", _e)
             doc_text, _, _ = fetch_tender_documents_and_extract(
@@ -7877,6 +7928,19 @@ Return ONLY valid JSON with no markdown fences:
                 },
                 "estimated_value": comm_part.get("estimated_value") or value or "Not specified"
             }
+            # 2.1: one deadline: the one kept with a custom tender wins; this Summary's own reading is noted when it differs
+            try:
+                from tender_app import tender_deadline as _tdl
+                _kd = summary_data.get("key_deadlines") if isinstance(summary_data.get("key_deadlines"), dict) else None
+                _dl = _tdl.settle(get_db_connection, username, tender, _tdl.from_text((_kd or {}).get("submission")))
+                if _dl:
+                    summary_data["tender_deadline"] = _dl
+                    if _kd is not None:
+                        _kd["submission"] = _tdl.shown(_dl["value"]) + (
+                            f" (from the tender documents; this summary read {_tdl.shown(_dl['other_reading'])}: check the ITT)"
+                            if _dl.get("other_reading") else "")
+            except Exception as _e:
+                print("Summary: deadline not kept:", _e)
 
             # Save to database cache
             try:
@@ -8811,6 +8875,14 @@ Return ONLY this JSON structure:
         company = (body.get("company") or "").strip()
         uploaded_files = body.get("files") or []
         company_files = body.get("company_files") or []
+        if tender.get("source") == "custom" and str(tender.get("resource_id") or "").startswith("custom-"):
+            # 2.1: a custom tender's kept details, with the deadline the documents gave once a run has read it
+            try:
+                from tender_app import custom_tender as _ct
+                tender = _ct.fill_row(tender, _ct.load(get_db_connection, session.get("username", "admin"),
+                                                       str(tender.get("resource_id")))["row"])
+            except Exception as _e:
+                print("Proposal: custom tender details not read:", _e)
 
         title      = tender.get("title", "Unknown tender")
         description= tender.get("description", "")
@@ -9992,6 +10064,15 @@ Return ONLY valid JSON with no markdown fences:
                     print("Stage 5 Gantt extraction failed:", gantt_err)
                     gantt_result = {"unit": unit, "phases": []}
 
+                # 2.1: one deadline for a custom tender, shared with the Summary, Clarifications and the Pipeline
+                _kept_deadline = None
+                try:
+                    from tender_app import tender_deadline as _tdl
+                    _kept_deadline = _tdl.settle(get_db_connection, username, tender,
+                                                 _tdl.from_stage1((stage1_result or {}).get("submission_deadline") if isinstance(stage1_result, dict) else None))
+                except Exception as _e:
+                    print("Proposal: deadline not kept:", _e)
+
                 # Complete payload
                 proposal_data = {
                     "company": company,
@@ -10011,6 +10092,7 @@ Return ONLY valid JSON with no markdown fences:
                     "stage_warnings": passed_stages,
                     "effective_deadline": effective_deadline.strftime("%d/%m/%Y") if effective_deadline else "",
                     "deadline_display": _deadline_display(stage1_result),
+                    "tender_deadline": _kept_deadline,
                     "buyer_name": authority_name,
                     "writer_note": "\n".join(x for x in (
                         _provisional_note(q_mode, stage1_result if isinstance(stage1_result, dict) else {}),
