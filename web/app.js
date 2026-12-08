@@ -13117,7 +13117,9 @@ async function openDeepModal(row, refresh = false, confirmed = false) {
     const startRes = await fetch("/api/tender-deep-start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ source, resource_id: rid, refresh: !!refresh }),
+      // a custom tender has no portal to crawl: its own files are read (sent too, in case they were only added here)
+      body: JSON.stringify({ source, resource_id: rid, refresh: !!refresh,
+        files: source === "custom" ? (state.uploadedFiles || []).filter(f => f && f.filename && f.content) : undefined }),
     });
     const started = await startRes.json();
     if (!startRes.ok || !started.ok) throw new Error(started.error || "Could not start the crawl");

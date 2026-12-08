@@ -1774,7 +1774,46 @@ def _cf_public_documents(detail_url: str, resource_id: str, max_docs: int = 8) -
     return docs
 
 
-def _run_deep_scrape(source: str, resource_id: str, refresh: bool = False, progress=None):
+def _custom_deep_scrape(username: str, resource_id: str, progress=None):
+    """Deep analysis of a custom tender: there is no portal page to crawl, so it reads the files uploaded to the tender
+    (History > Deep analysis said "unknown tender", 8 Dec). Per user, never in the shared crawl cache."""
+    import base64 as _b64
+    from tender_app import custom_tender as _ct, tender_files as _tf, tender_pack as _tp
+    from tender_app.deep_scrape import deep_scrape_tender
+    if not username or not resource_id:
+        return None
+    row = _ct.load(get_db_connection, username, resource_id).get("row") or {}
+    docs: list[dict] = []
+    for f in _tf.load_files(get_db_connection, username, f"custom:{resource_id}"):
+        if progress:
+            progress(f"Reading {f['filename']}")
+        try:
+            read = _tp.read_file(f["filename"], _b64.b64decode(f["content"]))
+        except Exception as exc:  # noqa: BLE001
+            print(f"[deep] custom file not read {f['filename']}: {exc}")
+            read = []
+        for d in read:
+            text = "\n\n".join(c[2] for c in (d.get("chunks") or []) if len(c) > 2 and c[2])
+            docs.append({"title": d.get("name") or f["filename"], "filename": d.get("name") or f["filename"], "url": "",
+                         "status": "read" if text.strip() else "no_text", "text": text[:60000]})
+    pasted = _ct.load(get_db_connection, username, resource_id).get("text") or ""
+    if pasted.strip():
+        docs.append({"title": "Tender text you pasted", "filename": "Tender text you pasted.txt", "url": "",
+                     "status": "read", "text": pasted[:60000]})
+    if not docs and not row:
+        return None
+    return deep_scrape_tender("custom", f"{username}:{resource_id}", "", structured=row, extra_documents=docs,
+                              refresh=True, progress=progress)
+
+
+def _run_deep_scrape(source: str, resource_id: str, refresh: bool = False, progress=None, username: str | None = None):
+    if source == "custom":
+        if username is None:
+            try:
+                username = session.get("username", "")
+            except RuntimeError:
+                username = ""
+        return _custom_deep_scrape(username, resource_id, progress)
     cfg = SOURCES.get(source)
     if not cfg:
         return None
@@ -6137,9 +6176,17 @@ Include every question, in the form's order."""
         body = request.get_json(silent=True) or {}
         source = str(body.get("source") or "")
         resource_id = str(body.get("resource_id") or "")
-        if source not in SOURCES or not resource_id:
+        if (source not in SOURCES and source != "custom") or not resource_id:
             return jsonify({"ok": False, "error": "unknown tender"}), 404
         refresh = bool(body.get("refresh"))
+        _deep_user = session.get("username", "")
+        if source == "custom" and _deep_user and isinstance(body.get("files"), list) and body["files"]:
+            from tender_app import tender_files as _tf
+            try:
+                _tf.keep_files(get_db_connection, _deep_user, f"custom:{resource_id}",
+                               [f for f in body["files"] if isinstance(f, dict) and f.get("filename") and f.get("content")])
+            except Exception as exc:  # noqa: BLE001
+                print("[deep] custom files not kept:", exc)
         job_id = uuid.uuid4().hex[:16]
         job = {"status": "running", "steps": ["Starting"], "result": None, "error": "", "started": time.time(),
                "owner": session.get("username", "")}
@@ -6150,7 +6197,9 @@ Include every question, in the form's order."""
 
         def work():
             try:
-                job["result"] = _run_deep_scrape(source, resource_id, refresh, progress=job["steps"].append)
+                job["result"] = _run_deep_scrape(source, resource_id, refresh, progress=job["steps"].append, username=_deep_user)
+                if job["result"] is None:
+                    raise RuntimeError("No tender documents to read: upload the tender's files first.")
                 job["status"] = "done"
             except Exception as exc:  # noqa: BLE001
                 job["error"] = str(exc)
