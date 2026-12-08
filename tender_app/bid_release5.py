@@ -937,3 +937,84 @@ def flatten_nested_placeholders(text: str) -> str:
             break
         t = new
     return t
+
+
+# 8 Dec re-test: the Solitaire fit check said there was no "quality/price weighting in the documents provided". The
+# ITT gives it (Quality 50%, Social Value 10%, Commercial 40%), but the check read only the first 3,000 characters of
+# each file. The weighting lines go with the excerpt, and a claim that there is none is corrected from the documents.
+_WEIGHT_HEAD = re.compile(r"weight|evaluation criteri|criterion|marks? available|scoring", re.I)
+_TOP_WEIGHT = re.compile(r"\b(quality|technical|price|bid price|total bid price|cost|commercial|social value)"
+                         r"[\s|:\u2013\-]*(?:weighting)?[\s|:\u2013\-]*(\d{1,3}(?:\.\d+)?)\s?%", re.I)
+
+
+def _tidy_numbers(text: str) -> str:
+    """Table text read from Word comes out as '50 .00   %': '50.00%'."""
+    return re.sub(r"(\d)\s+%", r"\1%", re.sub(r"(\d)\s+\.\s*(\d)", r"\1.\2", text or ""))
+_NO_WEIGHT = re.compile(r"[^.!?\n]*(?:\b(?:no|not|without|lacks?|absent|missing)\b[^.!?\n]{0,70}\b(?:weightings?|quality/price|"
+                        r"price/quality|quality-price|price-quality)\b|\bweightings?\b[^.!?\n]{0,50}\b(?:not (?:stated|given|"
+                        r"provided|specified|included|known)|absent|missing|unclear|unknown))[^.!?\n]*[.!?]?", re.I)
+
+
+def weighting_lines(text: str, limit: int = 1500) -> str:
+    """The lines of a document that give evaluation weightings, for a check that reads only an excerpt."""
+    lines = []
+    for ln in _tidy_numbers(text).split("\n"):
+        # a table read as one long line: cut it after each percentage
+        lines.extend(re.split(r"(?<=%)\s+", ln) if len(ln) > 200 else [ln])
+    out, live = [], 0
+    for ln in lines:
+        s = ln.strip()
+        if _WEIGHT_HEAD.search(s):
+            live = 30
+        if len(s) > 200 and re.search(r"\d%$", s):
+            s = "…" + s[-160:].split(" ", 1)[-1]  # the end of a long run of prose: the row that holds the percentage
+        if s and len(s) <= 200 and re.search(r"\d\s?%", s) and (live > 0 or _WEIGHT_HEAD.search(s)):
+            if s not in out:
+                out.append(s)
+        live -= 1
+    return "\n".join(out)[:limit]
+
+
+def stated_weighting(text: str) -> str:
+    """'Quality 50%, Social Value 10%, Commercial 40%' from the documents; '' when they give none."""
+    got: dict[str, str] = {}
+    for m in _TOP_WEIGHT.finditer(_tidy_numbers(text)):
+        name = re.sub(r"(?i)^(?:total )?bid ", "", m.group(1)).strip().title()
+        n = m.group(2).rstrip("0").rstrip(".") if "." in m.group(2) else m.group(2)
+        if name not in got and 1 <= float(n) <= 100:
+            got[name] = n
+    top = {k: v for k, v in got.items() if k in ("Quality", "Technical", "Social Value", "Commercial", "Price", "Cost")}
+    if "Commercial" in top and top.get("Price") == top["Commercial"]:
+        top.pop("Price")
+    return ", ".join(f"{k} {v}%" for k, v in top.items()) if len(top) >= 2 else ""
+
+
+def fix_weighting_claims(decision: dict | None, text: str) -> int:
+    """Replace each sentence of the fit check that says the documents give no weighting, when they do."""
+    stated = stated_weighting(text)
+    if not decision or not stated:
+        return 0
+    fixed = 0
+    note = f"The documents state the weighting: {stated}."
+
+    def walk(v):
+        nonlocal fixed
+        if isinstance(v, str):
+            new, n = _NO_WEIGHT.subn(" " + note, v)
+            if n:
+                fixed += n
+                new = re.sub(rf"(?:\s*{re.escape(note)})+", " " + note, new).strip()
+            return new
+        if isinstance(v, list):
+            return [walk(x) for x in v]
+        if isinstance(v, dict):
+            return {k: walk(x) for k, x in v.items()}
+        return v
+
+    for k in list(decision):
+        if k in ("fit_score", "verdict"):
+            continue
+        decision[k] = walk(decision[k])
+    if isinstance(decision.get("capability_gaps"), list):
+        decision["capability_gaps"] = [g for g in decision["capability_gaps"] if g.strip() != note]
+    return fixed

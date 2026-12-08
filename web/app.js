@@ -11867,13 +11867,17 @@ async function openSummaryModal(row, isRefresh = false) {
     refreshCredits();
     if (data.summary && data.summary.tender_deadline) applyKeptDeadline(activeRow, data.summary.tender_deadline);
 
-    $("modalBody").innerHTML = renderSummary(data.summary, activeRow);
-    // 8 Dec re-test T3: after a live run the Re-run button (with its cost) is offered, as on a Summary reopened from History
+    $("modalBody").innerHTML = (data.note ? `<div class="notice notice--info" style="margin:0 0 10px;padding:8px 12px;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px">${esc(data.note)}</div>` : "")
+      + renderSummary(data.summary, activeRow);
+    // 8 Dec re-test T3: after a live run the Re-run button (with its cost) is offered, as on a Summary reopened from History.
+    // A Summary with empty sections is re-run free.
     const reSum = $("btnReRunSummary");
     if (reSum && _analyseRow === row) {
+      const free = Boolean(data.summary && data.summary.incomplete && data.summary.incomplete.length);
       reSum.disabled = false;
-      reSum.textContent = "🔄 Re-run Summary";
-      reSum.title = "Makes a new Summary from the documents (charged). Opening the Summary again shows the saved one free.";
+      reSum.textContent = free ? "🔄 Re-run Summary (free)" : "🔄 Re-run Summary";
+      reSum.title = free ? "Some sections came back empty, so a Re-run is free."
+        : "Makes a new Summary from the documents (charged). Opening the Summary again shows the saved one free. Free if this one had empty sections.";
       reSum.onclick = () => openSummaryModal(_analyseRow, true);
       reSum.classList.remove("hidden");
       try { watchCostedButtons(); } catch (_) { /* label only */ }
@@ -11886,6 +11890,12 @@ async function openSummaryModal(row, isRefresh = false) {
   }
 }
 
+// The server's rule (server.py _summary_incomplete): a Summary with empty sections is re-run free
+function summaryIncomplete(s) {
+  if (!s || typeof s !== "object") return false;
+  if (Array.isArray(s.incomplete) && s.incomplete.length) return true;
+  return ["scope_of_work", "eligibility"].some(k => Array.isArray(s[k]) && s[k].length === 1 && /^refer to tender documentation/i.test(String(s[k][0])));
+}
 function renderSummary(s, row) {
   // 8 Dec UI refresh: the same layout as Clarifications. The key facts and the overview first, then the detail.
   let html = getDeadlinePassedBannerHtml(row);
@@ -15758,7 +15768,8 @@ async function _runBidAssistantInner(isRefresh = false) {
       // so this route gets the same check and the same credit confirmation as a tender from search (pilot P1).
       // The documents the user attached count for a tender from search too (release 7 re-test: the fit check said the
       // buyer's documents gave no criteria with the ITT, DDQ and Q&A attached).
-      const customText = [pastedText, docFacts.facts.excerpt || ""].filter(Boolean).join("\n\n");
+      // the weighting lines first, so the 12,000-character cut never drops them (8 Dec: "no quality/price weighting")
+      const customText = [docFacts.facts.weighting || "", pastedText, docFacts.facts.excerpt || ""].filter(Boolean).join("\n\n");
       [publicDocs, fitCheck] = await Promise.all([
         (!uploads.length && !pastedText && notCustom) ? fetchPublicTenderDocs(_bidRow) : Promise.resolve([]),
         (notCustom || customText.length >= 200)
@@ -17218,6 +17229,7 @@ async function classifyBidUploadsFull(uploads) {
         thin: list.filter(f => f.thin).map(f => String(f.filename || "")),
         portal: data.portal || "",
         excerpt: data.excerpt || "",
+        weighting: data.weighting || "",
       },
     };
   } catch (e) {
@@ -17409,7 +17421,7 @@ const COSTED_BUTTONS = { btnSummary: "summary", btnReRunSummary: "summary", btnR
 function labelCostedButton(b) {
   const cost = creditCostText(COSTED_BUTTONS[b.id]);
   const text = b.textContent || "";
-  if (!cost || /credit/.test(text) || /Generating|Checking|…|\.\.\./.test(text) || !text.trim()) return;
+  if (!cost || /credit|\(free\)/.test(text) || /Generating|Checking|…|\.\.\./.test(text) || !text.trim()) return;
   b.textContent = `${text.trim()} (${cost})`;
   b.title = `Uses ${cost}. Not charged if the run fails, or when a saved result is shown again.`;
 }
@@ -17711,9 +17723,18 @@ function renderBidTodosCard() {
         <button type="button" class="btn btn--small bid-todo__put">${it.value ? "Confirm" : "Put in draft"}</button>
         <button type="button" class="btn btn--small bid-todo__go">Show in draft</button>
       </div></li>`).join("");
+  // 8 Dec re-test: 268 rows in one list. The first 20 show; the rest fold. Values carried over from past bids can be
+  // confirmed in one go.
+  const SHOWN = 20, past = items.filter(it => it.kind === "past" && it.value);
+  const rowList = rows.split("</li>").filter(x => x.trim()).map(x => x + "</li>");
+  const listHtml = rowList.length > SHOWN
+    ? `<ul class="bid-todo-list">${rowList.slice(0, SHOWN).join("")}</ul><details class="bid-todo-more"><summary>Show ${rowList.length - SHOWN} more</summary><ul class="bid-todo-list">${rowList.slice(SHOWN).join("")}</ul></details>`
+    : `<ul class="bid-todo-list">${rowList.join("")}</ul>`;
+  const kinds = ["input", "confirm", "past", "other"].map(k => [k, items.filter(it => it.kind === k).length]).filter(x => x[1]);
   const html = `<div style="font-weight:700;">Things to confirm <span class="bid-todo__count" id="bidTodoCount">${items.length ? `${items.length} left` : "all done"}</span></div>
-    <div class="bid-step-meta">${items.length ? "Each gap in the draft is listed once. Type or check the value and put it in the draft, and it drops off this list. Free, nothing is charged." : "No gaps are left in the draft. Re-check the readiness score before you submit."}</div>
-    ${items.length ? `<ul class="bid-todo-list">${rows}</ul>` : ""}`;
+    <div class="bid-step-meta">${items.length ? `${kinds.map(([k, n]) => `${n} ${_TODO_KIND[k].toLowerCase()}`).join(" · ")}. Each fact is listed once: type or check it and put it in the draft, and it fills every place it is asked and drops off this list. Free, nothing is charged.` : "No gaps are left in the draft. Re-check the readiness score before you submit."}</div>
+    ${past.length > 1 ? `<button type="button" class="btn btn--small" id="btnTodoConfirmPast" style="margin:6px 0;">Confirm all ${past.length} from past bids</button>` : ""}
+    ${items.length ? listHtml : ""}`;
   let card = old;
   if (!card) {
     card = document.createElement("div");
@@ -17748,6 +17769,20 @@ document.addEventListener("input", (e) => {
   pushBidUiState({ todo_drafts: _todoDrafts });
 });
 document.addEventListener("click", (e) => { if (e.target && e.target.closest && e.target.closest("#bidTodoPill")) _scrollToTodoCard(); });
+document.addEventListener("click", async (e) => {
+  if (!(e.target && e.target.closest && e.target.closest("#btnTodoConfirmPast"))) return;
+  const card = $("bidTodoCard");
+  const past = ((card && card._items) || []).filter(it => it.kind === "past" && it.value);
+  let n = 0;
+  past.forEach(it => { n += resolveBidTodoText(_lastProposal, it.tag, _todoDrafts[it.tag] != null ? _todoDrafts[it.tag] : it.value); delete _todoDrafts[it.tag]; });
+  if (!n) return;
+  pushBidUiState({ todo_drafts: _todoDrafts });
+  $("bidModalBody").innerHTML = renderProposal(_lastProposal, _bidRow);
+  wireBidResultButtons(); wireTabNavigation();
+  try { if (_bidRow) await saveProposalToServer(_lastProposal, rowKey(_bidRow)); } catch (err) { /* kept on screen */ }
+  if ($("bidReadinessCard")?.open) loadReadiness(false);
+  _showToast(`${past.length} values from past bids confirmed`, "success");
+});
 document.addEventListener("click", async (e) => {
   const btn = e.target && e.target.closest ? e.target.closest("#bidTodoCard .bid-todo__put, #bidTodoCard .bid-todo__go") : null;
   if (!btn) return;
@@ -22170,7 +22205,9 @@ async function loadHistoryItem(id) {
       if (btnReRunSum) {
         btnReRunSum.classList.remove("hidden");
         btnReRunSum.disabled = isRunning;
-        btnReRunSum.textContent = isRunning ? "Generating…" : "🔄 Re-run Summary";
+        const freeRe = summaryIncomplete(d.analysis_json);
+        btnReRunSum.textContent = isRunning ? "Generating…" : (freeRe ? "🔄 Re-run Summary (free)" : "🔄 Re-run Summary");
+        if (freeRe) btnReRunSum.title = "Some sections of this Summary came back empty, so a Re-run is free.";
         btnReRunSum.onclick = () => {
           openSummaryModal(_analyseRow, true);
         };

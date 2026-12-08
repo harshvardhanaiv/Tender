@@ -1013,3 +1013,68 @@ def clarifications_block(stage1: dict | None, limit: int = 6000) -> str:
                 "and say in your answer that you are following the clarification):\n"
                 + "\n".join(f"- {c['answer'] or c['question']}"[:400] for c in changes[:8]) + "\n\n")
     return (head + "\n\n".join(lines))[:limit]
+
+
+# 8 Dec re-test: the Windows Etc draft listed 268 "Things to confirm". The writer asks for the same fact many times in
+# different words ("[NEEDS INPUT: number of operatives]", "[NEEDS INPUT: Number of operatives.]", "[NEEDS INPUT: the
+# number of our operatives]"); each spelling was its own row. Tags that ask for the same thing become one tag, so the
+# bidder types each fact once and it fills every place.
+_TAG_KIND = re.compile(r"^\[\s*(NEEDS INPUT|CONFIRM)\s*:?\s*(.*?)\s*\]$", re.I | re.S)
+_TAG_STOP = set("""a an the of for to in on at by and or our we us your bidder bidders bidder's company company's
+organisation organisation's this that these those each any all please insert enter provide state confirm give add include
+details detail here value""".split())
+
+
+def _tag_key(tag: str) -> tuple[str, frozenset] | None:
+    m = _TAG_KIND.match(tag.strip())
+    if not m or "from a past bid" in tag.lower() or "could not be generated" in tag.lower() or "cut off" in tag.lower():
+        return None
+    words = [w for w in re.findall(r"[a-z0-9]+(?:'[a-z]+)?", m.group(2).lower()) if w not in _TAG_STOP]
+    stems = frozenset(w if w.isdigit() else w[:6].rstrip("s") for w in words)
+    return (m.group(1).upper(), stems) if stems else None
+
+
+def merge_similar_placeholders(bid_response: dict) -> int:
+    """Rewrite tags that ask for the same thing in other words to one spelling (the most used, then the shortest).
+    Same kind ([NEEDS INPUT] or [CONFIRM]) and the same topic words, or at least 80% of them shared when both name three
+    or more. Returns how many tags were rewritten."""
+    counts: dict[str, int] = {}
+    for _label, text in bid_texts(bid_response or {}):
+        for m in PLACEHOLDER_RE.finditer(text or ""):
+            counts[m.group(0)] = counts.get(m.group(0), 0) + 1
+    groups: list[tuple[tuple, list[str]]] = []
+    for tag in sorted(counts, key=lambda t: (-counts[t], len(t))):
+        key = _tag_key(tag)
+        if key is None:
+            continue
+        for gkey, members in groups:
+            if gkey[0] != key[0]:
+                continue
+            a, b = gkey[1], key[1]
+            if a == b or (min(len(a), len(b)) >= 3 and len(a & b) / len(a | b) >= 0.8):
+                members.append(tag)
+                break
+        else:
+            groups.append((key, [tag]))
+    swap = {t: members[0] for _k, members in groups for t in members[1:]}
+    if not swap:
+        return 0
+    n = 0
+    pat = re.compile("|".join(re.escape(t) for t in sorted(swap, key=len, reverse=True)))
+
+    def fix(text: str) -> str:
+        nonlocal n
+        def one(m):
+            nonlocal n
+            n += 1
+            return swap[m.group(0)]
+        return pat.sub(one, text)
+
+    r = bid_response
+    for k, v in list(r.items()):
+        if isinstance(v, dict) and isinstance(v.get("content"), str):
+            v["content"] = fix(v["content"])
+    for q in r.get("itt_question_responses") or []:
+        if isinstance(q, dict) and isinstance(q.get("response"), str):
+            q["response"] = fix(q["response"])
+    return n

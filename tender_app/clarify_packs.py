@@ -1148,6 +1148,58 @@ def locate_quote(quote: str, documents: list[dict] | None) -> tuple[str, str]:
     return "", ""
 
 
+_GENERIC = set("""question questions please confirm stated state states provide provided provides required require requires
+requirement requirements apply applies applied contract contracts contractor contractors council employer employers works
+tender tenders bidder bidders document documents section sections clause clauses which where there their these those must
+would should could shall will does what when whom whose with within from that this have been being into onto over under
+about other others also only than then they them each every process processes procedure procedures policy policies include
+included includes including expected needed needs need given give gives make made used using such same based basis term terms
+period periods working work during done""".split())
+
+
+def _stems(text: str) -> set[str]:
+    out = set()
+    for w in re.findall(r"[A-Za-z][A-Za-z'-]+", str(text or "")):
+        lw = w.lower().strip("'-")
+        if lw in _GENERIC or (len(lw) < 4 and not (w.isupper() and len(w) >= 3)):
+            continue
+        out.add(lw[:6])
+    return out
+
+
+def _section_text(doc: str, section: str, documents: list[dict]) -> str:
+    """The text of one numbered section (and its sub-clauses) of the named document; '' when it cannot be found."""
+    sec = str(section or "").strip().rstrip(".")
+    if not re.fullmatch(r"\d+(?:\.\d+)*", sec):
+        return ""
+    lead = re.compile(rf"^\s*{re.escape(sec)}(?:\.\d+)*\.?(?:\s|$)")
+    parts = []
+    for d in documents or []:
+        if short_doc(d.get("name", "")) != doc:
+            continue
+        for chunk in d.get("chunks") or []:
+            try:
+                _page, csec, text = chunk
+            except (TypeError, ValueError):
+                continue
+            csec = str(csec or "").strip().rstrip(".")
+            if csec == sec or csec.startswith(sec + "."):
+                parts.append(str(text or ""))
+            else:
+                parts.extend(ln for ln in str(text or "").split("\n") if lead.match(ln))
+    return "\n".join(parts)
+
+
+def section_fits(q: dict, doc: str, section: str, documents: list[dict] | None) -> bool:
+    """Whether the cited section is about what the question asks. Unknown sections are trusted; a broad section
+    ("12.2", all its sub-clauses) has to share two topic words with the question, a single clause ("12.2.7") one."""
+    text = _section_text(doc, section, documents or [])
+    if not text:
+        return True
+    shared = _stems(f"{q.get('question') or ''} {q.get('issue') or ''}") & _stems(text)
+    return len(shared) >= (1 if section.count(".") >= 2 else 2)
+
+
 def tidy_citations(questions: list[dict], received: list[str] | None = None,
                    documents: list[dict] | None = None) -> None:
     """Every question cites a document by its short name and, where the pack has one, the section (8 Dec re-test: about
@@ -1179,12 +1231,27 @@ def tidy_citations(questions: list[dict], received: list[str] | None = None,
                 if not any(x.get("doc") == item["doc"] and x.get("section") == item.get("section") for x in srcs if isinstance(x, dict)):
                     srcs.append(item)
         docs = [x for x in srcs if isinstance(x, dict)]
+        if documents and not str(q.get("quote") or "").strip():
+            # a section the AI named that is about something else is not a citation (8 Dec re-test: G3-G8 on no-access
+            # visits, liaison, working hours and leaseholders all cited the safeguarding clause ITT 12.2)
+            for x in docs:
+                if x.get("section"):
+                    kept = [s for s in re.split(r"\s+and\s+", x["section"]) if section_fits(q, x["doc"], s, documents)]
+                    if kept:
+                        x["section"] = " and ".join(kept)
+                    else:
+                        x.pop("section")
         if docs and not any(x.get("section") for x in docs):
             # the clause the question itself names ("Q13.a", "clause 5.5.8"), else where the quoted words are
             m = _TEXT_CLAUSE.search(f"{q.get('question') or ''} {q.get('issue') or ''}")
             found_doc, found_sec = locate_quote(q.get("quote") or "", documents)
-            if m:
-                docs[0]["section"] = m.group(1) or m.group(2) or m.group(3)
+            named = (m.group(1) or m.group(2) or m.group(3)) if m else ""
+            if named and documents and re.fullmatch(r"\d+(?:\.\d+)*", named) and any(
+                    short_doc(d.get("name", "")) == docs[0]["doc"] for d in documents) \
+                    and not _section_text(docs[0]["doc"], named, documents):
+                named = ""  # "Section 20 consultation" is the Act's section, not a clause of this ITT
+            if named:
+                docs[0]["section"] = named
             elif found_sec:
                 hit = next((x for x in docs if x["doc"] == found_doc), None)
                 if hit is None:
