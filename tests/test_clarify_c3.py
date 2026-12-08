@@ -136,7 +136,9 @@ def test_finalise_drops_and_merges():
     assert len(kept) == 1, [x["question"] for x in kept]
     assert "ITT 1.4.2" in kept[0]["reference"] and "Specification 3.1" in kept[0]["reference"], "sources combined"
     reasons = [d["reason"] for d in out["dropped"]]
-    assert reasons.count("outside this tender's sector") == 6 and reasons.count("no source in the documents") == 1
+    off = [r for r in reasons if r != "no source in the documents"]
+    assert len(off) == 6 and reasons.count("no source in the documents") == 1, reasons
+    assert any("TUPE" in r for r in off)  # the reason says why, not "outside this tender's sector" (8 Dec round 2)
     print("ok: works tenders get no TUPE, KPI, first-time-fix, governance, API or data-quality questions (C3.5)")
 
 

@@ -61,8 +61,12 @@ def save(connect: Callable, username: str, resource_id: str, row: dict[str, Any]
     merged = dict(old["row"])
     row = dict(row or {})
     if correction and not blank(row.get("submission_deadline")):
-        merged.pop("deadline_source", None)
         merged.pop("form_deadline", None)
+        row["deadline_source"] = "user"  # kept, so no later reading of the documents puts their date back
+        row.pop("form_deadline", None)
+    elif merged.get("deadline_source") == "user":
+        for k in ("submission_deadline", "deadline_source", "form_deadline"):
+            row.pop(k, None)  # only another "Change deadline" replaces the user's date
     if merged.get("deadline_source") == "documents" and row.get("deadline_source") != "documents" and not blank(row.get("submission_deadline")):
         # the form's date sent again (every run sends what is on screen) leaves the documents' date in place;
         # a different date typed on the form is the user's correction and is used from now on
@@ -98,7 +102,7 @@ def fill_row(row: dict[str, Any], stored_row: dict[str, Any]) -> dict[str, Any]:
     for k, v in (stored_row or {}).items():
         if k in ROW_FIELDS and blank(out.get(k)) and not blank(v):
             out[k] = v
-    if (stored_row or {}).get("deadline_source") == "documents" and not blank(stored_row.get("submission_deadline")):
-        out["submission_deadline"] = stored_row["submission_deadline"]  # the documents' date, not the form's (2.1)
+    if (stored_row or {}).get("deadline_source") in ("documents", "user") and not blank(stored_row.get("submission_deadline")):
+        out["submission_deadline"] = stored_row["submission_deadline"]  # the documents' or the user's date, not the form's
     return out
 

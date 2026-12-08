@@ -880,3 +880,35 @@ def strip_private(view: dict | None) -> dict | None:
     if not isinstance(view, dict):
         return view
     return {k: v for k, v in view.items() if not k.startswith("_")}
+
+
+# 8 Dec round 2: A1 was still a CRITICAL "contradiction" for "Delta for quality and commercial, the Social Value Portal for
+# social value", which every source says. The fact sheet already found no clash; the AI's contradiction scan said there
+# was one. A contradiction about the submission route that names no portal or address beyond the ones the documents
+# agree on is not asked: the route is in "How and where to send".
+_ROUTE_TOPIC = re.compile(r"submi(?:t|ssion)|portal|upload|e-?sourcing|route", re.I)
+
+
+def drop_false_route_contradictions(questions: list[dict], fact_sheet: dict | None) -> tuple[list[dict], list[dict]]:
+    """(kept, dropped). A dropped question carries the reason, for the "Already answered" list."""
+    entry = (fact_sheet or {}).get("submission_method") or {}
+    if not isinstance(entry, dict) or entry.get("conflict"):
+        return questions, []
+    known: set[str] = set()
+    for v in entry.get("values") or []:
+        known |= _route_ids(v.get("shown") or v.get("value") if isinstance(v, dict) else v)
+    if not known:
+        return questions, []
+    kept, dropped = [], []
+    for q in questions:
+        text = " ".join(str(q.get(k) or "") for k in ("question", "issue", "quote"))
+        if q.get("origin") == "contradiction" and _ROUTE_TOPIC.search(text) and not re.search(r"deadline|date|time", str(q.get("question") or ""), re.I):
+            ids = _route_ids(text)
+            if ids and ids <= known:
+                srcs = "; ".join(str(v.get("source") or "") for v in entry.get("values") or [] if isinstance(v, dict) and v.get("source"))
+                dropped.append({**q, "answered_in": srcs or "the tender documents",
+                                "answer": "Not a contradiction: the documents agree on the submission route ("
+                                          + ", ".join(sorted(known)) + "). It is set out under How and where to send."})
+                continue
+        kept.append(q)
+    return kept, dropped

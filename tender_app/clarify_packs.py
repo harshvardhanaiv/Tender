@@ -841,6 +841,16 @@ def has_source(q: dict) -> bool:
     return not _NO_SOURCE.match(reference_of(q).strip().rstrip("."))
 
 
+_TUPE = re.compile(r"\btupe\b|transfer of undertakings|staff transfer", re.I)
+
+
+def off_topic_reason(q: dict) -> str:
+    text = f"{q.get('question') or ''} {q.get('issue') or ''}"
+    if _TUPE.search(text):
+        return "the documents do not raise TUPE or a staff transfer for this contract"
+    return "not a topic this kind of contract raises, and the documents do not mention it"
+
+
 def off_topic(q: dict, packs: list[str], doc_text: str = "") -> bool:
     """A question on a topic outside every chosen pack (TUPE on a one-off installation): dropped (spec stage 5.4).
     For the works pack the listed topics are dropped whatever the documents say (spec C3.5)."""
@@ -851,6 +861,8 @@ def off_topic(q: dict, packs: list[str], doc_text: str = "") -> bool:
         hits.append(bool(rule and re.search(rule, text, re.I)))
     if not hits or not all(hits):  # allowed by at least one chosen pack
         return False
+    if _TUPE.search(text) and _TUPE.search(doc_text or ""):
+        return False  # round 2: TUPE applies in any sector when the documents raise it
     if "works" in packs:
         return True
     m = re.search(PACKS[packs[0]]["off_topic"], text, re.I)
@@ -1231,6 +1243,14 @@ def tidy_citations(questions: list[dict], received: list[str] | None = None,
                 if not any(x.get("doc") == item["doc"] and x.get("section") == item.get("section") for x in srcs if isinstance(x, dict)):
                     srcs.append(item)
         docs = [x for x in srcs if isinstance(x, dict)]
+        if not srcs:
+            # a question with no source yet (the checks raised on every run): where its quote is, else "Not stated in"
+            found_doc, found_sec = locate_quote(q.get("quote") or "", documents)
+            if found_doc:
+                srcs = [{"doc": found_doc, **({"section": found_sec} if found_sec else {})}]
+            elif silent and q.get("origin") == "pack_check":
+                srcs = [silent]
+                q["not_covered"] = True
         if documents and not str(q.get("quote") or "").strip():
             # a section the AI named that is about something else is not a citation (8 Dec re-test: G3-G8 on no-access
             # visits, liaison, working hours and leaseholders all cited the safeguarding clause ITT 12.2)
@@ -1288,6 +1308,37 @@ _ANSWERED_BY: list[tuple[str, str, str]] = [
 ]
 
 
+_GENERIC_DOC = {"the", "and", "of", "for", "a", "an", "to", "in", "on", "with", "document", "documents", "doc", "file",
+                "windows", "doors", "window", "door", "housing", "stock", "replacement", "replacements", "external", "cbh",
+                "council", "issued", "version", "final", "draft", "copy", "v", "nov", "dec"}
+_DOC_ALIASES = [(r"prelim", r"\bprelim(?:inarie)?s?\b"), (r"specification|external replacements", r"\bspecification\b"),
+                (r"pre-?construction information", r"\bpre-?construction information\b|\bPCI\b")]
+
+
+def _doc_phrases(name: str) -> list[re.Pattern]:
+    """Phrases that name a missing document in a question: each part of its name ('CBH - Windows and Doors -
+    Pre-Construction Information' -> 'Pre-Construction Information') with years, versions and codes left out."""
+    out = []
+    for part in re.split(r"\s+[-–—|]\s+|_", str(name or "")):
+        words = [w for w in re.findall(r"[A-Za-z][A-Za-z'&-]*", part)
+                 if not re.search(r"\d", w)]
+        core = [w for w in words if w.lower() not in _GENERIC_DOC]
+        gap = r"\W+(?:\w+\W+){0,2}?"
+        if len(core) >= 2:
+            out.append(re.compile(rf"\b{gap.join(re.escape(w) for w in core)}\b", re.I))
+            if len(core) >= 3:  # "Contractor Code of Conduct" is asked about as "the Code of Conduct"
+                out.append(re.compile(rf"\b{gap.join(re.escape(w) for w in core[-2:])}\b", re.I))
+        elif len(core) == 1 and core[0].lower() not in ("specification",):
+            if re.search(r"\bdocument\b", part, re.I):  # "Pricing Document"
+                out.append(re.compile(rf"\b{re.escape(core[0])}\s+document\b", re.I))
+            elif len(core[0]) >= 9:
+                out.append(re.compile(rf"\b{re.escape(core[0])}\b", re.I))
+    for name_rule, pat in _DOC_ALIASES:
+        if re.search(name_rule, str(name or ""), re.I):
+            out.append(re.compile(pat, re.I))
+    return out
+
+
 def hold_for_missing(questions: list[dict], missing: list[dict] | None) -> tuple[list[dict], list[dict]]:
     """(questions to send, [{"question", "document"}] held until that document is read)."""
     names = [str((d or {}).get("name") or "") for d in missing or [] if isinstance(d, dict)]
@@ -1303,6 +1354,11 @@ def hold_for_missing(questions: list[dict], missing: list[dict] | None) -> tuple
                 if hit and re.search(topic, text, re.I):
                     doc = hit
                     break
+        if not doc and q.get("origin") != "contradiction":
+            # round 2: D1-D7 asked what the Compliance Matrix, the specification, the prelims, the Pre-Construction
+            # Information, the Design Risk Assessment, the Pricing Document and the Code of Conduct say. Each is a
+            # document the bidder has not uploaded yet: uploading it answers the question.
+            doc = next((n for n in names if any(p.search(text) for p in _doc_phrases(n))), "")
         if doc:
             held.append({"question": q.get("question", ""), "document": doc, "section": _letter(q)})
         else:
@@ -1344,10 +1400,87 @@ def screen(questions: list[dict], packs: list[str], doc_text: str = "",
         if not has_source(q):
             dropped.append({"question": q.get("question", ""), "reason": "no source in the documents"})
         elif off_topic(q, packs, doc_text):
-            dropped.append({"question": q.get("question", ""), "reason": "outside this tender's sector"})
+            dropped.append({"question": q.get("question", ""), "reason": off_topic_reason(q)})
         else:
             kept.append(q)
     return kept, dropped
+
+
+# Round 2 (8 Dec): two runs on the same files gave 12 and 26 questions, and neither raised the site visit, the contract
+# value, the contract form across the extension years, the nil social value return, same-day make-safe or asbestos in
+# the surrounds. These checks run on the documents' text, not the AI, so they are raised on every run when the documents
+# give the trigger and no question covers the point.
+# (packs it applies to (empty: all), trigger in the documents, text that answers it, words that show a question covers
+#  it, heading, priority, question, why it matters, quote pattern)
+_MUST_ASK: list[tuple] = [
+    ((), r"(?:having|have|has) visited the site|visited the site", r"site visits? (?:will be|are|is) (?:held|arranged|available|offered)|"
+     r"site visit (?:date|on \d)", r"site visit|visited the site|sample propert",
+     "Tender process and documents", "High",
+     "The Form of Tender says the bidder has visited the site, but no site visit is arranged. Will site visits or sample "
+     "properties be offered, and if not, may bidders amend that statement?",
+     "A statement the bidder cannot truthfully sign makes the Form of Tender non-compliant.",
+     r"[^.\n]{0,80}visited the site[^.\n]{0,60}"),
+    (("works", "housing", "windows"), r"social value portal|performance bond|parent company guarantee|insurance",
+     r"(?:estimated|total|anticipated|contract|indicative)\s+(?:contract\s+)?value[^.\n]{0,40}£\s?\d|"
+     r"value of (?:approximately |up to |circa |c\.\s?)?£\s?\d|£\s?\d[\d,.]*\s*(?:m|million|k)?\s+(?:per annum|per year|over the (?:term|contract))",
+     r"contract value|estimated value|value of the contract|value per year",
+     "Contract and risk", "High",
+     "The documents do not state the estimated contract value, which sets the Social Value Portal fee, the bond and the "
+     "insurance needed. What is the estimated value per year and for the whole term?",
+     "The fee, bond and insurance costs cannot be priced without it.", ""),
+    (("works", "housing", "windows"), r"JCT\s+Min\w*\s+Works", r"",
+     r"(?:JCT|contract form|form of contract)[^?]{0,120}(?:extension|extend|year 2|years? 2)|(?:extension|extend)[^?]{0,120}(?:JCT|contract form)",
+     "Contract and risk", "High",
+     "The contract is JCT Minor Works, a single-project form, for a term with extension years. Which contract form "
+     "governs the extension years, and how are individual works instructed (orders or call-offs)?",
+     "It decides how work is ordered and paid, and the risk the price must carry in later years.",
+     r"[^.\n]{0,60}JCT\s+Min\w*\s+Works[^.\n]{0,40}"),
+    ((), r"nil return", r"nil return (?:is|will be) (?:compliant|accepted)|will not (?:make|render) [^.]{0,30}non-?compliant",
+     r"nil (?:social value )?return",
+     "Payment and social value", "Medium",
+     "A nil social value return scores 0 for that section. Is a tender with a nil return still compliant, or is it "
+     "rejected?", "It decides whether social value is optional or a condition of a compliant bid.",
+     r"[^.\n]{0,60}nil return[^.\n]{0,60}"),
+    (("windows",), r"window|door", r"make[- ]safe|board(?:ing)?[- ]up|temporary (?:boarding|cover|glazing)",
+     r"make[- ]safe|board(?:ing)?[- ]up|temporary (?:boarding|cover|glazing)",
+     "Health, safety and CDM", "Medium",
+     "If an opening cannot be completed the same day, is the contractor required to make it safe and weathertight "
+     "the same day (temporary boarding or glazing), and is that priced separately?",
+     "Residents stay in occupation, so overnight security and weather protection affect method and price.", ""),
+    (("windows",), r"window|door", r"asbestos (?:register|survey)s? (?:is|are|will be) (?:provided|available|included)",
+     r"asbestos", "Health, safety and CDM", "High",
+     "Are asbestos surveys provided for the window and door surrounds (boards, mastics, soffits), and what happens "
+     "if asbestos is found during installation?",
+     "Asbestos found mid-installation stops work and changes the programme and price.", ""),
+]
+
+
+def _whole_words(m: re.Match, text: str) -> str:
+    """The matched words without a word cut at either end ("cceptance of the proposed terms")."""
+    q = m.group(0)
+    if m.start() > 0 and text[m.start() - 1].isalnum():
+        q = q.split(" ", 1)[-1]
+    if m.end() < len(text) and text[m.end()].isalnum():
+        q = q.rsplit(" ", 1)[0]
+    return " ".join(q.split()).strip(" ,;:–-")
+
+
+def must_ask(questions: list[dict], packs: list[str], doc_text: str, also: list[dict] | None = None) -> list[dict]:
+    """The checks above that apply, are triggered and are not covered by any question (or any held one)."""
+    text = doc_text or ""
+    asked = " ".join(f"{q.get('question') or ''} {q.get('issue') or ''}" for q in list(questions) + list(also or []))
+    out = []
+    for for_packs, trigger, answered, covered, heading, prio, question, why, quote_pat in _MUST_ASK:
+        if for_packs and not set(for_packs) & set(packs or []):
+            continue
+        if not re.search(trigger, text, re.I) or (answered and re.search(answered, text, re.I)):
+            continue
+        if re.search(covered, asked, re.I):
+            continue
+        m = re.search(quote_pat, text, re.I) if quote_pat else None
+        out.append({"heading": heading, "priority": prio, "question": question, "why_it_matters": why,
+                    "quote": _whole_words(m, text) if m else "", "origin": "pack_check", "source": []})
+    return out
 
 
 def finalise(questions: list[dict], packs: list[str], doc_text: str = "", received: list[str] | None = None,
@@ -1361,6 +1494,7 @@ def finalise(questions: list[dict], packs: list[str], doc_text: str = "", receiv
     kept, missing_docs = split_document_requests(kept, missing, uploads_only)
     kept, held = hold_for_missing(kept, missing_docs)
     kept = merge_duplicates(kept)
+    kept += must_ask(kept, packs, doc_text, held)
     tidy_citations(kept, received, documents)
     for q in kept:
         p = str(q.get("priority") or "Medium").capitalize()
@@ -1502,3 +1636,29 @@ def letter_body(questions: list[dict]) -> list[str]:
             lines.append(f"{q['ref']}. {f'({src}) ' if src and not text.startswith('(') else ''}{text}")
         lines.append("")
     return lines
+
+
+def tidy_answered(items: list[dict], received: list[str] | None = None) -> list[dict]:
+    """The "Already answered" list in the same short names as the questions (round 2: it still showed a long file name
+    and "Pre-Construction Information (2) (2)")."""
+    long_names = sorted({n for n in (received or []) if n}, key=len, reverse=True)
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        if it.get("answered_in"):
+            # each file name in it becomes the short name; the rest ("Q3 (asked by another bidder)") is kept
+            t = re.sub(r"[^;,|()]+?\.(?:pdf|docx?|xlsx?|xlsm|txt)\b", lambda m: short_doc(m.group(0).strip()),
+                       str(it["answered_in"]), flags=re.I)
+            it["answered_in"] = re.sub(r"\s*\|\s*(?:section|clause|para(?:graph)?)?\s*", " ", t, flags=re.I).strip()
+        for k in ("question", "answer", "answered_in", "answered_by", "reason"):
+            t = str(it.get(k) or "")
+            if not t:
+                continue
+            for n in long_names:
+                for v in (n, re.sub(r"\.(pdf|docx?|xlsx?|xlsm|txt)$", "", n, flags=re.I)):
+                    if len(v) > 12 and v in t:
+                        t = t.replace(v, short_doc(n))
+            t = re.sub(r"(?:\s*\(\d\)){2,}", "", t)
+            t = re.sub(r"\bITT\s*(?:&|and)\s*Bidder Guidance\b", "ITT", t)
+            it[k] = t
+    return items

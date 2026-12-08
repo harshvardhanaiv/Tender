@@ -1078,3 +1078,53 @@ def merge_similar_placeholders(bid_response: dict) -> int:
         if isinstance(q, dict) and isinstance(q.get("response"), str):
             q["response"] = fix(q["response"])
     return n
+
+
+# 8 Dec round 2: "[NEEDS INPUT: job title of Tom Price]" was still asked although the company's own text says "Tom Price,
+# Managing Director" (it was in the Answer Bank and company documents, not the contact fields). After drafting, every
+# such tag is filled from all the company text the draft was written from.
+_ROLE_TAG = re.compile(r"\[NEEDS INPUT:\s*(?:the\s+)?(?:job\s+title|role|position)\s+(?:of|for)\s+"
+                       r"([A-Z][\w'-]+(?:\s+[A-Z][\w'-]+){1,2})\s*\]"
+                       r"|\[NEEDS INPUT:\s*([A-Z][\w'-]+(?:\s+[A-Z][\w'-]+){1,2})['’]s\s+(?:job\s+title|role|position)\s*\]")
+
+
+def _role_before_name(text: str, name: str) -> str:
+    """'Managing Director: Tom Price', 'our Bid Manager, Caroline Corrigan'."""
+    pat = re.compile(r"((?:[A-Z][\w&/-]*\s+){0,3}(?:" + _ROLE_WORDS + r")[\w-]*)\s*(?::|,|–|—|-|is)?\s*" + re.escape(name), re.I)
+    for m in pat.finditer(text or ""):
+        role = " ".join(m.group(1).split())
+        role = re.sub(r"^(?:our|the|a|an|and|with|by)\s+", "", role, flags=re.I)
+        if 2 <= len(role) <= 50 and not re.search(r"[.;]", role):
+            return role[0].upper() + role[1:]
+    return ""
+
+
+def fill_known_roles(bid_response: dict, *texts: str) -> int:
+    """Replace '[NEEDS INPUT: job title of NAME]' with the role the company text gives NAME. Returns how many."""
+    corpus = "\n".join(t for t in texts if t)
+    if not corpus or not bid_response:
+        return 0
+    found: dict[str, str] = {}
+    n = 0
+
+    def fix(text: str) -> str:
+        nonlocal n
+
+        def one(m):
+            nonlocal n
+            name = m.group(1) or m.group(2)
+            if name not in found:
+                found[name] = role_in_profile({"t": corpus}, name) or _role_before_name(corpus, name)
+            if not found[name]:
+                return m.group(0)
+            n += 1
+            return found[name]
+        return _ROLE_TAG.sub(one, text)
+
+    for v in bid_response.values():
+        if isinstance(v, dict) and isinstance(v.get("content"), str):
+            v["content"] = fix(v["content"])
+    for q in bid_response.get("itt_question_responses") or []:
+        if isinstance(q, dict) and isinstance(q.get("response"), str):
+            q["response"] = fix(q["response"])
+    return n
