@@ -12,7 +12,9 @@ from typing import Any, Callable
 
 # The details the custom tender page collects, as the row fields the rest of the app reads
 ROW_FIELDS = ("title", "contracting_authority", "submission_deadline", "end_of_clarification_period",
-              "estimated_value_eur", "estimated_value", "url", "detail_url", "cpv_codes", "procedure")
+              "estimated_value_eur", "estimated_value", "url", "detail_url", "cpv_codes", "procedure",
+              # Colchester review 2.1: the deadline the documents give wins over the form's, which is kept for the clash note
+              "form_deadline", "deadline_source")
 _EMPTY = {"", "—", "-", "n/a", "unknown", "analyzing custom tender...", "analyzing pasted details...",
           "analyzing documents...", "custom tender", "custom tender opportunity", "custom uploaded/pasted tender opportunity"}
 MAX_TEXT = 2_000_000
@@ -56,6 +58,18 @@ def save(connect: Callable, username: str, resource_id: str, row: dict[str, Any]
         return
     old = load(connect, username, resource_id)
     merged = dict(old["row"])
+    row = dict(row or {})
+    if merged.get("deadline_source") == "documents" and row.get("deadline_source") != "documents" and not blank(row.get("submission_deadline")):
+        # the form's date sent again (every run sends what is on screen) leaves the documents' date in place;
+        # a different date typed on the form is the user's correction and is used from now on
+        from tender_app.tender_deadline import iso
+        sent = iso(row["submission_deadline"]) or str(row["submission_deadline"]).strip()
+        kept = {iso(merged.get(k)) or str(merged.get(k) or "").strip() for k in ("submission_deadline", "form_deadline")}
+        if sent in kept:
+            row.pop("submission_deadline")
+        else:
+            merged.pop("deadline_source", None)
+            merged.pop("form_deadline", None)
     for k in ROW_FIELDS:
         if not blank(row.get(k)):
             merged[k] = row[k]
@@ -80,5 +94,7 @@ def fill_row(row: dict[str, Any], stored_row: dict[str, Any]) -> dict[str, Any]:
     for k, v in (stored_row or {}).items():
         if k in ROW_FIELDS and blank(out.get(k)) and not blank(v):
             out[k] = v
+    if (stored_row or {}).get("deadline_source") == "documents" and not blank(stored_row.get("submission_deadline")):
+        out["submission_deadline"] = stored_row["submission_deadline"]  # the documents' date, not the form's (2.1)
     return out
 
