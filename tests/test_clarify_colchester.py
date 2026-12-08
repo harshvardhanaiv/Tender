@@ -92,6 +92,18 @@ def test_email_has_reference_and_a_to_k_headings():
     print("ok: the email's subject has 0509-PA, the questions sit under A-K headings with their references (5.1)")
 
 
+def test_unpublished_annex_from_the_portal_is_still_asked():
+    """Manwood (pack downloaded from the portal): an annex its register lists but the buyer never published is asked
+    for; Colchester (files uploaded by the user): a referenced document is an upload prompt."""
+    issued = {"heading": "Process and deadlines", "origin": "missing_document", "priority": "High",
+              "source": [{"doc": "ITT", "section": "7"}], "quote": "Annex I-03 KronoHP Quotation",
+              "question": "Annex I-03 (KronoHP Quotation) is listed in the tender documents but has not been published "
+                          "with them. Please could it be issued?"}
+    fin = cp.finalise([issued], ["works"], "", ["ITT.pdf"])
+    assert [x["ref"] for x in fin["questions"]] == ["A1"] and not fin["missing_documents"], fin
+    print("ok: an annex the buyer never published is asked for (portal pack); uploads give an upload prompt")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

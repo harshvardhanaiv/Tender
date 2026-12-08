@@ -7452,6 +7452,17 @@ Extract and return this JSON:
                 pre_dropped = []
                 if pack_run is not None:
                     _received = [d.get("name", "") for d in (pack_view.get("documents") or []) if d.get("name")] or list(doc_names or [])
+                    # Documents the ITT lists but the buyer never published (Manwood: Annex I-03, the KronoHP quotation).
+                    # From a pack TenderFlow downloaded, the buyer is asked to issue them; from files the user uploaded or
+                    # pasted (a custom tender: Colchester), the bidder fetches them from the portal, so they are an
+                    # upload prompt, never a question to the buyer.
+                    _listed_missing = clarify_facts.missing_document_questions(pack_view.get("_documents"))
+                    if _pack_uploads or pasted_text or source == "custom":
+                        pack_run.setdefault("missing_documents", []).extend(
+                            {"name": q.get("quote") or q.get("issue", ""), "cited_in": clarify_packs.short_cite(q)}
+                            for q in _listed_missing)
+                    else:
+                        deduped_q = _listed_missing + deduped_q
                     deduped_q, pre_dropped = clarify_packs.screen(
                         [q for q in deduped_q if isinstance(q, dict)], packs, doc_text or "", _received)
                     # The pack is read in parts, so several parts ask the same thing in other words: merge them

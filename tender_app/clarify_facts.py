@@ -280,6 +280,76 @@ def contact_facts(documents: list[dict] | None) -> dict[str, list[dict]]:
     return out
 
 
+_ANNEX = re.compile(r"\b(Annex|Appendix|Schedule|Attachment)\s+([A-Z]{1,2}-?\d{1,3}[a-z]?)\b")
+
+
+def _annex_code(kind: str, code: str) -> str:
+    return f"{kind.title()} {code.upper().replace('-', '')}"
+
+
+def missing_document_questions(documents: list[dict] | None) -> list[dict]:
+    """The documents a tender document lists (its document register: "Annex I-03 KronoHP Quotation and Equipment List")
+    that were not published with the pack: one question asking the buyer to issue each (Manwood P4). A list counts only
+    when most of what it names was received, so a passing mention of another project's annex raises nothing."""
+    docs = [d for d in documents or [] if not str(d.get("name") or "").startswith(NOTICE) and d.get("kind") != "qa_log"]
+    received = set()
+    for d in docs:
+        for m in _ANNEX.finditer(str(d.get("name") or "")):
+            received.add(_annex_code(*m.groups()))
+    if not received:
+        return []
+
+    def got(code: str) -> bool:  # "Annex I01" is received as "Annex I01A" and "Annex I01B"
+        return any(r == code or r.startswith(code) or code.startswith(r) and len(code) - len(r) == 1 for r in received)
+
+    out: list[dict] = []
+    seen: set[str] = set()
+    for d in docs:
+        cited: dict[str, tuple[str, Any, str]] = {}
+        register_section = ""
+        chunks = _chunks(d)
+        for n, (page, section, text) in enumerate(chunks):
+            reg = re.search(r"(?:^|\n)\s*(\d{1,2})\.?\s*\n?\s*Document Register", text, re.I)
+            if reg:
+                register_section = reg.group(1)
+            whole = f"{section or ''}\n{text}"
+            following = chunks[n + 1][2] if n + 1 < len(chunks) else ""
+            for m in _ANNEX.finditer(whole):
+                code = _annex_code(*m.groups())
+                if code in cited:
+                    continue
+                # the title is the first line after the code that is not the code again (the register repeats it)
+                after = (whole[m.end():] + "\n" + following)[:300]
+                title = ""
+                for ln in after.split("\n"):
+                    ln = ln.strip(" –-:\t")
+                    if not ln or _ANNEX.fullmatch(ln) or ln.lower() == m.group(2).lower():
+                        continue
+                    title = "" if _ANNEX.match(ln) or re.match(r"(Annex|Appendix)\b", ln) else ln[:80]
+                    break
+                cited[code] = (f"{m.group(1)} {m.group(2)}", page, title)
+        listed = [c for c in cited if any(ch.isdigit() for ch in c)]
+        if len(listed) < 3 or sum(1 for c in listed if got(c)) * 2 < len(listed):
+            continue
+        for code in listed:
+            if got(code) or code in seen:
+                continue
+            seen.add(code)
+            label, page, title = cited[code]
+            where = {"doc": d["name"], "section": register_section or "", "page": page}
+            name = f"{label}{f' ({title})' if title else ''}"
+            out.append({
+                "heading": "Process and deadlines", "priority": "High", "origin": "missing_document",
+                "source": [where], "quote": f"{label} {title}".strip(),
+                "issue": f"{label} is listed but was not published",
+                "question": f"{name} is listed in the tender documents but has not been published with them. "
+                            f"Please could it be issued?",
+                "why_it_matters": "The tender cannot be priced or checked against a document that has not been issued.",
+                "assumption_if_unanswered": f"Our tender does not take account of {label}, which was not issued.",
+            })
+    return out
+
+
 def role_only(found, named: list[dict]) -> bool:
     """True when the addressee the AI reading found is only the role ("ReEnergise Project Manager") of the person the
     documents name for it ("Clare Slightam, Project Manager"), so the named person should be used instead."""
@@ -448,8 +518,14 @@ def answered_by_facts(question: dict, sheet: dict[str, Any]) -> dict | None:
 
 VERIFY_PROMPT = """You check clarification questions before a bidder sends them to a UK public buyer. For each question you
 are given the passages of the tender pack most like it. Decide, from those passages only:
-- ANSWERED: the passages state the answer. Quote the words (max 30) and say where (document, section/page).
-- PARTLY: the passages say something relevant but leave room for doubt. Rewrite the question as
+- ANSWERED: the passages state the answer. Quote the words (max 30) and say where (document, section/page). This
+  includes a question that only asks the buyer to confirm what the passages already say plainly (site hours, the rules
+  on subcontracting, retention, payment, insurance levels, weightings, VAT, the form of contract): the bidder needs no
+  reply to that, so it is not sent. A question with several parts is ANSWERED only when the passages answer EVERY
+  part ("payment terms, valuation and retention" is not answered by a passage on payment alone).
+- PARTLY: when one part is answered and another is not, the rewrite asks only the part left open. Otherwise ONLY
+  when the passages are genuinely ambiguous or leave out a detail the bidder needs to price or comply (two readings
+  are possible, or a figure, date or party is missing). Rewrite the question as
   "Please confirm our understanding that <what the passages say> (<document> <section>)." and quote the words.
 - NOT_ANSWERED: the passages do not answer it.
 A question that points out two passages that disagree, or a formula or test that cannot work as written, is
@@ -492,6 +568,29 @@ def _verify_batch(batch: list[tuple[int, dict, list[dict]]], ask: Callable[[str]
     return out
 
 
+def part_left_open(q: dict, quote: str) -> bool:
+    """Whether a question asking about several things ("payment terms, valuation process and retention release")
+    has a part the quoted answer does not touch. The AI marks such a question ANSWERED from a passage on payment
+    alone (Manwood, 8 Dec), and the retention point is then never asked. A question on one thing is left to the AI."""
+    from tender_app.clarify_packs import _point_terms
+    text = re.sub(r"\([^)]*\)", " ", str(q.get("question") or "")).split("?")[0]
+    parts = [p for p in re.split(r",|;|\band\b|\bor\b", text, flags=re.I) if _point_terms(p)[0]]
+    if len(parts) < 2 or not quote.strip():
+        return False
+    said, _ = _point_terms(quote)
+    hits = [bool(_point_terms(p)[0] & said) for p in parts]
+    return any(hits) and not all(hits)  # a quote matching no part is in other words: the AI's verdict stands
+
+
+def _fact_misses(q: dict, answer: str) -> bool:
+    """Whether a fact-sheet line cannot be the whole answer: the question asks about a figure the line does not state,
+    or has a part the line does not touch."""
+    from tender_app.clarify_packs import _point_terms
+    asked = {n.replace(",", "") for n in _point_terms(q.get("question"))[1]}
+    stated = {n.replace(",", "") for n in _point_terms(answer)[1]}
+    return bool(asked - stated) or part_left_open(q, answer)
+
+
 def check_answered(questions: list[dict], documents: list[dict] | None, sheet: dict[str, Any],
                    ask: Callable[[str], str] | None, batch_size: int = 8) -> dict[str, Any]:
     """Drop what the pack answers, reword what it partly answers, and give each kept question its assumption.
@@ -499,7 +598,12 @@ def check_answered(questions: list[dict], documents: list[dict] | None, sheet: d
     kept, answered = [], []
     pending = []
     for q in questions:
+        if q.get("origin") == "missing_document":
+            kept.append(q)  # the register that lists it is not an answer: the document itself was never issued
+            continue
         hit = answered_by_facts(q, sheet)
+        if hit and _fact_misses(q, hit["answer"]):
+            hit = None  # the passages and the AI decide instead (Manwood: a liability cap "answered" by insurance levels)
         if hit:
             answered.append({"question": q.get("question", ""), **hit})
         else:
@@ -526,13 +630,16 @@ def check_answered(questions: list[dict], documents: list[dict] | None, sheet: d
         verdict = str(r.get("verdict") or "").upper().replace(" ", "_")
         if r.get("assumption"):
             q["assumption_if_unanswered"] = str(r["assumption"]).strip()
-        if verdict == "ANSWERED" and (r.get("quote") or r.get("where")):
+        if verdict == "ANSWERED" and (r.get("quote") or r.get("where")) and not part_left_open(q, str(r.get("quote") or "")):
             answered.append({"question": q.get("question", ""), "answered_in": str(r.get("where") or "the tender pack"),
                              "answer": str(r.get("quote") or "")})
             continue
         # A contradiction quotes both sources and asks which applies: "confirm our understanding" of one side would
         # take the buyer's side for them (8 Dec run: the turnover test was "confirmed" as written, the wrong way round)
-        if verdict == "PARTLY" and str(r.get("rewritten") or "").strip() and q.get("origin") != "contradiction":
+        # A rewrite that keeps one part of a several-part question and drops the rest is not used (Manwood: "payment
+        # terms, valuation, retention and the defects period" became "confirm the defects period is 12 months")
+        if (verdict == "PARTLY" and str(r.get("rewritten") or "").strip() and q.get("origin") != "contradiction"
+                and not part_left_open(q, str(r["rewritten"]))):
             q["original_question"] = q.get("question", "")
             q["question"] = str(r["rewritten"]).strip()
             q["check"] = "partly answered"

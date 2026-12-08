@@ -269,6 +269,25 @@ def test_generate_over_slices_and_notice_only():
     print("ok: every slice is worked through every heading; a notice-only portal run asks only about the notice")
 
 
+def test_answer_must_cover_every_part():
+    """Manwood 8 Dec: "payment terms, valuation process and retention release" was marked answered by a quote on payment
+    alone; the retention part must still be asked. A one-point question, or a quote in other words, is the AI's call."""
+    q = {"question": "What are the payment terms, valuation process and retention release conditions?"}
+    assert cf.part_left_open(q, "Payment terms: Payment will be made on a monthly progress basis")
+    assert not cf.part_left_open(q, "Monthly valuations; payment within 30 days; retention 5%, half released at completion")
+    assert not cf.part_left_open({"question": "What are the site working hours?"}, "08:00 to 18:00 Monday to Friday")
+    assert not cf.part_left_open({"question": "Who insures the building and contents?"}, "JCT 6.7 Option C applies")
+    # The fact-sheet shortcut: a figure the line does not state, or a part it does not touch, goes to the AI instead
+    cap = {"question": "Is the Contractor's liability for all other claims capped at £1,000,000?"}
+    assert cf._fact_misses(cap, "Insurance levels: Public and Products Liability Insurance: £5 million")
+    assert cf._fact_misses(q, "Payment terms: Payment will be made on a monthly progress basis")
+    assert not cf._fact_misses({"question": "What is the tender deadline?"}, "Tender deadline: 11 Dec 2026, 17:00")
+    # ...and a "partly answered" rewrite that keeps only one part is not used
+    full = {"question": "What are the full payment terms, valuation process and retention release provisions, including the length of the defects liability period?"}
+    assert cf.part_left_open(full, "Please confirm our understanding that the defects liability period is 12 months from practical completion.")
+    print("ok: a quote answering one part of a several-part question does not drop the question")
+
+
 def test_answered_check_fixes():
     sheet = cf.build_fact_sheet({"award_criteria": "Quality 60; Price 40"}, {}, {})
     convert = {"question": "Please confirm how the 0-5 item scores convert to the section totals and are scaled to the 20/15/15/10% weightings."}
@@ -354,13 +373,61 @@ def test_consolidate_paraphrases():
     hits = [sum("address" in t for _, t in re.findall(r"^(\d+)\. \[[^\]]*\] (.*)$", p, re.M)) for p in seen]
     assert [h for h in hits if h] == [2], hits
     assert len(out) == len(long_qs) - 1, len(out)
+    # The same deadline under two headings (Mathewsgreen P1 / C1): merged by the last pass across the headings
+    two = ([{"question": f"Process point{n} alpha{n}?", "heading": "Process and deadlines", "source": [{"doc": "ITT"}]} for n in range(4)]
+           + [{"question": f"Commercial point{n} beta{n}?", "heading": "Commercial and pricing", "source": [{"doc": "ITT"}]} for n in range(4)])
+    two[0]["question"] = "Which tender deadline applies, 1 Nov or 8 Nov?"
+    two[4]["question"] = "Please confirm the tender deadline: 8 Nov or 31 Dec?"
+    seen.clear()
+
+    def ask_deadline(prompt):
+        seen.append(prompt)
+        lines = re.findall(r"^(\d+)\. \[[^\]]*\] (.*)$", prompt, re.M)
+        return json.dumps({"groups": [[int(i) for i, t in lines if "deadline" in t]]})
+    out = cp.consolidate([dict(q) for q in two], ask_deadline)
+    assert len(seen) == 3 and len(out) == 7, (len(seen), [q["question"] for q in out])
     print("ok: questions asking the buyer the same thing in other words are merged, keeping the clearest and all sources")
+
+
+def test_consolidate_keeps_other_points():
+    """Mathewsgreen: the AI put fire safety with staffing and business rates with insurance; those stay questions of
+    their own, while the deadline paraphrases and the planning-condition questions still merge."""
+    from tender_app import clarify_packs as cp
+    qs =[{"question": t, "heading": h, "source": "Doc | 2.1", "quote": "x"} for t, h in [
+        ("Is the operator required to staff the centre during all opening hours, and what minimum staffing levels apply?", "Scope and specification"),
+        ("Who is the fire-safety responsible person for the building, and what are the evacuation arrangements?", "Site, access and safety"),
+        ("Please confirm who insures the building and contents, the policy excess, and the cover levels required.", "Commercial and pricing"),
+        ("Please confirm who is liable for business rates, whether any relief applies, and how it is apportioned.", "Commercial and pricing"),
+        ("Which deadline applies for submission of expressions of interest: 8 November 2026 at 23:00 or 31 December 2026 at 23:59?", "Process and deadlines"),
+        ("Which date and time is the definitive deadline for submission of expressions of interest?", "Process and deadlines"),
+        ("Please provide the full text of planning conditions 12, 13, 52 and 55.", "Site, access and safety"),
+        ("What opening hours and noise limits do planning conditions 12, 13, 52 and 55 impose?", "Site, access and safety"),
+    ]]
+    def ask(prompt):
+        lines = {t: int(i) for i, t in re.findall(r"^(\d+)\. \[[^\]]*\] (.*)$", prompt, re.M)}
+
+        def pick(*words):
+            return [i for t, i in lines.items() if any(w in t for w in words)]
+        return json.dumps({"groups": [pick("Is the operator required", "Who is the fire-safety"),
+                                      pick("Please confirm who insures", "Please confirm who is liable"),
+                                      pick("Which deadline", "Which date and time"),
+                                      pick("Please provide the full text", "What opening hours")]})
+    out = cp.consolidate([dict(q) for q in qs], ask)
+    texts = [q["question"] for q in out]
+    assert len(out) == 6, texts
+    assert any("fire-safety" in t for t in texts) and any("staff" in t for t in texts), texts
+    assert any("business rates" in t for t in texts) and any("insures" in t for t in texts), texts
+    assert sum("expressions of interest" in t for t in texts) == 1, texts
+    assert sum("12, 13, 52 and 55" in t for t in texts) == 1, texts
+    print("ok: an AI group that puts different points together does not lose the odd one out")
 
 
 if __name__ == "__main__":
     for fn in (test_notice_record, test_qa_log_detection, test_pasted_documents, test_published_qa,
                test_window_tender_deadline, test_slices_read_everything, test_generate_over_slices_and_notice_only,
-               test_answered_check_fixes, test_contact_from_itt_text, test_consolidate_paraphrases,
+               test_answer_must_cover_every_part, test_answered_check_fixes,
+               test_contact_from_itt_text, test_consolidate_paraphrases,
+               test_consolidate_keeps_other_points,
                test_custom_tender_endpoint):
         fn()
     print("ALL PASSED")
