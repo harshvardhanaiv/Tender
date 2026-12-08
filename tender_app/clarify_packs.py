@@ -783,14 +783,57 @@ def consolidate(questions: list[dict], ask: Callable[[str], str] | None, batch: 
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=3) as pool:
         results = list(pool.map(run, parts))
-    return [q for r in results for q in r]
+    out = [q for r in results for q in r]
+    # One last look across the headings, when the list fits one call: the same deadline asked under "Process" and
+    # under "Commercial" (Mathewsgreen P1 and C1), or the completion date under "Process" and "Contract" (R3.3)
+    # (up to twice the batch: Manwood had 137 left after the first pass and kept "which address takes tenders" twice)
+    if len(parts) > 1 and 4 <= len(out) <= 2 * batch:
+        out = run(out)
+    return out
+
+
+# Words that every question to a buyer shares; they never show two questions are on the same point
+_GENERIC = set("""please confirm provide whether which what will would does required requirement requirements details
+detail apply applies applicable there their they this that these those with from into under over about including include
+includes included such operator operators centre building council tender tenders bidder bidders supplier suppliers
+contract contractor service services arrangements arrangement responsible responsibility information confirmation clarify
+clarification understanding the for are any how who when where must shall should could have has been being also each
+other than only full list cost costs charge charges amount current annual period time""".split())
+
+
+def _point_terms(text: str) -> tuple[set[str], set[str]]:
+    """The distinctive words and the numbers of a question (years left out: most dated questions share one). Words
+    are cut to five letters, so "address" and "addresses", "insure" and "insurance" match."""
+    low = str(text or "").lower()
+    words = {w[:5] for w in re.findall(r"[a-z][a-z\-]{3,}", low) if w not in _GENERIC}
+    nums = {n for n in re.findall(r"\d+(?:[.,:]\d+)*%?", low) if not re.fullmatch(r"(?:19|20)\d\d", n)}
+    return words, nums
+
+
+def _same_point_check(part: list[dict]) -> Callable[[int, int], bool]:
+    """Whether two questions in ``part`` share a number or a word few others in the list use: the AI's groups are
+    kept only where this holds, so a question on another point (fire safety put with staffing, business rates with
+    insurance: Mathewsgreen) is not lost inside a merge."""
+    terms = [_point_terms(q.get("question")) for q in part]
+    df: dict[str, int] = {}
+    for words, _ in terms:
+        for w in words:
+            df[w] = df.get(w, 0) + 1
+    rare = max(3, len(part) * 0.2)
+
+    def same(i: int, j: int) -> bool:
+        (wa, na), (wb, nb) = terms[i], terms[j]
+        return bool(na & nb) or any(df.get(w, 0) <= rare for w in wa & wb)
+    return same
 
 
 def _apply_groups(part: list[dict], groups: list) -> list[dict]:
-    """Merge each group the AI returned (ids into ``part``); invalid or repeated ids are ignored."""
+    """Merge each group the AI returned (ids into ``part``); invalid or repeated ids are ignored, and so is a member
+    that shares no point with the rest of its group (``_same_point_check``)."""
     out: list[dict] = []
     used: set[int] = set()
     merged_into: dict[int, dict] = {}
+    same = _same_point_check(part)
     for g in groups:
         ids = []
         for x in g if isinstance(g, list) else []:
@@ -800,6 +843,16 @@ def _apply_groups(part: list[dict], groups: list) -> list[dict]:
                 continue
             if 0 <= i < len(part) and i not in used and i not in ids:
                 ids.append(i)
+        if len(ids) < 2:
+            continue
+        # Grow the group from its best-linked member; a member linked to none of it stays a question of its own
+        links = {i: sum(same(i, j) for j in ids if j != i) for i in ids}
+        anchor = max(ids, key=lambda i: links[i])
+        kept_ids = [anchor]
+        for i in ids:
+            if i != anchor and any(same(i, j) for j in kept_ids):
+                kept_ids.append(i)
+        ids = sorted(kept_ids)
         if len(ids) < 2:
             continue
         keep = part[ids[0]]

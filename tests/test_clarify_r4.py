@@ -93,7 +93,32 @@ def test_manwood_email():
     print("ok: Manwood's email has the subject, references, headings, refs, short citations and a named sign-off")
 
 
+def test_missing_documents_are_asked_for():
+    register = [(20, "6.2.4", "Page 20 of 20\n7.\nDocument Register\nThe table below provides a document register"),
+                (20, "Annex A-01", "Annex A-01\nProject Scope"), (20, "Annex C-01", "Annex C-01\nDraft Contract"),
+                (20, "Annex I-01a", "Annex I-01a\nAsbestos Reinspection Survey"), (20, "Annex I-02", "Annex I-02\nUKPN plan"),
+                (20, "Annex I-03", "Annex I-03"), (20, "", "KronoHP Quotation and Equipment List")]
+    docs = [{"name": "Find a Tender notice", "chunks": [(1, "", "Annex Z-99 of another project")]},
+            {"name": ITT, "kind": "document", "chunks": register},
+            {"name": "Annex A-01 Project Scope.pdf", "chunks": []}, {"name": "Annex C-01 Draft Contract.docx", "chunks": []},
+            {"name": "Annex I-01a Asbestos Reinspection Survey Report.pdf", "chunks": []},
+            {"name": "Annex I-02 UKPN-8500379853-Proposal Plan.pdf", "chunks": []}]
+    qs = cf.missing_document_questions(docs)
+    assert [q["question"] for q in qs] == [
+        "Annex I-03 (KronoHP Quotation and Equipment List) is listed in the tender documents but has not been published "
+        "with them. Please could it be issued?"], qs
+    assert cp.short_cite(qs[0]) == "ITT 7" and qs[0]["origin"] == "missing_document"
+    # a list where most entries were not received is not this pack's register
+    assert cf.missing_document_questions([docs[1], {"name": "Annex A-01 Project Scope.pdf", "chunks": []}]) == []
+    # the register that lists it does not count as answering it
+    out = cf.check_answered(qs, docs, {}, lambda p: '{"results": [{"id": 0, "verdict": "ANSWERED", "quote": "Annex I-03"}]}')
+    assert len(out["kept"]) == 1 and not out["answered"], out
+    assert "confirm what the passages already say plainly" in cf.VERIFY_PROMPT
+    print("ok: a document the register lists but the buyer never issued is asked for (Manwood P4)")
+
+
 if __name__ == "__main__":
-    for fn in (test_short_names_and_citations, test_conflicts_read_cleanly, test_manwood_email):
+    for fn in (test_short_names_and_citations, test_conflicts_read_cleanly, test_manwood_email,
+               test_missing_documents_are_asked_for):
         fn()
     print("ALL PASSED")

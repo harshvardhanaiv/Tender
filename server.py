@@ -7451,6 +7451,8 @@ Extract and return this JSON:
                     deduped_q = deduped_q[:pm_total]  # the packs have no cap (spec stage 6)
                 pre_dropped = []
                 if pack_run is not None:
+                    # Documents the ITT lists but the buyer never published (Manwood: Annex I-03, the KronoHP quotation)
+                    deduped_q = clarify_facts.missing_document_questions(pack_view.get("_documents")) + deduped_q
                     deduped_q, pre_dropped = clarify_packs.screen(
                         [q for q in deduped_q if isinstance(q, dict)], packs, doc_text or "")
                     # The pack is read in parts, so several parts ask the same thing in other words: merge them
