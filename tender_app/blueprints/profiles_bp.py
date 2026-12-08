@@ -1232,9 +1232,11 @@ def api_pipeline():
         body = {**body, "title": _held[0]}
     # The same tender already tracked under another key (same title, portal and buyer) is updated, not added again
     _title = str(body.get("title") or "").strip()
-    if _title and _title.lower() != "view notice":
+    # A custom tender's key is unique on purpose: re-creating "the same" tender (a new upload, a re-test) is a new card,
+    # never a merge into the old one (8 Dec round 2: the new tender's card overwrote the old card's deadline)
+    if _title and _title.lower() != "view notice" and not tender_key.startswith("custom:"):
         cur.execute(
-            """SELECT tender_key FROM pipeline WHERE username=%s AND tender_key<>%s
+            """SELECT tender_key FROM pipeline WHERE username=%s AND tender_key<>%s AND tender_key NOT LIKE 'custom:%%'
                AND LOWER(TRIM(title))=LOWER(%s) AND LOWER(TRIM(source))=LOWER(%s)
                AND LOWER(TRIM(COALESCE(contracting_authority,'')))=LOWER(%s)
                ORDER BY updated_at DESC LIMIT 1""",

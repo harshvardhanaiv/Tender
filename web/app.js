@@ -9597,7 +9597,7 @@ function detailsHeroHtml(row) {
     timing = dl && !/:\s*$/.test(String(dl)) ? "Ends " + noticeDate(dl) : "No deadline";
     // N5: with a clock time, say whether the zone is known (from a draft's buyer documents) or not stated by the notice.
     const zone = recalledDeadlineZone(row);
-    if (zone && !(row && row.deadline_source === "documents")) timing = "Ends " + zone;
+    if (zone && !(row && (row.deadline_source === "documents" || row.deadline_source === "user"))) timing = "Ends " + zone;
     else if (/\d{1,2}:\d{2}/.test(String(dl))) timing += " (time zone not stated in the notice)";
   }
   // The quick score only counts keyword overlap with the profile, so it is labelled as such: "Strong fit · 96" on a
@@ -11552,7 +11552,8 @@ async function hydrateCustomTender(row) {
     const r = data.row || {};
     // the date kept with the tender wins over the copy on a Pipeline card or a History row (8 Dec re-test T6)
     if (r.submission_deadline) applyKeptDeadline(row, r.deadline_source === "documents"
-      ? { value: r.submission_deadline, source: "documents", form: r.form_deadline } : { value: r.submission_deadline, source: "form" });
+      ? { value: r.submission_deadline, source: "documents", form: r.form_deadline }
+      : { value: r.submission_deadline, source: r.deadline_source === "user" ? "user" : "form" });
     return { pasted: data.pasted || [], files: data.files || [] };
   } catch (e) { return null; }
 }
@@ -11583,7 +11584,7 @@ async function changeCustomDeadline(row) {
     });
     const data = await res.json();
     if (!res.ok || !data.ok) throw new Error(data.error || "not saved");
-    applyKeptDeadline(row, { value: (data.row || {}).submission_deadline || value, source: "form" });
+    applyKeptDeadline(row, { value: (data.row || {}).submission_deadline || value, source: "user" });
     if (typeof showToast === "function") showToast("Deadline changed: it is used everywhere from now on.", "success");
   } catch (e) {
     if (typeof showToast === "function") showToast("The deadline could not be saved: " + e.message, "error");
@@ -12065,6 +12066,7 @@ async function executeAnalysisTask(task) {
         files_shown: task.files_shown || undefined, qa_text: task.qa_text }),
     });
     const data = await res.json();
+    try { refreshCredits(); } catch (_) { /* badge only */ }  // round 2: the badge showed 59 with 53 left after a re-run
     if (!data.ok) throw analyseError(data, res.status);
 
     task.analysis = data.analysis;
@@ -17245,18 +17247,20 @@ async function classifyBidUploadsFull(uploads) {
 // A date typed on the form ("2026-12-15") as the user typed it: no "23:59" the user never entered
 function enteredDate(v) {
   const t = String(v || "").trim();
-  const m = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  // round 2: the form keeps "2026-12-15 23:59" for a date typed without a time; 23:59 is not what the user entered
+  const m = t.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T]23:59(?::\d{2})?)?$/);
   if (m) return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   return typeof noticeDate === "function" ? noticeDate(t) : t;
 }
 function applyKeptDeadline(row, dl) {
-  if (!row || !dl || !dl.value || (dl.source !== "documents" && dl.source !== "form")) return;
+  if (!row || !dl || !dl.value || !["documents", "form", "user"].includes(dl.source)) return;
   const key = rowKey(row);
   const set = r => {
     if (!r || rowKey(r) !== key) return;
     r.submission_deadline = dl.value;
     if (dl.source === "documents") { r.deadline_source = "documents"; if (dl.form) r.form_deadline = dl.form; }
-    else { delete r.deadline_source; delete r.form_deadline; }  // the user's own correction (8 Dec re-test T6)
+    else if (dl.source === "user") { r.deadline_source = "user"; delete r.form_deadline; }  // "Change deadline" (T6): kept over later runs
+    else { delete r.deadline_source; delete r.form_deadline; }
   };
   set(row);
   [window._detailRow, typeof _analyseRow !== "undefined" ? _analyseRow : null, typeof _bidRow !== "undefined" ? _bidRow : null,
@@ -22404,6 +22408,7 @@ async function reRunAnalysis(row, company, files) {
       body: JSON.stringify({ tender: activeRow, company: company || "", files: files || [], refresh: true }),
     });
     const data = await res.json();
+    try { refreshCredits(); } catch (_) { /* badge only */ }  // round 2: the badge showed 59 with 53 left after a re-run
     if (!data.ok) throw analyseError(data, res.status);
 
     task.analysis = data.analysis;
@@ -32601,13 +32606,18 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
 // The existing overlays keep their content and logic (see workspace.css); this adds one header with the tender and four tabs.
 (function () {
   // 8 Dec re-test T3: the Summary tab runs as soon as it opens, so its cost is on the tab
-  function wsTabCost(view) {
+  // The tab's tooltip. The prices can arrive after the header is drawn, so it is filled again on hover (round 2: the
+  // Summary tab showed an empty tooltip).
+  function wsTabHow(view) {
     const kind = { summary: "summary", clarifications: "analyse", bid: "proposal" }[view];
     const cost = kind && typeof creditCostText === "function" ? creditCostText(kind) : "";
-    if (!cost) return "";
-    const how = view === "summary" ? `Opening the Summary uses ${cost} the first time; a saved Summary is shown again free.`
-      : `A run here uses ${cost}; opening the page is free.`;
-    return ` title="${esc(how)}"`;
+    if (view === "summary") return cost ? `Opening the Summary uses ${cost} the first time; a saved Summary is shown again free.`
+      : "The tender's key facts, fit and deadlines. A saved Summary is shown again free.";
+    if (view === "analysis") return "A deeper read of the tender documents, section by section.";
+    return cost ? `A run here uses ${cost}; opening the page is free.` : "Opening the page is free; you are told the cost before a run.";
+  }
+  function wsTabCost(view) {
+    return ` title="${esc(wsTabHow(view))}"`;
   }
   const VIEWS = [
     ["summary", "Summary", "btnSummary"],
@@ -32701,12 +32711,13 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
         ${(() => { const b = (row && row.contracting_authority) || (typeof _lastProposal !== "undefined" && _lastProposal && _lastProposal.buyer_name) || ""; return b ? `<span class="ws-chip">${esc(b)}</span>` : ""; })()}
         ${row && row.source_label ? `<span class="ws-chip">${esc(row.source_label)}</span>` : (row && row.source ? `<span class="ws-chip">${esc(row.source)}</span>` : "")}
         ${notice ? `<span class="ws-chip ws-chip--notice" title="A pre-market notice: nothing can be submitted yet">Notice · not open for bids</span>`
-          : (when ? `<span class="ws-chip ws-chip--when"${row && row.form_deadline && row.deadline_source === "documents" ? ` title="From the tender documents (you entered ${esc(enteredDate(row.form_deadline))})"` : ""}>Closes ${esc(typeof noticeDate === "function" ? noticeDate(when) : when)}</span>` : `<span class="ws-chip">No deadline stated</span>`)}
+          : (when ? `<span class="ws-chip ws-chip--when"${row && row.form_deadline && row.deadline_source === "documents" ? ` title="From the tender documents (you entered ${esc(enteredDate(row.form_deadline))})"` : row && row.deadline_source === "user" ? ` title="The date you set with Change deadline"` : ""}>Closes ${esc(typeof noticeDate === "function" ? noticeDate(when) : when)}</span>` : `<span class="ws-chip">No deadline stated</span>`)}
       </div>
       <div class="ws-tabs" role="tablist" aria-label="Tender views">
         ${VIEWS.map(v => `<button type="button" class="ws-tab" role="tab" data-ws-view="${v[0]}" aria-selected="${v[0] === view}"${wsTabCost(v[0])}>${v[1]}</button>`).join("")}
       </div>`;
     bar.querySelector("[data-ws-back]").addEventListener("click", () => closeOverlay(overlay.id));
+    bar.querySelectorAll("[data-ws-view]").forEach(b => b.addEventListener("mouseenter", () => { b.setAttribute(b.hasAttribute("title") ? "title" : "data-tip", wsTabHow(b.dataset.wsView)); }));
     bar.querySelectorAll("[data-ws-view]").forEach(b => b.addEventListener("click", () => {
       if (b.dataset.wsView !== view) openView(b.dataset.wsView, overlay.id);
     }));
@@ -32715,8 +32726,11 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
   function placeBelowChrome() {
     const head = document.querySelector(".tf-masthead");
     const rail = document.querySelector(".tf-rail");
-    const top = head ? Math.max(0, Math.round(head.getBoundingClientRect().bottom)) : 0;
-    const left = rail && rail.offsetParent !== null ? Math.max(0, Math.round(rail.getBoundingClientRect().right)) : 0;
+    // In full screen results the list covers the top bar and the menu, so the page takes the whole window; otherwise the
+    // list's header and the tender panel's header showed in the gap above and left of it.
+    const full = document.body.classList.contains("results-fullscreen");
+    const top = !full && head ? Math.max(0, Math.round(head.getBoundingClientRect().bottom)) : 0;
+    const left = !full && rail && rail.offsetParent !== null ? Math.max(0, Math.round(rail.getBoundingClientRect().right)) : 0;
     document.documentElement.style.setProperty("--ws-top", top + "px");
     document.documentElement.style.setProperty("--ws-left", left + "px");
     const wb = document.querySelector(".ws-page .ws-bar");

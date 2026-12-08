@@ -7541,8 +7541,12 @@ Extract and return this JSON:
                     lambda prompt: call_chat_api(system="", user=prompt, max_tokens=3500, temperature=0.0,
                                          provider=_s1_creds[0], api_key=_s1_creds[1], model=_s1_creds[2]))
                 deduped_q = checked["kept"]
+                deduped_q, _route_same = clarify_facts.drop_false_route_contradictions(deduped_q, fact_sheet)
+                deduped_q, _legal_min = clarify_packs.drop_legal_minimum_misreads(deduped_q, doc_text or "")
                 answered_list = [a for a in (analysis.get("questions_to_avoid") or []) if isinstance(a, dict)]
-                analysis["questions_to_avoid"] = answered_list + already_asked + checked["answered"]
+                analysis["questions_to_avoid"] = clarify_packs.tidy_answered(
+                    answered_list + already_asked + checked["answered"] + _route_same + _legal_min,
+                    [d.get("name", "") for d in (pack_view.get("documents") or []) if d.get("name")] or list(doc_names or []))
                 analysis["answered_check"] = {"checked": checked["checked"] + len(already_asked),
                                               "dropped": len(checked["answered"]) + len(already_asked),
                                               "already_asked": len(already_asked),
@@ -7858,9 +7862,10 @@ Extract and return this JSON:
                     tender = _ct.fill_row(tender, _stored.get("row") or {})
                     # 2.1: the deadline kept with the tender (the documents' date once read) is the one the Summary states
                     deadline = tender.get("submission_deadline") or deadline
-                    if (_stored.get("row") or {}).get("deadline_source") == "documents":
+                    if (_stored.get("row") or {}).get("deadline_source") in ("documents", "user"):
                         from tender_app.tender_deadline import shown as _dl_shown
-                        deadline = f"{_dl_shown(deadline)} (from the tender documents: use this date)"
+                        deadline = f"{_dl_shown(deadline)} (" + ("set by the bidder after a correction"
+                                   if _stored["row"]["deadline_source"] == "user" else "from the tender documents") + ": use this date)"
             except Exception as _e:
                 print("Summary: kept files not read:", _e)
             doc_text, _, _ = fetch_tender_documents_and_extract(
@@ -7993,9 +7998,14 @@ Return ONLY valid JSON with no markdown fences:
                 if _dl:
                     summary_data["tender_deadline"] = _dl
                     if _kd is not None:
-                        _kd["submission"] = _tdl.shown(_dl["value"]) + (
-                            f" (from the tender documents; this summary read {_tdl.shown(_dl['other_reading'])}: check the ITT)"
-                            if _dl.get("other_reading") else "")
+                        if _dl.get("source") == _tdl.USER:
+                            _kd["submission"] = _tdl.shown(_dl["value"]) + (
+                                f" (the date you set; the documents say {_tdl.shown(_dl['other_reading'])})"
+                                if _dl.get("other_reading") else "")
+                        else:
+                            _kd["submission"] = _tdl.shown(_dl["value"]) + (
+                                f" (from the tender documents; this summary read {_tdl.shown(_dl['other_reading'])}: check the ITT)"
+                                if _dl.get("other_reading") else "")
             except Exception as _e:
                 print("Summary: deadline not kept:", _e)
 
@@ -10057,7 +10067,9 @@ Return ONLY valid JSON with no markdown fences:
                 _enforce_limits(stage3_result, stage1_result if isinstance(stage1_result, dict) else {})
                 consistency_issues = _flag_contradictions(stage3_result)
                 _flag_checklist_dates(checklist_items, _today)
-                from tender_app.bid_writer import find_placeholders, merge_similar_placeholders
+                from tender_app.bid_writer import find_placeholders, merge_similar_placeholders, fill_known_roles
+                fill_known_roles(stage3_result, json.dumps(profile_meta or {}) if isinstance(profile_meta, dict) else "",
+                                 ground_truth_combined)  # round 2: "job title of Tom Price" when the company text gives it
                 merge_similar_placeholders(stage3_result)  # one row per fact asked, not per wording (8 Dec: 268 rows)
                 _seen_tags: set = set()
                 for ph in find_placeholders(stage3_result):

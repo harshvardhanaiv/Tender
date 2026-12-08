@@ -14,6 +14,8 @@ from typing import Any, Callable
 from tender_app.clarify_facts import FORM, NOTICE, parse_when
 
 DOCUMENTS = "documents"
+# 8 Dec round 2: a date the user set with "Change deadline" wins over every later reading of the documents
+USER = "user"
 
 
 def iso(value: Any) -> str:
@@ -88,6 +90,8 @@ def shown(value: str) -> str:
 def resolved(stored_row: dict | None) -> dict[str, str]:
     """{"value", "source", "form"} as kept with the tender: the documents' date when one was read, else the form's."""
     row = stored_row or {}
+    if row.get("deadline_source") == USER and row.get("submission_deadline"):
+        return {"value": row["submission_deadline"], "source": USER, "form": ""}
     if row.get("deadline_source") == DOCUMENTS and row.get("submission_deadline"):
         return {"value": row["submission_deadline"], "source": DOCUMENTS, "form": row.get("form_deadline") or ""}
     return {"value": row.get("submission_deadline") or "", "source": "form" if row.get("submission_deadline") else "",
@@ -106,10 +110,22 @@ def record(connect: Callable, username: str, row: dict | None, found: str) -> di
     if not value:
         return None
     stored = custom_tender.load(connect, username, rid)["row"]
+    if stored.get("deadline_source") == USER and stored.get("submission_deadline"):
+        # the user's correction stays; this reading is only reported (round 2: a Summary run put 18 Dec back)
+        _pipeline_date(connect, username, rid, stored["submission_deadline"])
+        out = {"value": stored["submission_deadline"], "source": USER, "form": ""}
+        if iso(stored["submission_deadline"]) != value:
+            out["other_reading"] = value
+        return out
     form = stored.get("form_deadline") if stored.get("deadline_source") == DOCUMENTS else stored.get("submission_deadline")
     form = form or row.get("submission_deadline") or ""
     custom_tender.save(connect, username, rid, {"submission_deadline": value, "form_deadline": form,
                                                  "deadline_source": DOCUMENTS}, "")
+    _pipeline_date(connect, username, rid, value)
+    return {"value": value, "source": DOCUMENTS, "form": iso(form) or str(form)}
+
+
+def _pipeline_date(connect: Callable, username: str, rid: str, value: str) -> None:
     conn = connect()
     try:
         cur = conn.cursor()
@@ -121,7 +137,6 @@ def record(connect: Callable, username: str, row: dict | None, found: str) -> di
         print("tender_deadline: pipeline not updated:", e)
     finally:
         conn.close()
-    return {"value": value, "source": DOCUMENTS, "form": iso(form) or str(form)}
 
 
 def settle(connect: Callable, username: str, row: dict | None, own: str) -> dict[str, str] | None:
@@ -133,7 +148,7 @@ def settle(connect: Callable, username: str, row: dict | None, own: str) -> dict
     if row.get("source") != "custom" or not rid.startswith("custom-") or not username:
         return None
     kept = resolved(custom_tender.load(connect, username, rid)["row"])
-    if kept["source"] != DOCUMENTS:
+    if kept["source"] not in (DOCUMENTS, USER):
         return record(connect, username, row, own) if own else None
     if own and iso(own) and iso(own) != iso(kept["value"]):
         kept["other_reading"] = iso(own)

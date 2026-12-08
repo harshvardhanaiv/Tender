@@ -81,3 +81,47 @@ def test_kept_with_tender_and_pipeline():
     finally:
         for t in ("custom_tenders", "pipeline"):
             _sql(f"DELETE FROM {t} WHERE username = %s", (U,))
+
+
+def test_change_deadline_survives_later_runs():
+    """8 Dec round 2: after "Change deadline" to 20 Dec, the next Summary put the documents' 18 Dec back."""
+    from tender_app.db import get_db_connection
+    row = {"source": "custom", "resource_id": RID, "title": "Colchester windows", "submission_deadline": "2026-12-15"}
+    for t in ("custom_tenders", "pipeline"):
+        _sql(f"DELETE FROM {t} WHERE username = %s", (U,))
+    try:
+        custom_tender.save(get_db_connection, U, RID, row, "")
+        _sql("INSERT INTO pipeline (username, tender_key, title, source, submission_deadline) VALUES (%s, %s, %s, 'custom', %s)",
+             (U, f"custom:{RID}", "Colchester windows", "2026-12-15"))
+        td.record(get_db_connection, U, row, "18/12/2026 12:00")
+        custom_tender.save(get_db_connection, U, RID, {"submission_deadline": "2026-12-20 12:00"}, "", correction=True)
+        stored = custom_tender.load(get_db_connection, U, RID)["row"]
+        assert stored["submission_deadline"] == "2026-12-20 12:00" and stored["deadline_source"] == "user", stored
+        _sql("UPDATE pipeline SET submission_deadline = %s WHERE username = %s", ("2026-12-20 12:00", U))
+
+        # the next Clarifications / Summary / bid run reads 18 Dec from the documents: the user's date stays
+        got = td.record(get_db_connection, U, row, "18/12/2026 12:00")
+        assert got == {"value": "2026-12-20 12:00", "source": "user", "form": "", "other_reading": "2026-12-18 12:00"}, got
+        kept = td.settle(get_db_connection, U, row, "18/12/2026 12:00")
+        assert kept["value"] == "2026-12-20 12:00" and kept["source"] == "user"
+        assert _sql("SELECT submission_deadline FROM pipeline WHERE username = %s", (U,))[0][0] == "2026-12-20 12:00"
+        # a run sending the form's first date, or the documents' date, does not move it either
+        custom_tender.save(get_db_connection, U, RID, row, "")
+        custom_tender.save(get_db_connection, U, RID, {"submission_deadline": "2026-12-18 12:00", "deadline_source": "documents"}, "")
+        stored = custom_tender.load(get_db_connection, U, RID)["row"]
+        assert stored["submission_deadline"] == "2026-12-20 12:00" and stored["deadline_source"] == "user", stored
+        assert custom_tender.fill_row(row, stored)["submission_deadline"] == "2026-12-20 12:00"
+        # another "Change deadline" still works
+        custom_tender.save(get_db_connection, U, RID, {"submission_deadline": "2026-12-22"}, "", correction=True)
+        assert custom_tender.load(get_db_connection, U, RID)["row"]["submission_deadline"] == "2026-12-22"
+    finally:
+        for t in ("custom_tenders", "pipeline"):
+            _sql(f"DELETE FROM {t} WHERE username = %s", (U,))
+
+
+if __name__ == "__main__":
+    for _name, _fn in list(globals().items()):
+        if _name.startswith("test_") and callable(_fn):
+            _fn()
+            print("ok:", _name)
+    print("ALL PASSED")
