@@ -65,7 +65,7 @@ ACTION_WORDS = re.compile(
 URL_RE = re.compile(r"https?://[^\s\"'<>)\]]+", re.I)
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 DATE_RE = re.compile(
-    r"\b(\d{1,2}(?:st|nd|rd|th)?\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}"
+    r"\b(\d{1,2}(?:st|nd|rd|th)?\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+(?:\d{4}|\d{2}(?![\d:.]))"
     r"(?:\s*(?:at|,)?\s*\d{1,2}[:.]\d{2}\s*(?:am|pm)?)?|\d{1,2}/\d{1,2}/\d{4})\b",
     re.I,
 )
@@ -272,9 +272,11 @@ _MONTHS = {m: i + 1 for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "j
 
 def _iso_date(raw: str) -> str:
     """'23 October 2026 at 12:00' / '23/10/2026' -> '2026-10-23' ('' when unreadable)."""
-    m = re.match(r"(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3})[a-z]*\.?\s+(\d{4})", raw.strip())
+    # "18th December 26": a two-digit year, as in the Colchester timetable (8 Dec)
+    m = re.match(r"(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3})[a-z]*\.?\s+(\d{4}|\d{2}(?!\d))", raw.strip())
     if m and m.group(2).lower() in _MONTHS:
-        return f"{int(m.group(3)):04d}-{_MONTHS[m.group(2).lower()]:02d}-{int(m.group(1)):02d}"
+        y = int(m.group(3))
+        return f"{y + 2000 if y < 100 else y:04d}-{_MONTHS[m.group(2).lower()]:02d}-{int(m.group(1)):02d}"
     m = re.match(r"(\d{1,2})/(\d{1,2})/(\d{4})", raw.strip())
     if m and 1 <= int(m.group(2)) <= 12:
         return f"{int(m.group(3)):04d}-{int(m.group(2)):02d}-{int(m.group(1)):02d}"
@@ -283,7 +285,8 @@ def _iso_date(raw: str) -> str:
 
 _NOT_A_DEADLINE = re.compile(
     r"(published|publication|posted|last (?:updated|modified|edited)|updated on|modified|printed|dispatch|"
-    r"date of notice|notice date|generated|accessed|copyright|created|issued on|date sent|sent on)[^.\n]{0,25}$", re.I)
+    r"date of notice|notice date|generated|accessed|copyright|created|issued on|date sent|sent on|date of issue|issue of|"
+    r"evaluation|interview|notification|acceptance|commencement|approval|award)[^.\n]{0,25}$", re.I)
 _EXPLICIT_LABEL = re.compile(r"(deadline|closing date|closes|close of|submission date|return date|no later than)", re.I)
 
 
@@ -324,6 +327,10 @@ def _deadlines(texts: dict[str, str] | str, urls: dict[str, str] | None = None) 
             seen.add(key)
             iso = _iso_date(m.group(0))
             before = re.sub(r"\s+", " ", text[max(0, m.start() - 80): m.start()])
+            # a table row ("Issue of PSQ/ ITT | 19th December 26"): its own label, not the row above's
+            row = text[text.rfind("\n", 0, m.start()) + 1: m.start()]
+            if "|" in row:
+                before = re.sub(r"\s+", " ", row)
             found.append({"date": m.group(0), "iso": iso, "kind": _deadline_kind(ctx, before, iso, today),
                           "context": ctx, "found_in": where, "source_url": urls.get(where, "")})
             if len(found) >= 16:
