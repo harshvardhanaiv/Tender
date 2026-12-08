@@ -7498,6 +7498,16 @@ Extract and return this JSON:
                         pack_run.setdefault("missing_documents", []).extend(
                             {"name": q.get("quote") or q.get("issue", ""), "cited_in": clarify_packs.short_cite(q)}
                             for q in _listed_missing)
+                        # the pack's own document lists ("Enclosed within this Invitation are the following
+                        # documents:"), read without AI: the same list the warning before the run showed
+                        try:
+                            from tender_app import doc_check as _dc
+                            _have_m = {str(m.get("name", "")).lower() for m in pack_run["missing_documents"]}
+                            pack_run["missing_documents"].extend(
+                                m for m in _dc.referenced_missing(pack_view.get("_documents"), _received)
+                                if m["name"].lower() not in _have_m)
+                        except Exception as _e:
+                            print("[analyse] document list not read:", _e)
                     else:
                         deduped_q = _listed_missing + deduped_q
                     deduped_q, pre_dropped = clarify_packs.screen(
