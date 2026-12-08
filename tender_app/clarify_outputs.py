@@ -339,13 +339,44 @@ def _table_pairs(rows: list[list[Any]]) -> list[dict]:
     return []
 
 
-_QA_TEXT = re.compile(r"(?:^|\n)\s*(?:Q(?:uestion)?\s*\d*[.:)]|Query\s*\d*[.:)])\s*(.+?)\n\s*(?:A(?:nswer)?\s*\d*[.:)]|Response\s*\d*[.:)])\s*(.+?)(?=\n\s*(?:Q(?:uestion)?\s*\d*[.:)]|Query\s*\d*[.:)])|\Z)",
-                      re.I | re.S)
+_Q_MARK = r"(?:Q(?:uestion)?\s*(?:No\.?\s*)?\d*\s*[.:)\-–]|Query\s*\d*\s*[.:)\-–]|Clarification\s*(?:No\.?\s*)?\d+\s*[.:)\-–])"
+_A_MARK = r"(?:A(?:nswer)?\s*\d*\s*[.:)\-–]|Response\s*\d*\s*[.:)\-–]|Reply\s*\d*\s*[.:)\-–])"
+_QA_TEXT = re.compile(rf"(?:^|\n)\s*{_Q_MARK}\s*(.+?)\n\s*{_A_MARK}\s*(.+?)(?=\n\s*{_Q_MARK}|\Z)", re.I | re.S)
+_Q_COUNT = re.compile(rf"(?:^|\n)\s*{_Q_MARK}", re.I)
 
 EXTRACT_QA = """The text below is a buyer's published clarification log (questions from bidders and the buyer's answers).
 List every question and its answer, word for word. Return ONLY JSON: {"pairs": [{"question": "...", "answer": "..."}]}
 
 """
+
+
+LOG_SLICE = 60_000
+
+
+def log_pairs(text: str, ask: Callable[[str], str] | None = None) -> list[dict]:
+    """Question and answer pairs from the text of a clarification log: by its Q/A labels; by the AI when the labels
+    find fewer than half of the numbered questions (or none). A long log is read in slices, so every question is read."""
+    text = text or ""
+    pairs = [{"question": " ".join(q.split()), "answer": " ".join(a.split())} for q, a in _QA_TEXT.findall(text)]
+    marked = len(_Q_COUNT.findall(text))
+    if (pairs and len(pairs) * 2 >= marked) or not ask or not text.strip():
+        return pairs
+    got_all: list[dict] = []
+    for start in range(0, len(text), LOG_SLICE):
+        piece = text[max(0, start - 1500): start + LOG_SLICE]  # a little overlap: a pair cut at the edge is read whole
+        try:
+            raw = ask(EXTRACT_QA + piece)
+            m = re.search(r"\{.*\}", raw or "", re.S)
+            got = json.loads(m.group(0)) if m else {}
+        except Exception as exc:  # noqa: BLE001 - that slice is still read as a document by the other checks
+            print(f"[clarify] clarification log slice not split into questions: {exc}")
+            continue
+        for p in got.get("pairs") or []:
+            if isinstance(p, dict) and p.get("question") and p.get("answer"):
+                q = " ".join(str(p["question"]).split())
+                if all(q != x["question"] for x in got_all):
+                    got_all.append({"question": q, "answer": " ".join(str(p["answer"]).split())})
+    return got_all or pairs
 
 
 def buyer_pairs(name: str, data: bytes, ask: Callable[[str], str] | None = None) -> list[dict]:
@@ -367,16 +398,7 @@ def buyer_pairs(name: str, data: bytes, ask: Callable[[str], str] | None = None)
     else:
         from tender_app import tender_pack
         text = "\n".join(t for d in tender_pack.read_file(name, data) for _, _, t in d.get("chunks") or [])
-    pairs = [{"question": " ".join(q.split()), "answer": " ".join(a.split())} for q, a in _QA_TEXT.findall(text)]
-    if pairs or not ask or not text.strip():
-        return pairs
-    try:
-        raw = ask(EXTRACT_QA + text[:60000])
-        m = re.search(r"\{.*\}", raw, re.S)
-        got = json.loads(m.group(0)) if m else {}
-    except Exception:  # noqa: BLE001 - nothing read; the user can paste answers instead
-        return []
-    return [p for p in got.get("pairs") or [] if isinstance(p, dict) and p.get("question") and p.get("answer")]
+    return log_pairs(text, ask)
 
 
 def match_answers(questions: list[dict], pairs: list[dict], threshold: float = 0.3) -> list[dict]:

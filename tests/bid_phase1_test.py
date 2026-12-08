@@ -283,6 +283,9 @@ from etenders_scraper.sources import find_tender as ft  # noqa: E402
 
 
 class _Resp:
+    status_code = 200
+    headers: dict = {}
+
     def __init__(self, data):
         self._d = data
 
@@ -299,6 +302,9 @@ class _Sess:
         self._d = data
 
     def get(self, url, timeout=20):
+        return _Resp(self._d)
+
+    def request(self, method, url, timeout=20, **kwargs):  # the retried request (_request)
         return _Resp(self._d)
 
 

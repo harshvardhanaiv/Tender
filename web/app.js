@@ -11296,6 +11296,40 @@ function customDocsHtml(own, extraFiles = []) {
     + `<div class="file-list" style="margin-top:6px">${names.map(n => `<span class="file-chip">📄 ${esc(n)}</span>`).join("")}</div>`;
 }
 
+// N1: the files and the pasted clarification log kept with this tender, shown in the Clarifications window so every run
+// reads them again (and a file removed here is removed for good). Until both have loaded, a run neither replaces the
+// kept files nor the kept log: the server then adds to them / reads them itself.
+function loadAnalyseKept(row) {
+  const key = rowKey(row);
+  state._analyseFilesLoadedFor = null;
+  state._analyseQaLoadedFor = null;
+  const box = $("analyseQaText");
+  if (box) box.value = "";
+  if (!key) return;
+  fetch(`/api/bid-uploads?tender_key=${encodeURIComponent(key)}`).then(r => r.json()).then(data => {
+    if (!_analyseRow || rowKey(_analyseRow) !== key || !data || !data.ok) return;
+    const have = new Set((state.uploadedFiles || []).map(f => f.filename));
+    (data.files || []).forEach(f => { if (f && f.filename && f.content && !have.has(f.filename)) state.uploadedFiles.push(f); });
+    state._analyseFilesLoadedFor = key;
+    renderUploadedFiles();
+  }).catch(() => {});
+  fetch(`/api/tender-qa-log?tender_key=${encodeURIComponent(key)}`).then(r => r.json()).then(data => {
+    if (!_analyseRow || rowKey(_analyseRow) !== key || !data || !data.ok) return;
+    const b = $("analyseQaText");
+    if (b && !b.value.trim()) b.value = data.text || "";
+    if (b && b.value.trim() && $("analyseQaBox")) $("analyseQaBox").open = true;
+    state._analyseQaLoadedFor = key;
+  }).catch(() => {});
+}
+// What a run sends about the kept files and log, for the tender on screen
+function analyseKeptPayload(row) {
+  const key = rowKey(row);
+  const out = {};
+  if (key && state._analyseFilesLoadedFor === key) out.files_shown = true;
+  if (key && state._analyseQaLoadedFor === key && $("analyseQaText")) out.qa_text = $("analyseQaText").value;
+  return out;
+}
+
 function openAnalyseModal(row) {
   const rkey = rowKey(row);
   const existing = state.tasks.find(t => t.id === "analysis-" + rkey);
@@ -11321,6 +11355,7 @@ function openAnalyseModal(row) {
 
   // Reset inputs and uploaded files state
   state.uploadedFiles = [];
+  loadAnalyseKept(row);
   const fileList = $("fileList");
   if (fileList) fileList.innerHTML = "";
   loadCompanyProfiles();
@@ -11368,6 +11403,7 @@ function tenderPackHtml(pack) {
   }).join("");
   let html = pack.label ? `<div class="pack-label">${esc(pack.label)}</div>` : "";
   if (pack.message) html += `<div class="pack-message">${esc(pack.message)}</div>`;
+  if (pack.cut_note) html += `<div class="pack-message">${esc(pack.cut_note)}</div>`;
   const links = [
     pack.portal ? link(pack.portal.url, `Open the ${pack.portal.name}`) : "",
     link(pack.notice_url, "View on Find a Tender"),
@@ -11584,10 +11620,14 @@ function renderSummary(s, row) {
 // N10: the fit check before a run takes a few seconds; the Run buttons say so at once instead of looking dead.
 async function analyseFitCheckBusy(check) {
   const btns = ["btnRunAnalysis", "btnReRunAnalysis"].map(id => $(id)).filter(b => b && !b.classList.contains("hidden"));
-  const before = btns.map(b => [b.textContent, b.disabled]);
+  // the label is kept as markup (the credit cost and its tooltip), not as plain text
+  const before = btns.map(b => [b.innerHTML, b.disabled]);
   btns.forEach(b => { b.disabled = true; b.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span> Checking fit…`; });
   try { return await check(); }
-  finally { btns.forEach((b, i) => { b.textContent = before[i][0]; b.disabled = before[i][1]; }); }
+  finally {
+    btns.forEach((b, i) => { b.innerHTML = before[i][0]; b.disabled = before[i][1]; });
+    if (typeof refreshAnalyseButtons === "function") { try { refreshAnalyseButtons(); } catch (_) { /* labels stay as they were */ } }
+  }
 }
 
 async function runAnalysis() {
@@ -11611,6 +11651,7 @@ async function runAnalysis() {
     row: { ..._analyseRow },
     company,
     files,
+    ...analyseKeptPayload(_analyseRow),
     status: "running",
     stage: 1,
     message: "Downloading and parsing tender documents...",
@@ -11692,7 +11733,8 @@ async function executeAnalysisTask(task) {
     const res = await fetch(`/api/analyse${langParam}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tender: task.row, company: task.company, files: task.files }),
+      body: JSON.stringify({ tender: task.row, company: task.company, files: task.files,
+        files_shown: task.files_shown || undefined, qa_text: task.qa_text }),
     });
     const data = await res.json();
     if (!data.ok) throw analyseError(data, res.status);
@@ -21665,7 +21707,9 @@ async function reRunAnalysis(row, company, files) {
     title: activeRow.title || "Custom Tender",
     row: { ...activeRow },
     company: company || "",
-    files: files || [],
+    // N1: the files on screen when this window shows the tender's kept set; otherwise the server reads the kept ones
+    files: (state._analyseFilesLoadedFor && state._analyseFilesLoadedFor === rowKey(activeRow)) ? (state.uploadedFiles || []) : (files || []),
+    ...analyseKeptPayload(activeRow),
     status: "running",
     stage: 1,
     message: "Downloading and parsing tender documents...",

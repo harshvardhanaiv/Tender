@@ -515,21 +515,12 @@ def published_qa(documents: list[dict] | None, ask: Callable[[str], str] | None 
     """Every question and answer in the published clarification logs of the pack (a Find a Tender "clarifications"
     attachment, or a log the user downloaded from the portal and uploaded or pasted). Each pair keeps its document and
     number. Returns {"documents": [names], "pairs": [{"n", "question", "answer", "doc"}]}."""
-    from tender_app.clarify_outputs import _QA_TEXT, EXTRACT_QA
+    from tender_app.clarify_outputs import log_pairs
     logs = [d for d in documents or [] if d.get("kind") == "qa_log"]
     pairs: list[dict] = []
     for doc in logs:
-        text = "\n".join(t for _, _, t in doc.get("chunks") or [])
-        found = [{"question": " ".join(q.split()), "answer": " ".join(a.split())} for q, a in _QA_TEXT.findall(text)]
-        if not found and ask and text.strip():
-            try:
-                raw = ask(EXTRACT_QA + text[:60000])
-                m = re.search(r"\{.*\}", raw or "", re.S)
-                got = json.loads(m.group(0)) if m else {}
-                found = [{"question": str(p["question"]).strip(), "answer": str(p["answer"]).strip()}
-                         for p in got.get("pairs") or [] if isinstance(p, dict) and p.get("question") and p.get("answer")]
-            except Exception as exc:  # noqa: BLE001 - the log is still read as a document by the other checks
-                print(f"[clarify] clarification log {doc.get('name')} not split into questions: {exc}")
+        rows = doc.get("qa_pairs")  # read from the source itself (Find a Tender's published enquiries)
+        found = list(rows) if rows else log_pairs("\n".join(str(c[2] or "") for c in _chunks(doc)), ask)
         for p in found:
             pairs.append({"n": len(pairs) + 1, "doc": doc["name"], **p})
     return {"documents": [d["name"] for d in logs], "pairs": pairs}

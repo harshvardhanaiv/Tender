@@ -532,6 +532,9 @@ def init_db():
                 PRIMARY KEY (username, resource_id)
             );
         """)
+        # Clarification spec N1: the buyer's clarification log pasted from the portal, kept per tender
+        from tender_app.tender_files import CREATE_SQL as _QA_LOG_SQL
+        cursor.execute(_QA_LOG_SQL)
         # Release 8 (F3): one brand kit per company profile (profile_id 0 = the account-wide kit).
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS brand_kits (
@@ -2189,6 +2192,7 @@ def fetch_tender_documents_and_extract(source: str, resource_id: str, detail_url
         return tender_pack.render(uploaded, budget=TENDER_TEXT_LIMIT - 5_000), names, []
     if gathered:
         documents, pack = gathered
+        tender_pack.mark_qa(documents)  # a clarification log among the portal's own files (Contracts Finder too)
         documents += uploaded
         has_pack = tender_pack.view(documents, pack)["status"] == "documents"
         crawl_block, crawl_label = deep_crawl_context(source, resource_id, max_chars=8000 if has_pack else 60000)
@@ -6791,7 +6795,6 @@ Include every question, in the form's order."""
         company = (body.get("company") or "").strip()
         uploaded_files = body.get("files") or []
         pasted_text = str(body.get("text") or "").strip()
-        custom_files: list[tuple[str, bytes]] = []
         if tender.get("source") == "custom" and tender.get("resource_id"):
             # N1/N3: the custom tender's details and pasted text are kept with it, so a re-run (or a reopen from
             # History, which sends only the title and id) reads the same text, deadline and buyer as the first run.
@@ -6803,12 +6806,37 @@ Include every question, in the form's order."""
                 _stored = custom_tender.load(get_db_connection, _cuser, _crid)
                 tender = custom_tender.fill_row(tender, _stored["row"])
                 pasted_text = pasted_text or _stored["text"]
-                if not any(f.get("content") for f in uploaded_files):
-                    custom_files = custom_tender.stored_files(get_db_connection, _cuser, _crid)
             except Exception as exc:  # noqa: BLE001 - the run goes on with what was sent
                 print(f"[analyse] custom tender {_crid} not kept: {exc}")
             if pasted_text and len(str(tender.get("description") or "")) > 1500:
                 tender = {**tender, "description": "Custom tender: the full text is in the documents below."}
+
+        # N1: the files and the pasted clarification log are kept with the tender, so a re-run (or a reopen from History)
+        # reads the same pack. "files_shown": the page showed the kept files and sends all it still has, so a file the
+        # user removed goes; otherwise files are only added. A run that sends no files reads the kept ones.
+        from tender_app import tender_files
+        _tkey = tender_files.tender_key(tender)
+        _tuser = session.get("username", "admin")
+        try:
+            sent = [f for f in uploaded_files if isinstance(f, dict) and f.get("content")
+                    and f.get("filename") != tender_files.QA_FILENAME]
+            if sent or body.get("files_shown"):
+                tender_files.keep_files(get_db_connection, _tuser, _tkey, sent, replace=bool(body.get("files_shown")))
+            elif _tkey:
+                uploaded_files = tender_files.load_files(get_db_connection, _tuser, _tkey)
+            # Questions other bidders asked on the buyer's portal (TenderFlow cannot sign in there): pasted by the user
+            if "qa_text" in body:
+                qa_text = str(body.get("qa_text") or "").strip()
+                tender_files.save_qa(get_db_connection, _tuser, _tkey, qa_text)
+            else:
+                qa_text = tender_files.load_qa(get_db_connection, _tuser, _tkey)
+        except Exception as exc:  # noqa: BLE001 - the run goes on with what was sent
+            print(f"[analyse] files for {_tkey} not kept or read: {exc}")
+            qa_text = str(body.get("qa_text") or "").strip()
+        _qa = tender_files.qa_file(qa_text)
+        uploaded_files = [f for f in uploaded_files if isinstance(f, dict) and f.get("filename") != tender_files.QA_FILENAME]
+        if _qa:
+            uploaded_files = uploaded_files + [_qa]
 
         title      = tender.get("title", "Unknown tender")
         description= tender.get("description", "")
@@ -6881,7 +6909,6 @@ Include every question, in the form's order."""
                         uploads.append((f.get("filename") or "uploaded_file", base64.b64decode(f["content"])))
                     except Exception as e:
                         print(f"Uploaded file {f.get('filename')} could not be decoded: {e}")
-            uploads += custom_files
             pack_view: dict = {}
             doc_text, doc_names, _ = fetch_tender_documents_and_extract(
                 source, resource_id, detail_url, max_chars=120000, uploads=uploads, report=pack_view,
@@ -6890,7 +6917,9 @@ Include every question, in the form's order."""
 
             # Notice only: no tender documents were read (no pack, no uploads, nothing downloaded from the portal)
             _visible = {k: v for k, v in pack_view.items() if not k.startswith("_")}
-            notice_only = not (_visible.get("status") == "documents" or uploads or pasted_text or (not _visible and doc_names))
+            _pack_uploads = [u for u in uploads if u[0] != tender_files.QA_FILENAME]  # a Q&A log alone is not the pack
+            notice_only = not (_visible.get("status") == "documents" or _pack_uploads or pasted_text
+                               or (not _visible and doc_names))
             company_ctx = f"The company considering this tender is: {company}.\n" if company else ""
             # The AI service drops a request over ~100,000 characters, so the pack is read in slices: every page is read
             # by one call or another (8 Dec benchmark: on Manwood's full pack stage 1 and most question calls failed).
@@ -6909,7 +6938,11 @@ Include every question, in the form's order."""
                 _t = str(doc_text or "")
                 pack_slices = [_t[i:i + _tp.SLICE_CHARS] for i in range(0, len(_t), _tp.SLICE_CHARS)]
                 pack_core = _t[:_tp.SLICE_CHARS]
-            pack_slices = pack_slices[:12]  # about 700,000 characters: a pack larger than that is cut, and says so
+            if len(pack_slices) > 12:  # about 700,000 characters: a pack larger than that is cut, and says so
+                pack_view["cut_note"] = (f"This pack is very large: {len(pack_slices)} parts of about 60,000 characters. "
+                                         "The first 12 were read for questions; the \"already answered?\" check "
+                                         "still searched every page.")
+                pack_slices = pack_slices[:12]
             _docs_head = "\n\nTENDER DOCUMENTS CONTENT (a tag like [document | page 4 | section 2.1] says where a passage comes from)"
             doc_ctx = (f"{_docs_head}:\n{pack_core}\n") if pack_core else ""
 
@@ -7005,7 +7038,8 @@ Extract and return this JSON:
             # The questions other bidders already asked, from the buyer's published clarification log(s) in the pack
             published_qa = clarify_facts.published_qa(
                 pack_view.get("_documents"),
-                lambda prompt: call_chat_api(system="", user=prompt, max_tokens=6000, temperature=0.0))
+                lambda prompt: call_chat_api(system="", user=prompt, max_tokens=6000, temperature=0.0,
+                                         provider=_s1_creds[0], api_key=_s1_creds[1], model=_s1_creds[2]))
             known_facts = "\n\n".join(x for x in (clarify_facts.known_facts_block(fact_sheet),
                                                   clarify_facts.published_qa_block(published_qa)) if x)
 
@@ -7397,7 +7431,8 @@ Extract and return this JSON:
                     # before the "already answered?" check (spec R3.3)
                     _n_before = len(deduped_q)
                     deduped_q = clarify_packs.consolidate(
-                        deduped_q, lambda prompt: call_chat_api(system="", user=prompt, max_tokens=3000, temperature=0.0))
+                        deduped_q, lambda prompt: call_chat_api(system="", user=prompt, max_tokens=3000, temperature=0.0,
+                                         provider=_s1_creds[0], api_key=_s1_creds[1], model=_s1_creds[2]))
                     print(f"[clarify] consolidated {_n_before} -> {len(deduped_q)} questions")
                 # Already asked by another bidder: out, with the buyer's published answer
                 deduped_q, already_asked = clarify_facts.drop_already_asked(
@@ -7405,7 +7440,8 @@ Extract and return this JSON:
                 # Batch C2: drop what the pack already answers, reword what it partly answers (stage 5)
                 checked = clarify_facts.check_answered(
                     [q for q in deduped_q if isinstance(q, dict)], pack_view.get("_documents"), fact_sheet,
-                    lambda prompt: call_chat_api(system="", user=prompt, max_tokens=3500, temperature=0.0))
+                    lambda prompt: call_chat_api(system="", user=prompt, max_tokens=3500, temperature=0.0,
+                                         provider=_s1_creds[0], api_key=_s1_creds[1], model=_s1_creds[2]))
                 deduped_q = checked["kept"]
                 answered_list = [a for a in (analysis.get("questions_to_avoid") or []) if isinstance(a, dict)]
                 analysis["questions_to_avoid"] = answered_list + already_asked + checked["answered"]
@@ -9970,6 +10006,16 @@ Return ONLY valid JSON with no markdown fences:
         finally:
             conn.close()
         return jsonify({"ok": True, "kept": len([c for c in clean.values() if c])})
+
+    @app.get("/api/tender-qa-log")
+    def api_tender_qa_log_get():
+        """The clarification log the user pasted for one tender (the questions other bidders asked on the portal)."""
+        from tender_app import tender_files
+        username = session.get("username") or ""
+        key = str(request.args.get("tender_key") or "")[:300]
+        if not username or not key:
+            return jsonify({"ok": False, "error": "A tender is required."}), 400
+        return jsonify({"ok": True, "text": tender_files.load_qa(get_db_connection, username, key)})
 
     @app.get("/api/custom-tender/<path:resource_id>")
     def api_custom_tender_get(resource_id):

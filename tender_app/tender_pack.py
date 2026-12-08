@@ -539,6 +539,25 @@ def is_qa_log(doc: dict[str, Any]) -> bool:
     return len(_QA_TEXT.findall(text)) >= 3 and bool(re.search(r"(?:^|\n)\s*(?:A(?:nswer)?\s*\d*\s*[.:)\-]|Response\b)", text, re.I))
 
 
+def enquiries_doc(release: dict[str, Any]) -> dict[str, Any] | None:
+    """The questions bidders asked and the buyer answered, when the notice publishes them (OCDS tender.enquiries)."""
+    pairs, chunks = [], []
+    for e in (release.get("tender") or {}).get("enquiries") or []:
+        if not isinstance(e, dict):
+            continue
+        q = " ".join(str(e.get("description") or e.get("title") or "").split())
+        a = " ".join(str(e.get("answer") or "").split())
+        if q and a:
+            pairs.append({"question": q, "answer": a})
+            chunks.append((None, "", f"Q{len(pairs)}. {q}\nA{len(pairs)}. {a}"))
+    if not pairs:
+        return None
+    doc = _doc("Questions and answers published on Find a Tender", chunks=chunks, kind="qa_log",
+               note="questions already asked by bidders, with the buyer's answers")
+    doc["qa_pairs"] = pairs
+    return doc
+
+
 def notice_history(record: dict[str, Any]) -> str:
     """Every published version of the notice (the original and each change notice) with what it said about the
     deadlines and how to submit, and the buyer's stated reason for each change. The model sees both values when a
@@ -705,6 +724,9 @@ def _collect(resource_id: str, key: str) -> dict[str, Any] | None:
             failed = True
             why = "Find a Tender was too slow; run again to retry" if isinstance(exc, TimeoutError) else f"Download failed ({type(exc).__name__})"
             documents.append(_doc(fallback, "not_read", note=why))
+    enquiries = enquiries_doc(release)
+    if enquiries:
+        documents.append(enquiries)
     history = notice_history(record)
     pack = {"facts": facts, "documents": documents, "listed": len(wanted), "history": history,
             "portal": None if wanted else portal_from(facts["submission_method_details"]),
@@ -723,7 +745,8 @@ def _collect(resource_id: str, key: str) -> dict[str, Any] | None:
 
 def view(documents: list[dict[str, Any]], pack: dict[str, Any] | None = None) -> dict[str, Any]:
     """The state of the pack for one run: which documents were read, and what the user should do about the rest."""
-    read = [d for d in documents if d["kind"] != "notice" and d["status"] in ("read", "partly_read")]
+    # a clarification log alone is not the tender pack: the portal message still asks for the pack
+    read = [d for d in documents if d["kind"] not in ("notice", "qa_log") and d["status"] in ("read", "partly_read")]
     portal = (pack or {}).get("portal")
     facts = (pack or {}).get("facts") or {}
     out: dict[str, Any] = {
