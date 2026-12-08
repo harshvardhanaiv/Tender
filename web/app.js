@@ -10124,7 +10124,10 @@ function syncSearchUrl() {
     const matching = PORTALS.filter((p) => countries.includes(p.country));
     const offered = matching.length ? matching : PORTALS;
     const ticked = offered.filter((p) => !_selectedPortals || _selectedPortals.has(p.id)).map((p) => p.id);
-    const want = SearchUrl.toParams({ ...state, q: asked }, ticked.length && ticked.length < PORTALS.length ? ticked : null, true);
+    // every portal on offer ticked is "all" (portals=all), not a list: a list written while the account's countries were
+    // still loading left Ireland eTenders out, and a reload showed "8 of 9 portals selected" (8 Dec)
+    const allOffered = !_selectedPortals || offered.every((p) => _selectedPortals.has(p.id));
+    const want = SearchUrl.toParams({ ...state, q: asked }, ticked.length && !allOffered && ticked.length < PORTALS.length ? ticked : null, true);
     want.forEach((v, k) => u.searchParams.set(k, v));
     // and the filters, so a shared link shows the same search (re-test C3). Not written while a link's own filters are
     // still being applied, or they would be wiped by the first redraw.
@@ -11628,6 +11631,22 @@ function openAnalyseModal(row) {
   $("analyseModal").classList.remove("hidden");
 }
 
+/* A document's name as a bidder says it (8 Dec: the Clarifications page repeated
+   "0509-PA - Replacement Windows & Doors of Housing Stock - ITT & Bidder Guidance - SVP - PA23 v2 - Issued Nov 2026.docx"
+   everywhere): "ITT", "Bidder Response", "PSQ". The full name stays in the tooltip. Same rules as clarify_packs.short_doc. */
+function shortDocName(name) {
+  let n = String(name || "").replace(/\.(pdf|docx?|xlsx?|xlsm|txt|csv|rtf|odt)\b/ig, "").replace(/_/g, " ").replace(/\s+/g, " ").trim();
+  if (/^(itt|invitation to tender)\b/i.test(n)) return "ITT";
+  const kind = n.match(/\b(Bidder Response|Form of Tender|Pricing (?:Document|Schedule)|Specification|Preliminaries|Prelims|Compliance Matrix|Pre-?Construction Information|Design Risk Assessment)\b/i);
+  for (const t of ["ITT", "PSQ", "SQ"]) if (new RegExp(`(^|[^A-Za-z])${t}([^A-Za-z]|$)`).test(n)) return t === "ITT" && kind && /Bidder Response/i.test(kind[1]) ? kind[1] : t;
+  if (kind) return kind[1];
+  return n.length > 70 ? n.slice(0, 67).replace(/\s+\S*$/, "") + "…" : n;
+}
+// "<long file name>.docx, section 5.4 Bidder Clarification Question" -> "ITT, section 5.4 Bidder Clarification Question"
+function shortSource(src) {
+  return String(src || "").replace(/[^;|]*?\.(?:pdf|docx?|xlsx?|xlsm|odt|rtf)\b/ig, m => shortDocName(m.trim()));
+}
+
 /* The "Documents read" list: what was read with its page count, what was not and why, and where the pack is when it
    is not published with the notice. */
 function tenderPackHtml(pack) {
@@ -11639,7 +11658,7 @@ function tenderPackHtml(pack) {
     if (d.status === "not_read") details.push(`not read: ${d.note || "no text found"}`);
     else if (d.note) details.push(d.note);
     if (d.read_percent) details.push(`too long: first ${d.read_percent}% included`);
-    return `<li class="pack-doc${d.status === "not_read" ? " pack-doc--unread" : ""}">${esc(d.name)}${details.length ? ` <span>— ${esc(details.join(" · "))}</span>` : ""}</li>`;
+    return `<li class="pack-doc${d.status === "not_read" ? " pack-doc--unread" : ""}" title="${esc(d.name)}">${esc(shortDocName(d.name))}${details.length ? ` <span>— ${esc(details.join(" · "))}</span>` : ""}</li>`;
   }).join("");
   let html = pack.label ? `<div class="pack-label">${esc(pack.label)}</div>` : "";
   if (pack.message) html += `<div class="pack-message">${esc(pack.message)}</div>`;
@@ -11794,67 +11813,26 @@ async function openSummaryModal(row, isRefresh = false) {
 }
 
 function renderSummary(s, row) {
+  // 8 Dec UI refresh: the same layout as Clarifications. The key facts and the overview first, then the detail.
   let html = getDeadlinePassedBannerHtml(row);
-
-  html += `<div class="analysis-section">
-    <h3 style="font-size:13px;color:#1e293b;margin-bottom:8px">📋 Brief Overview</h3>
-    <div class="analysis-summary" style="margin-bottom:16px; color:#1e293b; border-color:#bae6fd; background-color:#f0f9ff; padding:12px 14px; border-radius:10px; line-height:1.55;">
-      ${esc(s.overview || "No overview available.")}
+  const kd = s.key_deadlines || {};
+  const kv = (k, v) => `<div class="ws-kv"><div class="ws-kv__k">${k}</div><div class="ws-kv__v">${esc(v || "—")}</div></div>`;
+  html += `<div class="ws-overview">
+    <div class="ws-overview__grid">
+      ${kv("Tender deadline", kd.submission || (row && row.submission_deadline) || "")}
+      ${kv("Clarification deadline", kd.clarification || "")}
+      ${kv("Contract duration", kd.duration || "")}
+      ${kv("Estimated value", s.estimated_value || "")}
     </div>
+    <p class="ws-overview__summary">${esc(s.overview || "No overview available.")}</p>
   </div>`;
-
-  if (s.scope_of_work && s.scope_of_work.length) {
-    html += `<div class="analysis-section" style="margin-bottom:16px">
-      <h3 style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:8px">🎯 Scope of Work</h3>
-      <ul class="analysis-list">
-        ${s.scope_of_work.map(item => `<li>${esc(item)}</li>`).join("")}
-      </ul>
-    </div>`;
-  }
-
-  if (s.requirements && s.requirements.length) {
-    html += `<div class="analysis-section" style="margin-bottom:16px">
-      <h3 style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:8px">⚙️ Requirements Overview</h3>
-      <ul class="analysis-list">
-        ${s.requirements.map(item => `<li>${esc(item)}</li>`).join("")}
-      </ul>
-    </div>`;
-  }
-
-  if (s.eligibility && s.eligibility.length) {
-    html += `<div class="analysis-section" style="margin-bottom:16px">
-      <h3 style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:8px">🛡️ Eligibility &amp; Criteria</h3>
-      <ul class="analysis-list">
-        ${s.eligibility.map(item => `<li>${esc(item)}</li>`).join("")}
-      </ul>
-    </div>`;
-  }
-
-  // Deadlines and values table
-  html += `<div class="analysis-section">
-    <h3 style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--muted);margin-bottom:8px">⏳ Key Details</h3>
-    <table class="clarification-table" style="width:100%;border-collapse:collapse;font-size:12px">
-      <tbody>
-        <tr>
-          <td style="padding:8px;border:1px solid #e2e8f0;font-weight:600;width:30%;background:#f8fafc">Clarification Deadline</td>
-          <td style="padding:8px;border:1px solid #e2e8f0">${esc(s.key_deadlines?.clarification || "—")}</td>
-        </tr>
-        <tr>
-          <td style="padding:8px;border:1px solid #e2e8f0;font-weight:600;background:#f8fafc">Submission Deadline</td>
-          <td style="padding:8px;border:1px solid #e2e8f0">${esc(s.key_deadlines?.submission || row.submission_deadline || "—")}</td>
-        </tr>
-        <tr>
-          <td style="padding:8px;border:1px solid #e2e8f0;font-weight:600;background:#f8fafc">Contract Duration</td>
-          <td style="padding:8px;border:1px solid #e2e8f0">${esc(s.key_deadlines?.duration || "—")}</td>
-        </tr>
-        <tr>
-          <td style="padding:8px;border:1px solid #e2e8f0;font-weight:600;background:#f8fafc">Estimated Value</td>
-          <td style="padding:8px;border:1px solid #e2e8f0">${esc(s.estimated_value || "—")}</td>
-        </tr>
-      </tbody>
-    </table>
-  </div>`;
-
+  const list = (title, items) => items && items.length ? `<div class="analysis-section ws-section">
+      <h3>${title} <span class="ws-count">${items.length}</span></h3>
+      <ul class="analysis-list">${items.map(item => `<li>${esc(item)}</li>`).join("")}</ul>
+    </div>` : "";
+  html += list("Scope of work", s.scope_of_work);
+  html += list("Requirements", s.requirements);
+  html += list("Eligibility and criteria", s.eligibility);
   return html;
 }
 
@@ -12147,7 +12125,13 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
     modalTitle.textContent = "Tender Clarification Analysis";
   }
 
-  let html = getDeadlinePassedBannerHtml(row);
+  // 8 Dec UI refresh: the result first (overview, missing documents, the questions, what to send), and the working
+  // (documents read, fact sheet, coverage, priorities, already answered) folded under "More details".
+  const head = getDeadlinePassedBannerHtml(row);
+  let html = "";
+  let more = "";
+  const cut = (from) => { const part = html.slice(from); html = html.slice(0, from); return part; };
+  const fold = (title, body, open) => body ? `<details class="ws-fold"${open ? " open" : ""}><summary>${title}</summary><div class="ws-fold__body">${body}</div></details>` : "";
 
   if (a.pack) {
     html += `<div class="analysis-doc-badge analysis-pack">${tenderPackHtml(a.pack)}</div>`;
@@ -12160,16 +12144,16 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
     const nPortal = Math.max(0, docCount - nUploaded);
     const origin = nUploaded && nPortal ? ` (${nPortal} from the portal, ${nUploaded} uploaded by you)`
       : nUploaded ? " uploaded by you" : " fetched from the portal";
-    const names = docNames.map(n => `<span class="file-chip">📄 ${esc(n)}${uploadedNames.has(n) ? " (uploaded)" : ""}</span>`).join("");
+    const names = docNames.map(n => `<span class="file-chip" title="${esc(n)}">📄 ${esc(shortDocName(n))}${uploadedNames.has(n) ? " (uploaded)" : ""}</span>`).join("");
     html += `<div class="analysis-doc-badge">📋 Analysis based on <strong>${docCount}</strong> tender document${docCount > 1 ? "s" : ""}${origin}${names ? `:<div class="file-list" style="margin-top:6px">${names}</div>` : ""}</div>`;
   } else if (isCustomTender(row)) {
     html += `<div class="analysis-doc-badge analysis-doc-badge--none">ℹ️ No tender text was found for this custom tender — paste it or upload the documents and run again</div>`;
   } else {
     html += `<div class="analysis-doc-badge analysis-doc-badge--none">ℹ️ No tender documents found on portal — analysis based on tender description</div>`;
   }
-  html += clarificationWindowHtml(a);
-  html += factSheetHtml(a.fact_sheet);
-
+  const docsRead = cut(0);
+  const windowHtml = clarificationWindowHtml(a);
+  const _instr0 = html.length;
   if (a.submission_instructions) {
     const where = a.submission_instructions.where_to_submit || "Not specified in the tender documents";
     const how = a.submission_instructions.how_to_submit || "Not specified in the tender documents";
@@ -12186,29 +12170,16 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
         </div>
       </div>
     </div>`;
-  } else {
-    html += `<div class="clarification-instructions">
-      <h3 style="margin-top: 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 10px;">How & Where to Submit Clarification Questions</h3>
-      <div class="instruction-card__content" style="font-style: italic; color: var(--muted); font-size: 13px;">
-        Submission instructions are not available for this cached analysis. Run a new analysis to extract submission details from the documents.
-      </div>
-    </div>`;
   }
+  const instructions = cut(_instr0);
 
   // Colchester review, Block 1: what was read, and what the pack refers to that was not uploaded (an upload prompt,
-  // never a question to the buyer)
-  html += documentsCheckHtml(a);
-
-  // Executive Summary
-  if (a.executive_summary) {
-    html += `<div class="analysis-section">
-      <h3>Executive Summary</h3>
-      <div class="analysis-summary" style="margin-bottom: 0; color: #1e293b; border-color: #cbd5e1; background-color: #f8fafc;">${esc(a.executive_summary)}</div>
-    </div>`;
-  }
+  // never a question to the buyer). Shown up front only when documents are missing.
+  const docsCheck = documentsCheckHtml(a);
+  const partial = (a.missing_documents || []).length > 0;
 
   // Batch C3: what the sector packs checked, heading by heading (replaces the old checklist)
-  if (a.coverage && a.coverage.length) html += coverageHtml(a);
+  const coverage = a.coverage && a.coverage.length ? coverageHtml(a) : "";
 
   // Validation Checklist Matrix
   if (!a.coverage && a.checklist && Object.keys(a.checklist).length > 0) {
@@ -12297,6 +12268,7 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
     </div>`;
   }
 
+  const _prio0 = html.length;
   // Priority Questions
   if (a.priority_questions) {
     const hasCrit = a.priority_questions.critical && a.priority_questions.critical.length;
@@ -12335,6 +12307,8 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
     }
   }
 
+  const priorityOverview = cut(_prio0);
+  const _avoid0 = html.length;
   // Questions to Avoid
   if (a.questions_to_avoid && a.questions_to_avoid.length) {
     html += `<div class="analysis-section">
@@ -12365,6 +12339,7 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
     html += `<div class="analysis-doc-badge analysis-doc-badge--none">ℹ️ No published clarification log was found${a.pack.portal ? ` on Find a Tender. Questions other bidders asked are usually in the ${esc(a.pack.portal.name)} message area: download them and add them here` : ". If the buyer has published answers to other bidders' questions, upload or paste the log"} so they are not asked again.</div>`;
   }
 
+  const answeredAlready = cut(_avoid0);
   // The window has closed: the assumptions for the tender come first; the email stays one click away
   if (a.mode === "assumptions") {
     html += `<div class="analysis-section">
@@ -12395,7 +12370,41 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
   }
   if (a.mode === "assumptions") html += `</details></div>`;
 
-  return html;
+  more += fold(`Documents read${docNames.length ? ` (${docNames.length})` : ""}`, docsRead + (partial ? "" : docsCheck));
+  more += fold("Fact sheet: what the documents state", factSheetHtml(a.fact_sheet));
+  more += fold("How and where to send questions", instructions);
+  more += fold("Sections checked", coverage);
+  more += fold("Priority overview", priorityOverview);
+  more += fold("Already answered or asked", answeredAlready);
+  return head + clarOverviewHtml(a, windowHtml) + (partial ? docsCheck : "") + html
+    + (more ? `<div class="ws-more"><h3 class="ws-more__title">More details</h3>${more}</div>` : "");
+}
+
+// The top of a clarification result: how many questions and how urgent, whether the pack was complete, when and where
+// to send them, and the one-paragraph summary.
+function clarOverviewHtml(a, windowHtml) {
+  const qs = (a && a.questions_table) || [];
+  const by = p => qs.filter(q => String(q.priority || "Medium").toLowerCase() === p).length;
+  const missing = (a.missing_documents || []).length;
+  const cov = Array.isArray(a.coverage) && a.coverage.length
+    ? `${a.coverage.filter(c => c.count || c.status === "nothing to ask").length}/${a.coverage.length} sections covered` : "";
+  const packs = (a.packs || []).map(p => p.label).join(", ");
+  const chips = [
+    `<span class="ws-stat"><strong>${qs.length}</strong> question${qs.length === 1 ? "" : "s"}</span>`,
+    by("critical") ? `<span class="ws-stat ws-stat--critical">${by("critical")} Critical</span>` : "",
+    by("high") ? `<span class="ws-stat ws-stat--high">${by("high")} High</span>` : "",
+    by("medium") ? `<span class="ws-stat">${by("medium")} Medium</span>` : "",
+    cov ? `<span class="ws-stat">${esc(cov)}</span>` : "",
+    missing ? `<span class="ws-stat ws-stat--warn">Partial: ${missing} document${missing === 1 ? "" : "s"} missing</span>`
+      : (a.pack_status === "complete" ? `<span class="ws-stat ws-stat--ok">All referenced documents read</span>` : ""),
+  ].filter(Boolean).join("");
+  return `<div class="ws-overview">
+    <div class="ws-overview__stats">${chips}</div>
+    ${windowHtml || ""}
+    ${(a.form_clashes || []).map(t => `<p class="ws-overview__note">⚠️ ${esc(t)}</p>`).join("")}
+    ${a.executive_summary ? `<p class="ws-overview__summary">${esc(a.executive_summary)}</p>` : ""}
+    ${packs ? `<p class="ws-overview__meta">Checked with the ${esc(packs)} question pack${(a.packs || []).length > 1 ? "s" : ""}</p>` : ""}
+  </div>`;
 }
 
 // ── Batch C4: question cards, the email / portal text / Excel log, and tracking (spec stage 7, section 6) ──
@@ -12706,16 +12715,15 @@ function documentsCheckHtml(a) {
   const read = Array.isArray(a.documents_read) ? a.documents_read : [];
   const missing = Array.isArray(a.missing_documents) ? a.missing_documents : [];
   if (!read.length && !missing.length) return "";
-  const readList = read.map(n => `<li>📄 ${esc(n)}</li>`).join("");
+  const readList = read.map(n => `<li title="${esc(n)}">📄 ${esc(shortDocName(n))}</li>`).join("");
   const missList = missing.map(d => `<li class="clar-docs__missing">
-      <span>⚠️ <strong>${esc(d.name)}</strong>${d.cited_in ? ` <span class="clar-docs__cite">(referred to in ${esc(d.cited_in)})</span>` : ""}</span>
+      <span>⚠️ <strong>${esc(d.name)}</strong>${d.cited_in ? ` <span class="clar-docs__cite">(referred to in ${esc(shortSource(d.cited_in))})</span>` : ""}</span>
       <button type="button" class="btn btn--small" data-clar-upload="${esc(d.name)}">Upload</button></li>`).join("");
   return `<div class="analysis-section clar-docs${missing.length ? " clar-docs--partial" : ""}">
-    <h3>${missing.length ? `<span class="clar-docs__badge">Partial: ${missing.length} document${missing.length === 1 ? "" : "s"} missing</span> ` : ""}Documents</h3>
-    ${read.length ? `<p class="clar-docs__label">Documents read (${read.length})</p><ul class="clar-docs__list">${readList}</ul>` : ""}
+    <h3>${missing.length ? `Missing documents: upload them to complete the analysis` : "Documents"}</h3>
+    ${read.length && !missing.length ? `<p class="clar-docs__label">Documents read (${read.length})</p><ul class="clar-docs__list">${readList}</ul>` : ""}
     ${missing.length ? `<p class="clar-docs__label">Referenced but not uploaded (${missing.length})</p><ul class="clar-docs__list">${missList}</ul>
       <p class="clar-docs__note">These are referred to in the documents you uploaded. Download them from the buyer's portal and upload them here, then re-run for a complete analysis. They are not asked for in the questions below. If one is not on the portal, ask the buyer in section A.</p>` : ""}
-    ${(a.form_clashes || []).map(t => `<p class="clar-docs__note clar-docs__clash">⚠️ ${esc(t)}</p>`).join("")}
     ${a.priority_note ? `<p class="clar-docs__note">${esc(a.priority_note)}</p>` : ""}
   </div>`;
 }
@@ -12764,7 +12772,7 @@ function clarificationWindowHtml(a) {
   const chConflict = w.channel_conflict ? `<div class="clar-window__conflict">⚠ The notice and the documents name different places to send questions: the documents' one is used.</div>` : "";
   return `<div class="clar-window clar-window--${esc(w.status)}">
     <div>${when}</div>
-    <div>Send to: ${where}${ch && ch.source ? ` <span class="clar-src">(${esc(ch.source)})</span>` : ""}${w.addressee ? ` · Addressed to ${esc(w.addressee)}` : ""}</div>
+    <div>Send to: ${where}${ch && ch.source ? ` <span class="clar-src" title="${esc(ch.source)}">(${esc(shortSource(ch.source))})</span>` : ""}${w.addressee ? ` · Addressed to ${esc(w.addressee)}` : ""}</div>
     ${conflict}${chConflict}
   </div>`;
 }
@@ -12773,12 +12781,11 @@ function clarificationWindowHtml(a) {
 function factSheetHtml(sheet) {
   if (!sheet || !Object.keys(sheet).length) return "";
   const rows = Object.values(sheet).map(f => {
-    const vals = (f.values || []).map(v => `<div>${esc(v.shown || v.value)} <span class="clar-src">(${esc(v.source)})</span></div>`).join("");
+    const vals = (f.values || []).map(v => `<div>${esc(v.shown || v.value)} <span class="clar-src" title="${esc(v.source)}">(${esc(shortSource(v.source))})</span></div>`).join("");
     return `<tr class="${f.conflict ? "fact--conflict" : ""}"><th>${esc(f.label)}${f.conflict ? " ⚠" : ""}</th><td>${vals}</td></tr>`;
   }).join("");
-  return `<details class="analysis-section fact-sheet" open><summary><h3 style="display:inline">Fact sheet</h3>
-    <span class="clar-src">what the notice and the documents state; ⚠ where they disagree</span></summary>
-    <table class="fact-sheet__table">${rows}</table></details>`;
+  return `<div class="fact-sheet"><p class="clar-src">⚠ marks where the sources disagree</p>
+    <table class="fact-sheet__table">${rows}</table></div>`;
 }
 
 function wireQuestionnaireButtons() {
@@ -13384,8 +13391,9 @@ document.addEventListener("change", (e) => {
 
 function renderDeepAnalysis(d, row) {
   const link = (u, t) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" style="word-break:break-all">${esc(t || u)}</a>`;
-  const sec = (title, body) => `<div class="analysis-section" style="margin-bottom:16px"><h3 style="font-size:13px;color:#1e293b;margin-bottom:8px">${title}</h3>${body}</div>`;
+  const sec = (title, body) => `<div class="analysis-section ws-section"><h3>${title}</h3>${body}</div>`;
   let html = "";
+  let overviewChips = [];
 
   const forms = (d.action_items || []).filter(a => a.type === "form");
   const portals = (d.action_items || []).filter(a => a.type === "portal");
@@ -13397,8 +13405,10 @@ function renderDeepAnalysis(d, row) {
     const total = docsAll + (d.pages || []).length + forms.length;
     const ok = docsOk + pagesOk + formsOk;
     const full = ok === total;
-    html += `<div style="border:1px solid ${full ? "#bbf7d0" : "#fde68a"};background:${full ? "#f0fdf4" : "#fffbeb"};border-radius:10px;padding:8px 12px;margin-bottom:12px;font-size:13px;color:${full ? "#166534" : "#92400e"}">
-      <strong>Crawl completeness: ${ok} of ${total} items read</strong> (${(d.pages || []).length} pages, ${docsAll} documents, ${forms.length} forms)${full ? "" : ". Items not read are listed below: check them on the buyer's portal."}</div>`;
+    // 8 Dec UI refresh: the same overview card as Summary and Clarifications
+    overviewChips.push(`<span class="ws-stat ${full ? "ws-stat--ok" : "ws-stat--warn"}"><strong>${ok}/${total}</strong> items read</span>`,
+      `<span class="ws-stat">${(d.pages || []).length} pages</span>`, `<span class="ws-stat">${docsAll} documents</span>`);
+    if (!full) overviewChips.push(`<span class="ws-stat ws-stat--warn">${total - ok} not read: check them on the buyer's portal</span>`);
   }
   {
     // red "must not miss" strip: everything that loses a bid if it is overlooked, in one place
@@ -13407,18 +13417,17 @@ function renderDeepAnalysis(d, row) {
       .sort((a, b) => a.iso.localeCompare(b.iso))[0];
     const unreadDocs = (d.documents || []).filter(x => x.status === "scanned_no_ocr").length + (d.documents_unread || []).length;
     const strip = [];
-    if (forms.length) strip.push(`<strong>${forms.length}</strong> response form${forms.length === 1 ? "" : "s"} to submit`);
+    if (forms.length) strip.push(`<span class="ws-stat ws-stat--critical"><strong>${forms.length}</strong> response form${forms.length === 1 ? "" : "s"} to submit</span>`);
     if (upcoming) {
       const days = Math.round((new Date(upcoming.iso) - today) / 864e5);
-      strip.push(`submission date <strong>${esc(upcoming.date)}</strong> (${days === 0 ? "today" : days + " day" + (days === 1 ? "" : "s")})`);
+      strip.push(`<span class="ws-stat ws-stat--high">Submit by <strong>${esc(upcoming.date)}</strong> (${days === 0 ? "today" : days + " day" + (days === 1 ? "" : "s")})</span>`);
     }
-    if ((d.date_conflicts || []).length) strip.push(`<strong>conflicting dates</strong> found`);
-    if (unreadDocs) strip.push(`<strong>${unreadDocs}</strong> document${unreadDocs === 1 ? "" : "s"} not read`);
+    if ((d.date_conflicts || []).length) strip.push(`<span class="ws-stat ws-stat--warn">Conflicting dates found</span>`);
+    if (unreadDocs) strip.push(`<span class="ws-stat ws-stat--warn">${unreadDocs} document${unreadDocs === 1 ? "" : "s"} not read</span>`);
+    html += `<div class="ws-overview"><div class="ws-overview__stats">${[...strip, ...overviewChips].join("")}</div>
+      ${strip.length ? `<p class="ws-overview__meta">Red and amber items lose a bid if they are missed.</p>` : ""}</div>`;
     html += `<div class="deep-ready" id="deepReadyBar" hidden><div style="font-size:12px;font-weight:700;margin-bottom:4px">Ready to submit: <span id="deepReadyText"></span></div>
       <div class="deep-ready__track"><div class="deep-ready__fill" id="deepReadyFill"></div></div></div>`;
-    if (strip.length) {
-      html += `<div class="deep-mustmiss"><strong>Must not miss:</strong> ${strip.join(" · ")}</div>`;
-    }
     (d.date_conflicts || []).forEach(c => {
       html += `<div style="border:1px solid #fdba74;background:#fff7ed;border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:13px;color:#9a3412">
         <strong>⚠ The ${c.kind === "clarification" ? "clarification" : "submission"} date is given as more than one value.</strong> Confirm the right one with the buyer:
@@ -13485,8 +13494,8 @@ function renderDeepAnalysis(d, row) {
       `<li style="margin-bottom:3px">${link(p.url, p.title)} <span style="font-size:11px;color:#64748b">· ${esc(p.status)} · ${(p.chars || 0).toLocaleString()} characters</span></li>`).join("")}</ul>`);
   }
   if ((d.other_links || []).length) {
-    html += `<details style="margin-bottom:16px"><summary style="cursor:pointer;font-weight:600;font-size:13px">Other links found (${d.other_links.length})</summary>
-      <ul style="margin:6px 0 0;padding-left:18px">${d.other_links.map(l => `<li>${link(l.url, l.label || l.url)}</li>`).join("")}</ul></details>`;
+    html += `<details class="ws-fold"><summary>Other links found (${d.other_links.length})</summary>
+      <ul class="ws-fold__body" style="margin:6px 0 0;padding-left:32px">${d.other_links.map(l => `<li>${link(l.url, l.label || l.url)}</li>`).join("")}</ul></details>`;
   }
   (d.notes || []).forEach(n => { html += `<p style="font-size:12px;color:#b45309">${esc(n)}</p>`; });
   html += "<!--TAB:text-->";
@@ -32621,13 +32630,21 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
         factRow("Reference", row.reference || row.resource_id),
       ].join("");
       if (!rows && !noticeBanner) return;
+      // 8 Dec UI refresh: a Summary result has its own key-facts card at the top; this one only fills the empty page
+      if (body.querySelector(".ws-overview")) { if (noticeBanner) body.insertAdjacentHTML("afterbegin", noticeBanner); return; }
       html = noticeBanner + (rows ? `<div class="ws-extra ws-extra--facts" data-view="summary" data-key="${esc(key)}"><h3 class="ws-extra__h">Key facts</h3><div class="ws-facts">${rows}</div></div>` : "");
     } else if (view === "clarifications") {
       const draft = askBuyerDraft(row, body, overlay);
-      html = noticeBanner + `<div class="ws-extra ws-extra--ask" data-view="clarifications" data-key="${esc(key)}"><h3 class="ws-extra__h">Ask the buyer</h3>
-        <p class="ws-extra__p">Write your question here, copy it, and send it through the buyer's portal message area. TenderFlow does not send messages to buyers.</p>
+      const inner = `<p class="ws-extra__p">Write your question here, copy it, and send it through the buyer's portal message area. TenderFlow does not send messages to buyers.</p>
         <textarea class="ws-ask__text" rows="6" aria-label="Question for the buyer">${esc(draft)}</textarea>
-        <button type="button" class="btn btn--secondary ws-ask__copy">Copy question</button> <span class="ws-ask__done" aria-live="polite"></span></div>`;
+        <button type="button" class="btn btn--secondary ws-ask__copy">Copy question</button> <span class="ws-ask__done" aria-live="polite"></span>`;
+      // 8 Dec UI refresh: with a result on screen the results come first; the box for one's own question is folded below
+      if (body.querySelector(".ws-overview")) {
+        if (noticeBanner) body.insertAdjacentHTML("afterbegin", noticeBanner);
+        body.insertAdjacentHTML("beforeend", `<details class="ws-extra ws-fold ws-extra--ask" data-view="clarifications" data-key="${esc(key)}"><summary>Write your own question to the buyer</summary><div class="ws-fold__body">${inner}</div></details>`);
+        return;
+      }
+      html = noticeBanner + `<div class="ws-extra ws-extra--ask" data-view="clarifications" data-key="${esc(key)}"><h3 class="ws-extra__h">Ask the buyer</h3>${inner}</div>`;
     } else if (view === "analysis") {
       const all = body.querySelectorAll(".deep-check");
       if (!all.length && !noticeBanner) return;

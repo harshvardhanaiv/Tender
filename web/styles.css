@@ -14819,3 +14819,56 @@ th.col-select input, .result-select {
 .clar-docs__cite { color: #64748b; font-size: 12px; }
 .clar-docs__note { margin: 8px 0 0; font-size: 12px; color: #475569; }
 .clar-docs__clash { color: #92400e; font-weight: 600; }
+
+/* 8 Dec UI refresh: Clarifications, Summary and Deep analysis share one layout. The result first in an overview card,
+   then the main content, then the working folded under "More details". */
+.ws-overview {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px 18px;
+  margin: 0 0 18px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.ws-overview__title { font-size: 15px; font-weight: 700; color: var(--text); margin: 0 0 10px; }
+.ws-overview__stats { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.ws-stat {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  background: var(--bg); color: var(--muted); border: 1px solid var(--border);
+}
+.ws-stat strong { color: var(--text); font-size: 13px; }
+.ws-stat--critical { background: #fef2f2; color: #991b1b; border-color: #fecaca; }
+.ws-stat--high { background: #fff7ed; color: #c2410c; border-color: #fed7aa; }
+.ws-stat--warn { background: #fffbeb; color: #92400e; border-color: #fde68a; }
+.ws-stat--ok { background: #f0fdf4; color: #166534; border-color: #bbf7d0; }
+.ws-overview .clar-window { margin: 0 0 10px; }
+.ws-overview__summary { margin: 10px 0 0; font-size: 13.5px; line-height: 1.55; color: var(--text); }
+.ws-overview__note { margin: 8px 0 0; font-size: 12.5px; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 8px 10px; }
+.ws-overview__meta { margin: 8px 0 0; font-size: 12px; color: var(--text-muted); }
+.ws-overview__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-top: 4px; }
+.ws-kv { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; }
+.ws-kv__k { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); font-weight: 700; }
+.ws-kv__v { font-size: 13px; color: var(--text); font-weight: 600; margin-top: 2px; }
+
+.ws-more { margin-top: 26px; border-top: 1px solid var(--border); padding-top: 14px; }
+.ws-more__title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 0 0 10px; }
+.ws-fold {
+  background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+  margin: 0 0 8px; overflow: hidden;
+}
+.ws-fold > summary {
+  cursor: pointer; list-style: none; padding: 11px 14px; font-size: 13px; font-weight: 600; color: var(--text);
+  display: flex; align-items: center; gap: 8px;
+}
+.ws-fold > summary::-webkit-details-marker { display: none; }
+.ws-fold > summary::before { content: "▸"; color: var(--text-muted); transition: transform 0.15s; }
+.ws-fold[open] > summary::before { transform: rotate(90deg); }
+.ws-fold > summary:hover { background: var(--bg); }
+.ws-fold__body { padding: 4px 14px 14px; }
+.ws-fold__body .analysis-section:last-child, .ws-fold__body .analysis-doc-badge:last-child { margin-bottom: 0; }
+.ws-section { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 18px; margin-bottom: 14px; }
+.ws-section h3 { display: flex; align-items: center; gap: 8px; }
+.ws-count { font-size: 11px; font-weight: 700; color: var(--muted); background: var(--bg); border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; letter-spacing: 0; }
+.ws-fold.ws-extra { padding: 0; margin-top: 8px; }
+.ws-fold.ws-extra > summary { padding: 11px 14px; }
