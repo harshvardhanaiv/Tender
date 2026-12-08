@@ -96,7 +96,8 @@ COMMON = {
     "Tender process and documents": [
         "Do the notice, the ITT and the custom tender details give the same tender deadline, time and submission portal?",
         "Is the clarification deadline stated, and the only channel and named contact for questions?",
-        "Are site visits or sample properties offered, when, and must they be booked?",
+        "Are site visits or sample properties offered, when, and must they be booked? Does the Form of Tender or "
+        "ITT say the bidder has visited the site when no visit is arranged?",
         "Is the procedure (open, competitive flexible, framework call-off, below threshold) stated consistently?",
         "If it is a framework call-off or further competition: which framework and lot must bidders be on?",
         "Are the submission format, file types, size limits and naming rules stated?",
@@ -147,7 +148,13 @@ PACKS: dict[str, dict[str, Any]] = {
                 "Which form of contract applies, are the buyer's amendments published, and does it suit the way the work is called off?",
                 "Are liquidated damages stated (rate, cap, start)?",
                 "Are retention and the defects period stated?",
-                "Is a performance bond or parent company guarantee required?",
+                "Is a performance bond, parent company guarantee or collateral warranty required, at what value and in what form?",
+                "Is the estimated contract value stated (per year and for the whole term)? Fees, bonds and insurance "
+                "levels that depend on it cannot be priced without it.",
+                "Where a single-project contract form (e.g. JCT Minor Works) is used for a term with extension years, "
+                "which form governs the extension years, and how are individual works instructed (orders, call-offs)?",
+                "Are the insurance levels (employer's, public, professional indemnity) proportionate, and is professional "
+                "indemnity needed when the contractor carries no design responsibility?",
                 "Who carries design liability, and is design-and-build or professional indemnity cover needed?",
                 "Are the term, extension mechanism and break options stated?",
             ],
@@ -165,6 +172,8 @@ PACKS: dict[str, dict[str, Any]] = {
             ],
             "Programme and mobilisation": [
                 "Are the start date, annual programme volumes and completion dates stated?",
+                "Does the Form of Tender ask for a start date or completion period (weeks) that the documents fix "
+                "elsewhere (e.g. a stated contract start date), and which applies?",
                 "Are manufacturing lead times allowed for, and how and when are orders released?",
                 "Are KPIs and progress reporting required, and how often?",
                 "Do third-party works (DNO, gas, water) sit on the critical path, and what happens if they are late?",
@@ -180,6 +189,8 @@ PACKS: dict[str, dict[str, Any]] = {
                 "Are payment terms and retention release stated?",
                 "Is registration or reporting through a social value platform required, and who pays its fee?",
                 "Are local labour, apprentices or other social value commitments required?",
+                "Where social value is returned through a separate portal, does a nil or late social value return still "
+                "allow a compliant bid, or is the bid excluded?",
             ],
         },
         "off_topic": r"\btupe\b|staff transfer|service credit|first[- ]time[- ]fix|"
@@ -221,6 +232,13 @@ PACKS: dict[str, dict[str, Any]] = {
                 "Are trickle vents required to meet Part F, and where?",
                 "Are fire-rated flat entrance doors (FD30S) in scope, with what certification and third-party installation scheme?",
                 "Are cills, cavity closers, internal and external making good and redecoration included?",
+                "Who removes and disposes of the old frames and glass, and are waste transfer notes or recycling "
+                "evidence required?",
+            ],
+            "Health, safety and CDM": [
+                "Must every opening be made safe, weathertight and secure on the day the old window or door is removed?",
+                "Are asbestos surveys provided for the window and door surrounds (e.g. boards, mastics, soffits), and "
+                "what happens if asbestos is found mid-installation?",
             ],
             "Handover, warranty and compliance": [
                 "Must installations be certified through FENSA or Certass (or an equivalent competent person scheme)?",
@@ -586,8 +604,13 @@ def fact_conflict_questions(sheet: dict[str, Any]) -> list[dict]:
             "value_ex_vat": "estimated value"}
 
     def short_value(v: dict) -> str:
-        text = " ".join(str(v.get("shown") or v["value"]).split())
-        return text if len(text) <= 160 else text[:157].rsplit(" ", 1)[0] + " …"
+        """Whole clauses only: text sent to the buyer is never cut mid-sentence ("for …;" in the 8 Dec re-test)."""
+        text = " ".join(str(v.get("shown") or v["value"]).split()).rstrip(" ;,")
+        if len(text) <= 240:
+            return text
+        head = text[:240]
+        cut = max(head.rfind("; "), head.rfind(". "), head.rfind(", "))
+        return (head[:cut] if cut > 60 else head.rsplit(" ", 1)[0]).rstrip(" ;,.") + " (and more)"
 
     def who(v: dict) -> str:
         names = []
@@ -751,6 +774,8 @@ def short_doc(name: str) -> str:
     n = re.sub(r"\.(pdf|docx?|xlsx?|xlsm|txt|csv|rtf|odt)\b", "", " ".join(str(name or "").split()), flags=re.I).strip()
     n = " ".join(n.replace("_", " ").split())  # "PA_-_..._-_Bidder_Response_-_SVP" as saved by some portals and browsers
     low = n.lower()
+    if low.startswith("not covered in") or low.startswith("not stated in"):
+        return n  # the documents are silent: said as such, not shortened to "ITT" (8 Dec re-test)
     if low.startswith("find a tender") or low.startswith("contracts finder"):
         return "Find a Tender notice" if low.startswith("find") else "Contracts Finder notice"
     if low == "notice" or low.startswith("notice "):
@@ -803,6 +828,8 @@ def short_cite(q: dict, max_docs: int = 4) -> str:
                 m = _CLAUSE.match(sec.strip())
                 if m and m.group(1) not in got:
                     got.append(m.group(1))
+                elif not m and not got and not short.endswith("otice") and 3 <= len(sec.strip()) <= 40 and not re.search(r"(?i)cover page|^p(?:age)?\s*\d", sec):
+                    got.append(sec.strip())  # a named section ("Procurement Timetable") when the pack has no number
     bits = [d + (" " + " and ".join(secs[:3]) if secs else "") for d, secs in list(order.items())[:max_docs]]
     return "; ".join(bits) or str(q.get("reference") or "").strip()
 
@@ -1013,7 +1040,8 @@ def _letter(q: dict) -> str:
 # 8 Dec (Colchester review, rule 1): a document the pack refers to is downloaded by the bidder from the portal, not
 # asked for. A question asking the buyer to provide, issue or publish one is moved to "referenced but not uploaded".
 _DOC_REQUEST = re.compile(
-    r"\b(provide|issue|publish|share|send|supply|upload|make available|release|confirm (?:where|when) .{0,30}(?:available|published))\b"
+    r"\b(provide|issue|publish|share|send|supply|upload|make available|release|download|obtain|access|"
+    r"confirm (?:where|when) .{0,40}(?:available|published|found|obtained|downloaded))\b"
     r"[^.?]{0,120}\b(document|schedule|specification|spec\b|pricing|prelim|preliminaries|matrix|drawings?|"
     r"pre-construction information|\bpci\b|risk assessment|survey report|register|appendix|annex|form of tender|contract)", re.I)
 _DOC_NAME = re.compile(r"[\"'‘“]([^\"'’”]{4,90})[\"'’”]|\b((?:Annex|Appendix|Schedule|Document)\s*[A-Z0-9][\w.-]*)\b"
@@ -1021,10 +1049,16 @@ _DOC_NAME = re.compile(r"[\"'‘“]([^\"'’”]{4,90})[\"'’”]|\b((?:Annex|
                        r"Assessment|Schedule|Drawings)(?:\s+20\d\d)?)\b")
 
 
+_NOT_IN_PACK = re.compile(r"\b(?:is|are|was|were|has|have)\s+not\s+(?:been\s+)?(?:included|provided|issued|supplied|attached|"
+                          r"uploaded|available)\b[^.?]{0,40}\b(?:pack|documents?|portal|tender)", re.I)
+
+
 def document_request(q: dict) -> str:
-    """The document a question asks the buyer to provide ('' when it asks something else)."""
+    """The document a question asks the buyer to provide ('' when it asks something else). 8 Dec re-test (A3): "The ITT
+    lists 'Windows and Doors Pricing Document 2026' ... not included in the pack. Please confirm where bidders can
+    download it" is one."""
     text = f"{q.get('question') or ''}"
-    if not _DOC_REQUEST.search(text):
+    if not (_DOC_REQUEST.search(text) or _NOT_IN_PACK.search(text)):
         return ""
     m = _DOC_NAME.search(text)
     if not m:
@@ -1032,7 +1066,8 @@ def document_request(q: dict) -> str:
     return " ".join((m.group(1) or m.group(2) or m.group(4) or "").split()) or "a referenced document"
 
 
-def split_document_requests(questions: list[dict], missing: list[dict] | None = None) -> tuple[list[dict], list[dict]]:
+def split_document_requests(questions: list[dict], missing: list[dict] | None = None,
+                            uploads_only: bool = False) -> tuple[list[dict], list[dict]]:
     """(questions, missing documents): requests for a document leave the question list (spec Block 1, test 1.2)."""
     out_docs: list[dict] = []
     seen: set[str] = set()
@@ -1044,8 +1079,10 @@ def split_document_requests(questions: list[dict], missing: list[dict] | None = 
         small, big = (wa, wb) if len(wa) <= len(wb) else (wb, wa)
         return bool(small) and small <= big
 
+    from tender_app.doc_check import _tidy as _dtidy
     for d in missing or []:
         name = " ".join(str((d or {}).get("name") or "").split()) if isinstance(d, dict) else " ".join(str(d).split())
+        name = _dtidy(name)  # "Pre-Construction Information (2) (2)" as the file was once saved
         if not name or name.lower() in seen:
             continue
         twin = next((o for o in out_docs if same(o["name"], name)), None)
@@ -1059,7 +1096,8 @@ def split_document_requests(questions: list[dict], missing: list[dict] | None = 
     kept = []
     for q in questions:
         # a document the buyer's own register lists but never published, from a pack read off the portal: asked
-        name = "" if q.get("origin") == "missing_document" else document_request(q)
+        name = "" if q.get("origin") == "missing_document" and not uploads_only else (
+            document_request(q) or (str(q.get("quote") or q.get("issue") or "") if q.get("origin") == "missing_document" else ""))
         if not name:
             kept.append(q)
             continue
@@ -1067,6 +1105,220 @@ def split_document_requests(questions: list[dict], missing: list[dict] | None = 
             seen.add(name.lower())
             out_docs.append({"name": name, "cited_in": reference_of(q)})
     return kept, out_docs
+
+
+# ---------------------------------------------------------------------------
+# 8 Dec re-test: citations a bidder would write ("ITT 5.2", "PSQ Q13.a"), never the user's own form
+# ---------------------------------------------------------------------------
+_OWN_SOURCE = re.compile(r"your custom tender|custom tender details|tender details \(notice data\)|\bform data\b", re.I)
+_TEXT_CLAUSE = re.compile(r"\b(?:clause|section|paragraph|para\.?|part)\s+(\d+(?:\.\d+)*[a-z]?)\b"
+                          r"|\b(Q\d+(?:\.[a-z0-9]+)?)\b|(?<![\d£.])(\d{1,2}\.\d{1,2}(?:\.\d{1,2})?)(?![\d%])", re.I)
+
+
+def short_sources(text: str) -> str:
+    """'0509-PA ... ITT & Bidder Guidance ... .docx | section 5.2; ...Bidder Response....docx' -> 'ITT 5.2; Bidder Response'."""
+    out = []
+    for part in [p for p in str(text or "").split(";") if p.strip()]:
+        doc, secs = _split_where(part.strip())
+        name = short_doc(doc) + (f" {' and '.join(secs)}" if secs else "")
+        if name not in out:
+            out.append(name)
+    return "; ".join(out)
+
+
+def _norm_text(t: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", str(t or "").lower()))
+
+
+def locate_quote(quote: str, documents: list[dict] | None) -> tuple[str, str]:
+    """(short document name, section) of the chunk the quoted words come from; ('', '') when not found."""
+    words = _norm_text(str(quote or "").split("|")[0]).split()
+    if len(words) < 4 or not documents:
+        return "", ""
+    probes = [" ".join(words[i:i + 6]) for i in range(0, max(1, len(words) - 5), 3)][:6]
+    for d in documents:
+        for chunk in d.get("chunks") or []:
+            try:
+                _page, section, text = chunk
+            except (TypeError, ValueError):
+                continue
+            body = _norm_text(text)
+            if any(p and p in body for p in probes):
+                return short_doc(d.get("name", "")), str(section or "").strip()
+    return "", ""
+
+
+_GENERIC = set("""question questions please confirm stated state states provide provided provides required require requires
+requirement requirements apply applies applied contract contracts contractor contractors council employer employers works
+tender tenders bidder bidders document documents section sections clause clauses which where there their these those must
+would should could shall will does what when whom whose with within from that this have been being into onto over under
+about other others also only than then they them each every process processes procedure procedures policy policies include
+included includes including expected needed needs need given give gives make made used using such same based basis term terms
+period periods working work during done""".split())
+
+
+def _stems(text: str) -> set[str]:
+    out = set()
+    for w in re.findall(r"[A-Za-z][A-Za-z'-]+", str(text or "")):
+        lw = w.lower().strip("'-")
+        if lw in _GENERIC or (len(lw) < 4 and not (w.isupper() and len(w) >= 3)):
+            continue
+        out.add(lw[:6])
+    return out
+
+
+def _section_text(doc: str, section: str, documents: list[dict]) -> str:
+    """The text of one numbered section (and its sub-clauses) of the named document; '' when it cannot be found."""
+    sec = str(section or "").strip().rstrip(".")
+    if not re.fullmatch(r"\d+(?:\.\d+)*", sec):
+        return ""
+    lead = re.compile(rf"^\s*{re.escape(sec)}(?:\.\d+)*\.?(?:\s|$)")
+    parts = []
+    for d in documents or []:
+        if short_doc(d.get("name", "")) != doc:
+            continue
+        for chunk in d.get("chunks") or []:
+            try:
+                _page, csec, text = chunk
+            except (TypeError, ValueError):
+                continue
+            csec = str(csec or "").strip().rstrip(".")
+            if csec == sec or csec.startswith(sec + "."):
+                parts.append(str(text or ""))
+            else:
+                parts.extend(ln for ln in str(text or "").split("\n") if lead.match(ln))
+    return "\n".join(parts)
+
+
+def section_fits(q: dict, doc: str, section: str, documents: list[dict] | None) -> bool:
+    """Whether the cited section is about what the question asks. Unknown sections are trusted; a broad section
+    ("12.2", all its sub-clauses) has to share two topic words with the question, a single clause ("12.2.7") one."""
+    text = _section_text(doc, section, documents or [])
+    if not text:
+        return True
+    shared = _stems(f"{q.get('question') or ''} {q.get('issue') or ''}") & _stems(text)
+    return len(shared) >= (1 if section.count(".") >= 2 else 2)
+
+
+def tidy_citations(questions: list[dict], received: list[str] | None = None,
+                   documents: list[dict] | None = None) -> None:
+    """Every question cites a document by its short name and, where the pack has one, the section (8 Dec re-test: about
+    half cited only "(ITT)", A1 cited "Your custom tender details", and the Excel log carried the full file names).
+    A checklist question the documents are silent on cites "Not stated in: ITT, PSQ, Bidder Response"."""
+    long_names = sorted({n for n in (received or []) if n}, key=len, reverse=True)
+    silent = not_covered(received).replace("Not covered in:", "Not stated in:")
+    for q in questions:
+        srcs = []
+        for src in q.get("source") or []:
+            if isinstance(src, str):
+                if _OWN_SOURCE.search(src) or src.startswith("Not covered in:") or src.startswith("Not stated in:"):
+                    if not _OWN_SOURCE.search(src):
+                        srcs.append(src)
+                    continue
+                src = {"doc": src}
+            if not isinstance(src, dict) or not src.get("doc"):
+                continue
+            for one in [x for x in str(src["doc"]).split(";") if x.strip()]:
+                if _OWN_SOURCE.search(one):
+                    continue
+                doc, secs = _split_where(one.strip())
+                sec = str(src.get("section") or "").strip() or (" and ".join(secs) if secs else "")
+                item = {"doc": short_doc(doc)}
+                if sec and not re.fullmatch(r"(?i)cover page|n/?a|none|general", sec):
+                    item["section"] = re.sub(r"(?i)^(?:section|clause|para(?:graph)?)\s+", "", sec)
+                if src.get("page"):
+                    item["page"] = src["page"]
+                if not any(x.get("doc") == item["doc"] and x.get("section") == item.get("section") for x in srcs if isinstance(x, dict)):
+                    srcs.append(item)
+        docs = [x for x in srcs if isinstance(x, dict)]
+        if documents and not str(q.get("quote") or "").strip():
+            # a section the AI named that is about something else is not a citation (8 Dec re-test: G3-G8 on no-access
+            # visits, liaison, working hours and leaseholders all cited the safeguarding clause ITT 12.2)
+            for x in docs:
+                if x.get("section"):
+                    kept = [s for s in re.split(r"\s+and\s+", x["section"]) if section_fits(q, x["doc"], s, documents)]
+                    if kept:
+                        x["section"] = " and ".join(kept)
+                    else:
+                        x.pop("section")
+        if docs and not any(x.get("section") for x in docs):
+            # the clause the question itself names ("Q13.a", "clause 5.5.8"), else where the quoted words are
+            m = _TEXT_CLAUSE.search(f"{q.get('question') or ''} {q.get('issue') or ''}")
+            found_doc, found_sec = locate_quote(q.get("quote") or "", documents)
+            named = (m.group(1) or m.group(2) or m.group(3)) if m else ""
+            if named and documents and re.fullmatch(r"\d+(?:\.\d+)*", named) and any(
+                    short_doc(d.get("name", "")) == docs[0]["doc"] for d in documents) \
+                    and not _section_text(docs[0]["doc"], named, documents):
+                named = ""  # "Section 20 consultation" is the Act's section, not a clause of this ITT
+            if named:
+                docs[0]["section"] = named
+            elif found_sec:
+                hit = next((x for x in docs if x["doc"] == found_doc), None)
+                if hit is None:
+                    hit = {"doc": found_doc}
+                    srcs.insert(0, hit)
+                hit["section"] = found_sec
+            elif not str(q.get("quote") or "").strip() and silent and q.get("origin") != "contradiction":
+                srcs = [silent]
+                q["not_covered"] = True
+        if srcs:
+            q["source"] = srcs
+        # the question's own text: short names, not file names ("(ITT & Bidder Guidance, Part 3)")
+        for k in ("question", "issue"):
+            t = str(q.get(k) or "")
+            for n in long_names:
+                for v in (n, re.sub(r"\.(pdf|docx?|xlsx?|xlsm|txt)$", "", n, flags=re.I)):
+                    if len(v) > 12 and v in t:
+                        t = t.replace(v, short_doc(n))
+            t = re.sub(r"\bITT\s*(?:&|and)\s*Bidder Guidance\b", "ITT", t)
+            t = re.sub(r"\s*;?\s*Your custom tender details", "", t)
+            q[k] = t
+
+
+# A question one of the missing documents normally answers waits for it (8 Dec re-test: E1 "lump sum or schedule of
+# rates", E2 dayworks, E4 volumes and E5 the property list belong to the Pricing Document that was not uploaded).
+# (missing document's name, the questions it answers, the sections it covers)
+_ANSWERED_BY: list[tuple[str, str, str]] = [
+    (r"pric(?:e|ing)|schedule of rates|bill of quantities|\bboq\b|rates",
+     r"lump sum|schedule of rates|pricing (?:matrix|schedule|document)|day ?works?|provisional sums?|"
+     r"how many (?:properties|units|homes)|volumes?\b|property list|archetypes?|items? (?:missing|not listed)|quantit", "E"),
+    (r"specification|external replacements|employer'?s requirements|scope of works?", "", "D"),
+    (r"pre-?construction information|\bpci\b|design risk assessment|safety alert|management of contractors", "", "H"),
+    (r"prelim", "", "I"),
+]
+
+
+def hold_for_missing(questions: list[dict], missing: list[dict] | None) -> tuple[list[dict], list[dict]]:
+    """(questions to send, [{"question", "document"}] held until that document is read)."""
+    names = [str((d or {}).get("name") or "") for d in missing or [] if isinstance(d, dict)]
+    kept, held = [], []
+    for q in questions:
+        text = f"{q.get('question') or ''} {q.get('issue') or ''}"
+        doc = ""
+        if q.get("origin") != "contradiction":
+            for name_rule, topic, letter in _ANSWERED_BY:
+                if not topic or _letter(q) != letter:
+                    continue
+                hit = next((n for n in names if re.search(name_rule, n, re.I)), "")
+                if hit and re.search(topic, text, re.I):
+                    doc = hit
+                    break
+        if doc:
+            held.append({"question": q.get("question", ""), "document": doc, "section": _letter(q)})
+        else:
+            kept.append(q)
+    return kept, held
+
+
+def sections_waiting(missing: list[dict] | None) -> dict[str, str]:
+    """{section letter: missing document} for the sections a missing document covers."""
+    out: dict[str, str] = {}
+    for d in missing or []:
+        n = str((d or {}).get("name") or "") if isinstance(d, dict) else str(d)
+        for name_rule, _topic, letter in _ANSWERED_BY:
+            if re.search(name_rule, n, re.I) and letter not in out:
+                out[letter] = n
+    return out
 
 
 def not_covered(received: list[str] | None) -> str:
@@ -1099,13 +1351,17 @@ def screen(questions: list[dict], packs: list[str], doc_text: str = "",
 
 
 def finalise(questions: list[dict], packs: list[str], doc_text: str = "", received: list[str] | None = None,
-             missing: list[dict] | None = None) -> dict[str, Any]:
-    """Drop unsourced and off-pack questions, move document requests to "missing documents", merge duplicates, rank,
-    number by section (A1 ... K5) and mark the top ten.
-    Returns {"questions": [...], "dropped": [{"question", "reason"}], "missing_documents": [...], "priority_note": str}."""
+             missing: list[dict] | None = None, documents: list[dict] | None = None,
+             uploads_only: bool = False) -> dict[str, Any]:
+    """Drop unsourced and off-pack questions, move document requests to "missing documents", hold the questions a
+    missing document answers, merge duplicates, tidy the citations, rank, number by section (A1 ... K5) and mark the
+    top ten. Returns {"questions": [...], "dropped": [{"question", "reason"}], "missing_documents": [...],
+    "held_for_documents": [...], "priority_note": str}."""
     kept, dropped = screen(questions, packs, doc_text, received)
-    kept, missing_docs = split_document_requests(kept, missing)
+    kept, missing_docs = split_document_requests(kept, missing, uploads_only)
+    kept, held = hold_for_missing(kept, missing_docs)
     kept = merge_duplicates(kept)
+    tidy_citations(kept, received, documents)
     for q in kept:
         p = str(q.get("priority") or "Medium").capitalize()
         q["priority"] = p if p in ("Critical", "High", "Medium", "Low") else "Medium"
@@ -1133,7 +1389,8 @@ def finalise(questions: list[dict], packs: list[str], doc_text: str = "", receiv
     final = sorted(kept, key=lambda q: (GROUP_ORDER.index(q["group"]), int(q["ref"][1:])))
     for i, q in enumerate(final, 1):
         q["no"] = i
-    return {"questions": final, "dropped": dropped, "missing_documents": missing_docs, "priority_note": priority_note}
+    return {"questions": final, "dropped": dropped, "missing_documents": missing_docs, "held_for_documents": held,
+            "priority_note": priority_note}
 
 
 def balance_priorities(questions: list[dict]) -> str:
@@ -1157,17 +1414,25 @@ def balance_priorities(questions: list[dict]) -> str:
 
 
 def coverage(questions: list[dict], nothing_to_ask: list[str], headings: dict[str, list[str]],
-             pack_unread: bool = False) -> list[dict]:
+             pack_unread: bool = False, missing: list[dict] | None = None) -> list[dict]:
     """Each heading of the checklist: how many questions, or that it was checked and nothing needed asking. When the
-    pack is on the buyer's portal and was not read, a heading with no question says "upload the pack to check"."""
+    pack is on the buyer's portal and was not read, a heading with no question says "upload the pack to check". A
+    section whose own document is missing (the specification, the pre-construction information) is not "covered by
+    the pack" (8 Dec re-test): it says which document to upload."""
     out = []
+    waiting = sections_waiting(missing)
     for h, letter in HEADINGS:
         if not headings.get(h):
             continue
-        n = sum(1 for q in questions if (q.get("heading") or "") == h)
+        n = sum(1 for q in questions if (q.get("heading") or "") == h or q.get("group") == letter)
         status = ("questions" if n else "upload the pack to check" if pack_unread
                   else ("nothing to ask" if h in nothing_to_ask else "no questions"))
-        out.append({"heading": h, "letter": letter, "count": n, "status": status})
+        row = {"heading": h, "letter": letter, "count": n, "status": status}
+        if letter in waiting and not pack_unread:
+            row["waiting_for"] = waiting[letter]
+            if status == "nothing to ask":
+                row["status"] = "upload the missing document to check"
+        out.append(row)
     return out
 
 
@@ -1178,7 +1443,7 @@ def summary_text(questions: list[dict], cov: list[dict], packs: list[str], notic
     crit = sum(1 for q in questions if q.get("priority") == "Critical")
     groups = len({q.get("group") for q in questions})
     labels = " and ".join(PACKS[p]["label"] for p in packs)
-    covered = sum(1 for c in cov if c.get("count") or c.get("status") == "nothing to ask")
+    covered = sum(1 for c in cov if (c.get("count") or c.get("status") == "nothing to ask") and not c.get("waiting_for"))
     text = (f"{n} question{'s' if n != 1 else ''} across {groups} section{'s' if groups != 1 else ''} "
             f"(sections covered {covered}/{len(cov)}), "
             f"checked against the {labels} pack{'s' if len(packs) > 1 else ''}. "

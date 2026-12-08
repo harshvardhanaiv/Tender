@@ -52,13 +52,17 @@ def load(connect: Callable, username: str, resource_id: str) -> dict[str, Any]:
     return {"row": row if isinstance(row, dict) else {}, "text": got[1] or ""}
 
 
-def save(connect: Callable, username: str, resource_id: str, row: dict[str, Any], text: str) -> None:
-    """Keep what is known now; a field or text that arrives empty never wipes a saved one."""
+def save(connect: Callable, username: str, resource_id: str, row: dict[str, Any], text: str, correction: bool = False) -> None:
+    """Keep what is known now; a field or text that arrives empty never wipes a saved one. correction: the user changed
+    the deadline on purpose ("Change deadline"), so their date is used even when it matches the one first typed."""
     if not username or not resource_id:
         return
     old = load(connect, username, resource_id)
     merged = dict(old["row"])
     row = dict(row or {})
+    if correction and not blank(row.get("submission_deadline")):
+        merged.pop("deadline_source", None)
+        merged.pop("form_deadline", None)
     if merged.get("deadline_source") == "documents" and row.get("deadline_source") != "documents" and not blank(row.get("submission_deadline")):
         # the form's date sent again (every run sends what is on screen) leaves the documents' date in place;
         # a different date typed on the form is the user's correction and is used from now on

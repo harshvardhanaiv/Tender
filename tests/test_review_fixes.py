@@ -139,6 +139,24 @@ try:
         check("a good summary is 200", r.status_code == 200 and r.get_json()["ok"])
         check("technical scope kept when the notice has no description", r.get_json()["summary"]["scope_of_work"] == ["resurface A", "resurface B"])
         check("a good summary is charged", balance() < 100)
+
+        # 8 Dec re-test: a Summary whose technical section came back empty is not charged, and its Re-run is free
+        paid = balance()
+
+        def no_scope(**k):
+            if "technical" in str(k.get("system", "")).lower() or "scope" in str(k.get("system", "")).lower():
+                return json.dumps({"scope_of_work": [], "requirements": []})
+            return json.dumps({"overview": "o", "eligibility": ["e"], "key_deadlines": {"submission": "x"}, "estimated_value": "1m"})
+        server.call_chat_api = no_scope
+        r = c2.post("/api/summary", json=body, headers=H)
+        j = r.get_json()
+        check("an incomplete summary says so and is not charged",
+              r.status_code == 200 and j.get("credits_used") == 0 and "scope of work" in j["summary"].get("incomplete", []) and balance() == paid)
+        server.call_chat_api = lambda **k: json.dumps({"overview": "o", "scope_of_work": ["resurface A"], "requirements": ["r"], "eligibility": ["e"], "key_deadlines": {"submission": "x"}, "estimated_value": "1m"})
+        r = c2.post("/api/summary", json=body, headers=H)
+        check("...and the Re-run that replaces it is free", r.get_json().get("credits_used") == 0 and balance() == paid)
+        r = c2.post("/api/summary", json=body, headers=H)
+        check("...but re-running a complete summary is charged", r.get_json().get("credits_used") > 0 and balance() < paid)
     finally:
         server.call_chat_api, server.fetch_tender_documents_and_extract = real_chat, real_fetch
 finally:

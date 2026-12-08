@@ -49,7 +49,7 @@ test("R4.3: one entry per company name; the one in use, the default or the fulle
   assert.ok(/uniqueCompanyProfiles\(state\.companyProfiles \|\| \[\], \[current\]\)/.test(cut("askBiddingCompany")));
 });
 
-test("F4: History reopens with the tender's company; the search bar's company does not overwrite it", () => {
+test("F4 + 8 Dec T9: History reopens a run with its own company; the search bar's company does not overwrite it", () => {
   assert.equal((app.match(/adoptTenderCompany\(_analyseRow, d\.company\);/g) || []).length, 2);
   assert.ok(app.includes('$("bidCompanyProfileSelect").value = bidPick || idStr;'));
   const remembered = {};
@@ -58,7 +58,11 @@ test("F4: History reopens with the tender's company; the search bar's company do
     { companyProfiles: [{ id: 229, name: "Windows Etc Ltd" }, { id: 230, name: "Solitaire Group Limited" }] }, () => {}, () => {});
   run({ k: "a" }, "windows etc ltd");
   assert.equal(remembered.a, "229", "a tender with no choice takes the run's company");
+  // 8 Dec re-test T9: a run reopened from History shows the company it was made for, not the one last used on the tender
+  // (a Windows Etc Clarifications run showed Solitaire, so a Re-run would have run as the other company)
   remembered.b = "230";
   run({ k: "b" }, "Windows Etc Ltd");
-  assert.equal(remembered.b, "230", "the tender's own choice stands");
+  assert.equal(remembered.b, "229", "the run's own company is shown");
+  run({ k: "c" }, "");
+  assert.equal(remembered.c, undefined, "a run with no company leaves the tender's choice alone");
 });

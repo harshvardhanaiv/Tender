@@ -236,12 +236,43 @@ def build_fact_sheet(api_facts: dict | None, doc_facts: dict | None, row: dict |
                     v["shown"] = show_when(parse_when(v["value"])) or v["value"]
         # Several award criteria or insurance lines are one list, not a disagreement. Dates and channels are single facts.
         conflict = key in DATE_FIELDS + ("submission_method", "value_ex_vat") and len(values) > 1
+        if key == "submission_method" and conflict:
+            # 8 Dec re-test (A2): "Delta eSourcing portal ... and Social Value Portal" worded two ways is one route, not a
+            # contradiction. Only routes naming different portals or addresses disagree.
+            conflict = _routes_differ([v["value"] for v in values])
         if key == "clarification_channel":
             # the notice's buyer contact is only a fallback, not a second route: only documents can disagree
             conflict = len([v for v in values if _from_documents(v)]) > 1
         if values:
             sheet[key] = {"label": label, "values": values, "conflict": conflict}
     return sheet
+
+
+_ROUTE_ID = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|(?:https?://)?(?:www\.|app\.)?([a-z0-9-]+)\.(?:com|co\.uk|gov\.uk|org|net|uk|eu|ie)\b"
+                       r"|\b(delta|proactis|in-?tend|atamis|jaggaer|bravo|procontract|due north|mytenders|etenders|"
+                       r"social value portal|supplying the south west|sell2wales|publiccontractsscotland)\b", re.I)
+
+
+def _route_ids(text: str) -> set[str]:
+    out = set()
+    for m in _ROUTE_ID.finditer(str(text or "")):
+        tok = (m.group(1) or m.group(2) or m.group(0)).lower()
+        tok = {"delta-esourcing": "delta", "socialvalueportal": "social value portal", "in-tend": "intend"}.get(tok, tok)
+        out.add(tok.replace("-", " "))
+    return out
+
+
+def _routes_differ(values: list[str]) -> bool:
+    """Two submission routes disagree when one names a portal or address the other does not and neither covers the other."""
+    ids = [_route_ids(v) for v in values]
+    if sum(1 for i in ids if i) < 2:
+        return False  # wording only: not a clash worth asking the buyer
+    named = [i for i in ids if i]
+    for a in named:
+        for b in named:
+            if a is not b and not (a <= b or b <= a):
+                return True
+    return False
 
 
 def form_clashes(sheet: dict[str, Any]) -> list[str]:
@@ -257,16 +288,28 @@ def form_clashes(sheet: dict[str, Any]) -> list[str]:
             from tender_app.clarify_packs import short_doc
 
             def _src(v):
-                parts = []
+                # "ITT 1 Next Steps for Bidders and Procurement Timetable", not "<file>.docx | section ... and ITT | section ..."
+                merged: dict[str, list[str]] = {}
                 for part in str(v["source"]).split(";"):
                     p = part.strip()
+                    if not p:
+                        continue
                     m = re.match(r"^(.*?\.(?:docx?|pdf|xlsx?|odt|rtf))\s*(.*)$", p, re.I)
-                    name = (short_doc(m.group(1)) + (f" {m.group(2)}" if m.group(2) else "")) if m else short_doc(p) if len(p) > 60 else p
-                    if name not in parts:
-                        parts.append(name)
-                return " and ".join(parts)
+                    if m:
+                        doc, rest = short_doc(m.group(1)), m.group(2)
+                    elif "|" in p:
+                        doc, _, rest = p.partition("|")
+                        doc = short_doc(doc) if len(doc.strip()) > 20 else doc.strip()
+                    else:
+                        doc, rest = (short_doc(p), "") if len(p) > 60 else (p, "")
+                    rest = re.sub(r"\s*\|\s*(?:section\s+)?", " ", rest)
+                    rest = re.sub(r"(?i)[,\s]*\bcover page\b|[,\s]*\bp(?:age)?\s*\d+\b", "", rest).strip(" ,|")
+                    merged.setdefault(doc.strip(), [])
+                    if rest and rest not in merged[doc.strip()]:
+                        merged[doc.strip()].append(rest)
+                return " and ".join(d + (f" {' and '.join(r)}" if r else "") for d, r in merged.items())
             out.append(f"{f.get('label')}: you entered {typed[0].get('shown') or typed[0]['value']}, but "
-                       + "; ".join(f"{_src(v)} gives {v.get('shown') or v['value']}" for v in docs)
+                       + "; ".join(f"{_src(v)} {'give' if ' and ' in _src(v) else 'gives'} {v.get('shown') or v['value']}" for v in docs)
                        + ". The documents' date is used; correct the tender details if they are right.")
     return out
 

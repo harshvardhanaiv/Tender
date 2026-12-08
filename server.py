@@ -3878,6 +3878,17 @@ _SEARCH_DB_PART: dict = {}
 SEARCH_DB_PART_TTL_SEC = float(os.environ.get("SEARCH_DB_PART_TTL_SEC", "600"))
 
 
+def _summary_incomplete(summary: dict) -> bool:
+    """A saved Summary whose AI sections came back empty: marked when made, or (older rows) the stand-in wording."""
+    if not isinstance(summary, dict):
+        return False
+    if summary.get("incomplete"):
+        return True
+    filler = re.compile(r"^refer to tender documentation", re.I)
+    return any(isinstance(summary.get(k), list) and len(summary[k]) == 1 and filler.match(str(summary[k][0]))
+               for k in ("scope_of_work", "eligibility"))
+
+
 def _credit_back(username: str, amount: int, reason: str) -> bool:
     """Give back part or all of a charge already taken by @require_credits (batch C5). Never more than was charged."""
     from tender_app.credits import refund_credits
@@ -5973,6 +5984,8 @@ def create_app() -> Flask:
         decision = assess_bid(_call, prompt, [], False)
         if not decision:
             return jsonify({"ok": False, "error": "The fit check could not run. You can still generate."}), 502
+        from tender_app.bid_release5 import fix_weighting_claims
+        fix_weighting_claims(decision, own_text or desc)  # 8 Dec: "no quality/price weighting" when the ITT gives it
         # Which portal holds the documents, from the full notice (the search row's description is shortened).
         from tender_app.bid_release5 import portal_hint as _portal_hint
         decision["portal_hint"] = _portal_hint(f"{desc} {t.get('url') or ''} {t.get('detail_url') or ''}")
@@ -7546,7 +7559,9 @@ Extract and return this JSON:
                 except Exception as _e:
                     print("[analyse] deadline not kept:", _e)
                 if pack_run is not None:
-                    fin = clarify_packs.finalise(deduped_q, packs, doc_text or "", _received, pack_run.get("missing_documents"))
+                    fin = clarify_packs.finalise(deduped_q, packs, doc_text or "", _received, pack_run.get("missing_documents"),
+                                                 documents=pack_view.get("_documents"),
+                                                 uploads_only=bool(_pack_uploads or pasted_text or source == "custom"))
                     deduped_q = fin["questions"]
                     # Colchester review, Block 1: documents the pack refers to that were not read are an upload prompt
                     _have = {clarify_packs.short_doc(n).lower() for n in _received} | {str(n).lower() for n in _received}
@@ -7554,11 +7569,13 @@ Extract and return this JSON:
                     analysis["missing_documents"] = [d for d in fin["missing_documents"]
                                                      if not any(d["name"].lower() in h or h in d["name"].lower() for h in _have if len(h) > 3)]
                     analysis["pack_status"] = "partial" if analysis["missing_documents"] else "complete"
+                    analysis["held_for_documents"] = fin.get("held_for_documents") or []
                     analysis["form_clashes"] = clarify_facts.form_clashes(fact_sheet or {})
                     if fin.get("priority_note"):
                         analysis["priority_note"] = fin["priority_note"]
                     cov = clarify_packs.coverage(deduped_q, pack_run["nothing_to_ask"], pack_run["headings"],
-                                                pack_unread=pack_view.get("status") == "portal")
+                                                pack_unread=pack_view.get("status") == "portal",
+                                                missing=analysis["missing_documents"])
                     analysis["coverage"] = cov
                     analysis["packs"] = [{"id": p, "label": clarify_packs.PACKS[p]["label"]} for p in packs]
                     analysis["dropped"] = pre_dropped + fin["dropped"]
@@ -7668,7 +7685,12 @@ Extract and return this JSON:
             if ch and not pre_market:
                 sub_inst["where_to_submit"] = (
                     f"By email to {', '.join(ch['addresses'])}" if ch["kind"] == "email" else f"Through {ch['text']}"
-                ) + f" (from {ch['source']})" + (f", before {clar_window['deadline']}" if clar_window.get("deadline") else "") + "."
+                ) + f" (from {clarify_packs.short_sources(ch['source'])})" + (f", before {clar_window['deadline']}" if clar_window.get("deadline") else "") + "."
+                # 8 Dec re-test 5c: one route only ("...portal messaging area or via email" contradicted the Email tab)
+                sub_inst["how_to_submit"] = (
+                    f"Send clarification questions in writing by email to {', '.join(ch['addresses'])}" if ch["kind"] == "email"
+                    else f"Send clarification questions in writing through {ch['text']}, not by email") + (
+                    f", before {clar_window['deadline']}." if clar_window.get("deadline") else ".")
             # The window has closed: the questions become assumptions for the tender itself (stage 7)
             if clar_window.get("status") == "closed" and not pre_market:
                 analysis["mode"] = "assumptions"
@@ -7768,10 +7790,21 @@ Extract and return this JSON:
 
         # Check cache first
         refresh = body.get("refresh", False)
+        _rerun_free = False
         if refresh:
             try:
                 conn = get_db_connection()
                 cursor = conn.cursor()
+                # 8 Dec re-test: a Re-run was charged even when it only replaced a Summary we left incomplete. Re-running
+                # a Summary with empty sections ("Refer to tender documentation") is free.
+                cursor.execute(
+                    "SELECT analysis_json FROM analyses WHERE username = %s AND source = %s AND resource_id = %s AND type = %s "
+                    "ORDER BY id DESC LIMIT 1", (username, source, resource_id, summary_type))
+                _prev = cursor.fetchone()
+                try:
+                    _rerun_free = bool(_prev) and _summary_incomplete(json.loads(_prev[0] or "{}"))
+                except ValueError:
+                    _rerun_free = False
                 cursor.execute(
                     "DELETE FROM analyses WHERE username = %s AND source = %s AND resource_id = %s AND type = %s",
                     (username, source, resource_id, summary_type)
@@ -7856,13 +7889,13 @@ Extract and return this JSON:
                 {
                     "key": "executive",
                     "role": "Executive Analyst",
-                    "instruction": "Analyze the high-level objective, strategic buyer intent, procedure, and core project goals.",
+                    "instruction": "Analyze the high-level objective, strategic buyer intent, procedure, and core project goals. If the documents give the price/quality/social value weighting differently in different places (e.g. Quality 50% in one, 60% in another), say so in the overview, giving both figures and where each is stated.",
                     "schema": '"overview": "A clear 3-4 sentence executive overview of what this tender is about, buyer goals, and project scope."'
                 },
                 {
                     "key": "technical",
                     "role": "Technical Specialist",
-                    "instruction": "Extract all technical specifications, scope items, key deliverables, technology stack, hosting model, and data specifications.",
+                    "instruction": "Extract the scope of work from the documents: what is to be done, where, for how long, the contract form and term, the products and standards, and the key deliverables (at least five items when the documents give them). Do not write 'refer to the tender documentation'.",
                     "schema": '"scope_of_work": ["scope item 1", "scope item 2", "deliverable 3"], "requirements": ["technical requirement 1", "operational requirement 2"]'
                 },
                 {
@@ -7914,6 +7947,15 @@ Return ONLY valid JSON with no markdown fences:
                 for future in as_completed(futures):
                     k, res_obj = future.result()
                     summary_parts[k] = res_obj if isinstance(res_obj, dict) else {}
+            # 8 Dec re-test: one run's scope came back empty and showed only "Refer to tender documentation for full
+            # scope"; a part that returns nothing usable is asked once more
+            _main_key = {"executive": "overview", "technical": "scope_of_work", "compliance": "eligibility", "commercial": "key_deadlines"}
+            _retry = [ag for ag in summary_agents if not (summary_parts.get(ag["key"]) or {}).get(_main_key[ag["key"]])]
+            if _retry and len(_retry) < len(summary_agents):
+                with ThreadPoolExecutor(max_workers=len(_retry)) as executor:
+                    for k, res_obj in executor.map(_run_summary_agent, _retry):
+                        if isinstance(res_obj, dict) and res_obj.get(_main_key[k]):
+                            summary_parts[k] = res_obj
 
             # If the AI service failed for (nearly) every agent, the summary would be the notice text dressed up as an analysis. Fail
             # instead: the credit is refunded (5xx) and nothing is cached or put in History.
@@ -7938,6 +7980,11 @@ Return ONLY valid JSON with no markdown fences:
                 },
                 "estimated_value": comm_part.get("estimated_value") or value or "Not specified"
             }
+            _missing = [n for n, part, k in (("overview", exec_part, "overview"), ("scope of work", tech_part, "scope_of_work"),
+                                             ("eligibility", comp_part, "eligibility"), ("deadlines", comm_part, "key_deadlines"))
+                        if not (part if k == "key_deadlines" else part.get(k))]
+            if _missing:
+                summary_data["incomplete"] = _missing
             # 2.1: one deadline: the one kept with a custom tender wins; this Summary's own reading is noted when it differs
             try:
                 from tender_app import tender_deadline as _tdl
@@ -7966,9 +8013,19 @@ Return ONLY valid JSON with no markdown fences:
             except Exception as db_err:
                 print("Failed to save summary to history:", db_err)
 
+            _credits_used = CREDIT_COST_SUMMARY
+            _note = ""
+            if _rerun_free or _missing:
+                # an incomplete Summary is not charged, and neither is the Re-run that replaces one
+                _credit_back(username, CREDIT_COST_SUMMARY, "summary_incomplete" if _missing else "summary_rerun_free")
+                _credits_used = 0
+                _note = ("Some sections came back empty, so this Summary was not charged. Re-run it for free."
+                         if _missing else "The last Summary had empty sections, so this Re-run was free.")
             return jsonify({
                 "ok": True,
-                "summary": summary_data
+                "summary": summary_data,
+                "credits_used": _credits_used,
+                **({"note": _note} if _note else {}),
             })
         except Exception as exc:  # noqa: BLE001
             if isinstance(exc, AIServiceError):
@@ -9647,6 +9704,8 @@ Return ONLY this JSON structure:
                 if bid_decision:
                     _fit = f" (fit {bid_decision['fit_score']}/100)" if bid_decision.get("fit_score") is not None else ""
                     yield json.dumps({"status": "progress", "stage": 4, "message": f"Advice: {bid_decision['verdict']}{_fit}. The draft is still written; gaps are marked, not filled."}) + "\n"
+                from tender_app.bid_release5 import fix_weighting_claims as _fix_weights
+                _fix_weights(bid_decision, combined_tender_text[:400000])
                 from tender_app.bid_release7 import drop_irrelevant_trade_gaps as _drop_gas
                 _drop_gas(bid_decision, f"{title} {description} {json.dumps((stage1_result or {}).get('scope_of_work') or {})} "
                                         f"{combined_tender_text[:60000]}")
@@ -9998,7 +10057,8 @@ Return ONLY valid JSON with no markdown fences:
                 _enforce_limits(stage3_result, stage1_result if isinstance(stage1_result, dict) else {})
                 consistency_issues = _flag_contradictions(stage3_result)
                 _flag_checklist_dates(checklist_items, _today)
-                from tender_app.bid_writer import find_placeholders
+                from tender_app.bid_writer import find_placeholders, merge_similar_placeholders
+                merge_similar_placeholders(stage3_result)  # one row per fact asked, not per wording (8 Dec: 268 rows)
                 _seen_tags: set = set()
                 for ph in find_placeholders(stage3_result):
                     if ph["tag"] in _seen_tags:
@@ -10278,8 +10338,25 @@ Return ONLY valid JSON with no markdown fences:
         if not username or not str(resource_id).startswith("custom-"):
             return jsonify({"ok": False, "error": "A custom tender is required."}), 400
         row = body.get("row") if isinstance(body.get("row"), dict) else {}
-        custom_tender.save(get_db_connection, username, resource_id, row, str(body.get("text") or ""))
-        return jsonify({"ok": True})
+        custom_tender.save(get_db_connection, username, resource_id, row, str(body.get("text") or ""),
+                           correction=bool(body.get("correction")))
+        stored = custom_tender.load(get_db_connection, username, resource_id)["row"]
+        if stored.get("submission_deadline"):
+            # 8 Dec re-test T6: the Pipeline card shows the tender's own deadline (a corrected date showed 18 Dec there
+            # and 20 Dec in History)
+            conn = get_db_connection()
+            try:
+                cur = conn.cursor()
+                cur.execute("UPDATE pipeline SET submission_deadline = %s WHERE username = %s AND tender_key = %s "
+                            "AND COALESCE(submission_deadline, '') <> %s",
+                            (stored["submission_deadline"], username, f"custom:{resource_id}", stored["submission_deadline"]))
+                conn.commit()
+                cur.close()
+            except Exception as e:
+                print("custom tender: pipeline deadline not updated:", e)
+            finally:
+                conn.close()
+        return jsonify({"ok": True, "row": stored})
 
     @app.post("/api/proposals/save")
     def api_save_proposal():
@@ -10678,7 +10755,8 @@ Return ONLY valid JSON with no markdown fences:
         from tender_app.submission_pack import looks_financial
         from tender_app.bid_release5 import financial_question_weight, portal_hint, is_notice_only
         out = []
-        fin_weight, has_fin, portal, excerpt = 0, False, "", []
+        fin_weight, has_fin, portal, excerpt, weights = 0, False, "", [], []
+        from tender_app.bid_release5 import weighting_lines
         for f in (request.get_json(silent=True) or {}).get("files", [])[:12]:
             name = str(f.get("filename") or "file")
             try:
@@ -10695,10 +10773,13 @@ Return ONLY valid JSON with no markdown fences:
                 portal = portal or portal_hint(text)
                 if len(excerpt) < 4:
                     excerpt.append(text[:3000])
+                w = weighting_lines(text, 1200)
+                if w:
+                    weights.append(f"EVALUATION WEIGHTING ({name}):\n{w}")
             out.append({"filename": f.get("filename"), "roles": classify_doc_roles(name, text),
                         "thin": is_notice_only(text), "financial": is_fin})
         return jsonify({"files": out, "financial_question_weight": fin_weight, "has_financial_file": has_fin,
-                        "portal": portal, "excerpt": "\n\n".join(excerpt)[:9000]})
+                        "portal": portal, "excerpt": "\n\n".join(excerpt)[:9000], "weighting": "\n\n".join(weights)[:2500]})
 
     @app.post("/api/download-submission-pack")
     @require_credits(CREDIT_COST_AI_DOWNLOAD, "download_proposal", get_db_connection, skip_if=_no_charge_download)
