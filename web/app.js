@@ -1873,7 +1873,7 @@ function highlightMovedCard(key) {
   } catch (_) { /* highlighting is cosmetic */ }
 }
 
-async function trackTender(row, stage, existingKey) {
+async function trackTender(row, stage, existingKey, companyName) {
   const key = existingKey || row.tender_key || rowKey(row); // a pipeline item opened in the details panel has its key too
   const known = existingKey || row.tender_key ? state.pipeline[key] : null;
   // the score the list is showing for this row (computed now if the row was never scored), not whatever happened to be cached;
@@ -1892,7 +1892,7 @@ async function trackTender(row, stage, existingKey) {
     fit_band: fit?.band ?? null,
     added_from: state.pipeline[key]?.added_from || (state.activeKey === key ? "open_opportunity" : "tender_search"),
     // the company it is tracked for (the one its fit was scored against), kept once set, so the Pipeline can be filtered by company (R3.6)
-    company: state.pipeline[key]?.company || (typeof getActiveProfile === "function" && getActiveProfile()?.name) || "",
+    company: state.pipeline[key]?.company || companyName || (typeof getActiveProfile === "function" && getActiveProfile()?.name) || "",
   };
   const res = await fetch("/api/pipeline", {
     method: "POST",
@@ -12125,6 +12125,8 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
   } else if (docCount > 0) {
     // Say which documents the user uploaded: they used to be labelled "fetched from portal" (fix plan H7).
     const uploadedNames = new Set((state.uploadedFiles || []).map(f => f.filename));
+    // a custom tender has no portal: every document is the user's, however it was opened (Colchester review F5)
+    if (isCustomTender(row)) docNames.forEach(n => uploadedNames.add(n));
     const nUploaded = docNames.filter(n => uploadedNames.has(n)).length;
     const nPortal = Math.max(0, docCount - nUploaded);
     const origin = nUploaded && nPortal ? ` (${nPortal} from the portal, ${nUploaded} uploaded by you)`
@@ -12163,6 +12165,10 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
       </div>
     </div>`;
   }
+
+  // Colchester review, Block 1: what was read, and what the pack refers to that was not uploaded (an upload prompt,
+  // never a question to the buyer)
+  html += documentsCheckHtml(a);
 
   // Executive Summary
   if (a.executive_summary) {
@@ -12656,16 +12662,52 @@ document.addEventListener("input", e => {
   clarSendLater(t.dataset.ref, "question", t.value);
 });
 
+// "0509-PA" when the buyer's files share it ("0509-PA ... ITT ....docx", "0509-PA ... PSQ ....docx")
+function refFromFileNames(names) {
+  const counts = {};
+  (names || []).forEach(n => {
+    const m = String(n).match(/^\s*([A-Za-z]{0,6}\d[\w/.]*(?:-[A-Za-z0-9]+)*)/);
+    if (m && m[1].length >= 3) counts[m[1]] = (counts[m[1]] || 0) + 1;
+  });
+  const best = Object.entries(counts).sort((x, y) => y[1] - x[1])[0];
+  return best && best[1] >= 2 ? best[0] : "";
+}
+
+function documentsCheckHtml(a) {
+  const read = Array.isArray(a.documents_read) ? a.documents_read : [];
+  const missing = Array.isArray(a.missing_documents) ? a.missing_documents : [];
+  if (!read.length && !missing.length) return "";
+  const readList = read.map(n => `<li>📄 ${esc(n)}</li>`).join("");
+  const missList = missing.map(d => `<li class="clar-docs__missing">
+      <span>⚠️ <strong>${esc(d.name)}</strong>${d.cited_in ? ` <span class="clar-docs__cite">(referred to in ${esc(d.cited_in)})</span>` : ""}</span>
+      <button type="button" class="btn btn--small" data-clar-upload="${esc(d.name)}">Upload</button></li>`).join("");
+  return `<div class="analysis-section clar-docs${missing.length ? " clar-docs--partial" : ""}">
+    <h3>${missing.length ? `<span class="clar-docs__badge">Partial: ${missing.length} document${missing.length === 1 ? "" : "s"} missing</span> ` : ""}Documents</h3>
+    ${read.length ? `<p class="clar-docs__label">Documents read (${read.length})</p><ul class="clar-docs__list">${readList}</ul>` : ""}
+    ${missing.length ? `<p class="clar-docs__label">Referenced but not uploaded (${missing.length})</p><ul class="clar-docs__list">${missList}</ul>
+      <p class="clar-docs__note">These are referred to in the documents you uploaded. Download them from the buyer's portal and upload them here, then re-run for a complete analysis. They are not asked for in the questions below. If one is not on the portal, ask the buyer in section A.</p>` : ""}
+    ${(a.form_clashes || []).map(t => `<p class="clar-docs__note clar-docs__clash">⚠️ ${esc(t)}</p>`).join("")}
+    ${a.priority_note ? `<p class="clar-docs__note">${esc(a.priority_note)}</p>` : ""}
+  </div>`;
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest("[data-clar-upload]");
+  if (!b) return;
+  const input = $("tenderFiles");
+  if (input) { input.scrollIntoView({ block: "center" }); input.click(); }
+});
+
 // Batch C2: the clarification deadline with a countdown, where to send questions and to whom (stage 7)
 function coverageHtml(a) {
   const packs = (a.packs || []).map(p => esc(p.label)).join(" and ");
   const cells = a.coverage.map(c => {
     const cls = c.count ? "has" : (c.status === "nothing to ask" ? "none" : "open");
-    const what = c.count ? `${c.count} question${c.count === 1 ? "" : "s"}` : (c.status === "nothing to ask" ? "Nothing to ask" : "No questions");
-    return `<div class="clar-cov clar-cov--${cls}"><strong>${esc(c.heading)}</strong><span>${what}</span></div>`;
+    const what = c.count ? `${c.count} question${c.count === 1 ? "" : "s"}` : (c.status === "nothing to ask" ? "Covered by the pack" : c.status === "upload the pack to check" ? "Upload the pack to check" : "No questions");
+    return `<div class="clar-cov clar-cov--${cls}"><strong>${c.letter && /^[A-K]$/.test(c.letter) ? esc(c.letter) + ". " : ""}${esc(c.heading)}</strong><span>${what}</span></div>`;
   }).join("");
+  const done = a.coverage.filter(c => c.count || c.status === "nothing to ask").length;
   return `<div class="analysis-section">
-    <h3>What was checked</h3>
+    <h3>What was checked <span class="clar-packs">· Sections covered ${done}/${a.coverage.length}</span></h3>
     ${packs ? `<p class="clar-packs">Checked against the ${packs} question pack${(a.packs || []).length > 1 ? "s" : ""}.</p>` : ""}
     <div class="clar-cov-grid">${cells}</div>
   </div>`;
@@ -14528,6 +14570,8 @@ function openBidModal(row) {
   if (companyFilesInput) companyFilesInput.value = "";
   const companyFileList = $("bidCompanyFileList");
   if (companyFileList) companyFileList.innerHTML = "";
+  // The buyer documents kept for this tender (8 Dec: opened from Pipeline after logging in again, Bid response showed none)
+  if (typeof window.loadBidSupportingDocs === "function") window.loadBidSupportingDocs();
 
   setBidProfile(rememberedBidProfile(rkey) || state.activeProfileId);
   loadCompanyProfiles();
@@ -14961,6 +15005,18 @@ function stopTask(taskId) {
   updateTasksUI();
 }
 window.stopTask = stopTask;
+
+// 8 Dec: a Windows Etc draft named a person from Solitaire Group. The server marks another company's people, emails and
+// phones as NEEDS INPUT and lists them; this says so above the draft, in red, before anything is copied or downloaded.
+function companyMixupHtml(p) {
+  const found = (p && Array.isArray(p.company_mixups)) ? p.company_mixups : [];
+  if (!found.length) return "";
+  const issue = ((p.qa_report || {}).issues || []).find(i => i && i.check === "company");
+  return `<div class="placeholder-warning-card" role="alert" style="border-color:#fecaca;background:#fef2f2">
+      <h4 class="placeholder-warning-title" style="color:#991b1b">⛔ Another company's details were found in this draft</h4>
+      <p style="font-size:12px;margin:0;color:#7f1d1d">${esc(issue ? issue.detail : "Check the parts marked NEEDS INPUT before you send it.")}</p>
+    </div>`;
+}
 
 function showProposalResultInModal(task) {
   _lastProposal = task.proposal;
@@ -16488,7 +16544,7 @@ function renderProposal(p, row) {
 
   // Export checks found when the draft was generated (fix plan M10), and documents that were not fully read.
   let qaCardHtml = "";
-  const qaIssues = (p.qa_report && Array.isArray(p.qa_report.issues)) ? p.qa_report.issues.filter(i => i.severity !== "P2") : [];
+  const qaIssues = (p.qa_report && Array.isArray(p.qa_report.issues)) ? p.qa_report.issues.filter(i => i.severity !== "P2" && !(i.check === "company" && (p.company_mixups || []).length)) : [];
   const docNotes = [];
   if (Array.isArray(p.docs_unreadable) && p.docs_unreadable.length) docNotes.push(`No text could be read from: ${p.docs_unreadable.join(", ")} (scanned PDFs need OCR).`);
   if (Array.isArray(p.docs_cut) && p.docs_cut.length) docNotes.push(`Only part of these was read (context limit): ${p.docs_cut.join(", ")}.`);
@@ -16522,6 +16578,7 @@ function renderProposal(p, row) {
         <!-- Left Column: Draft Outputs -->
         <div style="flex: 2; min-width: min(480px, 100%);">
           <div class="ai-draft-banner">⚠️ AI DRAFT — review before submitting</div>
+          ${companyMixupHtml(p)}
           ${stage4WarningBannerHtml}
           ${decisionCardHtml}
           ${qaCardHtml}
@@ -19173,7 +19230,26 @@ window.startCustomBid = function (d) {
   renderBidUploadedFiles();
   const ta = $("bidTenderText");
   if (ta && d.text) ta.value = d.text;
-  if (d.addToPipeline) Promise.resolve(trackTender(row, "watching")).catch(() => { /* the bid assistant still opens */ });
+  // 8 Dec: the files of a new custom tender were only kept in this browser (the modal had looked for stored files before
+  // the tender existed, so nothing was ever sent), and after logging out and in the tender had no documents. A new tender
+  // has nothing stored, so its files are sent to the server straight away.
+  const key = rowKey(row);
+  state._bidUploadsLoadedFor = key;
+  state._bidUploadsSyncedSig = "";
+  const files = state.bidUploadedFiles.filter(f => f && f.filename && f.content).map(f => ({ filename: f.filename, content: f.content }));
+  if (files.length) {
+    fetch("/api/bid-uploads", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tender_key: key, files }) })
+      .then(r => r.json().then(data => ({ r, data })))
+      .then(({ r, data }) => {
+        if (r.ok && data.ok) state._bidUploadsSyncedSig = _bidUploadsSig(files);
+        else showToastError("Your files are attached but could not be kept for next time: " + ((data && data.error) || "server error"));
+      })
+      .catch(() => showToastError("Your files are attached but could not be kept for next time. Check your connection and re-attach them."));
+  }
+  try { if (typeof window.saveBidSupportingDocs === "function") window.saveBidSupportingDocs(); } catch (e) { /* browser copy only */ }
+  // Tracked for the company chosen on the form (the Pipeline company filter otherwise hid it under the search-bar company)
+  const chosen = (state.companyProfiles || []).find(p => String(p.id) === String(d.profileId));
+  if (d.addToPipeline) Promise.resolve(trackTender(row, "watching", undefined, chosen ? chosen.name : "")).catch(() => { /* the bid assistant still opens */ });
 };
 $("btnHistory")?.addEventListener("click", openHistoryModal);
 $("btnCloseHistoryModal")?.addEventListener("click", closeHistoryModal);
@@ -32427,7 +32503,7 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
     const a = state.lastAnalysis && shown ? state.lastAnalysis : null;
     const w = (a && a.clarification_window) || {};
     const refs = (a && a.fact_sheet && a.fact_sheet.buyer_reference && a.fact_sheet.buyer_reference.values) || [];
-    const ref = (refs[0] && refs[0].value) || row.reference || row.buyer_reference || "";
+    const ref = (refs[0] && refs[0].value) || row.reference || row.buyer_reference || (typeof refFromFileNames === "function" ? refFromFileNames((a && a.documents_read) || []) : "");
     const named = w.addressee && !/@/.test(w.addressee) ? String(w.addressee).split(/\s*[,(]/)[0] : "";
     const to = tidyName(named || row.contracting_authority || row.authority_name || row.authority || row.buyer || "");
     const qs = ((a && a.questions_table) || []).filter(q => q && q.include !== false && (q.status || "draft") === "draft");

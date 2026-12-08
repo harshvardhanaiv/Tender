@@ -36,11 +36,12 @@ def test_choose_packs():
 
 
 def test_tupe_only_for_services():
-    assert not cp.pack_prompts(["works"])["Staff transfer (TUPE)"]
-    assert cp.pack_prompts(["fm"])["Staff transfer (TUPE)"]
-    works = cp.pack_prompts(["works"])
-    assert all(works[h] for h in ("Process and deadlines", "Eligibility and evaluation", "Site, access and safety"))
-    print("ok: TUPE is only checked for services packs")
+    flat = lambda packs: " ".join(x for items in cp.pack_prompts(packs).values() for x in items)  # noqa: E731
+    assert "TUPE" not in flat(["works"]) and "TUPE" in flat(["fm"])
+    works = cp.pack_prompts(["works", "windows", "housing"])
+    assert [h for h, _ in cp.HEADINGS] == [n for _, n in cp.SECTIONS] and cp.GROUP_ORDER == "ABCDEFGHIJK"
+    assert all(works[h] for h, _ in cp.HEADINGS), "every section A-K has checks for a housing windows tender"
+    print("ok: TUPE is only checked for services packs; works in occupied homes cover sections A-K")
 
 
 def test_fact_conflicts_become_questions():
@@ -106,14 +107,14 @@ def test_finalise_refs_send_first_no_cap():
     fin = out["questions"]
     assert len(fin) == 25, "no cap and nothing merged by mistake"
     assert len({x["group"] for x in fin}) == 4
-    p1 = next(x for x in fin if x["ref"] == "P1")
+    p1 = next(x for x in fin if x["ref"] == "A1")
     assert p1["priority"] == "Critical", "a contradiction on deadlines is critical"
     assert [x["no"] for x in fin] == list(range(1, 26))
     assert [x["group"] for x in fin] == sorted((x["group"] for x in fin), key=cp.GROUP_ORDER.index)
     first = [x["ref"] for x in fin if x["send_first"]]
-    assert len(first) == 10 and {"P1", "E1", "L1"} <= set(first), first
+    assert len(first) == 10 and {"A1", "B1", "F1"} <= set(first), first
     assert all(x["reference"] and x["group_title"] for x in fin)
-    print("ok: grouped refs (P1, E1 ...), no cap, the top ten are 'Send first'")
+    print("ok: section refs (A1, B1 ...), no cap, the top ten are 'Send first'")
 
 
 def test_finalise_drops_and_merges():
@@ -147,20 +148,19 @@ def test_off_topic_kept_when_pack_allows_it():
 
 
 def test_coverage_and_letter():
-    fin = cp.finalise([q("Process and deadlines", "Which deadline applies?", "High", origin="contradiction"),
-                       q("Social value", "Which TOMs measures are scored?", "Medium", "ITT", "6.1")], ["works"])["questions"]
+    fin = cp.finalise([q("Tender process and documents", "Which deadline applies?", "High", origin="contradiction"),
+                       q("Payment and social value", "Which TOMs measures are scored?", "Medium", "ITT", "6.1")], ["works"])["questions"]
     heads = cp.pack_prompts(["works"])
-    cov = cp.coverage(fin, ["Site, access and safety"], heads)
+    cov = cp.coverage(fin, ["Health, safety and CDM"], heads)
     by = {c["heading"]: c for c in cov}
-    assert "Staff transfer (TUPE)" not in by, "a heading not checked is not shown"
-    assert by["Process and deadlines"]["count"] == 1 and by["Site, access and safety"]["status"] == "nothing to ask"
-    assert by["Handover, warranty and maintenance"]["status"] == "no questions"
+    assert by["Tender process and documents"]["count"] == 1 and by["Health, safety and CDM"]["status"] == "nothing to ask"
+    assert by["Handover, warranty and compliance"]["status"] == "no questions"
     body = cp.letter_body(fin)
-    assert body[0] == "1. Tender process and deadlines" and body[1].startswith("P1. (ITT 1.1) Which deadline")
-    assert "2. Commercial" in body and any(x.startswith("C1. (ITT 6.1)") for x in body)
+    assert body[0] == "A. Tender process and documents" and body[1].startswith("A1. (ITT 1.1) Which deadline"), body
+    assert "K. Payment and social value" in body and any(x.startswith("K1. (ITT 6.1)") for x in body)
     text = cp.summary_text(fin, cov, ["works"], notice_only=True)
-    assert "2 questions across 2 groups" in text and "upload the pack" in text
-    print("ok: coverage shows each heading's count or 'nothing to ask'; the letter is grouped")
+    assert "2 questions across 2 sections" in text and "upload the pack" in text and "sections covered 3/11" in text, text
+    print("ok: coverage shows each section's count or 'nothing to ask'; the letter is in sections A-K")
 
 
 if __name__ == "__main__":

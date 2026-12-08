@@ -26,6 +26,7 @@ except Exception:  # pragma: no cover - no tz database
     UK = timezone.utc
 
 NOTICE = "Find a Tender notice"
+FORM = "Your custom tender details"  # what the user typed on the "Bid on custom tender" form: never asked of the buyer
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 # label, and whether the field can hold more than one value (a list of {value, source})
@@ -48,6 +49,7 @@ FIELDS: dict[str, str] = {
     "award_criteria": "Award criteria and weightings",
     "pass_fail_tests": "Pass/fail tests",
     "contract_form": "Form of contract",
+    "contract_term": "Contract term (with any extensions, e.g. 1 year + 1 + 1)",
     "insurance_levels": "Insurance levels",
     "payment_terms": "Payment terms",
     "retention": "Retention",
@@ -162,12 +164,13 @@ def build_fact_sheet(api_facts: dict | None, doc_facts: dict | None, row: dict |
             seeds["clarification_channel"] = [{"value": f"portal: {portal['name']} message area ({portal['url']})", "source": NOTICE}]
         elif api.get("contact_email"):
             seeds["clarification_channel"] = [{"value": f"email: {api['contact_email']}", "source": f"{NOTICE} (buyer contact)"}]
-    else:  # other portals: what the search row says
-        seeds["buyer"] = _clean_entries(row.get("contracting_authority"), "Notice")
-        seeds["clarification_deadline"] = _clean_entries(row.get("end_of_clarification_period"), "Notice")
-        seeds["tender_deadline"] = _clean_entries(row.get("submission_deadline"), "Notice")
-        seeds["value_ex_vat"] = _clean_entries(row.get("estimated_value_eur"), "Notice")
-        seeds["procedure"] = _clean_entries(row.get("procedure"), "Notice")
+    else:  # other portals: what the search row says; a custom tender: what the user typed on its form
+        src = FORM if row.get("source") == "custom" else "Notice"
+        seeds["buyer"] = _clean_entries(row.get("contracting_authority"), src)
+        seeds["clarification_deadline"] = _clean_entries(row.get("end_of_clarification_period"), src)
+        seeds["tender_deadline"] = _clean_entries(row.get("submission_deadline"), src)
+        seeds["value_ex_vat"] = _clean_entries(row.get("estimated_value_eur"), src)
+        seeds["procedure"] = _clean_entries(row.get("procedure"), src)
     for key, entries in (doc_facts or {}).items():
         if key in seeds:
             seeds[key] += _clean_entries(entries, "Tender documents")
@@ -194,6 +197,36 @@ def build_fact_sheet(api_facts: dict | None, doc_facts: dict | None, row: dict |
         if values:
             sheet[key] = {"label": label, "values": values, "conflict": conflict}
     return sheet
+
+
+def form_clashes(sheet: dict[str, Any]) -> list[str]:
+    """Where the custom tender form and the documents disagree (Colchester review, Block 2: shown to the user, not
+    silently picked and not asked of the buyer)."""
+    out = []
+    for key in ("tender_deadline", "clarification_deadline", "value_ex_vat"):
+        f = sheet.get(key) or {}
+        vals = f.get("values") or []
+        typed = [v for v in vals if FORM in str(v.get("source"))]
+        docs = [v for v in vals if FORM not in str(v.get("source"))]
+        if typed and docs and f.get("conflict"):
+            out.append(f"{f.get('label')}: you entered {typed[0].get('shown') or typed[0]['value']}, but "
+                       + "; ".join(f"{v['source']} gives {v.get('shown') or v['value']}" for v in docs)
+                       + ". The documents' date is used; correct the tender details if they are right.")
+    return out
+
+
+def without_form(sheet: dict[str, Any]) -> dict[str, Any]:
+    """The fact sheet with the user's own form values set aside, for questions to the buyer."""
+    out = {}
+    for key, f in sheet.items():
+        vals = [v for v in f.get("values") or [] if FORM not in str(v.get("source"))]
+        if not vals:
+            continue
+        g = dict(f, values=vals)
+        if key in DATE_FIELDS + ("submission_method", "value_ex_vat"):
+            g["conflict"] = len(vals) > 1
+        out[key] = g
+    return out
 
 
 _ASK_WORDS = re.compile(r"clarification|quer(y|ies)|questions|communications?|further information|additional information", re.I)

@@ -180,7 +180,7 @@ def test_answered_check_drops_rewords_and_keeps():
     assert r["by_model"] and r["checked"] == 4
     answered = {a["question"]: a for a in r["answered"]}
     assert "Who installs the network upgrade?" in answered and answered["Who installs the network upgrade?"]["answered_in"] == "ITT 1.4.2"
-    assert "Please confirm the payment terms." in answered and not any("payment terms" in p for p in prompts)
+    assert "Please confirm the payment terms." in answered and not any("Please confirm the payment terms." in p for p in prompts)
     kept = r["kept"]
     assert [q.get("check") for q in kept] == ["partly answered", None], kept
     assert kept[0]["question"].startswith("Please confirm our understanding that") and kept[0]["original_question"]
