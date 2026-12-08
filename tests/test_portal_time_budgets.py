@@ -30,7 +30,7 @@ def uncapped(fn):
 
 
 def test_every_portal_is_done_within_30_seconds():
-    """The time limit itself (SEARCH_QUICK_PORTAL_SEC, 45 s by default; the name is kept from when it was 30 s), with no portal taken out of it (SEARCH_UNCAPPED_PORTALS set empty)."""
+    """The time limit itself (SEARCH_QUICK_PORTAL_SEC, 30 s by default: TF-R2, R2.1), with no portal taken out of it (SEARCH_UNCAPPED_PORTALS set empty)."""
     capped, ps.QUICK_PORTALS = ps.QUICK_PORTALS, ps._CappedPortals("")
     try:
         for sid in ALL_PORTALS:

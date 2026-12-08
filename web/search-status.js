@@ -183,17 +183,30 @@
     return bits.length ? `<div class="portal-summary__times">${bits.join(" &nbsp;|&nbsp; ")}</div>` : "";
   }
 
+  /* What the table shows of this portal, when the page has counted it (TF-R2, F7: one count). `inTable` is how many of the
+     portal's tenders are in the table, `hiddenByFilters` how many more the search found that the filters hide; together they
+     make the "N results found" the page shows. */
+  function tableText(p) {
+    const hidden = p.hiddenByFilters || 0;
+    return `${fmtInt(p.inTable)} shown${hidden > 0 ? ` · ${fmtInt(hidden)} hidden by filters` : ""}`;
+  }
+
   function chipText(p) {
     const bits = [];
+    const counted = p.inTable != null;
     switch (p.status) {
       case "ok":
-        bits.push(p.available && p.available > p.count ? `${fmtInt(p.count)} of ${fmtInt(p.available)}` : fmtInt(p.count));
+        if (counted) {
+          bits.push(tableText(p));
+          if (p.available && p.available > p.count) bits.push(`read ${fmtInt(p.count)} of ${fmtInt(p.available)}`);
+        } else bits.push(p.available && p.available > p.count ? `${fmtInt(p.count)} of ${fmtInt(p.available)}` : fmtInt(p.count));
         if (p.partial && /results are from/i.test(String(p.message || ""))) bits.push(p.savedAt ? `saved copy from ${savedLabel(p.savedAt)} (portal did not answer)` : "saved copy (portal did not answer)");
         else if (p.partial) bits.push("incomplete");
         break;
       case "empty": bits.push("0 · no results"); break;
       case "timeout":
-        bits.push(p.count ? `${fmtInt(p.count)} shown · timed out` : "timed out");
+        bits.push(counted && (p.inTable || p.hiddenByFilters) ? `${tableText(p)} · timed out`
+          : p.count ? `${fmtInt(p.count)} shown · timed out` : "timed out");
         if (p.savedAt) bits.push(`saved results from ${savedLabel(p.savedAt)}`);
         break;
       case "error":
@@ -202,8 +215,9 @@
         break;
       case "stopped": bits.push("stopped"); break;
       case "running":
-        if (p.savedAt) bits.push(`saved results from ${savedLabel(p.savedAt)} · checking…`);
-        else bits.push(p.count > 0 ? `${fmtInt(p.count)} shown · refreshing…` : "searching…");
+        if (counted && (p.inTable || p.hiddenByFilters)) bits.push(`${tableText(p)} · ${p.savedAt ? "checking…" : "searching…"}`);
+        else if (p.savedAt) bits.push(`saved results from ${savedLabel(p.savedAt)} · checking…`);
+        else bits.push(p.count > 0 && !counted ? `${fmtInt(p.count)} shown · refreshing…` : "searching…");
         break;
       default: bits.push("waiting");
     }

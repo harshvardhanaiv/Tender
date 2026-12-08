@@ -11,7 +11,9 @@ let passed = 0, failed = 0;
 function test(name, fn) { try { fn(); passed++; console.log("ok   " + name); } catch (e) { failed++; console.log("FAIL " + name + "\n  " + e.message); } }
 
 const start = app.indexOf("function stemInText(");
-const stemInText = new Function(app.slice(start, app.indexOf("function rowSearchText(")) + "; return stemInText;")();
+// the page remembers each word's expression (_memo, TF-R2 F6); here it is simply built
+const stemInText = new Function("var _MATCH_MEMO = null; function _memo(map, key, make) { return make(); }\n"
+  + app.slice(start, app.indexOf("function rowSearchText(")) + "; return stemInText;")();
 
 test("a short stem is a whole word with an ordinary ending", () => {
   for (const t of ["supply of 26 new hybrid cars", "ev car salary sacrifice", "cars, vans and buses", "car parks"]) assert.ok(stemInText(t, "car"), t);

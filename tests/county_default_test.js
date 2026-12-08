@@ -53,7 +53,8 @@ test("nothing selected, or no selection at all, is no filter", () => {
 test("the request, the page filter, the filter badge and both notices all use it", () => {
   assert.ok(appSrc.includes("const searchCounties = activeCountySelection();"), "the search request must send only an active county selection");
   assert.ok(appSrc.includes("fullySelectedNations(searchCounties)"));
-  assert.ok(appSrc.includes("rows.filter((row) => matchRowToCounties(row, activeCountySelection()))"), "the page filter must use it");
+  assert.ok(appSrc.includes("const picked = activeCountySelection();") && appSrc.includes("const ok = matchRowToCounties(row, picked);"),
+    "the page filter must use it");
   assert.ok(appSrc.includes("activeCountySelection().length > 0\n  );"), "hasActiveFilters must use it");
   assert.ok(appSrc.includes("!(activeCountySelection().length > 0)"), "the county note must only show for an active county filter");
   assert.ok(!appSrc.includes("SearchStatus.countyNoteHtml("), "the 'hidden by your county filter' banner stays removed");

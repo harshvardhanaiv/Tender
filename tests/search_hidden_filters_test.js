@@ -32,7 +32,7 @@ test("hiddenByFilters measures each filter alone and puts the state back", () =>
   const state = { rows, valueMin: 10, valueMax: 250, valueIncludeUnstated: false, dateFilterPreset: "60", statusFilter: "all", fitMin: null };
   const filtered = () => rows.filter((r) => (state.valueMin == null || r.v >= state.valueMin) && (state.dateFilterPreset === "all" || !r.old));
   const run = new Function("state", "filteredAndSortedRows", "activeCountySelection", "parseValueNum",
-    cut("hiddenByFilters") + "return hiddenByFilters();");
+    cut("_activeHidingFilters") + cut("hiddenByFilters") + "return hiddenByFilters();");
   const got = run(state, filtered, () => [], (r) => r.v);
   assert.deepStrictEqual(got, { total: 3, noValue: 2, filters: [{ key: "value", count: 1 }, { key: "date", count: 1 }] });
   assert.deepStrictEqual([state.valueMin, state.valueMax, state.dateFilterPreset], [10, 250, "60"]);
