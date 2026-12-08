@@ -749,6 +749,7 @@ def short_doc(name: str) -> str:
     'Annex C-01 Draft Contract.docx' -> 'Annex C-01', 'Find a Tender notice data (published fields)' -> 'Find a Tender
     notice'."""
     n = re.sub(r"\.(pdf|docx?|xlsx?|xlsm|txt|csv|rtf|odt)\b", "", " ".join(str(name or "").split()), flags=re.I).strip()
+    n = " ".join(n.replace("_", " ").split())  # "PA_-_..._-_Bidder_Response_-_SVP" as saved by some portals and browsers
     low = n.lower()
     if low.startswith("find a tender") or low.startswith("contracts finder"):
         return "Find a Tender notice" if low.startswith("find") else "Contracts Finder notice"
@@ -1035,11 +1036,26 @@ def split_document_requests(questions: list[dict], missing: list[dict] | None = 
     """(questions, missing documents): requests for a document leave the question list (spec Block 1, test 1.2)."""
     out_docs: list[dict] = []
     seen: set[str] = set()
+    from tender_app.doc_check import _words as _dwords
+
+    def same(a: str, b: str) -> bool:
+        """'Pricing Document 2026' (the AI) and 'Windows and Doors Pricing Document 2026' (the ITT's list) are one."""
+        wa, wb = _dwords(a), _dwords(b)
+        small, big = (wa, wb) if len(wa) <= len(wb) else (wb, wa)
+        return bool(small) and small <= big
+
     for d in missing or []:
         name = " ".join(str((d or {}).get("name") or "").split()) if isinstance(d, dict) else " ".join(str(d).split())
-        if name and name.lower() not in seen:
+        if not name or name.lower() in seen:
+            continue
+        twin = next((o for o in out_docs if same(o["name"], name)), None)
+        if twin:
+            if len(name) > len(twin["name"]):  # the fuller name, as the buyer lists it
+                twin["name"] = name
             seen.add(name.lower())
-            out_docs.append({"name": name, "cited_in": str((d or {}).get("cited_in") or "") if isinstance(d, dict) else ""})
+            continue
+        seen.add(name.lower())
+        out_docs.append({"name": name, "cited_in": str((d or {}).get("cited_in") or "") if isinstance(d, dict) else ""})
     kept = []
     for q in questions:
         # a document the buyer's own register lists but never published, from a pack read off the portal: asked

@@ -78,8 +78,9 @@ EXTRACT_RULES = (
 # Dates
 # ---------------------------------------------------------------------------
 
-def parse_when(value: Any) -> datetime | None:
-    """A deadline as a UK-time datetime. ISO with an offset (the notice data) is converted; a bare date or time is UK time."""
+def parse_when(value: Any, _loose: bool = True) -> datetime | None:
+    """A deadline as a UK-time datetime. ISO with an offset (the notice data) is converted; a bare date or time is UK time.
+    Written-out dates ("12:00 (noon) 18th December 26") are read too."""
     text = str(value or "").strip()
     if not text:
         return None
@@ -99,6 +100,10 @@ def parse_when(value: Any) -> datetime | None:
             return d.replace(tzinfo=UK)
         except ValueError:
             continue
+    if _loose:
+        from tender_app.tender_deadline import from_text
+        got = from_text(text)
+        return parse_when(got, False) if got else None
     return None
 
 
@@ -229,6 +234,17 @@ def without_form(sheet: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# A portal's own technical helpdesk is not where the buyer takes clarification questions (Colchester ITT 5.5.5:
+# "Technical queries can be raised as follows: Delta Helpdesk ... helpdesk@delta-esourcing.com")
+_TECH_EMAIL = re.compile(r"^(?:helpdesk|help|support|servicedesk|noreply|no-reply|technical)@|@(?:[\w-]+\.)*(?:delta-esourcing|"
+                         r"proactis|in-tendhost|intend|bravosolution|jaggaer|due-north|mytenders|tenderlake|socialvalueportal|"
+                         r"atamis|supplier\.io)\.", re.I)
+_TECH_CUE = re.compile(r"technical (?:queries|questions|issues|support|problems|difficulties)|helpdesk|help desk|"
+                       r"uploading|log-?in|registration", re.I)
+# "raise them via the messaging facility within the Delta eSourcing portal"
+_PORTAL_ASK = re.compile(r"(?:messag\w*|correspondence|discussion)[\w\s]{0,30}?(?:facility|area|centre|center|function|board)?"
+                         r"[\w\s,]{0,40}?\b(?:within|on|in|through|via) (?:the )?([A-Z][\w-]*(?: [A-Z][\w-]*){0,3}) "
+                         r"(?:e-?sourcing )?portal", re.I)
 _ASK_WORDS = re.compile(r"clarification|quer(y|ies)|questions|communications?|further information|additional information", re.I)
 _CONTACT = re.compile(r"\b([A-Z][a-z]+(?: [A-Z][a-z'\-]+){1,2})\s*\(([A-Za-z][A-Za-z &/\-]{2,40})\)")
 
@@ -250,6 +266,7 @@ def contact_facts(documents: list[dict] | None) -> dict[str, list[dict]]:
     Manager" -> "Clare Slightam (Project Manager)"). A fallback for when the AI reading of the documents fails, so the
     notice's buyer contact is not used in place of the ITT's address. Returns fact-sheet entries."""
     votes: dict[str, list] = {}
+    portal_votes: dict[str, list] = {}
     contacts: list[tuple[str, str, str]] = []
     ask_text = []
     for doc in documents or []:
@@ -262,9 +279,15 @@ def contact_facts(documents: list[dict] | None) -> dict[str, list[dict]]:
                 before = text[max(0, m.start() - 260): m.start()]
                 # the sentence holding the address
                 sentence = re.split(r"(?<=[.!?])\s+(?=[A-Z])", before)[-1]
+                if _TECH_EMAIL.search(m.group(0)) or _TECH_CUE.search(sentence):
+                    continue
                 if _ASK_WORDS.search(sentence):
                     votes.setdefault(m.group(0).lower().rstrip("."), []).append(where)
                     ask_text.append(text[max(0, m.start() - 500): m.end() + 200])
+            for sent in re.split(r"(?<=[.!?])\s+", text):
+                pm = _PORTAL_ASK.search(sent)
+                if pm and _ASK_WORDS.search(sent) and not _TECH_CUE.search(sent):
+                    portal_votes.setdefault(pm.group(1).strip(), []).append(where)
             for c in _CONTACT.finditer(text):
                 if _EMAIL.search(text[c.end(): c.end() + 120]):
                     contacts.append((c.group(1), c.group(2).strip(), where))
@@ -272,6 +295,10 @@ def contact_facts(documents: list[dict] | None) -> dict[str, list[dict]]:
     if votes:
         best = max(votes, key=lambda e: len(votes[e]))
         out["clarification_channel"] = [{"value": f"email: {best}", "source": votes[best][0]}]
+    elif portal_votes:
+        best = max(portal_votes, key=lambda e: len(portal_votes[e]))
+        name = best if re.search(r"portal|sourcing", best, re.I) else f"{best} portal"
+        out["clarification_channel"] = [{"value": f"portal: {name} messaging facility", "source": portal_votes[best][0]}]
     asked = " ".join(ask_text).lower()
     for person, role, where in contacts:
         if role.lower() in asked:
@@ -400,14 +427,20 @@ def clarification_window(sheet: dict[str, Any], now: datetime | None = None) -> 
                    hours_left=round((first - now).total_seconds() / 3600, 1))
         out["status"] = "closed" if first <= now else ("closing" if first - now <= _hours(48) else "open")
     # The tender deadline too: a custom tender often states only that one (spec N3: "No deadline stated" was shown)
-    td = sorted((d for d in (parse_when(v["value"]) for v in (sheet.get("tender_deadline") or {}).get("values") or []) if d))
+    # the documents' date before the form's (Colchester review 2.1): the form said 15 Dec, the ITT 18 Dec 12:00
+    _tvals = (sheet.get("tender_deadline") or {}).get("values") or []
+    _tvals = [v for v in _tvals if FORM not in str(v.get("source"))] or _tvals
+    td = sorted((d for d in (parse_when(v["value"]) for v in _tvals) if d))
     out["tender_deadline"] = show_when(td[0]) if td else ""
     out["tender_deadline_passed"] = bool(td and td[0] <= now)
 
     channels = (sheet.get("clarification_channel") or {}).get("values") or []
     # The ITT's communications section decides; the notice only when the documents say nothing.
     chosen = [v for v in channels if _from_documents(v)] or channels
-    emails = list(dict.fromkeys(e for v in chosen for e in _EMAIL.findall(v["value"])))
+    emails = list(dict.fromkeys(e for v in chosen for e in _EMAIL.findall(v["value"]) if not _TECH_EMAIL.search(e)))
+    if not emails and chosen and all(_EMAIL.search(v["value"]) for v in chosen):
+        chosen = [v for v in channels if not _EMAIL.search(v["value"])] or [
+            {"value": "portal: the buyer's e-tendering portal messaging facility", "source": chosen[0]["source"]}]
     if emails:
         out["channel"] = {"kind": "email", "addresses": emails, "source": chosen[0]["source"]}
     elif chosen:

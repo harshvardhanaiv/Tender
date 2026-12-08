@@ -18,7 +18,7 @@ DOCUMENTS = "documents"
 
 def iso(value: Any) -> str:
     """'18 December 2026 12:00', '18/12/2026 12:00', '2026-12-18T12:00' -> '2026-12-18 12:00' (UK time); '' when unreadable."""
-    d = parse_when(value)
+    d = parse_when(value, False)
     return d.strftime("%Y-%m-%d %H:%M") if d else ""
 
 
@@ -46,8 +46,8 @@ def from_stage1(sd: Any) -> str:
     return got
 
 
-_DAY = re.compile(r"(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{4}|\d{1,2}(?:st|nd|rd|th)?\s+(?:January|February|March|April|May|June|"
-                  r"July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.?,?\s+\d{4})", re.I)
+_DAY = re.compile(r"(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/(?:\d{4}|\d{2})(?!\d)|\d{1,2}(?:st|nd|rd|th)?\s+(?:January|February|March|April|May|June|"
+                  r"July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.?,?\s+(?:\d{4}|\d{2})(?!\d))", re.I)
 _TIME = re.compile(r"\b(\d{1,2})[:.](\d{2})\s*(a\.?m|p\.?m)?|\b(\d{1,2})\s*(a\.?m|p\.?m)\b|\b(noon|midday)\b", re.I)
 
 
@@ -71,6 +71,8 @@ def from_text(text: Any) -> str:
                 hh += 12
             elif ampm.startswith("a") and hh == 12:
                 hh = 0
+    d = re.sub(r"^(\d{1,2}/\d{1,2}/)(\d{2})$", r"\g<1>20\2", d)  # "18/12/26"
+    d = re.sub(r"(\s)(\d{2})$", r"\g<1>20\2", d)  # "18th December 26" (Colchester ITT timetable)
     if re.match(r"\d{4}-", d) or "/" in d:
         return iso(d + (f" {hh:02d}:{mm:02d}" if hh is not None else ""))
     parts = d.split()
