@@ -7855,6 +7855,34 @@ Extract and return this JSON:
             return jsonify({"ok": False, "error": message, "hint": hint, "detail": str(exc)[:300],
                             "credits_used": 0}), status_for(exc)
 
+    @app.get("/api/summary/saved")
+    def api_summary_saved():
+        """B7 (9 Dec): the saved Summary of a tender, free, or saved=false. Opening the Summary tab reads this; a new
+        Summary is made only from the "Run Summary" button, which shows its cost."""
+        username = session.get("username", "admin")
+        source = str(request.args.get("source") or "")
+        resource_id = str(request.args.get("resource_id") or "")
+        lang = str(request.args.get("lang") or "en").strip().lower()
+        summary_type = f"summary_{lang}" if lang != "en" else "summary"
+        if not source or not resource_id:
+            return jsonify({"ok": False, "error": "source and resource_id required"}), 400
+        try:
+            conn = get_db_connection()
+            try:
+                cur = conn.cursor()
+                cur.execute("SELECT analysis_json FROM analyses WHERE username = %s AND source = %s AND resource_id = %s "
+                            "AND type = %s ORDER BY id DESC LIMIT 1", (username, source, resource_id, summary_type))
+                row = cur.fetchone()
+                cur.close()
+            finally:
+                conn.close()
+        except Exception as e:  # noqa: BLE001
+            print("Saved summary not read:", e)
+            row = None
+        if row:
+            return jsonify({"ok": True, "saved": True, "summary": json.loads(row[0]), "cached": True, "credits_used": 0})
+        return jsonify({"ok": True, "saved": False, "cost": CREDIT_COST_SUMMARY})
+
     @app.post("/api/summary")
     @rate_limit(40, 3600)
     @require_credits(CREDIT_COST_SUMMARY, "summary", get_db_connection)

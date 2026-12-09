@@ -11816,7 +11816,9 @@ function closeAnalyseModal() {
   }
 }
 
-async function openSummaryModal(row, isRefresh = false) {
+// B7 (9 Dec): opening the Summary tab never starts a paid Summary. A saved one opens free; otherwise the tab shows
+// "Run Summary (N credits)" and only that button (opts.run) makes one.
+async function openSummaryModal(row, isRefresh = false, opts = {}) {
   _analyseRow = row;
   $("modalTitle").textContent = "Tender Summary & Overview";
   $("docStatusRow").classList.add("hidden");
@@ -11884,17 +11886,34 @@ async function openSummaryModal(row, isRefresh = false) {
     }
 
     const langParam = state.lang ? `?lang=${state.lang}` : "";
-    const res = await fetch(`/api/summary${langParam}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tender: activeRow, refresh: isRefresh, company: (
-        // N2/F4: the company this tender is bid as, the same on Summary, Clarifications and Bid response
-        ((state.companyProfiles || []).find(p => String(p.id) === String(rememberedBidProfile(rowKey(activeRow)))) || {}).name
-        || ($("companyName")?.value || "") || getActiveProfile()?.name || "").trim() }),
-    });
-    const data = await res.json();
-    if (!data.ok) throw new Error(data.error || "Failed to generate summary");
-    refreshCredits();
+    let data = null;
+    if (!isRefresh && !opts.run && activeRow.source && activeRow.resource_id) {
+      const q = new URLSearchParams({ source: activeRow.source, resource_id: String(activeRow.resource_id), lang: state.lang || "en" });
+      const saved = await fetch(`/api/summary/saved?${q}`).then(r => (r.ok ? r.json() : null)).catch(() => null);
+      if (_analyseRow !== row && _analyseRow !== activeRow) return; // another tender was opened meanwhile
+      if (saved && saved.saved) data = saved;
+      else {
+        const cost = (saved && saved.cost) || 3;
+        $("modalBody").innerHTML = `<div class="ws-run-prompt" style="text-align:center;padding:28px 12px">
+          <p style="margin:0 0 12px;color:#475569">No Summary has been made for this tender yet. Nothing is charged until you press Run.</p>
+          <button type="button" class="btn btn--summary" id="btnRunSummaryNow">📋 Run Summary (${cost} credits)</button></div>`;
+        $("btnRunSummaryNow")?.addEventListener("click", () => openSummaryModal(row, false, { run: true }));
+        return;
+      }
+    }
+    if (!data) {
+      const res = await fetch(`/api/summary${langParam}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tender: activeRow, refresh: isRefresh, company: (
+          // N2/F4: the company this tender is bid as, the same on Summary, Clarifications and Bid response
+          ((state.companyProfiles || []).find(p => String(p.id) === String(rememberedBidProfile(rowKey(activeRow)))) || {}).name
+          || ($("companyName")?.value || "") || getActiveProfile()?.name || "").trim() }),
+      });
+      data = await res.json();
+      if (!data.ok) throw new Error(data.error || "Failed to generate summary");
+      refreshCredits();
+    }
     if (data.summary && data.summary.tender_deadline) applyKeptDeadline(activeRow, data.summary.tender_deadline);
 
     $("modalBody").innerHTML = (data.note ? `<div class="notice notice--info" style="margin:0 0 10px;padding:8px 12px;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px">${esc(data.note)}</div>` : "")
