@@ -77,6 +77,9 @@ _STOP_EARLY_SEC = 4.0
 # parallel windows, roughly 3 to 4 minutes, streaming matches into the results as they arrive.
 _FULL_LIST_BUDGET_OVERRIDES = {"pcs": 600.0, "contracts_finder": 420.0}
 WATCHDOG_TICK_SEC = 0.5
+# Each Retry the user presses on a portal stopped by the 30 s limit gives it twice its limit longer (60 s), up to 8 times
+RETRY_EXTRA_FACTOR = 2.0
+RETRY_EXTRA_MAX_FACTOR = 8.0
 
 # Before a portal is shown as failed the search tries once more by itself, so a passing fault or limit is not something
 # the reader has to deal with. SEARCH_AUTO_RETRY=0 switches both off.
@@ -524,6 +527,10 @@ def _finalize_job_meta(
 ) -> None:
     merged = _interleave_sources(rows_by_source)
     job.rows = merged
+    # The portals outside the 30 s limit (Public Contracts Scotland): once only they are left the page calls the results
+    # ready instead of "searching" for another 2-3 minutes (UI test 9 Dec, bug 7)
+    job.meta["uncapped"] = sorted(sid for sid in sources if sid not in QUICK_PORTALS)
+    job.meta["quick_limit_sec"] = QUICK_PORTAL_SEC
     # Use API-reported total_hint for portals still loading their full list,
     # so the sidebar immediately shows the correct total (e.g. 549) rather
     # than just the first-page batch count (e.g. 50).
@@ -672,10 +679,11 @@ def _portal_worker(
     began = first_asked if source_id in QUICK_PORTALS else time.monotonic()
 
     def time_left() -> float:
-        return full_list_budget(source_id, len(split_terms(keyword))) - (time.monotonic() - began)
+        extra = (job.meta.get("_grace") or {}).get(source_id, 0.0)  # a Retry's longer wait (RETRY_EXTRA_SEC)
+        return full_list_budget(source_id, len(split_terms(keyword))) + extra - (time.monotonic() - began)
 
     def stop_reading() -> bool:
-        limit = full_list_budget(source_id, len(split_terms(keyword)))
+        limit = full_list_budget(source_id, len(split_terms(keyword))) + (job.meta.get("_grace") or {}).get(source_id, 0.0)
         return unwanted() or (source_id in QUICK_PORTALS and time_left() <= min(_STOP_EARLY_SEC, limit * 0.15))
 
     with job.lock:
@@ -1512,6 +1520,12 @@ def retry_source_search(job_id: str, source_id: str) -> bool | None:
         # a fresh attempt: forget what the old one said (a late answer from it is ignored by the
         # settled-state guard in _update_job_portal only while it is still marked settled)
         _reset_portal(job, source_id, sources)
+        if source_id in QUICK_PORTALS:
+            # Retry on a portal the 30 s limit stopped gets longer each time, so it reads further than the first try
+            # (UI test 9 Dec: Find a Tender stopped at the same 79 of 16,516 rows after Retry).
+            grace = job.meta.setdefault("_grace", {})
+            limit = full_list_budget(source_id, len(split_terms(job.query)))
+            grace[source_id] = min(grace.get(source_id, 0.0) + RETRY_EXTRA_FACTOR * limit, RETRY_EXTRA_MAX_FACTOR * limit)
         job.status = "loading"
         _finalize_job_meta(job, sources, _rows_by_source(job.rows, sources))
         _start_worker(job, source_id, cfg, sources)

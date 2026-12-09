@@ -71,6 +71,48 @@ def test_env_example_matches_code_defaults():
     assert "SEARCH_FIND_TENDER_SEC=30\n" in env
 
 
+def test_retry_on_a_capped_portal_waits_longer_each_time():
+    import test_progressive_search_status as base
+    ps = base.ps
+    ps.AUTO_RETRY = False
+    base.Fakes().everyone_answers()
+    job = base.start("retry longer")
+    base.wait_for(lambda: base.finished(job), what="the search to finish")
+    sid = next(s for s in job.meta["source_progress"] if s in ps.QUICK_PORTALS)
+    assert ps.retry_source_search(job.job_id, sid)
+    step = ps.RETRY_EXTRA_FACTOR * ps.full_list_budget(sid)
+    assert job.meta["_grace"][sid] == step
+    base.wait_for(lambda: base.finished(job), what="the retry to finish")
+    ps.retry_source_search(job.job_id, sid)
+    assert job.meta["_grace"][sid] == min(2 * step, ps.RETRY_EXTRA_MAX_FACTOR * ps.full_list_budget(sid))
+    assert "uncapped" in job.meta and "quick_limit_sec" in job.meta
+
+
+def test_search_saves_and_translates_off_the_request():
+    src = read("server.py")
+    assert "save_tenders_later(new_rows)" in src
+    assert "execute_values(cursor," in src
+    assert "translate_texts(unique_texts, lang, wait=False)" in src
+    assert 'threads=int(os.environ.get("WAITRESS_THREADS", "16"))' in src
+    # an unknown jobId follows the search already running for the same words
+    assert 'job = get_job(job_id) or get_job(_JOB_BY_CACHE_KEY.get(cache_key, ""))' in src
+
+
+def test_page_fixes_for_credits_csrf_language_and_phone():
+    app = read("web/app.js")
+    assert app.count("refreshCreditsSoon();") >= 3
+    assert "if (!_csrfFresh) await _loadCsrf();" in app
+    assert "loadingSources.every((id) => uncapped.has(id))" in app
+    html = read("web/index.html")
+    for key in ("nav_team", "nav_funding", "nav_growth_studio", "nav_connected_apps", "nav_integrations", "brand_bid_workspace"):
+        assert f'data-i18n="{key}"' in html, key
+    tr = read("web/translations.js")
+    assert '"nav_team": "Équipe"' in tr
+    css = read("web/pages.css")
+    assert ".flag-icon svg { stroke: none; }" in css
+    assert "#dashboardModal .modal__header--dashboard .tf-search { width: 100% !important" in css
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -355,7 +355,7 @@ def _stopped_early_message(source_id: str, total: Any) -> str:
     from .progressive_search import QUICK_PORTALS, quick_limit  # here: progressive_search imports this module
     limit = f"the {int(quick_limit(source_id))}-second limit" if source_id in QUICK_PORTALS else "its time limit"
     of_all = f" all {int(total):,} results" if isinstance(total, int) and total > 0 else " every result"
-    return f"Stopped at {limit} before{of_all} could be read, so these results are incomplete. Press Retry to search it again."
+    return f"Stopped at {limit} before{of_all} could be read, so these results are incomplete. Press Retry to read further (each Retry waits a minute longer), or narrow the keyword."
 
 
 def _fetch_source_batch_one(

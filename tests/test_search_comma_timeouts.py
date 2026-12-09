@@ -166,7 +166,7 @@ def test_stopped_at_the_time_limit_says_so_plainly():
         ps.QUICK_PORTALS = capped
     assert len(rows) == 1
     assert err == (f"Stopped at the {int(ps.quick_limit('find_tender'))}-second limit before all 6,358 results could be read, so these results are incomplete. "
-                   "Press Retry to search it again."), err
+                   "Press Retry to read further (each Retry waits a minute longer), or narrow the keyword."), err
     capped = ps.QUICK_PORTALS
     ps.QUICK_PORTALS = ps._CappedPortals("find_tender")  # a portal taken out of the 30-second rule
     try:
