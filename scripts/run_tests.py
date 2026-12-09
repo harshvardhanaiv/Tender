@@ -40,22 +40,29 @@ def main(argv: list[str]) -> int:
     pattern = argv[0] if argv else ""
     files = sorted(p for p in (ROOT / "tests").glob("*.py")
                    if (p.name.endswith("_test.py") or p.name.startswith("test_")) and pattern in p.name)
-    env = {**os.environ, "PYTHONPATH": str(ROOT), "ENABLE_SCHEDULERS": "0"}
+    # PYTHONIOENCODING: on Windows a piped child prints in the ANSI code page, which cannot show every character.
+    env = {**os.environ, "PYTHONPATH": str(ROOT), "ENABLE_SCHEDULERS": "0", "PYTHONIOENCODING": "utf-8"}
     failed: list[str] = []
     skipped = 0
     on_ci = os.environ.get("CI", "").lower() in ("1", "true")
+    try:
+        import pytest  # noqa: F401  (a few tests use pytest helpers; CI installs it separately)
+    except ImportError:
+        print("note: pytest is not installed, so tests that import it will fail. Run: pip install pytest\n", flush=True)
     for f in files:
         start = time.time()
         if on_ci and f.name in CI_SKIP:
             print(f"skip {f.name} ({CI_SKIP[f.name]})", flush=True)
             skipped += 1
             continue
+        limit = max(SLOW.get(f.name, 0), TIMEOUT)
         try:
             r = subprocess.run([sys.executable, str(f)], cwd=ROOT, env=env, capture_output=True,
-                               text=True, timeout=SLOW.get(f.name, TIMEOUT))
+                               text=True, encoding="utf-8", errors="replace", timeout=limit)
             ok, out = r.returncode == 0, (r.stdout + r.stderr)
         except subprocess.TimeoutExpired:
-            ok, out = False, f"timed out after {TIMEOUT}s"
+            ok, out = False, (f"timed out after {limit}s (a large local database can need longer: "
+                              f"set TEST_TIMEOUT, e.g. TEST_TIMEOUT=900)")
         # A test that raises unittest.SkipTest at import (no database, too little data) is a skip, not a failure.
         last = out.strip().splitlines()[-1] if out.strip() else ""
         if not ok and last.startswith("unittest.case.SkipTest"):
