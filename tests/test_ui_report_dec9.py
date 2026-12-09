@@ -62,7 +62,7 @@ def test_page_titles_and_resume():
     assert "const late = SECTION_ROUTES.filter" in app
     assert 'state.searchPhase === "stopped" ? resumeSearch() : resumeSearchUI()' in app
     team = read("web/team.js")
-    assert 'document.title = (title === "Team workspace" ? "Team" : title) + " · TenderFlow"' in team
+    assert 'var en = (title === "Team workspace" ? "Team" : title) + " · TenderFlow";' in team
 
 
 def test_env_example_matches_code_defaults():

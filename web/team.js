@@ -122,13 +122,19 @@
   function close() {
     if (ov) { ov.remove(); ov = null; }
     document.removeEventListener("keydown", onKey);
-    if (prevTitle !== null) { document.title = prevTitle; prevTitle = null; }
+    if (prevTitle !== null) {
+      // The page behind may have closed meanwhile (Escape closes both): then the search page's title, not a stale one
+      var behind = document.querySelector(".modal-overlay:not(.hidden), .cx-overlay:not(.hidden)");
+      document.title = behind || !/ · TenderFlow$/.test(prevTitle) ? prevTitle : (typeof window.searchPageTitle === "function" ? window.searchPageTitle() : typeof searchPageTitle === "function" ? searchPageTitle() : "Tender search");
+      prevTitle = null;
+    }
   }
   function onKey(e) { if (e.key === "Escape") close(); }
   function open(title, sub) {
     addStyle(); close();
     prevTitle = document.title;
-    document.title = (title === "Team workspace" ? "Team" : title) + " · TenderFlow";
+    var en = (title === "Team workspace" ? "Team" : title) + " · TenderFlow";
+    document.title = typeof window.localTitle === "function" ? window.localTitle(en, title === "Integrations" ? "nav_integrations" : "nav_team") : en;
     ov = document.createElement("div"); ov.className = "tm-ov";
     ov.innerHTML = '<div class="tm-box" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><div class="tm-head"><span class="tm-hicon">' + ICON.users + '</span><div class="tm-htext"><h2>' + esc(title) + '</h2><small>' + esc(sub || "") + '</small></div><button class="tm-x" type="button" aria-label="Close">×</button></div><div class="tm-tabs" hidden></div><div class="tm-body"></div><div class="tm-foot"><span class="tm-muted">Changes are saved as you make them.</span><button class="tm-btn" type="button" data-close>Close</button></div></div>';
     ov.addEventListener("mousedown", function (e) { if (e.target === ov) close(); });

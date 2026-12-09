@@ -142,6 +142,7 @@ def api_auth_forgot_password():
 
 
 @auth_bp.post("/api/logout")
+@auth_bp.post("/api/auth/logout")  # re-test 9 Dec: the address next to /api/auth/bypass answered 405
 def api_logout():
     session.clear()
     return jsonify({"ok": True})

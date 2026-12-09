@@ -1,6 +1,9 @@
 """Fetch and extract text from eTenders CfT tender documents (no login required)."""
 from __future__ import annotations
 
+import threading
+import time
+from collections import OrderedDict
 import io
 import re
 import zipfile
@@ -72,21 +75,63 @@ def fetch_and_extract_text(
     timeout: int = 30,
     max_chars: int = 15_000,
 ) -> str:
-    """Download a single document and return extracted plain text."""
+    """Download a single document and return extracted plain text.
+
+    Re-test 9 Dec: the same tender read every document on one run and "7 documents missing" on the next. A download
+    that failed or timed out once was dropped without a word. It is now tried a second time, and a document's bytes are
+    kept for a few hours, so a later run on the same tender reads what an earlier one could download."""
     url = _DOWNLOAD_URL.format(
         base_url=base_url.rstrip("/") + "/",
         doc_id=doc_id,
         resource_id=resource_id,
     )
-    session = requests.Session()
-    session.headers.update(DEFAULT_HEADERS)
-    try:
-        resp = session.get(url, timeout=timeout)
-        resp.raise_for_status()
-    except Exception:
-        return ""
+    data = _cached_bytes(url)
+    if data is None:
+        session = requests.Session()
+        session.headers.update(DEFAULT_HEADERS)
+        for attempt in range(2):
+            try:
+                resp = session.get(url, timeout=timeout if attempt == 0 else timeout * 2)
+                resp.raise_for_status()
+                data = resp.content
+                break
+            except Exception:
+                if attempt == 0:
+                    time.sleep(1.5)
+        if not data:
+            return ""
+        _keep_bytes(url, data)
+    return _extract_bytes(data, filename, max_chars=max_chars)
 
-    return _extract_bytes(resp.content, filename, max_chars=max_chars)
+
+_DOC_CACHE: "OrderedDict[str, tuple[float, bytes]]" = OrderedDict()
+_DOC_CACHE_LOCK = threading.Lock()
+_DOC_CACHE_TTL = 6 * 3600
+_DOC_CACHE_MAX_BYTES = 200 * 1024 * 1024
+
+
+def _cached_bytes(url: str) -> bytes | None:
+    with _DOC_CACHE_LOCK:
+        hit = _DOC_CACHE.get(url)
+        if not hit:
+            return None
+        if time.time() - hit[0] > _DOC_CACHE_TTL:
+            _DOC_CACHE.pop(url, None)
+            return None
+        _DOC_CACHE.move_to_end(url)
+        return hit[1]
+
+
+def _keep_bytes(url: str, data: bytes) -> None:
+    if len(data) > 40 * 1024 * 1024:
+        return
+    with _DOC_CACHE_LOCK:
+        _DOC_CACHE[url] = (time.time(), data)
+        _DOC_CACHE.move_to_end(url)
+        total = sum(len(v[1]) for v in _DOC_CACHE.values())
+        while total > _DOC_CACHE_MAX_BYTES and len(_DOC_CACHE) > 1:
+            _, (_, old) = _DOC_CACHE.popitem(last=False)
+            total -= len(old)
 
 
 def _extract_bytes(data: bytes, filename: str, *, max_chars: int = 15_000) -> str:

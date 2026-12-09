@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urljoin
 
 import requests
@@ -102,8 +102,12 @@ def search_bravo_portal(
     source_label: str,
     timeout: int = 120,
     max_results: int | None = None,
+    on_progress: Callable[[list[dict[str, Any]]], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> list[dict[str, Any]]:
-    """Complete search across all result pages."""
+    """Complete search across all result pages. on_progress(rows so far) is called as Sell2Wales pages arrive (re-test
+    9 Dec: the full list came back only once every page and the detail fill were done, so a search stopped at its limit
+    kept just the first page's 30 rows however long it had waited)."""
     site_root = site_root.rstrip("/")
     search_url = f"{site_root}/Search/Search_MainPage.aspx"
     session = requests.Session()
@@ -112,8 +116,18 @@ def search_bravo_portal(
     try:
         if "sell2wales" in site_root.lower():
             html, get_params = _wales_initial_search(session, search_url, keyword, timeout)
+            report = None
+            if on_progress:
+                def report(raw: list[dict[str, Any]]) -> None:
+                    try:
+                        on_progress(_finalize_bravo_rows([dict(r) for r in raw], site_root=site_root, source_id=source_id,
+                                                         source_label=source_label, max_results=max_results,
+                                                         keyword=keyword, fill_details=False))
+                    except Exception as exc:  # noqa: BLE001 - showing rows early is a nicety
+                        print(f"[search_bravo_portal progress for {source_id}]: {exc}")
             rows = _wales_collect_all_pages(
-                session, search_url, html, get_params, site_root, timeout, max_pages=_WALES_MAX_PAGES
+                session, search_url, html, get_params, site_root, timeout, max_pages=_WALES_MAX_PAGES,
+                on_page=report, should_stop=should_stop,
             )
         else:
             html = _pcs_initial_search(session, search_url, keyword, timeout)
@@ -142,6 +156,7 @@ def _finalize_bravo_rows(
     source_label: str,
     max_results: int | None,
     keyword: str = "",
+    fill_details: bool = True,
 ) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
@@ -188,7 +203,8 @@ def _finalize_bravo_rows(
         out.append(row)
         if max_results is not None and len(out) >= max_results:
             break
-    _fill_missing_from_details(out, site_root)
+    if fill_details:
+        _fill_missing_from_details(out, site_root)
     return out
 
 
@@ -377,8 +393,11 @@ def _wales_collect_all_pages(
     site_root: str,
     timeout: int,
     max_pages: int | None = None,
+    on_page: Callable[[list[dict[str, Any]]], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> list[dict[str, Any]]:
-    """Fetch Sell2Wales result pages; page 2+ in parallel using page-1 form state (up to 30 pages / 300 tenders)."""
+    """Fetch Sell2Wales result pages; page 2+ in parallel using page-1 form state (up to 30 pages / 300 tenders).
+    on_page(rows so far) after each page that arrives; should_stop() ends the wait early with the pages read."""
     rows = _parse_results_html(first_html, site_root)
     limit = max_pages if max_pages is not None else _WALES_MAX_PAGES
     total_pages = min(_total_pages(first_html) or 1, limit)
@@ -403,13 +422,22 @@ def _wales_collect_all_pages(
         response.raise_for_status()
         return _parse_results_html(response.text, site_root)
 
-    with ThreadPoolExecutor(max_workers=_WALES_PARALLEL_WORKERS) as pool:
+    pool = ThreadPoolExecutor(max_workers=_WALES_PARALLEL_WORKERS)
+    try:
         futures = [pool.submit(fetch_page, p) for p in range(2, total_pages + 1)]
         for fut in as_completed(futures):
             try:
                 rows.extend(fut.result())
             except Exception:
-                pass
+                continue
+            if on_page:
+                on_page(list(rows))
+            if should_stop and should_stop():
+                for f in futures:
+                    f.cancel()
+                break
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     return rows
 
 

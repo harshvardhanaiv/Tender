@@ -17,10 +17,12 @@ function cutFunction(name) {
   while (end < appLines.length && !/^\}\s*;?\s*$/.test(appLines[end])) end += 1;
   return appLines.slice(start, end + 1).join("\n");
 }
-const CODE = ["setSearchControlsHidden", "searchProgressDetailHtml", "updateSearchProgressUI"].map(cutFunction).join("\n\n");
+const CODE = ["t", "tl", "setSearchControlsHidden", "searchProgressDetailHtml", "updateSearchProgressUI"].map(cutFunction).join("\n\n");
 new vm.Script(CODE);
 
 const SearchStatus = require(path.join(WEB, "search-status.js"));
+// The banner's words come from translations.js (English here)
+const I18N = (() => { const box = { window: {} }; vm.runInNewContext(fs.readFileSync(path.join(WEB, "translations.js"), "utf8"), box); return box.window.I18N_TRANSLATIONS; })();
 
 function fakePage(phase, extra = {}) {
   const make = () => {
@@ -43,7 +45,7 @@ function fakePage(phase, extra = {}) {
   const ctx = vm.createContext({
     $: (id) => els[id] || null, state, SearchStatus, esc: (s) => String(s), SOURCES_LABEL: {}, setTimeout: () => 0,
     currentPortalList: () => extra.__portals || [], filteredAndSortedRows: () => [], getActiveSelectedPortalsCount: () => 3,
-    updateActiveSearchKeywordBadge: () => {},
+    updateActiveSearchKeywordBadge: () => {}, window: { I18N_TRANSLATIONS: I18N },
   });
   vm.runInContext("var SEARCH_BACKGROUND_MS = 60000, _searchStartedAt = " + (extra.__startedAt || 0) + ";\n" + CODE, ctx);
   return { els, state, run: () => vm.runInContext("updateSearchProgressUI()", ctx) };

@@ -1859,6 +1859,19 @@ body.tf-shell .details-panel--fullscreen {
   .tf-nav { transition: none; }
 }
 
+/* Re-test 9 Dec: on a phone the menu was a column of icons with no names. ☰ opens it with its labels, over the page. */
+.tf-rail__menu-btn { display: none; }
+@media (max-width: 1024px) {
+  .tf-rail__menu-btn { display: flex; align-items: center; justify-content: center; flex: none; width: 100%; height: 40px; padding: 0; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); font-size: 19px; cursor: pointer; }
+  body.tf-rail-open .tf-body::before { content: ""; flex: none; width: var(--tf-rail); }
+  body.tf-rail-open .tf-rail { position: fixed; top: calc(var(--tf-head) + 3px); bottom: 0; left: 0; width: min(260px, 80vw) !important; z-index: 450; box-shadow: 10px 0 28px rgba(15, 23, 42, .2); }
+  body.tf-rail-open .tf-rail__menu-btn { justify-content: flex-start; padding: 0 16px; }
+  body.tf-rail-open .tf-nav { justify-content: flex-start !important; padding: 9px 16px !important; }
+  body.tf-rail-open .tf-nav > span, body.tf-rail-open .tf-rail__group-text { display: inline !important; }
+  body.tf-rail-open .tf-rail__group { display: block !important; }
+  body.tf-rail-open .tf-rail__collapse-btn { display: none; }
+}
+
 /* ── Planning leads (planning.js) ─────────────────────────────────────── */
 #planningLeadsModal .planning-page { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
 /* Size dropdowns to their content like the other chips; a generic select rule otherwise stretches them. */

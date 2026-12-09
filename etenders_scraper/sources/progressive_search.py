@@ -859,6 +859,19 @@ def _portal_worker(
                         find_tender.attach_buyer_places(full_batch, budget_sec=min(6.0, time_left() - _STOP_EARLY_SEC))
                     except Exception as exc:  # noqa: BLE001 - a refinement: never cost the search its rows
                         _log(job, f"buyer addresses skipped: {exc}")
+            elif source_id == "sell2wales":
+                # rows as each result page arrives, so a list stopped at its limit keeps every page read so far
+                # (re-test 9 Dec: Retry waited 90 s and still ended with the first page's 30 rows)
+                def _push_wales(rows: list[dict[str, Any]]) -> None:
+                    if not replaced():
+                        _update_job_portal(job, sources, source_id, _keeping(rows, preview), progress="fetching_all")
+
+                sid, full_batch, full_err = _fetch_source_batch(source_id, cfg, keyword, full_notes,
+                                                                on_progress=_push_wales, should_stop=stop_reading)
+                if replaced() or unwanted():
+                    return
+                if stop_reading():
+                    return  # stopped part-way at the limit: the rows read stay on screen, the watchdog says so
             else:
                 sid, full_batch, full_err = _fetch_source_batch(source_id, cfg, keyword, full_notes)
             if full_notes:
@@ -1178,7 +1191,9 @@ def _give_up_on_portal(job: SearchJob, sources: dict[str, dict[str, str]], sourc
         _complete_if_settled(job, sources)
         return
     job.meta.setdefault("source_progress", {})[source_id] = "timeout"
-    job.meta.setdefault("errors", {})[source_id] = f"{label} {why} (waited {int(waited)} s)"
+    # Re-test 9 Dec: the Retry hint was only on the message a portal writes itself; one stopped here had none
+    hint = ". Press Retry to read further (each Retry waits longer), or narrow the keyword" if rows_now.get(source_id) else ""
+    job.meta.setdefault("errors", {})[source_id] = f"{label} {why} (waited {int(waited)} s){hint}"
     job.meta.setdefault("_portal_times", {}).setdefault(source_id, {}).setdefault("end", time.monotonic())
     _log(job, f"{source_id} TIMEOUT after {int(waited)}s ({why})")
     _finalize_job_meta(job, sources, _rows_by_source(job.rows, sources))
@@ -1191,6 +1206,9 @@ def _check_time_limits(job: SearchJob, sources: dict[str, dict[str, str]], now: 
     times = job.meta.get("_portal_times", {})
     rows_by_source = _rows_by_source(job.rows, sources)
     phrases = len(split_terms(job.query))
+    # When the next portal reaches its limit, so the page can ask just after it (re-test 9 Dec: a stopped portal showed
+    # 2-7 s late, waiting for the next 1-5 s poll)
+    soonest: float | None = None
     for sid in sources:
         state = progress.get(sid)
         started = times.get(sid, {}).get("limit_from", times.get(sid, {}).get("start"))
@@ -1205,6 +1223,8 @@ def _check_time_limits(job: SearchJob, sources: dict[str, dict[str, str]], now: 
         budget = first_page_budget(sid, phrases) if state == "loading" else full_list_budget(sid, phrases)
         grace = job.meta.setdefault("_grace", {})
         if waited <= budget + grace.get(sid, 0.0):
+            left = budget + grace.get(sid, 0.0) - waited
+            soonest = left if soonest is None else min(soonest, left)
             continue
         if AUTO_RETRY and AUTO_GRACE_CAP_SEC > 0 and sid not in grace and sid not in QUICK_PORTALS:
             grace[sid] = min(budget, AUTO_GRACE_CAP_SEC)
@@ -1221,6 +1241,7 @@ def _check_time_limits(job: SearchJob, sources: dict[str, dict[str, str]], now: 
                 job, sources, sid, waited,
                 f"stopped loading after the first {have} result{'' if have == 1 else 's'}" if have else "did not respond in time",
             )
+    job.meta["_next_limit_at"] = None if soonest is None else now + soonest
 
 
 def _watch_job(job: SearchJob, sources: dict[str, dict[str, str]]) -> None:
@@ -1388,6 +1409,9 @@ def job_snapshot(job: SearchJob) -> tuple[list[dict[str, Any]], dict[str, Any], 
         # empty: without that, rows that arrived after "finished" never reached the screen (629 shown, 1,179 held).
         late = set() if job.cancelled else (job.meta.get("_gave_up", set()) & job.meta.get("_working", set())) - job.cancelled_sources
         meta["late_pending"] = sorted(late)
+        nxt = job.meta.get("_next_limit_at")
+        if nxt is not None and job.status == "loading":
+            meta["next_limit_in_sec"] = round(max(0.0, nxt - time.monotonic()), 2)
         status = job.status
     # The same tender on two portals is linked, so a stale "Closed" on one shows the other's later date (A1).
     from etenders_scraper.sources.notice_links import link_same_tender

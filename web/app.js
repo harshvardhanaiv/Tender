@@ -100,6 +100,20 @@ window.fetch = async function (...args) {
   }
   return response;
 };
+// Re-test 9 Dec: 1-3 × 403 on /api/user-prefs per fresh session. A page closed (or left) before its first write had
+// no token yet, and the save sent on the way out went with none. The token is now read as the page starts, and a save
+// on the way out without one is kept for the next page (below, flushPendingPrefs).
+const _UNSENT_PREFS = "tf_unsent_prefs";
+if (typeof location !== "undefined" && !/\/login(\.html)?$/.test(location.pathname)) {
+  _loadCsrf().then(() => {
+    if (!_csrfFresh) return;
+    let kept = null;
+    try { kept = JSON.parse(localStorage.getItem(_UNSENT_PREFS) || "null"); localStorage.removeItem(_UNSENT_PREFS); } catch { kept = null; }
+    if (kept && typeof kept === "object" && Object.keys(kept).length) {
+      window.fetch("/api/user-prefs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prefs: kept }) }).catch(() => {});
+    }
+  });
+}
 
 let _sessionRedirecting = false;
 // Send the reader to sign in, once, and leave a note the sign-in page shows ("Your session expired...").
@@ -536,6 +550,20 @@ function toggleRailCollapsed() {
   try { localStorage.setItem(LS_RAIL_COLLAPSED, next ? "1" : "0"); } catch (e) {}
 }
 
+// Small screens: ☰ shows the menu with its labels; choosing a page, Escape or a tap outside closes it
+(function initRailMenu() {
+  const btn = $("btnRailMenu");
+  if (!btn) return;
+  const set = (on) => { document.body.classList.toggle("tf-rail-open", on); btn.setAttribute("aria-expanded", on ? "true" : "false"); };
+  btn.addEventListener("click", (e) => { e.stopPropagation(); set(!document.body.classList.contains("tf-rail-open")); });
+  document.addEventListener("click", (e) => {
+    if (!document.body.classList.contains("tf-rail-open")) return;
+    const inRail = e.target instanceof Element && e.target.closest(".tf-rail");
+    if (!inRail || e.target.closest(".tf-nav")) set(false);
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") set(false); });
+})();
+
 (function initRailCollapsed() {
   let saved = "0";
   try { saved = localStorage.getItem(LS_RAIL_COLLAPSED) || "0"; } catch (e) {}
@@ -548,7 +576,7 @@ function toggleRailCollapsed() {
 let _prefsSaveTimer = null;
 let _pendingPrefs = {};
 
-function flushPendingPrefs() {
+function flushPendingPrefs(e) {
   if (!state.username || Object.keys(_pendingPrefs).length === 0) return;
   const csrf = _csrfToken || sessionStorage.getItem("tf_csrf") || "";
   const toSend = { ..._pendingPrefs };
@@ -556,6 +584,14 @@ function flushPendingPrefs() {
   if (_prefsSaveTimer) {
     clearTimeout(_prefsSaveTimer);
     _prefsSaveTimer = null;
+  }
+  // Leaving the page before its token arrived: no request could wait for it, so the save goes with the next page
+  if (e && (e.type === "pagehide" || e.type === "beforeunload") && !_csrfFresh) {
+    try {
+      const kept = JSON.parse(localStorage.getItem(_UNSENT_PREFS) || "{}") || {};
+      localStorage.setItem(_UNSENT_PREFS, JSON.stringify({ ...kept, ...toSend }));
+    } catch { /* storage blocked */ }
+    return;
   }
   try {
     const payload = JSON.stringify({ prefs: toSend, csrf_token: csrf });
@@ -2244,7 +2280,7 @@ function syncSaveSearchButtonStates() {
       btn.style.pointerEvents = "none";
       btn.title = "Run a search first to enable Save search";
       btn.classList.remove("btn--save-search-active", "active");
-      setLabel("☆ Save search");
+      setLabel(t("btn_save_search"));
     } else {
       btn.disabled = false;
       btn.style.opacity = "1";
@@ -2255,7 +2291,7 @@ function syncSaveSearchButtonStates() {
         btn.classList.add("btn--save-search-active", "active");
         btn.title = "Click to remove from saved search presets";
       } else {
-        setLabel("☆ Save search");
+        setLabel(t("btn_save_search"));
         btn.classList.remove("btn--save-search-active", "active");
         btn.title = "Save this filter preset for quick access";
       }
@@ -4142,6 +4178,17 @@ function updateSourceErrors() {
   el.innerHTML = html;
 }
 
+// Re-test 9 Dec (bug 3): the note counted only notices placed elsewhere, so it was unclear what happened to the ones that
+// state no location. They are said apart: kept in the list, or hidden by "Hide notices with location not stated".
+function countyUnstatedSentence(cf) {
+  const u = Number(cf && cf.unstated_total) || 0;
+  if (!u) return "";
+  const hidden = Number(state.unstatedHidden) || 0;
+  const what = `${u.toLocaleString()} notice${u === 1 ? "" : "s"} with no location stated`;
+  return hidden > 0
+    ? ` ${what} ${u === 1 ? "is" : "are"} hidden as well, by “Hide notices with location not stated”.`
+    : ` ${what} ${u === 1 ? "is" : "are"} kept in the list, as ${u === 1 ? "it" : "they"} may be in your area.`;
+}
 // Says how many results the county filter is hiding, per portal. Without it a portal that
 // finished with rows looks like it returned nothing (Round 26: "ProContract never arrived").
 function updateCountyFilterNote() {
@@ -4160,8 +4207,8 @@ function updateCountyFilterNote() {
   const n = cf.hidden_total;
   el.innerHTML =
     `<strong>${n.toLocaleString()} result${n === 1 ? "" : "s"} hidden by your county filter</strong> (${breakdown}). ` +
-    `A notice is kept only when it names a place in your ${cf.counties} selected ${cf.counties === 1 ? "county" : "counties"}; ` +
-    `widen or clear the County filter to see the rest.`;
+    `These name places outside your ${cf.counties} selected ${cf.counties === 1 ? "county" : "counties"}; ` +
+    `widen or clear the County filter to see them.` + countyUnstatedSentence(cf);
   el.classList.remove("hidden");
 }
 
@@ -8229,10 +8276,10 @@ function renderEmptyState(container, asCard) {
   // from one button instead of having to guess which single word to try first.
   const allTerms = suggested.slice(0, 3).join(", ");
   const profileCta = suggested.length > 1
-    ? `<button type="button" class="btn btn--primary" style="margin:16px 0 4px;padding:10px 22px;font-size:14px" data-suggested-search="${esc(allTerms)}" data-profile-name="${esc((getActiveProfile() || {}).name || "")}">Find tenders for ${esc((getActiveProfile() || {}).name || "my profile")}</button><div style="font-size:12px;color:var(--muted,#64748b)">Searches ${esc(allTerms)} across your selected portals. Results appear as each portal answers.</div>`
+    ? `<button type="button" class="btn btn--primary" style="margin:16px 0 4px;padding:10px 22px;font-size:14px" data-suggested-search="${esc(allTerms)}" data-profile-name="${esc((getActiveProfile() || {}).name || "")}">${esc(tl("find_tenders_for", { name: (getActiveProfile() || {}).name || "my profile" }))}</button><div style="font-size:12px;color:var(--muted,#64748b)">${esc(tl("find_tenders_note", { terms: allTerms }))}</div>`
     : "";
   const suggestedHtml = suggested.length
-    ? `${profileCta}<div class="empty-state__suggest" style="margin-top:16px"><div style="font-size:12px;color:var(--muted,#64748b);margin-bottom:8px">${suggested.length > 1 ? "Or try one word" : `Tenders for ${esc((getActiveProfile() || {}).name || "your profile")}: start with`}</div>${suggested.map((w) => `<button type="button" class="btn btn--sm" style="margin:0 4px 4px 0" data-suggested-search="${esc(w)}" data-profile-name="${esc((getActiveProfile() || {}).name || "")}">${esc(w)}</button>`).join("")}</div>`
+    ? `${profileCta}<div class="empty-state__suggest" style="margin-top:16px"><div style="font-size:12px;color:var(--muted,#64748b);margin-bottom:8px">${suggested.length > 1 ? esc(t("or_try_one_word")) : esc(tl("tenders_for_start", { name: (getActiveProfile() || {}).name || "your profile" }))}</div>${suggested.map((w) => `<button type="button" class="btn btn--sm" style="margin:0 4px 4px 0" data-suggested-search="${esc(w)}" data-profile-name="${esc((getActiveProfile() || {}).name || "")}">${esc(w)}</button>`).join("")}</div>`
     : "";
 
   const html = `
@@ -10885,6 +10932,13 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
       const untilLimit = _searchStartedAt + limitMs + 300 - Date.now();
       if (untilLimit > 0 && untilLimit < pollDelayMs) pollDelayMs = untilLimit;
     }
+    // The server says when its next portal reaches the limit (its clock, not ours: a portal asked late, or a Retry,
+    // has its own). Ask just after its half-second check has run.
+    const nextLimit = Number(state.meta?.next_limit_in_sec);
+    if (Number.isFinite(nextLimit) && nextLimit >= 0) {
+      const at = Math.round(nextLimit * 1000) + 650;
+      if (at < pollDelayMs) pollDelayMs = Math.max(250, at);
+    }
     state.pollTimer = setTimeout(() => pollSearchProgress(), pollDelayMs);
   } else {
     stopSearchPoll();
@@ -11036,7 +11090,7 @@ function updateSearchProgressUI() {
       const searchedIds = new Set(portalList.map((p) => p.id));
       const inSearch = searchedIds.size ? state.rows.filter((r) => searchedIds.has(r.source)).length : state.rows.length;
       const beforeFilters = "";
-      const shownText = `${shownCount.toLocaleString()} tender${shownCount === 1 ? "" : "s"}`;
+      const shownText = tl(shownCount === 1 ? "n_tender" : "n_tenders", { n: shownCount.toLocaleString() });
 
       const errors = state.meta?.errors || {};
       const progressMap = state.meta?.source_progress || {};
@@ -11062,7 +11116,7 @@ function updateSearchProgressUI() {
           }
         }, 5000);
       } else {
-        textEl.innerHTML = `✓ Search complete — ${shownText} found${beforeFilters}`;
+        textEl.innerHTML = `✓ ${esc(tl("search_complete", { n: shownText }))}${beforeFilters}`;
         setTimeout(() => {
           if (state.searchPhase === "complete") {
             track.classList.add("hidden");
@@ -11107,18 +11161,22 @@ function updateSearchProgressUI() {
   if (state.searchPhase === "stopped") {
     if (btnPause) btnPause.disabled = true;
     // Resume asks the stopped portals again (UI test 9 Dec: it stayed disabled after Stop)
-    const stoppedIds = Object.entries(state.meta?.source_progress || {}).filter(([, v]) => v === "stopped").map(([k]) => k);
+    // Re-test 9 Dec: until the server's answer to Stop arrives, the portals still running read as finished
+    // ("7 of 7 portals finished" for 2 s). A portal not settled when Stop was pressed is a stopped one.
+    const stoppedIds = [...new Set([
+      ...Object.entries(state.meta?.source_progress || {}).filter(([, v]) => v === "stopped").map(([k]) => k),
+      ...loadingSources])];
     if (btnResume) btnResume.disabled = !stoppedIds.length;
     if (btnStop) btnStop.disabled = true;
     const finished = Math.max(0, allPortals - stoppedIds.length);
-    const detailText = `${finished} of ${allPortals} portals finished${stoppedIds.length ? `, ${stoppedIds.length} stopped` : ""}`;
-    textEl.innerHTML = `<span class="search-progress-state search-progress-state--stopped">Search stopped</span> — ${detailText}`;
+    const detailText = tl("portals_finished", { n: finished, m: allPortals }) + (stoppedIds.length ? ", " + tl("portals_stopped", { k: stoppedIds.length }) : "");
+    textEl.innerHTML = `<span class="search-progress-state search-progress-state--stopped">${esc(t("search_stopped"))}</span> — ${esc(detailText)}`;
   } else if (state.searchPaused) {
     if (btnPause) btnPause.disabled = true;
     if (btnResume) btnResume.disabled = false;
     if (btnStop) btnStop.disabled = false;
-    const detailText = `${completedCount} of ${allPortals} portals finished`;
-    textEl.innerHTML = `<span class="search-progress-state search-progress-state--paused">Search paused</span> — ${detailText}`;
+    const detailText = tl("portals_finished", { n: completedCount, m: allPortals });
+    textEl.innerHTML = `<span class="search-progress-state search-progress-state--paused">${esc(t("search_paused"))}</span> — ${esc(detailText)}`;
   } else {
     if (btnPause) btnPause.disabled = false;
     if (btnResume) btnResume.disabled = true;
@@ -11853,10 +11911,18 @@ function tenderPackHtml(pack) {
 async function _checkPortalDocs(source, rid, docRow, detailUrl = "") {
   try {
     const query = detailUrl ? `?detail_url=${encodeURIComponent(detailUrl)}` : "";
-    const res = await fetch(`/api/tender-docs/${encodeURIComponent(source)}/${encodeURIComponent(rid)}${query}`);
+    // Re-test 9 Dec: a run reopened from History kept "Checking for tender documents on portal…" for good. The id
+    // there can be a number on one row and text on the other (the answer was thrown away as "another tender"),
+    // and a portal that never answers left the line up: it now gives up after 40 s.
+    const ctl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), 40000) : null;
+    let res;
+    try {
+      res = await fetch(`/api/tender-docs/${encodeURIComponent(source)}/${encodeURIComponent(rid)}${query}`, ctl ? { signal: ctl.signal } : {});
+    } finally { if (timer) clearTimeout(timer); }
     const data = await res.json();
     // The user may have opened another tender while this one was being read
-    if (!_analyseRow || (_analyseRow.resource_id || "") !== rid) return;
+    if (!_analyseRow || String(_analyseRow.resource_id || "") !== String(rid) || !docRow.querySelector(".doc-status-loading")) return;
     if (data.pack) {
       docRow.innerHTML = tenderPackHtml(data.pack);
       return;
@@ -11872,7 +11938,7 @@ async function _checkPortalDocs(source, rid, docRow, detailUrl = "") {
       docRow.innerHTML = `<span class="doc-status-found">📋 ${data.count} tender document${data.count > 1 ? "s" : ""} found — will be read automatically:</span><div class="file-list" style="margin-top:6px">${names}</div>`;
     }
   } catch {
-    docRow.classList.add("hidden");
+    if (docRow.querySelector(".doc-status-loading")) docRow.classList.add("hidden");
   }
 }
 
@@ -14377,6 +14443,8 @@ $("btnResetDate")?.addEventListener("click", () => {
 // "N closed matches hidden. Show them": a link beside the Opportunities / Awards boxes, only when something is hidden.
 // With a county chosen, notices that name no place are hidden by default: say how many, and show them on a click.
 function renderUnstatedHiddenHint(n) {
+  // the county note says whether these are hidden or kept, so it follows each change
+  Promise.resolve().then(() => { try { updateCountyFilterNote(); } catch (_) { /* no note on this page */ } });
   let el = document.getElementById("unstatedHiddenHint");
   const anchor = $("resultsGrid");
   if (!n || !anchor) { if (el) el.remove(); return; }
@@ -16259,11 +16327,17 @@ async function executeProposalTask(task) {
       let gate = {};
       try { gate = await res.json(); } catch (_) { gate = {}; }
       if (gate && gate.gate === "confirm") {
-        if (window.confirm((gate.message || "This draft may not be worth it.") + "\n\nDraft it anyway? Credits are only charged if you continue.")) {
+        // Re-test 9 Dec (new bug 11): a browser confirm() box was easy to miss (and is closed unanswered by test tools),
+        // so a No-bid looked like a dead end. The page's own dialog names both choices.
+        const msg = (gate.message || "This draft may not be worth it.") + "\n\nDraft it anyway? Credits are only charged if you continue.";
+        const go = typeof window.showConfirm === "function"
+          ? await window.showConfirm(msg, "Bid anyway?", { okText: "Draft anyway", cancelText: "Don't draft", danger: false })
+          : window.confirm(msg);
+        if (go) {
           task.confirm_draft = true;
           return executeProposalTask(task);
         }
-        throw new Error("Draft cancelled. Nothing was charged. " + (gate.message || ""));
+        throw new Error("Draft cancelled. Nothing was charged. " + (gate.message || "") + " To draft it anyway, press Generate again and choose Draft anyway.");
       }
     }
 
@@ -19472,8 +19546,35 @@ $("bidCompanyProfileSelect")?.addEventListener("change", (e) => {
     updateBidStepSummary(2);
   }
 });
+// Re-test 9 Dec (new bug 1): on Summary / Clarifications the company changed at once, with the work on screen made for
+// the other one, and the tender's saved company changed with it. Now the same one question as on Bid response.
+function analyseWorkOnScreen() {
+  const body = $("modalBody");
+  if (!body) return false;
+  const summary = $("btnReRunSummary") && !$("btnReRunSummary").classList.contains("hidden");
+  return Boolean(summary || body.querySelector(_CLAR_EXPORT_SEL));
+}
+function confirmedAnalyseCompanyChange(select, val) {
+  if (!_analyseRow || !val || val === "__add_new__") return true;
+  const key = rowKey(_analyseRow);
+  const prev = rememberedBidProfile(key);
+  if (!prev || prev === String(val) || !analyseWorkOnScreen()) return true;
+  if (select.dataset.confirmed === String(val)) { delete select.dataset.confirmed; return true; }
+  select.value = prev;
+  const nameOf = (id) => (state.companyProfiles || []).find((p) => String(p.id) === String(id))?.name || "the other company";
+  window.showConfirm(`The work on screen was made for ${nameOf(prev)}. Change this tender to ${nameOf(val)}? `
+    + `What was made for ${nameOf(prev)} stays in History; run it again to get it for ${nameOf(val)}.`,
+  "Change company", { okText: "Change company", cancelText: "Keep current company" }).then((ok) => {
+    if (!ok || !_analyseRow || rowKey(_analyseRow) !== key) return;
+    select.value = String(val);
+    select.dataset.confirmed = String(val);
+    select.dispatchEvent(new Event("change"));
+  });
+  return false;
+}
 $("analyseCompanyProfileSelect")?.addEventListener("change", (e) => {
   const val = e.target.value;
+  if (!confirmedAnalyseCompanyChange(e.target, val)) return;
   if (_analyseRow && val && val !== "__add_new__") rememberBidProfile(rowKey(_analyseRow), val);
   if (val === "__add_new__") {
     if (state.activeProfileId) {
@@ -25004,18 +25105,18 @@ function closeSupplierIntelligenceModal() {
 }
 
 // The page's state lives in the address (/suppliers?q=serco, /suppliers/<id>) so a reload, a bookmark or a shared link returns to it.
-const SUPPLIERS_TITLE = "Suppliers · TenderFlow";
+const SUPPLIERS_TITLE_EN = "Suppliers · TenderFlow";
 let _supplierPrevTitle = "";
 let _supplierAddressQuery = null;
 function setSupplierAddress(query, supplierId) {
   try {
     if (query === null) {  // leaving the page: back to the address and title it was opened from
       if (/^\/suppliers(\/|$)/.test(location.pathname)) history.replaceState(null, "", "/");
-      if (document.title === SUPPLIERS_TITLE) document.title = _supplierPrevTitle || "Tender search";
+      if (document.title === localTitle(SUPPLIERS_TITLE_EN, "nav_supplier_intelligence")) document.title = _supplierPrevTitle || searchPageTitle();
       return;
     }
-    if (document.title !== SUPPLIERS_TITLE) _supplierPrevTitle = document.title;
-    document.title = SUPPLIERS_TITLE;
+    if (document.title !== localTitle(SUPPLIERS_TITLE_EN, "nav_supplier_intelligence")) _supplierPrevTitle = document.title;
+    document.title = localTitle(SUPPLIERS_TITLE_EN, "nav_supplier_intelligence");
     _supplierAddressQuery = query;
     // the selected supplier is in the address too (?id=), so one profile can be bookmarked or shared (Re-test 3 SN8)
     const parts = [];
@@ -25057,6 +25158,23 @@ const SECTION_ROUTES = [
   { path: "/aiv", title: "AIV Dashboard · TenderFlow", modal: "aivDashboardModal", button: "btnAivDashboard" },
   { path: "/saved-searches", title: "Saved searches · TenderFlow", modal: "savedSearchesModal", button: "btnManageSavedSearches" },
 ];
+// Section tab titles in the page's language (re-test 9 Dec: "Pipeline · TenderFlow", "History · TenderFlow" stayed English
+// on the French page). English keeps the titles exactly as they were.
+const SECTION_TITLE_KEYS = {
+  "/growth": "nav_growth_studio", "/answers": "nav_answer_bank", "/documents": "nav_documents", "/history": "menu_history",
+  "/pipeline": "nav_pipeline", "/profiles": "nav_company_profiles", "/account": "menu_profile", "/billing": "nav_billing",
+  "/connections": "nav_connected_apps", "/aiv": "nav_aiv_dashboard", "/saved-searches": "saved_searches",
+};
+function localTitle(enTitle, key) {
+  if (!key || !state || !state.lang || state.lang === "en" || typeof t !== "function") return enTitle;
+  const v = t(key);
+  return v && v !== key ? v + " · TenderFlow" : enTitle;
+}
+window.localTitle = localTitle; // team.js titles its panels the same way
+SECTION_ROUTES.forEach((r) => {
+  const en = r.title;
+  Object.defineProperty(r, "title", { get: () => localTitle(en, SECTION_TITLE_KEYS[r.path]), enumerable: true });
+});
 const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|documents|history|pipeline|profiles|account|billing|connections|aiv|saved-searches|buyer-workspace)(\/|$)/;
 (function wireSectionRoutes() {
   let prevTitle = "";
@@ -25100,7 +25218,9 @@ const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|do
     }
     // Connected apps is a "cx-overlay", not a "modal-overlay": it counts as open too
     function anyOpen() {
-      return Boolean(document.querySelector(".modal-overlay:not(.hidden)"))
+      // Team and Integrations (team.js) are ".tm-ov" overlays with their own title (re-test 9 Dec: closing the page
+      // left behind reset their title to "Tender search")
+      return Boolean(document.querySelector(".modal-overlay:not(.hidden), .tm-ov"))
         || SECTION_ROUTES.some((x) => { const m = document.getElementById(x.modal); return m && !m.classList.contains("hidden"); });
     }
     function settle() {
@@ -25108,7 +25228,7 @@ const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|do
       // one) goes back to the search page's, and a section address is released.
       if (!anyOpen()) {
         try {
-          if (/ · TenderFlow$/.test(document.title) && document.title !== "Tender search") document.title = "Tender search";
+          if (/ · TenderFlow$/.test(document.title) && document.title !== searchPageTitle()) document.title = searchPageTitle();
           if (SECTION_ROUTES.some((x) => x.path === location.pathname)) history.replaceState(null, "", "/");
         } catch (_) { /* no history */ }
       }
@@ -25119,7 +25239,7 @@ const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|do
       if (anyOpen()) return;
       try {
         history.replaceState(null, "", "/");
-        if (document.title === r.title) document.title = prevTitle || "Tender search";
+        if (document.title === r.title) document.title = prevTitle || searchPageTitle();
       } catch (_) { /* no history */ }
     }
     document.querySelectorAll(".modal-overlay").forEach((el) => {
@@ -28155,17 +28275,17 @@ function closeBuyerIntelligenceModal() {
 }
 
 // The page's state lives in the address (/buyers?q=leeds) so a reload, a bookmark or a shared link returns to it.
-const BUYERS_TITLE = "Buyer intelligence · TenderFlow";
+const BUYERS_TITLE_EN = "Buyer intelligence · TenderFlow";
 let _buyerPrevTitle = "";
 function setBuyerAddress(query) {
   try {
     if (query === null) {
       if (/^\/buyers\/?$/.test(location.pathname)) history.replaceState(null, "", "/");
-      if (document.title === BUYERS_TITLE) document.title = _buyerPrevTitle || "Tender search";
+      if (document.title === localTitle(BUYERS_TITLE_EN, "nav_buyer_intelligence")) document.title = _buyerPrevTitle || searchPageTitle();
       return;
     }
-    if (document.title !== BUYERS_TITLE) _buyerPrevTitle = document.title;
-    document.title = BUYERS_TITLE;
+    if (document.title !== localTitle(BUYERS_TITLE_EN, "nav_buyer_intelligence")) _buyerPrevTitle = document.title;
+    document.title = localTitle(BUYERS_TITLE_EN, "nav_buyer_intelligence");
     history.replaceState(null, "", "/buyers" + (query ? "?q=" + encodeURIComponent(query) : ""));
   } catch (_) { /* no history */ }
 }
@@ -30309,7 +30429,19 @@ function t(key) {
   return dict[key] || key;
 }
 
+// A translated line with {name} slots filled in; English when the key is missing
+function tl(key, vars) {
+  let out = t(key);
+  for (const [k, v] of Object.entries(vars || {})) out = out.split("{" + k + "}").join(String(v));
+  return out;
+}
+// The search page's tab title, in the page's language (re-test 9 Dec: the French page kept "Tender search")
+function searchPageTitle() {
+  return t("brand_title") || "Tender search";
+}
 function translatePage() {
+  const all = Object.values(window.I18N_TRANSLATIONS || {}).map((d) => d && d.brand_title).filter(Boolean);
+  if (all.includes(document.title) || document.title === "Tender search") document.title = searchPageTitle();
   const elements = document.querySelectorAll("[data-i18n]");
   elements.forEach((el) => {
     const key = el.getAttribute("data-i18n");
@@ -30428,6 +30560,9 @@ function setLanguage(lang) {
   translatePage();
 
   // Re-run dynamic translations
+  try { if (state.jobId || state.searchPhase) updateSearchProgressUI(); } catch (_) { /* banner not on screen */ }
+  try { if (typeof updateResultSelectionUI === "function") updateResultSelectionUI(); } catch (_) { /* no results yet */ }
+  try { window.dispatchEvent(new Event("tf:lang")); } catch (_) { /* chips refresh on the next click */ }
   updateSearchPanelSummary();
   updateFiltersPanelSummary();
   if (typeof updateActiveSearchKeywordBadge === "function") updateActiveSearchKeywordBadge();
@@ -33357,7 +33492,7 @@ function updateResultSelectionUI(shownRows) {
     all.title = all.checked ? "Untick every tender in this list" : `Tick all ${shown.length} tenders in this list (for Export)`;
   }
   const btn = $("btnExportResults");
-  if (btn) btn.textContent = ticked ? `⬇ Export (${ticked} selected)` : "⬇ Export";
+  if (btn) btn.textContent = ticked ? tl("export_selected", { n: ticked }) : t("btn_export");
 }
 
 function exportResults(which) {
