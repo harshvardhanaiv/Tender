@@ -6921,7 +6921,15 @@ function queryAlternatives(query) {
 function _queryAlternatives(query) {
   return joinAbbrev(splitQueryOperators(query).text.toLowerCase())
     .split(/[,;|]+/)
-    .map((part) => part.split(/[^a-z0-9]+/).filter((w) => w.length >= 2 && !QUERY_STOPWORDS.has(w)).map(queryWordStem))
+    .map((part) => {
+      const all = part.split(/[^a-z0-9]+/).filter((w) => w.length >= 2);
+      const kept = all.filter((w) => !QUERY_STOPWORDS.has(w));
+      // A term made only of ignored words ("services" in "construction, services, analytics") is still what the reader
+      // asked for: it is matched as typed. It was dropped, so its rows were removed from the list while the term chip
+      // counted them as "+2,193 hidden" with no filter on (live, 9 Dec). "of" / "and" on their own stay ignored.
+      if (!kept.length && all.some((w) => w.length >= 4)) return all.filter((w) => w.length >= 3).map(queryWordStem);
+      return kept.map(queryWordStem);
+    })
     .filter((words) => words.length);
 }
 

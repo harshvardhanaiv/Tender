@@ -218,6 +218,14 @@ def test_remaining_page_items():
     assert '"/api/auth/logout"' in read("server.py")
 
 
+
+def test_a_comma_term_made_of_an_ignored_word_is_still_matched():
+    # live 9 Dec: "construction, services, intelligence, analytics" showed "services 847 +2,193 hidden" with no filter
+    # on: "services" is an ignored word, so the page dropped the rows it was the only match for
+    app = read("web/app.js")
+    assert "if (!kept.length && all.some((w) => w.length >= 4)) return all.filter((w) => w.length >= 3).map(queryWordStem);" in app
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
