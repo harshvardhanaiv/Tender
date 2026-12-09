@@ -228,9 +228,6 @@ body.tf-shell .results-total__sub { white-space: normal; overflow: visible; line
 
 /* M2 (9 Dec): clarifications made for another company */
 .clar-company-stale { margin: 0 0 12px; padding: 10px 14px; border: 1px solid #f59e0b; background: #fffbeb; color: #92400e; border-radius: 8px; font-size: 13px; font-weight: 600; }
-.analysis-other-company #btnCopyQuestionnaire, .analysis-other-company #btnDownloadQuestionnaire, .analysis-other-company #btnCopyAssumptions,
-.analysis-other-company #btnClarCopyEmail, .analysis-other-company #btnClarMailto, .analysis-other-company #btnClarMarkSent,
-.analysis-other-company [data-clar-copy-portal], .analysis-other-company a[href*='/clarification-log'] { opacity: .45; cursor: not-allowed; }
 
 /* B6 (9 Dec): the buyer's clarification answers on the bid page */
 .bid-clar-answers { margin: 8px 16px; padding: 8px 12px; border: 1px solid #bfdbfe; background: #eff6ff; border-radius: 8px; font-size: 13px; }
@@ -247,3 +244,53 @@ body.tf-shell .results-total__sub { white-space: normal; overflow: visible; line
 .possible-dups ul { margin: 8px 0 0; padding-left: 18px; }
 .possible-dups li { margin-bottom: 6px; }
 .possible-dups__meta, .possible-dups__why { color: var(--text-muted, #6b7280); font-size: 12px; }
+
+/* Clarifications made clearer (9 Dec re-test): three numbered steps, a readable email, working copy buttons */
+body.tf-shell #analyseModal .modal__body .clar-step, #modalBody .clar-step { display: flex; align-items: center; gap: 10px; margin: 0 0 6px; font-size: 16px; font-weight: 700; color: #0f172a; text-transform: none; letter-spacing: 0; }
+#modalBody a.btn { text-decoration: none; }
+#modalBody .clar-card__label > span:first-child { display: block; }
+#modalBody .clar-step__n { flex: 0 0 26px; height: 26px; border-radius: 50%; background: #1e3a8a; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; }
+#modalBody .clar-step__count { font-size: 12px; font-weight: 700; color: #1e3a8a; background: #e0e7ff; border-radius: 999px; padding: 2px 9px; }
+#modalBody .clar-step__help { margin: 0 0 10px; font-size: 13px; line-height: 1.5; color: #475569; max-width: 860px; }
+#modalBody .clar-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 10px; font-size: 12px; color: #64748b; }
+#modalBody .clar-cards, #modalBody .clar-out { border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px 18px; background: #fff; margin-bottom: 16px; }
+#modalBody .clar-group h4 { margin: 16px 0 8px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #334155; }
+#modalBody .clar-card > summary { gap: 10px; padding: 10px 12px; }
+#modalBody .clar-card > summary:hover { background: #f8fafc; }
+#modalBody .clar-card__q { font-size: 13px; }
+#modalBody .clar-card__chev { color: #94a3b8; font-size: 12px; transition: transform .15s; }
+#modalBody .clar-card[open] .clar-card__chev { transform: rotate(180deg); }
+#modalBody .clar-card__body { padding: 4px 16px 14px 44px; gap: 10px; }
+#modalBody .clar-card__why { display: grid; gap: 5px; padding: 10px 12px; border-radius: 8px; background: #f8fafc; border: 1px solid #e2e8f0; }
+#modalBody .clar-card__h { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: #64748b; }
+#modalBody .clar-card__label .muted { font-weight: 400; }
+#modalBody .clar-out__counts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+#modalBody .clar-count { font-size: 12.5px; padding: 3px 10px; border-radius: 999px; background: #f1f5f9; color: #334155; }
+#modalBody .clar-count--todo { background: #fef3c7; color: #92400e; }
+#modalBody .clar-count--ok { background: #dcfce7; color: #166534; }
+#modalBody .clar-out__tabs { display: flex; gap: 0; border-bottom: 2px solid #e2e8f0; margin: 0 0 14px; }
+#modalBody .clar-out__tab { appearance: none; background: none !important; border: 0 !important; border-bottom: 3px solid transparent !important; margin-bottom: -2px; border-radius: 0 !important; padding: 8px 14px; font-size: 13px; font-weight: 600; color: #64748b !important; cursor: pointer; }
+#modalBody .clar-out__tab:hover { color: #0f172a !important; }
+#modalBody .clar-out__tab.is-active { color: #1e3a8a !important; border-bottom-color: #1e3a8a !important; }
+#modalBody .clar-out__how { margin: 0 0 12px; padding-left: 20px; font-size: 13px; line-height: 1.6; color: #334155; }
+#modalBody .clar-out__actions { margin: 10px 0; }
+#modalBody .clar-out__actions input[type=number] { width: 90px; margin-left: 6px; }
+#modalBody .clar-mail { border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; }
+#modalBody .clar-mail__row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #eef2f7; font-size: 13px; }
+#modalBody .clar-mail__label { flex: 0 0 64px; font-weight: 700; color: #64748b; font-size: 12px; }
+#modalBody .clar-mail__val { flex: 1; min-width: 0; color: #0f172a; word-break: break-word; }
+#modalBody .clar-mail__row--body { justify-content: space-between; border-bottom: 0; }
+#modalBody .clar-mail__body { margin: 0; border: 0 !important; border-top: 1px solid #eef2f7 !important; border-radius: 0 !important; max-height: 420px; overflow: auto; white-space: pre-wrap; font-family: inherit; font-size: 13px; line-height: 1.55; }
+#modalBody .clar-mail--off .clar-mail__row { display: none; }
+#modalBody .clar-mail--off .clar-mail__body { border-top: 0 !important; color: #64748b; }
+#modalBody .clar-portal-msg .draft-box { white-space: pre-wrap; font-family: inherit; font-size: 13px; }
+#modalBody .btn.is-copied { background: #dcfce7 !important; border-color: #86efac !important; color: #166534 !important; }
+#modalBody .clar-answers-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+#modalBody .clar-answers-ways > div { border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 12px; font-size: 13px; }
+#modalBody .clar-answers-ways p { margin: 4px 0 8px; color: #475569; }
+@media (max-width: 640px) {
+  #modalBody .clar-card__body { padding-left: 12px; }
+  #modalBody .clar-card > summary { flex-wrap: wrap; }
+  #modalBody .clar-card__q { flex-basis: 100%; order: 9; white-space: normal; }
+  #modalBody .clar-out__tab { padding: 8px 10px; font-size: 12.5px; }
+}

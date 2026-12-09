@@ -12582,7 +12582,7 @@ function isClarCardRun(a) {
   return qs.length > 0 && qs.every(q => q && q.ref);
 }
 
-const CLAR_STATUS = { draft: "Draft", sent: "Sent", answered: "Answered" };
+const CLAR_STATUS = { draft: "Not sent", sent: "Sent", answered: "Answered" };
 
 function fmtClarDate(iso) {
   const d = new Date(String(iso) + "T12:00:00");
@@ -12592,7 +12592,7 @@ function fmtClarDate(iso) {
 function clarStatusPill(q) {
   const s = q.status || "draft";
   const when = s === "sent" && q.sent_on ? ` ${fmtClarDate(q.sent_on)}` : s === "answered" && q.answered_on ? ` ${fmtClarDate(q.answered_on)}` : "";
-  return `<span class="clar-status clar-status--${esc(s)}">${CLAR_STATUS[s] || "Draft"}${esc(when)}</span>`;
+  return `<span class="clar-status clar-status--${esc(s)}">${CLAR_STATUS[s] || "Not sent"}${esc(when)}</span>`;
 }
 
 function clarCardHtml(a, q) {
@@ -12603,20 +12603,24 @@ function clarCardHtml(a, q) {
     <summary>
       <input type="checkbox" class="clar-inc" data-ref="${esc(q.ref)}" ${q.include === false ? "" : "checked"} ${ed} title="Include in the email and the log" aria-label="Include ${esc(q.ref)}" />
       <strong class="clar-card__ref">${esc(q.ref)}</strong>
-      <span class="clar-prio clar-prio--${esc(p)}">${esc(q.priority || "Medium")}</span>
-      ${q.send_first ? `<span class="clar-send-first">Send first</span>` : ""}
+      <span class="clar-prio clar-prio--${esc(p)}" title="How much the answer affects your bid">${esc(q.priority || "Medium")}</span>
+      ${q.send_first ? `<span class="clar-send-first" title="One of the most important questions: send it even if time is short">Send first</span>` : ""}
       ${q.origin === "contradiction" ? `<span class="clar-contra">Contradiction</span>` : ""}
       <span class="clar-card__q">${esc(q.question)}</span>
       ${clarStatusPill(q)}
+      <span class="clar-card__chev" aria-hidden="true">▾</span>
     </summary>
     <div class="clar-card__body">
-      <div class="clar-card__src"><strong>${esc(q.reference || "")}</strong>${link}</div>
-      ${q.quote ? `<blockquote class="clar-card__quote">“${esc(q.quote)}”</blockquote>` : ""}
-      ${q.issue ? `<div><strong>Issue:</strong> ${esc(q.issue)}</div>` : ""}
-      ${q.why_it_matters || q.bid_impact ? `<div><strong>Why it matters:</strong> ${esc(q.why_it_matters || q.bid_impact)}</div>` : ""}
-      ${q.assumption_if_unanswered ? `<div><strong>Our assumption if unanswered:</strong> ${esc(q.assumption_if_unanswered)}</div>` : ""}
-      ${q.check ? `<div class="clar-check" title="${esc(q.original_question || "")}">Reworded: the pack partly answers this</div>` : ""}
-      <label class="clar-card__label">Question (edit the wording; the ref stays ${esc(q.ref)})
+      <div class="clar-card__why">
+        <div class="clar-card__h">Why we ask this</div>
+        <div class="clar-card__src">📄 ${esc(q.reference || "Tender documents")}${link}</div>
+        ${q.quote ? `<blockquote class="clar-card__quote">“${esc(q.quote)}”</blockquote>` : ""}
+        ${q.issue ? `<div><strong>The gap:</strong> ${esc(q.issue)}</div>` : ""}
+        ${q.why_it_matters || q.bid_impact ? `<div><strong>Why it matters:</strong> ${esc(q.why_it_matters || q.bid_impact)}</div>` : ""}
+        ${q.assumption_if_unanswered ? `<div><strong>If the buyer does not answer, we assume:</strong> ${esc(q.assumption_if_unanswered)}</div>` : ""}
+        ${q.check ? `<div class="clar-check" title="${esc(q.original_question || "")}">Reworded: the documents partly answer this</div>` : ""}
+      </div>
+      <label class="clar-card__label"><span>The question sent to the buyer <span class="muted">(you can edit it)</span></span>
         <textarea class="clar-edit" data-ref="${esc(q.ref)}" rows="3" ${ed}>${esc(q.question)}</textarea></label>
       <div class="clar-card__track">
         <label>Status
@@ -12625,10 +12629,10 @@ function clarCardHtml(a, q) {
           </select></label>
         <span class="muted clar-card__sent">${q.sent_on ? `Sent ${esc(fmtClarDate(q.sent_on))}${q.batch ? ` (batch ${esc(q.batch)})` : ""}` : ""}</span>
       </div>
-      <label class="clar-card__label">Buyer's answer (paste it here: the question becomes Answered and the answer is used in the Bid response)
+      <label class="clar-card__label"><span>Buyer's answer <span class="muted">(paste it when it arrives: the question becomes Answered and the answer is used in the Bid response)</span></span>
         <textarea class="clar-answer" data-ref="${esc(q.ref)}" rows="2" ${ed} placeholder="Paste the buyer's answer">${esc(q.answer || "")}</textarea></label>
-      <label class="clar-card__label">Impact on our bid
-        <input type="text" class="clar-impact" data-ref="${esc(q.ref)}" value="${esc(q.impact || "")}" ${ed} /></label>
+      <label class="clar-card__label"><span>What this changes in our bid <span class="muted">(optional)</span></span>
+        <input type="text" class="clar-impact" data-ref="${esc(q.ref)}" value="${esc(q.impact || "")}" ${ed} placeholder="e.g. price 140 properties, not 120" /></label>
     </div>
   </details>`;
 }
@@ -12647,14 +12651,16 @@ function clarCardsHtml(a) {
   const closing = a.clarification_window && a.clarification_window.status === "closing";
   const dis = a._id ? "" : "disabled";
   return `<div class="analysis-section clar-cards" id="clarCards">
-    <h3>${a.mode === "assumptions" ? "Questions, kept as assumptions" : "Clarification questions"} (${qs.length})</h3>
-    ${a.answered_check && a.answered_check.dropped ? `<p class="clar-answered-note">${a.answered_check.dropped} question${a.answered_check.dropped === 1 ? " was" : "s were"} dropped because the ${a.answered_check.against_documents ? "tender pack" : "notice"} already answers ${a.answered_check.dropped === 1 ? "it" : "them"}: see "Already answered in the documents" below.</p>` : ""}
+    <h3 class="clar-step"><span class="clar-step__n">1</span> ${a.mode === "assumptions" ? "Questions, kept as assumptions" : "Check the questions"} <span class="clar-step__count">${qs.length}</span></h3>
+    <p class="clar-step__help">These are the points the tender documents leave unclear. <strong>Tick</strong> the ones to send. <strong>Click a question</strong> to see why it is asked, change the wording, or add the buyer's answer later.</p>
+    <p class="clar-legend"><span class="clar-prio clar-prio--critical">Critical</span> <span class="clar-prio clar-prio--high">High</span> <span class="clar-prio clar-prio--medium">Medium</span> how much the answer affects your bid · <span class="clar-send-first">Send first</span> the most important ones</p>
+    ${a.answered_check && a.answered_check.dropped ? `<p class="clar-answered-note">${a.answered_check.dropped} question${a.answered_check.dropped === 1 ? " was" : "s were"} left out because the ${a.answered_check.against_documents ? "tender documents" : "notice"} already answer${a.answered_check.dropped === 1 ? "s" : ""} ${a.answered_check.dropped === 1 ? "it" : "them"}: see "Already answered or asked" under More details.</p>` : ""}
     ${closing ? `<p class="clar-answered-note">Less than 48 hours left: only the "Send first" questions are ticked.</p>` : ""}
     ${a._id ? "" : `<p class="clar-answered-note">This run was not saved, so the cards cannot be edited. Run the analysis again to track the questions.</p>`}
     <div class="clar-cards__bar">
-      <button type="button" class="btn btn--small" data-clar-all="all" ${dis}>Tick all</button>
+      <button type="button" class="btn btn--small" data-clar-all="all" ${dis}>☑ Tick all</button>
       <button type="button" class="btn btn--small" data-clar-all="first" ${dis}>Tick "Send first" only</button>
-      <button type="button" class="btn btn--small" data-clar-expand="1">Expand all</button>
+      <button type="button" class="btn btn--small" data-clar-expand="1">Open all</button>
     </div>
     ${groups.map(g => `<div class="clar-group"><h4>${esc(g.title)}</h4>${g.items.map(q => clarCardHtml(a, q)).join("")}</div>`).join("")}
     ${a.dropped && a.dropped.length ? `<details class="clar-dropped"><summary>Not sent (${a.dropped.length}): no source in the documents, or outside this tender's sector</summary><ul>${a.dropped.map(d => `<li>${esc(d.question)} <span class="muted">(${esc(d.reason)})</span></li>`).join("")}</ul></details>` : ""}
@@ -12664,36 +12670,57 @@ function clarCardsHtml(a) {
 function clarOutputsHtml(a) {
   const dis = a._id ? "" : "disabled";
   return `<div class="analysis-section clar-out" id="clarOutputs">
-    <h3>Send the questions</h3>
-    <p class="clar-packs" id="clarOutCounts">Built from the ticked questions that have not been sent yet.</p>
+    <h3 class="clar-step"><span class="clar-step__n">2</span> Send the questions to the buyer</h3>
+    <p class="clar-step__help">Use the way the tender asks for questions: by email, or as a message on the buyer's portal. Only the <strong>ticked</strong> questions that have <strong>not been sent yet</strong> are included.</p>
+    <p class="clar-out__counts" id="clarOutCounts"></p>
     <div class="clar-out__tabs" role="tablist">
-      <button type="button" class="pill clar-out__tab is-active" data-clar-tab="email">Email</button>
-      <button type="button" class="pill clar-out__tab" data-clar-tab="portal">Portal text</button>
-      <button type="button" class="pill clar-out__tab" data-clar-tab="log">Excel log</button>
-      <button type="button" class="pill clar-out__tab" data-clar-tab="import">Buyer's answers</button>
+      <button type="button" class="clar-out__tab is-active" role="tab" data-clar-tab="email">✉️ By email</button>
+      <button type="button" class="clar-out__tab" role="tab" data-clar-tab="portal">🌐 Portal message</button>
+      <button type="button" class="clar-out__tab" role="tab" data-clar-tab="log">📊 Excel log</button>
     </div>
     <div class="clar-out__pane" data-clar-pane="email">
-      <div class="clar-out__actions">
-        <button type="button" class="btn btn--small" id="btnClarCopyEmail">📋 Copy email</button>
-        <a class="btn btn--small" id="btnClarMailto" href="#" target="_blank" rel="noopener">✉ Open in email app</a>
-        <button type="button" class="btn btn--small btn--primary" id="btnClarMarkSent" ${dis}>Mark the ticked questions as sent</button>
+      <ol class="clar-out__how">
+        <li>Click <strong>Open in email app</strong>, or copy the address, subject and message into a new email.</li>
+        <li>Send it, then click <strong>Mark as sent</strong> so the same questions are not sent twice.</li>
+      </ol>
+      <div class="clar-mail" id="clarMail">
+        <div class="clar-mail__row"><span class="clar-mail__label">To</span><span class="clar-mail__val" id="clarMailTo"></span>
+          <button type="button" class="btn btn--small" data-clar-copy="to">📋 Copy</button></div>
+        <div class="clar-mail__row"><span class="clar-mail__label">Subject</span><span class="clar-mail__val" id="clarMailSubject"></span>
+          <button type="button" class="btn btn--small" data-clar-copy="subject">📋 Copy</button></div>
+        <div class="clar-mail__row clar-mail__row--body"><span class="clar-mail__label">Message</span>
+          <button type="button" class="btn btn--small" id="btnClarCopyEmail" data-clar-copy="body">📋 Copy message</button></div>
+        <div class="draft-box clar-mail__body" id="clarEmailBox">${esc(a.final_draft || "")}</div>
       </div>
-      <div class="draft-box" id="clarEmailBox">${esc(a.final_draft || "")}</div>
+      <div class="clar-out__actions">
+        <a class="btn btn--small btn--primary" id="btnClarMailto" href="#" target="_blank" rel="noopener">✉️ Open in email app</a>
+        <button type="button" class="btn btn--small" id="btnClarMarkSent" ${dis}>✔ Mark as sent</button>
+      </div>
     </div>
     <div class="clar-out__pane hidden" data-clar-pane="portal">
-      <div class="clar-out__actions"><label>Characters per message <input type="number" id="clarPortalLimit" min="300" step="100" value="2000" style="width:90px" /></label>
-        <span class="muted">Check the portal's own limit; long lists are split and the refs kept.</span></div>
+      <ol class="clar-out__how">
+        <li>Open the tender on the buyer's portal and find its messages or clarifications area.</li>
+        <li>Copy each message below and paste it in. Long lists are split to fit the portal; the question numbers stay the same.</li>
+        <li>Then click <strong>Mark as sent</strong>.</li>
+      </ol>
+      <div class="clar-out__actions"><label>Characters allowed per portal message <input type="number" id="clarPortalLimit" min="300" step="100" value="2000" /></label>
+        <button type="button" class="btn btn--small" data-clar-mark-sent ${dis}>✔ Mark as sent</button></div>
       <div id="clarPortalBox"></div>
     </div>
     <div class="clar-out__pane hidden" data-clar-pane="log">
-      <p>The Excel clarification log has 13 columns. TenderFlow fills the first ten (ref to date sent); your bid team fills the buyer's answer, the date answered and the impact on the bid. It holds the ticked questions, whatever their status.</p>
+      <p class="clar-step__help">A spreadsheet of the ticked questions, to share with your bid team and keep track. It has the question details filled in, and empty columns for the buyer's answer, the date answered and the impact on your bid.</p>
       ${a._id ? `<a class="btn btn--small btn--primary" href="/api/analyses/${a._id}/clarification-log.xlsx">📥 Download Excel log</a>` : `<p class="muted">Run the analysis again to download the log.</p>`}
     </div>
-    <div class="clar-out__pane hidden" data-clar-pane="import">
-      <p>Upload the buyer's published clarification log (Excel, CSV, PDF or Word). Its answers are matched to your questions, which become Answered, and are then used in the Bid response. You can also paste an answer into a question card.</p>
-      <input type="file" id="clarImportFile" accept=".xlsx,.xlsm,.csv,.pdf,.docx,.txt" ${dis} />
-      <div id="clarImportResult" class="clar-packs"></div>
+  </div>
+  <div class="analysis-section clar-out" id="clarAnswersStep">
+    <h3 class="clar-step"><span class="clar-step__n">3</span> Add the buyer's answers</h3>
+    <p class="clar-step__help">When the buyer replies, add the answers here. They are matched to your questions, which change to <strong>Answered</strong>, and are used when the Bid response is written.</p>
+    <div class="clar-answers-ways">
+      <div><strong>One answer at a time</strong><p>Open a question above and paste the answer into "Buyer's answer".</p></div>
+      <div><strong>The buyer's whole log</strong><p>Upload the clarification log the buyer published (Excel, CSV, PDF or Word).</p>
+        <input type="file" id="clarImportFile" accept=".xlsx,.xlsm,.csv,.pdf,.docx,.txt" ${dis} /></div>
     </div>
+    <div id="clarImportResult" class="clar-packs"></div>
   </div>`;
 }
 
@@ -12703,25 +12730,81 @@ function renderClarOutputs(out) {
   _clarOut = out;
   const box = $("clarEmailBox");
   if (!box) return;
-  const e = out.email;
+  const e = out.email || {};
+  const none = !e.count;
   box.textContent = e.portal_only
-    ? `The ITT asks for questions through ${e.channel || "the portal"}, not by email: use the Portal text tab.`
-    : e.count ? out.email_text : "No ticked questions are waiting to be sent.";
+    ? `This tender asks for questions through ${e.channel || "the buyer's portal"}, not by email. Use the "Portal message" tab.`
+    : none ? "Nothing to send: every ticked question has been sent already. Tick a question above to add it." : (e.body || "");
+  const mailOn = !e.portal_only && !none;
+  $("clarMail")?.classList.toggle("clar-mail--off", !mailOn);
+  const to = $("clarMailTo");
+  if (to) to.textContent = e.to || "Not stated in the documents: add the buyer's address";
+  const subj = $("clarMailSubject");
+  if (subj) subj.textContent = e.subject || "";
+  document.querySelectorAll('#clarMail [data-clar-copy]').forEach(b => { b.disabled = !mailOn || (b.dataset.clarCopy === "to" && !e.to); });
   const mail = $("btnClarMailto");
   if (mail) {
-    mail.classList.toggle("hidden", !!e.portal_only || !e.count);
-    mail.href = `mailto:${encodeURIComponent(e.to || "")}?subject=${encodeURIComponent(e.subject)}&body=${encodeURIComponent(e.body)}`;
+    mail.classList.toggle("hidden", !mailOn);
+    mail.href = `mailto:${encodeURIComponent(e.to || "")}?subject=${encodeURIComponent(e.subject || "")}&body=${encodeURIComponent(e.body || "")}`;
   }
   const c = out.counts || {};
   const counts = $("clarOutCounts");
-  if (counts) counts.textContent = `${c.ticked || 0} ticked and not yet sent · ${c.sent || 0} sent · ${c.answered || 0} answered · ${c.logged || 0} in the Excel log`;
+  if (counts) counts.innerHTML = [
+    `<span class="clar-count clar-count--todo"><strong>${c.ticked || 0}</strong> to send</span>`,
+    `<span class="clar-count"><strong>${c.sent || 0}</strong> sent</span>`,
+    `<span class="clar-count clar-count--ok"><strong>${c.answered || 0}</strong> answered</span>`,
+  ].join("");
   const portal = $("clarPortalBox");
   if (portal) {
     portal.innerHTML = (out.portal || []).length ? out.portal.map((m, i) => `<div class="clar-portal-msg">
       <div class="clar-out__actions"><strong>Message ${i + 1} of ${out.portal.length}</strong> <span class="muted">${m.length} characters</span>
-      <button type="button" class="btn btn--small" data-clar-copy-portal="${i}">📋 Copy</button></div>
-      <div class="draft-box">${esc(m)}</div></div>`).join("") : `<p class="muted">No ticked questions are waiting to be sent.</p>`;
+      <button type="button" class="btn btn--small" data-clar-copy-portal="${i}">📋 Copy message ${i + 1}</button></div>
+      <div class="draft-box">${esc(m)}</div></div>`).join("") : `<p class="muted">Nothing to send: every ticked question has been sent already.</p>`;
   }
+}
+
+// Copy text, with a fallback for browsers that refuse the Clipboard API (plain http, an unfocused page, Safari
+// after an await). Returns true only when the text really reached the clipboard.
+async function copyText(text) {
+  text = String(text || "");
+  if (!text) return false;
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* try the fallback */ }
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;";
+  const back = document.activeElement;
+  document.body.appendChild(ta);
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+  ta.remove();
+  if (back && typeof back.focus === "function") back.focus({ preventScroll: true });
+  return ok;
+}
+
+// The button says "Copied" for two seconds; on failure the text is selected so Ctrl+C / Cmd+C works.
+async function copyWithFeedback(btn, text, selectEl) {
+  const ok = await copyText(text);
+  if (ok) {
+    if (btn) {
+      if (!btn.dataset.label) btn.dataset.label = btn.innerHTML;
+      btn.innerHTML = "✓ Copied";
+      btn.classList.add("is-copied");
+      clearTimeout(btn._copyTimer);
+      btn._copyTimer = setTimeout(() => { btn.innerHTML = btn.dataset.label; btn.classList.remove("is-copied"); }, 2000);
+    }
+  } else {
+    if (selectEl) {
+      const r = document.createRange(); r.selectNodeContents(selectEl);
+      const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    }
+    _showToast("Your browser blocked copying. The text is selected: press Ctrl+C (Cmd+C on a Mac) to copy it.", "error");
+  }
+  return ok;
 }
 
 async function loadClarOutputs(a) {
@@ -12801,7 +12884,7 @@ document.addEventListener("focusout", (e) => {
 
 document.addEventListener("click", e => {
   const t = e.target;
-  if (!(t instanceof Element) || !t.closest("#clarCards, #clarOutputs")) return;
+  if (!(t instanceof Element) || !t.closest("#clarCards, #clarOutputs, #clarAnswersStep")) return;
   if (t.matches(".clar-inc")) { e.stopPropagation(); return; }  // ticking does not open the card
   const all = t.closest("[data-clar-all]");
   if (all) {
@@ -12823,18 +12906,23 @@ document.addEventListener("click", e => {
     document.querySelectorAll("#clarOutputs [data-clar-pane]").forEach(p => p.classList.toggle("hidden", p.dataset.clarPane !== tab.dataset.clarTab));
     return;
   }
-  if (t.closest("#btnClarCopyEmail") && _clarOut) {
-    if (!_clarOut.email.portal_only) navigator.clipboard?.writeText(_clarOut.email_text);
-    clarToast("Email copied");
+  const copyBtn = t.closest("[data-clar-copy]");
+  if (copyBtn) {
+    const e2 = (_clarOut && _clarOut.email) || {};
+    const k = copyBtn.dataset.clarCopy;
+    const box = $("clarEmailBox");
+    const text = k === "to" ? e2.to : k === "subject" ? e2.subject : (e2.body || (box ? box.textContent : ""));
+    copyWithFeedback(copyBtn, text, k === "body" ? box : copyBtn.previousElementSibling);
     return;
   }
   const portalCopy = t.closest("[data-clar-copy-portal]");
-  if (portalCopy && _clarOut) {
-    navigator.clipboard?.writeText(_clarOut.portal[Number(portalCopy.dataset.clarCopyPortal)] || "");
-    clarToast("Message copied");
+  if (portalCopy) {
+    const i = Number(portalCopy.dataset.clarCopyPortal);
+    const msgBox = portalCopy.closest(".clar-portal-msg")?.querySelector(".draft-box");
+    copyWithFeedback(portalCopy, (_clarOut && _clarOut.portal && _clarOut.portal[i]) || (msgBox ? msgBox.textContent : ""), msgBox);
     return;
   }
-  if (t.closest("#btnClarMarkSent")) {
+  if (t.closest("#btnClarMarkSent, [data-clar-mark-sent]")) {
     const n = _clarOut ? _clarOut.counts.ticked : 0;
     if (!n) { clarToast("No ticked questions are waiting to be sent."); return; }
     if (!confirm(`Mark ${n} ticked question${n === 1 ? "" : "s"} as sent today?`)) return;
@@ -12844,7 +12932,7 @@ document.addEventListener("click", e => {
 
 document.addEventListener("change", async e => {
   const t = e.target;
-  if (!(t instanceof Element) || !t.closest("#clarCards, #clarOutputs")) return;
+  if (!(t instanceof Element) || !t.closest("#clarCards, #clarOutputs, #clarAnswersStep")) return;
   const ref = t.dataset && t.dataset.ref;
   if (t.matches(".clar-inc")) clarSend({ updates: [{ ref, include: t.checked }] });
   else if (t.matches(".clar-status-sel")) clarSend({ updates: [{ ref, status: t.value }] });
@@ -12996,8 +13084,7 @@ function wireQuestionnaireButtons() {
   $("btnCopyAssumptions")?.addEventListener("click", async () => {
     const text = state.lastAnalysis?.assumptions_draft || "";
     if (!text) return;
-    try { await navigator.clipboard.writeText(text); _showToast("Assumptions copied.", "success"); }
-    catch { _showToast("Could not copy: select the text and copy it instead.", "error"); }
+    copyWithFeedback($("btnCopyAssumptions"), text, $("assumptionsBox"));
   });
   $("btnDownloadQuestionnaire")?.addEventListener("click", () => {
     downloadQuestionnaireDoc();
@@ -13029,57 +13116,30 @@ function markAnalysisCompany() {
     note.setAttribute("role", "alert");
     body.prepend(note);
   }
-  note.textContent = `Made for ${other}, not ${now}. Re-run the analysis for ${now} before copying, emailing or downloading: the questions and sign-off name ${other}.`;
+  note.textContent = `These questions were written for ${other}, not ${now}, and the email is signed for ${other}. To use them for ${now}, re-run the analysis with ${now} selected.`;
 }
-const _CLAR_EXPORT_SEL = "#btnCopyQuestionnaire, #btnDownloadQuestionnaire, #btnCopyAssumptions, #btnClarCopyEmail, #btnClarMailto, #btnClarMarkSent, [data-clar-copy-portal], a[href*='/clarification-log']";
-document.addEventListener("click", (e) => {
+const _CLAR_EXPORT_SEL = "#btnCopyQuestionnaire, #btnDownloadQuestionnaire, #btnCopyAssumptions, #btnClarMailto, #btnClarMarkSent, [data-clar-copy], [data-clar-mark-sent], [data-clar-copy-portal], a[href*='/clarification-log']";
+// M2 (9 Dec), softened 9 Dec re-test: copying was blocked outright (greyed buttons and an error) when the run was made
+// for another company, which read as "copy does not work". Now one clear question, asked once per run; on window, in
+// the capture phase, so it runs before every handler that copies or sends.
+window.addEventListener("click", (e) => {
   const t = e.target instanceof Element ? e.target.closest(_CLAR_EXPORT_SEL) : null;
   if (!t || !t.closest("#modalBody")) return;
   const other = analysisMadeForOther();
-  if (!other) return;
+  const a = state.lastAnalysis;
+  if (!other || (a && a._companyConfirmed === other)) return;
+  const now = String($("companyName")?.value || "").trim();
+  if (confirm(`These questions were written for ${other}, and the sign-off names ${other}.\n\nYou have ${now} selected. Use them for ${other} anyway?\n\n(To get questions for ${now}, cancel and re-run the analysis.)`)) {
+    if (a) a._companyConfirmed = other;
+    return;
+  }
   e.preventDefault();
   e.stopImmediatePropagation();
-  _showToast(`This was made for ${other}. Re-run the analysis for ${String($("companyName")?.value || "").trim()} first.`, "error");
 }, true);
 
 async function copyQuestionnaireToClipboard() {
-  if (!_analyseRow || !state.lastAnalysis?.final_draft) return;
-  const text = state.lastAnalysis.final_draft;
-
-  const showSuccess = () => {
-    const btn = $("btnCopyQuestionnaire");
-    if (btn) {
-      const old = btn.textContent;
-      btn.textContent = "✓ Copied!";
-      setTimeout(() => { btn.textContent = old; }, 2000);
-    }
-  };
-
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(showSuccess).catch(() => fallbackCopy(text));
-  } else {
-    await fallbackCopy(text);
-  }
-
-  async function fallbackCopy(str) {
-    const textArea = document.createElement("textarea");
-    textArea.value = str;
-    textArea.style.position = "fixed";
-    textArea.style.top = "0";
-    textArea.style.left = "0";
-    textArea.style.opacity = "0";
-    document.body.appendChild(textArea);
-    textArea.focus();
-    textArea.select();
-    try {
-      const successful = document.execCommand('copy');
-      if (successful) showSuccess();
-      else await showAlert("Failed to copy to clipboard.");
-    } catch (err) {
-      await showAlert("Failed to copy to clipboard.");
-    }
-    document.body.removeChild(textArea);
-  }
+  if (!state.lastAnalysis?.final_draft) return;
+  await copyWithFeedback($("btnCopyQuestionnaire"), state.lastAnalysis.final_draft, $("draftBox"));
 }
 
 async function downloadQuestionnaireDoc() {

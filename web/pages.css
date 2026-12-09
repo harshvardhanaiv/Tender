@@ -840,7 +840,7 @@ body.tf-shell #analyseModal .btn--analyse-run:not(.btn--primary) { background: #
 body.tf-shell #analyseModal .modal__body { padding: 6px 20px 20px !important; overflow-y: auto; flex: 1 1 auto; min-height: 0; border: 0 !important; background: transparent !important; }
 body.tf-shell #analyseModal .modal__body :is(h2, h3, h4) { color: var(--pg-ink); }
 body.tf-shell #analyseModal .modal__body :is(h3, h4) { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--pg-mute); font-weight: 800; }
-body.tf-shell #analyseModal .modal__body :is(.card, .analysis-card, .summary-card, .deep-card, [class*="-card"]) { border-radius: 12px !important; border: 1px solid var(--pg-line) !important; background: var(--pg-field) !important; box-shadow: none !important; }
+body.tf-shell #analyseModal .modal__body :is(.card, .analysis-card, .summary-card, .deep-card, [class*="-card"]):not([class*="clar-card__"]) { border-radius: 12px !important; border: 1px solid var(--pg-line) !important; background: var(--pg-field) !important; box-shadow: none !important; }
 body.tf-shell #analyseModal .modal__body :is(table) { border-radius: 12px; overflow: hidden; border-collapse: separate; border-spacing: 0; border: 1px solid var(--pg-line); }
 body.tf-shell #analyseModal .modal__body :is(th) { background: var(--pg-field); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--pg-mute); }
 body.tf-shell #analyseModal .modal__body :is(button, .btn):not(:disabled) { border-radius: 10px; }
