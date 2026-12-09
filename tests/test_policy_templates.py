@@ -191,6 +191,7 @@ def test_api_generates_saves_and_refunds():
         assert "Jane Smith, Managing Director" in [x.text for x in Document(path).tables[0].columns[1].cells]
         dl = c.get(d["download_url"])
         assert dl.status_code == 200 and len(dl.data) == row[2], "the saved file downloads from Documents"
+        dl.close()  # send_file keeps the file open until the response is closed; Windows then cannot delete it
         assert client(NOPROFILE).get(d["download_url"]).status_code in (403, 404), "another user cannot download it"
         listed = [x for x in c.get("/api/user-documents").get_json()["documents"] if x["id"] == d["id"] and x["type"] == "profile"]
         assert listed and listed[0]["expiry_date"] == d["expiry_date"], "it appears in Documents with its review date"
@@ -248,7 +249,10 @@ def test_api_generates_saves_and_refunds():
         g.close()
         conn.close()
         if path and os.path.exists(path):
-            os.remove(path)
+            try:
+                os.remove(path)
+            except PermissionError:  # Windows: still open somewhere; a leftover test file is harmless
+                print(f"note  could not delete {path}")
 
 
 if __name__ == "__main__":

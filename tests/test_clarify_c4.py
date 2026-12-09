@@ -253,7 +253,7 @@ def test_endpoints():
 def test_bid_response_reads_answers():
     """The bid writer's published clarifications include our answered questions (C4.4)."""
     import server
-    src = open(server.__file__).read()
+    src = open(server.__file__, encoding="utf-8").read()
     i = src.index("published_clar = clarifications_block(stage1_result)")
     assert "_our_clarification_answers(username, source, resource_id)" in src[i - 900:i], "used just before the block"
     assert co.answered_for_bid([{"ref": "T2", "question": "q", "status": "sent", "answer": ""}]) == []
