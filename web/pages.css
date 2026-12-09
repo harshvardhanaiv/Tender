@@ -599,6 +599,8 @@ body.tf-shell.tf-rail-collapsed .tf-rail .tf-nav__pin { display: none; }
 /* top bar buttons: dark text on white, and the loading placeholders visible */
 body.tf-shell .tf-masthead .topbar-btn :is(span, svg, i) { color: var(--pg-ink) !important; }
 body.tf-shell .tf-masthead .topbar-btn svg { stroke: currentColor; }
+/* Flags are filled shapes: the icon outline above, in the 3x2 drawing of the French and Dutch flags, covered every stripe (UI test 9 Dec) */
+body.tf-shell .tf-masthead .topbar-btn .flag-icon svg, .flag-icon svg { stroke: none; }
 body.tf-shell .tf-masthead .topbar-btn--cta :is(span, svg) { color: var(--pg-gold-ink) !important; }
 body.tf-shell .tf-masthead .topbar-skeleton { background: var(--pg-line) !important; }
 body.tf-shell .tf-masthead .topbar-btn--credits { min-width: 84px; justify-content: center; }
@@ -986,3 +988,26 @@ body.tf-shell #historyModal .tf-filterbar select.tf-chip--select.is-set { backgr
 .deep-alert-strip__history summary { cursor: pointer; }
 body.tf-shell #dashboardModal .dash-nocompany { margin: 6px 28px 6px; }
 .hs-badge--deep { background: #EDE7FB; color: #5B3BA8; }
+
+/* ══ Phone (UI test 9 Dec, bug 10) ══ */
+@media (max-width: 960px) {
+  /* My Profile: the tab row was covered by the first card (the grid kept a short first row); one column, tabs scroll */
+  body.tf-shell #profileModal .profile-modal .profile-body { display: flex !important; flex-direction: column; gap: 14px; }
+  body.tf-shell #profileModal .profile-body > * { min-width: 0; max-width: 100%; box-sizing: border-box; }
+  body.tf-shell #profileModal .profile-body > .profile-section { width: 100%; align-self: stretch; }
+  body.tf-shell #profileModal .profile-body > .pf-nav { flex: none; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .pf-nav a { flex: none; white-space: nowrap; }
+}
+@media (max-width: 640px) {
+  /* Pipeline: the search box was 380 px wide in a 310 px header; it takes its own line */
+  body.tf-shell #dashboardModal .modal__header--dashboard { flex-wrap: wrap; padding-left: 13px !important; padding-right: 13px !important; }
+  body.tf-shell #dashboardModal .modal__header--dashboard .tf-search { width: 100% !important; flex: 1 1 100% !important; margin-left: 0; }
+  /* Growth Studio: the connection status sits under the tabs instead of stretching the tab row */
+  body.tf-shell #growthStudioModal .gs-tabs { flex-wrap: wrap; }
+  body.tf-shell #growthStudioModal .gs-tabs #gsConnStatus { flex: 1 1 100%; min-width: 0; flex-wrap: wrap; }
+  /* Search: the Table | Cards switch and the results head wrap instead of running off the screen */
+  body.tf-shell .app-layout .tf-cardhead { flex-wrap: wrap; row-gap: 8px; }
+  body.tf-shell .app-layout .tf-cardhead > * { min-width: 0; max-width: 100%; }
+}
+/* Detail panel: "Summary (3 credits)" was cut at the closing bracket; the label wraps instead */
+body.tf-shell :is(#expandModal, #analyseModal) .btn--summary { white-space: normal; height: auto !important; min-height: 32px; }

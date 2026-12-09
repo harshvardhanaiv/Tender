@@ -1,5 +1,26 @@
 // Global fetch interceptor — CSRF, 401 redirect, 402 credits modal
 let _csrfToken = sessionStorage.getItem("tf_csrf") || "";
+// The token kept in this tab can be from an earlier sign-in (a new sign-in renews it), and a new tab has none, so the first
+// saves of a page (preferences, recent searches) failed with 403 before /api/me was read (UI test 9 Dec, bug 13). The first
+// write of a page waits for this page's own token.
+let _csrfFresh = false;
+let _csrfLoading = null;
+function _loadCsrf() {
+  if (!_csrfLoading) {
+    _csrfLoading = originalFetch("/api/me", { credentials: "same-origin" })
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((d) => {
+        if (d && d.csrf_token) {
+          _csrfToken = d.csrf_token;
+          _csrfFresh = true;
+          try { sessionStorage.setItem("tf_csrf", d.csrf_token); } catch { /* storage blocked */ }
+        }
+      })
+      .catch(() => {})
+      .finally(() => { _csrfLoading = null; });
+  }
+  return _csrfLoading;
+}
 
 const originalFetch = window.fetch;
 // Opening a section used to ask for the same user, preferences and profiles 4 to 7 times. Identical GETs of these three, made within a
@@ -27,6 +48,7 @@ window.fetch = async function (...args) {
 
     // Inject CSRF if not GET
     if (opts.method && opts.method !== "GET") {
+      if (!_csrfFresh) await _loadCsrf();
       headers["X-CSRF-Token"] = _csrfToken;
     }
 
@@ -698,6 +720,7 @@ async function loadCurrentUser() {
     // the token first: saves made while preferences load were sent with the last session's token and refused once
     if (data.csrf_token) {
       _csrfToken = data.csrf_token;
+      _csrfFresh = true;
       sessionStorage.setItem("tf_csrf", _csrfToken);
     }
     state.username = data.username || "";
@@ -769,6 +792,7 @@ async function loadCurrentUser() {
     $("navAdmin")?.classList.toggle("hidden", !state.isAdmin);
     if (data.csrf_token) {
       _csrfToken = data.csrf_token;
+      _csrfFresh = true;
       sessionStorage.setItem("tf_csrf", _csrfToken);
     }
 
@@ -862,6 +886,13 @@ function updateCreditDisplay() {
     btn.title = `${state.creditBalance.toLocaleString()} credits · Plan: ${planDisplayName(state.plan)} — click to buy credits`;
   }
   updatePlanBadge();
+}
+
+// A paid run is charged when it starts, but its answer can take one to three minutes: read the balance again a moment
+// after the start, so the header does not keep the old figure for the whole run (UI test 9 Dec, bug 9).
+function refreshCreditsSoon() {
+  setTimeout(refreshCredits, 1500);
+  setTimeout(refreshCredits, 5000);
 }
 
 async function refreshCredits() {
@@ -10847,7 +10878,13 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
   if (state.searchPhase === "loading" && state.jobId && !state.searchPaused) {
     stopSearchPoll();
     // Each poll returns the whole row list, so poll less often once it is large.
-    const pollDelayMs = (state.rows?.length || 0) > 1000 ? 3000 : 1000;
+    let pollDelayMs = (state.rows?.length || 0) > 1000 ? 3000 : 1000;
+    // Ask again just after the 30 s limit, so a portal it stopped shows as stopped at 30 s, not 31-32 s (UI test 9 Dec, bug 5)
+    const limitMs = Number(state.meta?.quick_limit_sec) * 1000;
+    if (limitMs > 0 && _searchStartedAt > 0) {
+      const untilLimit = _searchStartedAt + limitMs + 300 - Date.now();
+      if (untilLimit > 0 && untilLimit < pollDelayMs) pollDelayMs = untilLimit;
+    }
     state.pollTimer = setTimeout(() => pollSearchProgress(), pollDelayMs);
   } else {
     stopSearchPoll();
@@ -11069,9 +11106,12 @@ function updateSearchProgressUI() {
 
   if (state.searchPhase === "stopped") {
     if (btnPause) btnPause.disabled = true;
-    if (btnResume) btnResume.disabled = true;
+    // Resume asks the stopped portals again (UI test 9 Dec: it stayed disabled after Stop)
+    const stoppedIds = Object.entries(state.meta?.source_progress || {}).filter(([, v]) => v === "stopped").map(([k]) => k);
+    if (btnResume) btnResume.disabled = !stoppedIds.length;
     if (btnStop) btnStop.disabled = true;
-    const detailText = `${completedCount} of ${allPortals} portals finished`;
+    const finished = Math.max(0, allPortals - stoppedIds.length);
+    const detailText = `${finished} of ${allPortals} portals finished${stoppedIds.length ? `, ${stoppedIds.length} stopped` : ""}`;
     textEl.innerHTML = `<span class="search-progress-state search-progress-state--stopped">Search stopped</span> — ${detailText}`;
   } else if (state.searchPaused) {
     if (btnPause) btnPause.disabled = true;
@@ -11093,14 +11133,21 @@ function updateSearchProgressUI() {
     // Some portals take several minutes. After a minute, with others in, say the results are ready to use and the
     // rest are still being added, instead of showing the whole search as unfinished.
     const startedAt = typeof _searchStartedAt === "number" ? _searchStartedAt : 0;
-    const background = completedCount > 0 && loadingSources.length > 0 && startedAt > 0 && Date.now() - startedAt >= SEARCH_BACKGROUND_MS;
+    // Only the slow, uncapped portals (Public Contracts Scotland, 2-3 minutes) left: the results are ready now, not after
+    // a minute more (UI test 9 Dec: a UK search read "Searching" for 200 s while every other portal was done by 33 s)
+    const uncapped = new Set(state.meta?.uncapped || []);
+    const onlySlowLeft = completedCount > 0 && loadingSources.length > 0 && loadingSources.every((id) => uncapped.has(id));
+    const background = onlySlowLeft
+      || (completedCount > 0 && loadingSources.length > 0 && startedAt > 0 && Date.now() - startedAt >= SEARCH_BACKGROUND_MS);
     track.classList.toggle("search-progress-track--background", !!background);
     // Once the results are usable this is one quiet line; which portals are still out is in its tooltip.
     const stillOut = portalList.filter((p) => loadingSources.includes(p.id)).map((p) => p.label).join(", ");
     const savedShown = portalList.filter((p) => loadingSources.includes(p.id) && p.savedAt)
       .map((p) => `${p.label} results saved at ${SearchStatus.savedLabel(p.savedAt)}`).join(", ");
     textEl.innerHTML = background
-      ? `<span title="${esc(stillOut)}"><strong>Results ready to use</strong> — still checking ${loadingSources.length} portal${loadingSources.length === 1 ? "" : "s"}${savedShown ? ` (showing ${esc(savedShown)})` : ""}</span>`
+      ? `<span title="${esc(stillOut)}"><strong>Results ready to use</strong> — ${onlySlowLeft && stillOut
+        ? `${esc(stillOut)} is still being searched (it takes 2–3 minutes); its tenders are added when it answers`
+        : `still checking ${loadingSources.length} portal${loadingSources.length === 1 ? "" : "s"}`}${savedShown ? ` (showing ${esc(savedShown)})` : ""}</span>`
       : `<span class="search-progress-spinner"></span> Searching portals: ${completedCount} of ${allPortals} finished${waitNote}...${searchProgressDetailHtml(portalList)}`;
   }
   if (typeof updateActiveSearchKeywordBadge === "function") {
@@ -11939,6 +11986,7 @@ async function openSummaryModal(row, isRefresh = false, opts = {}) {
       }
     }
     if (!data) {
+      refreshCreditsSoon();
       const res = await fetch(`/api/summary${langParam}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -12144,6 +12192,7 @@ async function executeAnalysisTask(task) {
 
   try {
     const langParam = state.lang ? `?lang=${state.lang}` : "";
+    refreshCreditsSoon();
     const res = await fetch(`/api/analyse${langParam}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -22707,6 +22756,7 @@ async function reRunAnalysis(row, company, files) {
 
   try {
     const langParam = state.lang ? `?lang=${state.lang}` : "";
+    refreshCreditsSoon();
     const res = await fetch(`/api/analyse${langParam}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -24346,7 +24396,7 @@ function closeUserDocuments() {
 
 function initProfile() {
   $("btnPauseSearch")?.addEventListener("click", pauseSearchUI);
-  $("btnResumeSearch")?.addEventListener("click", resumeSearchUI);
+  $("btnResumeSearch")?.addEventListener("click", () => (state.searchPhase === "stopped" ? resumeSearch() : resumeSearchUI()));
   $("btnStopSearchBanner")?.addEventListener("click", stopSearch);
   $("btnProfile")?.addEventListener("click", openProfile);
   $("profileClose")?.addEventListener("click", closeProfile);
@@ -25005,14 +25055,32 @@ const SECTION_ROUTES = [
   { path: "/billing", title: "Billing & credits · TenderFlow", modal: "pricingModal", button: "navBilling" },
   { path: "/connections", title: "Connected apps · TenderFlow", modal: "connectionsModal", button: "btnConnectionsNav" },
   { path: "/aiv", title: "AIV Dashboard · TenderFlow", modal: "aivDashboardModal", button: "btnAivDashboard" },
+  { path: "/saved-searches", title: "Saved searches · TenderFlow", modal: "savedSearchesModal", button: "btnManageSavedSearches" },
 ];
-const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|documents|history|pipeline|profiles|account|billing|connections|aiv|buyer-workspace)(\/|$)/;
+const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|documents|history|pipeline|profiles|account|billing|connections|aiv|saved-searches|buyer-workspace)(\/|$)/;
 (function wireSectionRoutes() {
   let prevTitle = "";
   const start = () => {
+    // A panel built on first open (Connected apps) is not in the page yet: it is wired when it appears (UI test 9 Dec:
+    // Connected apps kept the "Tender search" title).
+    const late = SECTION_ROUTES.filter((r) => !document.getElementById(r.modal));
+    if (late.length) {
+      const watch = new MutationObserver(() => {
+        for (let i = late.length - 1; i >= 0; i--) {
+          const modal = document.getElementById(late[i].modal);
+          if (!modal) continue;
+          wire(late.splice(i, 1)[0], modal);
+          new MutationObserver(() => setTimeout(settle, 120)).observe(modal, { attributes: true, attributeFilter: ["class"] });
+        }
+        if (!late.length) watch.disconnect();
+      });
+      watch.observe(document.body, { childList: true });
+    }
     for (const r of SECTION_ROUTES) {
       const modal = document.getElementById(r.modal);
-      if (!modal) continue;
+      if (modal) wire(r, modal);
+    }
+    function wire(r, modal) {
       const sync = () => {
         const open = !modal.classList.contains("hidden");
         try {
@@ -25028,11 +25096,17 @@ const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|do
         } catch (_) { /* no history */ }
       };
       new MutationObserver(sync).observe(modal, { attributes: true, attributeFilter: ["class"] });
+      sync();
     }
-    const settle = () => {
+    // Connected apps is a "cx-overlay", not a "modal-overlay": it counts as open too
+    function anyOpen() {
+      return Boolean(document.querySelector(".modal-overlay:not(.hidden)"))
+        || SECTION_ROUTES.some((x) => { const m = document.getElementById(x.modal); return m && !m.classList.contains("hidden"); });
+    }
+    function settle() {
       // Nothing open any more: whichever section title is still on the tab (switching fast between sections can leave an old
       // one) goes back to the search page's, and a section address is released.
-      if (!document.querySelector(".modal-overlay:not(.hidden)")) {
+      if (!anyOpen()) {
         try {
           if (/ · TenderFlow$/.test(document.title) && document.title !== "Tender search") document.title = "Tender search";
           if (SECTION_ROUTES.some((x) => x.path === location.pathname)) history.replaceState(null, "", "/");
@@ -25042,12 +25116,12 @@ const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|do
       if (!r) return;
       const modal = document.getElementById(r.modal);
       if (modal && !modal.classList.contains("hidden")) return;
-      if (document.querySelector(".modal-overlay:not(.hidden)")) return;
+      if (anyOpen()) return;
       try {
         history.replaceState(null, "", "/");
         if (document.title === r.title) document.title = prevTitle || "Tender search";
       } catch (_) { /* no history */ }
-    };
+    }
     document.querySelectorAll(".modal-overlay").forEach((el) => {
       new MutationObserver(() => setTimeout(settle, 120)).observe(el, { attributes: true, attributeFilter: ["class"] });
     });

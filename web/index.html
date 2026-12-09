@@ -51,13 +51,13 @@
   <link rel="stylesheet" href="/mobile.css?v=4" />
   <link rel="stylesheet" href="/responsive-fixes.css?v=26" />
   <link rel="stylesheet" href="/growth-studio.css?v=20" />
-  <link rel="stylesheet" href="/pages.css?v=60" />
+  <link rel="stylesheet" href="/pages.css?v=62" />
   <link rel="stylesheet" href="/workspace.css?v=14" />
   <link rel="stylesheet" href="/funding.css?v=25" />
   <link rel="stylesheet" href="/tooltips.css?v=1" />
   <link rel="stylesheet" href="/connections.css?v=10" />
   <script src="/role.js?v=8"></script>
-  <script src="/translations.js?v=7"></script>
+  <script src="/translations.js?v=8"></script>
 </head>
 
 <body class="tf-shell">
@@ -79,7 +79,7 @@
       </svg>
       <div class="tf-brand__text">
         <div class="tf-brand__name">Tender<span class="brand__title-flow">Flow</span><span id="headerPlanBadge" class="plan-badge plan-badge--pending"></span></div>
-        <div class="tf-brand__sub">Bid workspace</div>
+        <div class="tf-brand__sub" data-i18n="brand_bid_workspace">Bid workspace</div>
       </div>
     </div>
 
@@ -108,11 +108,11 @@
           <button class="topbar-dropdown__item" data-lang="en" role="menuitem">
             <span class="flag-icon"><svg viewBox="0 0 60 30" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="60" height="30" fill="#00247D"/><path d="M0,0 L60,30 M60,0 L0,30" stroke="#FFFFFF" stroke-width="6"/><path d="M0,0 L60,30 M60,0 L0,30" stroke="#CF142B" stroke-width="2"/><path d="M30,0 V30 M0,15 H60" stroke="#FFFFFF" stroke-width="10"/><path d="M30,0 V30 M0,15 H60" stroke="#CF142B" stroke-width="6"/></svg></span> EN
           </button>
-          <button class="topbar-dropdown__item" data-lang="fr" role="menuitem">
-            <span class="flag-icon"><svg viewBox="0 0 3 2" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="1" height="2" fill="#0055A4"/><rect width="1" height="2" x="1" fill="#FFFFFF"/><rect width="1" height="2" x="2" fill="#EF4135"/></svg></span> FR
+          <button class="topbar-dropdown__item" data-lang="fr" role="menuitem" title="Beta: menus and search are translated; some pages are still in English">
+            <span class="flag-icon"><svg viewBox="0 0 3 2" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="1" height="2" fill="#0055A4"/><rect width="1" height="2" x="1" fill="#FFFFFF"/><rect width="1" height="2" x="2" fill="#EF4135"/></svg></span> FR <small class="muted">beta</small>
           </button>
-          <button class="topbar-dropdown__item" data-lang="nl" role="menuitem">
-            <span class="flag-icon"><svg viewBox="0 0 3 2" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="3" height="2" fill="#21468B"/><rect width="3" height="1.333" fill="#FFFFFF"/><rect width="3" height="0.667" fill="#AE1C28"/></svg></span> NL
+          <button class="topbar-dropdown__item" data-lang="nl" role="menuitem" title="Beta: menus and search are translated; some pages are still in English">
+            <span class="flag-icon"><svg viewBox="0 0 3 2" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="3" height="2" fill="#21468B"/><rect width="3" height="1.333" fill="#FFFFFF"/><rect width="3" height="0.667" fill="#AE1C28"/></svg></span> NL <small class="muted">beta</small>
           </button>
         </div>
       </div>
@@ -177,13 +177,13 @@
           </button>
         </div>
         <button id="navSearch" class="tf-nav is-active" type="button" aria-current="page" title="Tender search" data-i18n-title="nav_search">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><span data-i18n="nav_search">Tender search</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><span data-i18n="nav_search_short">Tender search</span>
         </button>
         <button id="btnDashboard" class="tf-nav" type="button" title="Pipeline">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h10M4 19h6"/></svg><span data-i18n="nav_pipeline">Pipeline</span>
         </button>
         <button id="btnTeam" class="tf-nav" type="button" title="Team workspace: shared pipeline, comments, tasks and roles">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.2 2.7-5.5 6-5.5s6 2.3 6 5.5"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14.5c2.4.2 4 2 4 4.5"/></svg><span>Team</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.2 2.7-5.5 6-5.5s6 2.3 6 5.5"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14.5c2.4.2 4 2 4 4.5"/></svg><span data-i18n="nav_team">Team</span>
         </button>
 
         <div class="tf-rail__group"><span class="tf-rail__group-text" data-i18n="group_market_intelligence">Market intelligence</span></div>
@@ -197,15 +197,15 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M6 21V11l6-4 6 4v10M10 21v-5h4v5M12 3v4"/></svg><span data-i18n="nav_planning_leads">Planning leads</span>
         </button>
         <button id="btnFunding" class="tf-nav" type="button" title="Funding: open government grants you can apply for">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M14.5 9.5c-.6-.8-1.5-1.2-2.5-1.2-1.4 0-2.5.8-2.5 1.9 0 2.6 5 1.3 5 3.9 0 1.1-1.1 1.9-2.5 1.9-1.1 0-2-.5-2.6-1.3M12 6.5v1.8M12 15.7v1.8"/></svg><span>Funding</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M14.5 9.5c-.6-.8-1.5-1.2-2.5-1.2-1.4 0-2.5.8-2.5 1.9 0 2.6 5 1.3 5 3.9 0 1.1-1.1 1.9-2.5 1.9-1.1 0-2-.5-2.6-1.3M12 6.5v1.8M12 15.7v1.8"/></svg><span data-i18n="nav_funding">Funding</span>
         </button>
         <button id="btnAivDashboard" class="tf-nav" type="button" title="AIV dashboard">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span data-i18n="nav_aiv_dashboard">AIV dashboard</span>
         </button>
 
-        <div class="tf-rail__group hidden" id="navGrowthGroup"><span class="tf-rail__group-text">Grow</span></div>
+        <div class="tf-rail__group hidden" id="navGrowthGroup"><span class="tf-rail__group-text" data-i18n="group_grow">Grow</span></div>
         <button id="btnGrowthStudio" class="tf-nav hidden" type="button" title="Growth Studio: outreach signals and campaigns from contract renewals, planning approvals and market engagements">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19l5-6 4 3 7-9"/><path d="M15 7h5v5"/></svg><span>Growth Studio</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19l5-6 4 3 7-9"/><path d="M15 7h5v5"/></svg><span data-i18n="nav_growth_studio">Growth Studio</span>
         </button>
 
         <div class="tf-rail__group"><span class="tf-rail__group-text" data-i18n="group_bid_content">Bid content</span></div>
@@ -227,13 +227,13 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg><span data-i18n="menu_profile">My Profile</span>
         </button>
         <button id="btnConnectionsNav" class="tf-nav" type="button" title="Connected apps">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0V8zM12 17v4"/></svg><span>Connected apps</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0V8zM12 17v4"/></svg><span data-i18n="nav_connected_apps">Connected apps</span>
         </button>
         <a id="navAdmin" class="tf-nav hidden" href="/admin.html" style="text-decoration:none" title="Admin: accounts and plans">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg><span>Admin</span>
         </a>
         <button id="btnIntegrations" class="tf-nav" type="button" title="Integrations: calendar, CSV export and CRM webhook">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span>Integrations</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span data-i18n="nav_integrations">Integrations</span>
         </button>
         <button id="navBilling" class="tf-nav" type="button" title="Billing &amp; credits" data-i18n-title="nav_billing">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="1"/><path d="M3 10h18M7 15h4"/></svg><span data-i18n="nav_billing">Billing &amp; credits</span>
@@ -243,8 +243,8 @@
     <div class="tf-main">
   <div class="pg-pagehead" id="tenderSearchHead">
     <div class="pg-crumb"><span>Find work</span><i>/</i><b>Tender search</b></div>
-    <h1 class="pg-title">Tender search</h1>
-    <p class="pg-lead">Search live public tenders and past awards across the UK and Ireland.</p>
+    <h1 class="pg-title" data-i18n="nav_search">Tender search</h1>
+    <p class="pg-lead" data-i18n="search_lead">Search live public tenders and past awards across the UK and Ireland.</p>
   </div>
   <main class="app-layout">
     <!-- ── LEFT FILTER SIDEBAR ─────────────────────────────────────────── -->
@@ -563,7 +563,7 @@
               <circle cx="11" cy="11" r="8"></circle>
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
-            <span>Search</span>
+            <span data-i18n="btn_search">Search</span>
           </button>
         </div>
         <select id="rmKeywordScopeSelect" class="keyword-scope-select-hidden" aria-label="Search field scope" style="display:none;">
@@ -574,7 +574,7 @@
         </select>
 
         <div class="tf-chip-wrap">
-          <button type="button" id="chipRecent" class="tf-chip tf-chip--recent" aria-haspopup="dialog" aria-expanded="false" aria-controls="popRecent" title="Recent searches"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 7v5l3 2"/></svg><span>Recent searches</span></button>
+          <button type="button" id="chipRecent" class="tf-chip tf-chip--recent" aria-haspopup="dialog" aria-expanded="false" aria-controls="popRecent" title="Recent searches"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 7v5l3 2"/></svg><span data-i18n="recent_searches">Recent searches</span></button>
           <div id="popRecent" class="tf-popover hidden" role="dialog" aria-label="Recent searches">
             <div class="rm-field-group">
               <span class="rm-field-label">Recent searches</span>
@@ -763,7 +763,7 @@
 
         <div class="tf-filterbar__actions">
           <button type="button" id="btnRmSaveSearch" class="btn btn--save-search tf-btn--icon" data-compact="true" title="Save this search" aria-label="Save search">☆</button>
-          <button type="button" id="btnManageSavedSearches" class="btn btn--secondary btn--small" title="Manage saved searches, rename, or toggle email alerts" aria-label="Manage saved searches">Saved searches</button>
+          <button type="button" id="btnManageSavedSearches" class="btn btn--secondary btn--small" title="Manage saved searches, rename, or toggle email alerts" aria-label="Manage saved searches" data-i18n="saved_searches">Saved searches</button>
         </div>
       </div>
 
@@ -799,9 +799,9 @@
               <button id="btnViewTable" class="view-toggle__btn active" title="Table view" aria-label="Table view" data-i18n="label_view_table">Table</button>
               <button id="btnViewCard" class="view-toggle__btn" title="Card view" aria-label="Card view" data-i18n="label_view_cards">Cards</button>
             </div>
-            <button type="button" id="btnResultsFullscreen" class="btn btn--small btn--secondary results-fullscreen-btn" aria-pressed="false" title="Show the results on the whole screen (Esc to leave)">⛶ Full screen</button>
+            <button type="button" id="btnResultsFullscreen" class="btn btn--small btn--secondary results-fullscreen-btn" aria-pressed="false" title="Show the results on the whole screen (Esc to leave)" data-i18n="btn_full_screen">⛶ Full screen</button>
             <div class="results-export">
-              <button type="button" id="btnExportResults" class="btn btn--small btn--secondary" aria-haspopup="true" aria-expanded="false" title="Download these tenders as a spreadsheet, with the link to each notice">⬇ Export</button>
+              <button type="button" id="btnExportResults" class="btn btn--small btn--secondary" aria-haspopup="true" aria-expanded="false" title="Download these tenders as a spreadsheet, with the link to each notice" data-i18n="btn_export">⬇ Export</button>
               <div id="exportResultsMenu" class="results-export__menu hidden" role="menu">
                 <button type="button" role="menuitem" data-export="shown" title="Every tender in the list as it is filtered now">All tenders shown</button>
                 <button type="button" role="menuitem" data-export="selected" title="Only the tenders you have ticked in this list">Selected tenders only</button>
@@ -3651,7 +3651,7 @@
   <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
   <script src="/itl-regions.js?v=2"></script>
-  <script src="/uk_counties.js?v=126"></script>
+  <script src="/uk_counties.js?v=127"></script>
   <script src="/name-format.js?v=2"></script>
   <script src="/search-url.js?v=5"></script>
   <script src="/search-status.js?v=21"></script>
@@ -3664,7 +3664,7 @@
     <div class="modal" style="max-width: 640px; width: 95%;">
       <div class="modal__header">
         <div>
-          <h2 id="savedSearchesModalTitle" class="modal__title">Saved searches</h2>
+          <h2 id="savedSearchesModalTitle" class="modal__title" data-i18n="saved_searches">Saved searches</h2>
           <p class="modal__subtitle">Run, rename or delete a search, and choose which ones feed your alert emails.</p>
         </div>
         <button type="button" id="btnCloseSavedSearchesModal" class="btn btn--icon" aria-label="Close saved searches" data-close-saved-modal="1">×</button>
@@ -3676,7 +3676,7 @@
   <script src="/answer-bank-assist.js?v=2"></script>
   <script src="/location-pin.js?v=4"></script>
   <script src="/place-suggest.js?v=1"></script>
-  <script src="/app.js?v=400"></script>
+  <script src="/app.js?v=402"></script>
   <script src="/planning.js?v=26"></script>
   <script src="/funding.js?v=12"></script>
   <script src="/grants-board.js?v=1"></script>
@@ -3695,7 +3695,7 @@
   <script src="/shell.js?v=8"></script>
   <script src="/search-filters.js?v=16"></script>
   <script src="/getting-started.js?v=1"></script>
-  <script src="/team.js?v=10"></script>
+  <script src="/team.js?v=11"></script>
   <script>
     // The buyer workspace (Market Radar, market engagement) is a separate page for public sector buyers,
     // and Growth Studio is a section of this one; each menu item only appears when the server has the

@@ -722,12 +722,41 @@ _SOURCE_COUNTRY = {
 }
 
 
+_SAVE_QUEUE = None
+_SAVE_LOCK = threading.Lock()
+
+
+def save_tenders_later(rows):
+    """Store a search's new rows on a background thread. Saving 7,000 rows one INSERT at a time took 172 s inside the
+    search request, and with several such requests every server thread was busy: the app took 30 s to open in another
+    browser (UI test 9 Dec, bug 12). One saver thread, so saves never compete with each other for the database."""
+    global _SAVE_QUEUE
+    if not rows:
+        return
+    import queue as _queue
+    with _SAVE_LOCK:
+        if _SAVE_QUEUE is None:
+            _SAVE_QUEUE = _queue.Queue()
+
+            def work():
+                while True:
+                    batch = _SAVE_QUEUE.get()
+                    try:
+                        upsert_tenders(batch)
+                    except Exception as exc:  # noqa: BLE001 - the rows are still in this search's answer
+                        print(f"[save] background save failed: {exc}")
+
+            threading.Thread(target=work, daemon=True, name="save-tenders").start()
+    _SAVE_QUEUE.put(list(rows))
+
+
 def upsert_tenders(rows):
     if not rows or not isinstance(rows, list):
         return
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
+        values = {}
         for r in rows:
             if not isinstance(r, dict):
                 continue
@@ -748,12 +777,16 @@ def upsert_tenders(rows):
             notice_type = str(r.get("notice_type") or "")
             cpv = str(r.get("cpv_codes") or "")
             raw_json = json.dumps(r, default=str)
+            # one row per id: a batch that names the same notice twice is refused by ON CONFLICT DO UPDATE
+            values[t_id] = (t_id, portal_id, title, authority, location, description, region, country, url, val, closing, published, notice_type, cpv, raw_json)
 
-            cursor.execute("""
+        from psycopg2.extras import execute_values
+        # 500 rows a statement, not one INSERT per row (bug 12: 7,000 rows took 172 s)
+        execute_values(cursor, """
                 INSERT INTO tenders_master (
                     id, portal_id, title, contracting_authority, location, description,
                     region, country, url, value, closing_date, published_date, notice_type, cpv_codes, raw_json
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ) VALUES %s
                 ON CONFLICT(id) DO UPDATE SET
                     title = EXCLUDED.title,
                     contracting_authority = EXCLUDED.contracting_authority,
@@ -768,8 +801,8 @@ def upsert_tenders(rows):
                     notice_type = EXCLUDED.notice_type,
                     cpv_codes = EXCLUDED.cpv_codes,
                     raw_json = EXCLUDED.raw_json,
-                    updated_at = CURRENT_TIMESTAMP;
-            """, (t_id, portal_id, title, authority, location, description, region, country, url, val, closing, published, notice_type, cpv, raw_json))
+                    updated_at = CURRENT_TIMESTAMP
+            """, list(values.values()), page_size=500)
         conn.commit()
         conn.close()
     except Exception as e:
@@ -902,7 +935,64 @@ def search_tenders_db(q="", limit=500):
         print(f"Error searching tenders in DB: {e}")
     return rows
 
-def translate_texts(texts: list[str], target_lang: str) -> list[str]:
+_TRANSLATE_QUEUE: "queue.Queue[tuple[str, str]]" = None  # type: ignore[assignment]
+_TRANSLATE_QUEUED: set = set()
+_TRANSLATE_LOCK = threading.Lock()
+
+
+def _translate_later(texts: list[str], target_lang: str) -> None:
+    """Translate in the background, one batch at a time, into translation_cache: a search in French showed the notices in
+    English at once and in French on a later poll, instead of waiting on Google's 5-requests-a-second limit (UI test 9 Dec:
+    French searches did not finish in 120 s while the log filled with "too many requests")."""
+    global _TRANSLATE_QUEUE
+    import queue as _queue
+    with _TRANSLATE_LOCK:
+        if _TRANSLATE_QUEUE is None:
+            _TRANSLATE_QUEUE = _queue.Queue(maxsize=5000)
+
+            def work():
+                while True:
+                    lang, first = _TRANSLATE_QUEUE.get()
+                    batch = [first]
+                    while len(batch) < 20:
+                        try:
+                            nxt = _TRANSLATE_QUEUE.get_nowait()
+                        except _queue.Empty:
+                            break
+                        if nxt[0] == lang:
+                            batch.append(nxt[1])
+                        else:
+                            try:
+                                _TRANSLATE_QUEUE.put_nowait(nxt)
+                            except _queue.Full:
+                                with _TRANSLATE_LOCK:
+                                    _TRANSLATE_QUEUED.discard(nxt)
+                            break
+                    try:
+                        translate_texts(batch, lang)
+                    except Exception as exc:  # noqa: BLE001 - the text stays in English
+                        print(f"[translate] background batch failed: {exc}")
+                    finally:
+                        with _TRANSLATE_LOCK:
+                            for t in batch:
+                                _TRANSLATE_QUEUED.discard((lang, t))
+                    time.sleep(0.5)
+
+            threading.Thread(target=work, daemon=True, name="translate-later").start()
+        for t in texts:
+            key = (target_lang, t)
+            if key in _TRANSLATE_QUEUED:
+                continue
+            try:
+                _TRANSLATE_QUEUE.put_nowait(key)
+                _TRANSLATE_QUEUED.add(key)
+            except Exception:  # queue full: asked again by a later poll
+                break
+
+
+def translate_texts(texts: list[str], target_lang: str, wait: bool = True) -> list[str]:
+    """Texts in French or Dutch, from translation_cache or Google. wait=False answers from the cache only and translates
+    the rest in the background (search results: a later poll shows them translated)."""
     if not texts or target_lang.lower() not in ("fr", "nl"):
         return texts
 
@@ -1013,6 +1103,9 @@ def translate_texts(texts: list[str], target_lang: str) -> list[str]:
                 missing_indices.append(idx)
                 missing_texts.append(orig_text)
 
+    if missing_texts and not wait:
+        _translate_later(missing_texts, target_lang)
+        missing_texts = []
     # Translate missing texts using deep-translator batch API with individual fallback
     if missing_texts:
         try:
@@ -5363,7 +5456,7 @@ def create_app() -> Flask:
                         texts_to_translate.append(val)
             unique_texts = list(set(texts_to_translate))
             if unique_texts:
-                translated_list = translate_texts(unique_texts, lang)
+                translated_list = translate_texts(unique_texts, lang, wait=False)
                 translation_map = dict(zip(unique_texts, translated_list))
                 translated_rows = []
                 for row in rows_list:
@@ -5439,7 +5532,10 @@ def create_app() -> Flask:
                 _JOB_BY_CACHE_KEY[cache_key] = job.job_id
                 job_id = job.job_id
             elif job_id:
-                job = get_job(job_id)
+                # A jobId this server does not know (made up by an API caller, or from before a restart) follows the search
+                # already running for the same words and portals: starting a new one on every poll kept a portal "running"
+                # with 0 rows for minutes (UI test 9 Dec, YORtender over the API).
+                job = get_job(job_id) or get_job(_JOB_BY_CACHE_KEY.get(cache_key, ""))
             else:
                 job = get_job(_JOB_BY_CACHE_KEY.get(cache_key, ""))
 
@@ -5486,7 +5582,7 @@ def create_app() -> Flask:
                     if tid and tid not in job.upserted_ids:
                         job.upserted_ids.add(tid)
                         new_rows.append(r)
-                upsert_tenders(new_rows)
+                save_tenders_later(new_rows)
             else:
                 upsert_tenders(rows)
 
@@ -13379,5 +13475,6 @@ if __name__ == "__main__":
     # plain in-memory dicts -- keep working exactly as before; a multi-process server instead would
     # scatter that state across processes and break progressive-search job lookups entirely.
     from waitress import serve
-    serve(app, host="0.0.0.0", port=port, threads=8)
+    # 16, not 8: a few long searches and slow AI runs held all 8, and the app's own files waited 30 s (UI test 9 Dec, bug 12)
+    serve(app, host="0.0.0.0", port=port, threads=int(os.environ.get("WAITRESS_THREADS", "16")))
 

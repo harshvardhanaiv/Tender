@@ -343,14 +343,22 @@ def log_xlsx(questions: list[dict], title: str) -> bytes:
 # ---------------------------------------------------------------------------
 
 _Q_HEAD = re.compile(r"question|query|clarification|enquiry", re.I)
-_A_HEAD = re.compile(r"answer|response|reply", re.I)
+# A whole word: "Our assumption if unanswered" and "Date answered" are not the answer column.
+_A_HEAD = re.compile(r"\b(?:answers?|responses?|repl(?:y|ies))\b", re.I)
+_A_NOT = re.compile(r"\bdate\b|\bwhen\b", re.I)
+
+
+def _answer_col(cells: list[str]) -> int | None:
+    found = [j for j, c in enumerate(cells) if _A_HEAD.search(c) and not _A_NOT.search(c)]
+    # The buyer's answer before any other answer column (our own draft answer, say)
+    return next((j for j in found if re.search(r"buyer|authority|client", cells[j], re.I)), found[0] if found else None)
 
 
 def _table_pairs(rows: list[list[Any]]) -> list[dict]:
     for i, row in enumerate(rows[:10]):
         cells = [str(c or "").strip() for c in row]
         qcol = next((j for j, c in enumerate(cells) if _Q_HEAD.search(c) and not _A_HEAD.search(c)), None)
-        acol = next((j for j, c in enumerate(cells) if _A_HEAD.search(c)), None)
+        acol = _answer_col(cells)
         if qcol is None or acol is None or qcol == acol:
             continue
         out = []

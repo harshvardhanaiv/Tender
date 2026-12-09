@@ -60,24 +60,38 @@ test("a 401 without a reason (signed out elsewhere) still redirects, with the pl
   assert.equal(page.store.tf_login_notice, "signin");
 });
 
+test("a page's first write waits for its own token: no 403 first (UI test 9 Dec, bug 13)", async () => {
+  const page = makePage((url, opts) => {
+    if (url === "/api/me") return resp(200, { csrf_token: "page-token" });
+    return opts.headers && opts.headers["X-CSRF-Token"] === "page-token" ? resp(200, { ok: true }) : resp(403, { error: "Invalid CSRF token" });
+  });
+  page.store.tf_csrf = "token-of-an-earlier-sign-in";
+  const r = await page.fetch("/api/user-prefs", { method: "POST", body: "{}" });
+  assert.equal(r.status, 200);
+  assert.deepEqual(page.calls.map((c) => c.url), ["/api/me", "/api/user-prefs"], "token first, then one write");
+  await page.fetch("/api/user-prefs", { method: "POST", body: "{}" });
+  assert.equal(page.calls.length, 3, "the token is read once per page");
+});
+
 test("a stale CSRF token is renewed once and the write is repeated with the new token", async () => {
-  const page = makePage((url, opts, n) => {
-    if (url === "/api/me") return resp(200, { csrf_token: "fresh-token" });
+  let me = 0;
+  const page = makePage((url, opts) => {
+    if (url === "/api/me") return resp(200, { csrf_token: ++me === 1 ? "old-token" : "fresh-token" });
     if (opts.headers && opts.headers["X-CSRF-Token"] === "fresh-token") return resp(200, { ok: true });
     return resp(403, { error: "Invalid CSRF token" });
   });
   const r = await page.fetch("/api/recent-searches", { method: "POST", body: "{}" });
   assert.equal(r.status, 200);
-  assert.equal(page.calls.length, 3, "write, token refresh, write again");
-  assert.equal(page.calls[2].opts.headers["X-CSRF-Token"], "fresh-token");
+  assert.equal(page.calls.length, 4, "token, write, token refresh, write again");
+  assert.equal(page.calls[3].opts.headers["X-CSRF-Token"], "fresh-token");
   assert.equal(page.store.tf_csrf, "fresh-token");
 });
 
 test("a 403 that is not a CSRF failure (a viewer cannot write) is returned untouched", async () => {
-  const page = makePage(() => resp(403, { error: "Forbidden: viewers cannot modify data" }));
+  const page = makePage((url) => (url === "/api/me" ? resp(200, { csrf_token: "t" }) : resp(403, { error: "Forbidden: viewers cannot modify data" })));
   const r = await page.fetch("/api/pipeline", { method: "POST", body: "{}" });
   assert.equal(r.status, 403);
-  assert.equal(page.calls.length, 1, "no retry");
+  assert.equal(page.calls.filter((c) => c.url === "/api/pipeline").length, 1, "no retry");
   assert.deepEqual(page.hrefs, []);
 });
 
@@ -85,7 +99,7 @@ test("a CSRF failure is retried only once", async () => {
   const page = makePage((url) => (url === "/api/me" ? resp(200, { csrf_token: "t2" }) : resp(403, { error: "Invalid CSRF token" })));
   const r = await page.fetch("/api/pipeline", { method: "POST", body: "{}" });
   assert.equal(r.status, 403);
-  assert.equal(page.calls.length, 3, "write, token refresh, one more write, then the 403 is returned");
+  assert.equal(page.calls.filter((c) => c.url === "/api/pipeline").length, 2, "one write, then one more after a token refresh");
 });
 
 test("GET requests are not retried and a normal response passes through", async () => {

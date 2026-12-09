@@ -117,10 +117,18 @@
   }
 
   var ov = null;
-  function close() { if (ov) { ov.remove(); ov = null; } document.removeEventListener("keydown", onKey); }
+  // The tab title follows the panel (UI test 9 Dec: Team kept "Pipeline · TenderFlow", Integrations "Tender search")
+  var prevTitle = null;
+  function close() {
+    if (ov) { ov.remove(); ov = null; }
+    document.removeEventListener("keydown", onKey);
+    if (prevTitle !== null) { document.title = prevTitle; prevTitle = null; }
+  }
   function onKey(e) { if (e.key === "Escape") close(); }
   function open(title, sub) {
     addStyle(); close();
+    prevTitle = document.title;
+    document.title = (title === "Team workspace" ? "Team" : title) + " · TenderFlow";
     ov = document.createElement("div"); ov.className = "tm-ov";
     ov.innerHTML = '<div class="tm-box" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><div class="tm-head"><span class="tm-hicon">' + ICON.users + '</span><div class="tm-htext"><h2>' + esc(title) + '</h2><small>' + esc(sub || "") + '</small></div><button class="tm-x" type="button" aria-label="Close">×</button></div><div class="tm-tabs" hidden></div><div class="tm-body"></div><div class="tm-foot"><span class="tm-muted">Changes are saved as you make them.</span><button class="tm-btn" type="button" data-close>Close</button></div></div>';
     ov.addEventListener("mousedown", function (e) { if (e.target === ov) close(); });
