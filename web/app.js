@@ -4,7 +4,7 @@ let _csrfToken = sessionStorage.getItem("tf_csrf") || "";
 const originalFetch = window.fetch;
 // Opening a section used to ask for the same user, preferences and profiles 4 to 7 times. Identical GETs of these three, made within a
 // few seconds of each other, share one request; any write clears them so the next read is fresh.
-const _SHARED_GET_PATHS = ["/api/user-prefs", "/api/me", "/api/company-profiles", "/api/answer-bank", "/api/recent-searches"];
+const _SHARED_GET_PATHS = ["/api/user-prefs", "/api/me", "/api/company-profiles", "/api/answer-bank", "/api/recent-searches", "/api/user-documents"];
 const _SHARED_GET_TTL_MS = 10000;   // the pages still asked 2 to 3 times each while a slow start took longer than 3 s (re-test N8)
 const _sharedGets = new Map();
 function _fetchShared(url, opts) {
@@ -4318,10 +4318,12 @@ function renderSearchChips() {
   [..._chipSelection].forEach((k) => { if (!liveKeys.has(k)) _chipSelection.delete(k); });
   const picked = _chipSelection.size;
   if (picked) {
-    html += `<div class="chip-multibar" role="group" aria-label="Combine searches">`
+    const over = _selectedChipTerms(saved, recent).length > SearchCache.MAX_TERMS;
+    html += `<div class="chip-multibar${over ? " chip-multibar--over" : ""}" role="group" aria-label="Combine searches">`
       + `<span class="chip-multibar__text">${picked} selected</span>`
-      + `<button type="button" class="btn btn--primary btn--small" data-multi-search="1"${picked < 2 ? " disabled" : ""}>Search together</button>`
+      + `<button type="button" class="btn btn--primary btn--small" data-multi-search="1"${picked < 2 || over ? " disabled" : ""}${over ? ` title="${esc(_tooManyChipsText())}"` : ""}>Search together</button>`
       + `<button type="button" class="btn btn--small" data-multi-clear="1">Clear</button>`
+      + (over ? `<span class="chip-multibar__warn" role="alert">${esc(_tooManyChipsText())}</span>` : "")
       + `</div>`;
   }
 
@@ -4333,6 +4335,19 @@ function renderSearchChips() {
   updateActiveChipHighlight();
 }
 
+// The distinct search terms in the ticked chips. "Search together" runs them as one search, which takes at most
+// SearchCache.MAX_TERMS terms; above that nothing is searched, rather than quietly leaving some out.
+function _selectedChipTerms(saved, recent) {
+  const terms = new Set();
+  [...(saved || []).map((x) => ["saved", x.q]), ...(recent || []).map((x) => ["recent", x.q])].forEach(([kind, q]) => {
+    if (_chipSelection.has(_chipKey(kind, q))) SearchCache.splitTerms(q, Infinity).forEach((t) => terms.add(t));
+  });
+  return [...terms];
+}
+function _tooManyChipsText() {
+  const n = _selectedChipTerms(state.savedSearches || [], state.recentSearches || []).length;
+  return `${n} search terms are ticked. Search together takes up to ${SearchCache.MAX_TERMS} at once: untick ${n - SearchCache.MAX_TERMS} to search.`;
+}
 // One key per chip: the word only (ignoring case and spacing). A search can change a chip's scope or its
 // server id, and a key that included those would orphan the tick.
 function _chipKey(kind, q) {
@@ -4493,6 +4508,10 @@ async function _searchSelectedChips() {
     .filter((c) => _chipSelection.has(c.dataset.skey))
     .map((c) => ({ q: c.dataset.q, scope: c.dataset.scope, id: c.dataset.id, kind: c.dataset.kind }));
   if (chips.length < 2) return;
+  if (new Set(chips.flatMap((c) => SearchCache.splitTerms(c.q, Infinity))).size > SearchCache.MAX_TERMS) {
+    _showToast(_tooManyChipsText(), "info");
+    return;
+  }
   const combo = SearchCache.combineChips(chips);
   const asked = new Set(chips.flatMap((c) => SearchCache.splitTerms(c.q, Infinity)));
   if (asked.size > combo.terms.length) sayTermLimit([...asked].filter((t) => !combo.terms.includes(t)));
@@ -11694,6 +11713,16 @@ function openAnalyseModal(row) {
     docRow.classList.add("hidden");
   }
   $("analyseModal").classList.remove("hidden");
+  // A clarification analysis this tender already has (History) is shown, not an empty page asking for a new run
+  // (9 Dec: a Summary reopened from History, then the Clarifications tab, showed only "Run Clarification Analysis").
+  const placeholder = $("modalBody").firstElementChild;
+  const company = ((state.companyProfiles || []).find(p => String(p.id) === String(rememberedBidProfile(rkey))) || {}).name || "";
+  savedRecordFor(row, "analysis", company).then((d) => {
+    if (!d || _analyseRow !== row || !placeholder || !placeholder.isConnected) return;
+    if (state.tasks.some(t => t.id === "analysis-" + rkey)) return;
+    adoptTenderCompany(row, d.company);
+    showSavedAnalysis(d, false);
+  });
 }
 
 /* A document's name as a bidder says it (8 Dec: the Clarifications page repeated
@@ -13095,6 +13124,13 @@ async function openDeepModal(row, refresh = false, confirmed = false) {
         <button type="button" class="btn btn--summary" id="btnDeepConfirmRun" ${closedNote ? "disabled" : ""}>🔬 Run deep analysis</button>
       </div>`;
     $("btnDeepConfirmRun")?.addEventListener("click", () => openDeepModal(row, false, true));
+    // A deep analysis already run for this tender is in History: it is shown again instead of the Run button.
+    const shownFor = $("btnDeepConfirmRun");
+    savedRecordFor(row, "deep").then((rec) => {
+      if (!rec || window._deepPageRow !== row || !shownFor || !shownFor.isConnected) return;
+      if (!/^Deep analysis/i.test($("modalTitle")?.textContent || "")) return;
+      showDeepResult(rec.analysis_json || {}, row, false, rec.created_at);
+    });
     return;
   }
   $("modalBody").innerHTML = `
@@ -13118,7 +13154,7 @@ async function openDeepModal(row, refresh = false, confirmed = false) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       // a custom tender has no portal to crawl: its own files are read (sent too, in case they were only added here)
-      body: JSON.stringify({ source, resource_id: rid, refresh: !!refresh,
+      body: JSON.stringify({ source, resource_id: rid, refresh: !!refresh, title: row.title || "",
         files: source === "custom" ? (state.uploadedFiles || []).filter(f => f && f.filename && f.content) : undefined }),
     });
     const started = await startRes.json();
@@ -13140,11 +13176,7 @@ async function openDeepModal(row, refresh = false, confirmed = false) {
       }
       if (st.status === "done") data = st.result;
     }
-    _deepData = data;
-    _deepRow = row;
-    $("modalBody").innerHTML = `<div id="deepAiBox"></div>` + renderDeepAnalysis(data, row);
-    $("btnDeepRefresh")?.addEventListener("click", () => openDeepModal(row, true));
-    initDeepAi(row, refresh);
+    showDeepResult(data, row, refresh);
   } catch (err) {
     $("modalBody").innerHTML = `<p style="color:#b91c1c;padding:10px 0">Error: ${esc(String(err.message || err))}</p>`;
   } finally {
@@ -13154,6 +13186,36 @@ async function openDeepModal(row, refresh = false, confirmed = false) {
 
 let _deepData = null;
 let _deepRow = null;
+// A crawl result on the page: a live one, or the one kept in History (savedAt) when the tab is opened again.
+function showDeepResult(data, row, refresh, savedAt) {
+  _deepData = data;
+  _deepRow = row;
+  const when = savedAt ? new Date(String(savedAt).replace(" ", "T")) : null;
+  const savedNote = when && !isNaN(when.getTime())
+    ? `<div class="notice notice--info" style="margin:0 0 10px;padding:8px 12px;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px">Saved deep analysis from ${esc(when.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }))}, kept in History. Use Refresh to crawl the tender again.</div>`
+    : "";
+  $("modalBody").innerHTML = `<div id="deepAiBox"></div>` + savedNote + renderDeepAnalysis(data, row);
+  $("btnDeepRefresh")?.addEventListener("click", () => openDeepModal(row, true));
+  initDeepAi(row, refresh);
+}
+
+// The newest History record of one kind ("analysis", "summary", "deep", "proposal") for this tender, or null.
+// With a company, a record made for that company is preferred.
+async function savedRecordFor(row, type, company) {
+  if (!row || !row.source || !row.resource_id) return null;
+  try {
+    const q = `source=${encodeURIComponent(row.source)}&resource_id=${encodeURIComponent(row.resource_id)}&type=${encodeURIComponent(type)}`;
+    const list = await (await fetch(`/api/analyses/history?${q}`)).json();
+    const items = (list && list.ok && list.history) || [];
+    if (!items.length) return null;
+    const want = String(company || "").trim().toLowerCase();
+    const pick = (want && items.find((h) => String(h.company || "").trim().toLowerCase() === want)) || items[0];
+    const rec = await (await fetch(`/api/analyses/${pick.id}`)).json();
+    return rec && rec.ok ? rec.analysis : null;
+  } catch (e) {
+    return null;
+  }
+}
 let _deepDone = new Set();
 
 function deepItemKey(label) {
@@ -21981,7 +22043,7 @@ function renderHistoryList() {
   emptyState.style.display = "none";
 
   // Day, then tender, then one row per kind of output (latest run first), so related outputs stay together
-  const TYPE_ROW = { proposal: ["Proposal", "Bid proposal draft"], analysis: ["Analysis", "Tender analysis"], summary: ["Summary", "Tender summary"] };
+  const TYPE_ROW = { proposal: ["Proposal", "Bid proposal draft"], analysis: ["Analysis", "Tender analysis"], summary: ["Summary", "Tender summary"], deep: ["Deep", "Deep analysis"] };
   const dayStart = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime(); };
   const todayMs = dayStart(new Date());
   const dayLabel = (iso) => {
@@ -22171,24 +22233,18 @@ async function loadHistoryItem(id) {
       const isRunning = state.tasks.some(t => t.id === "analysis-" + rkey && t.status === "running");
       _activeModalTaskId = isRunning ? "analysis-" + rkey : null;
 
-      $("modalTitle").textContent = "Tender Clarification Analysis";
+      showSavedAnalysis(d, isRunning);
+    } else if (d.type === "deep") {
+      const row = { title: d.tender_title, source: d.source, resource_id: d.resource_id };
+      if (isCustomTender(row)) hydrateCustomTender(row).catch(() => {});
+      window._deepPageRow = row;
+      $("modalTitle").textContent = "Deep analysis: full tender crawl";
+      $("docStatusRow").classList.add("hidden");
       $("btnRunAnalysis").classList.add("hidden");
       $("btnReRunSummary")?.classList.add("hidden");
-      const btnReRunAnalyse = $("btnReRunAnalysis");
-      if (btnReRunAnalyse) {
-        btnReRunAnalyse.classList.remove("hidden");
-        btnReRunAnalyse.disabled = isRunning;
-        btnReRunAnalyse.textContent = isRunning ? "Running Clarification Analysis…" : analyseRunLabel(true);
-        btnReRunAnalyse.onclick = () => {
-          reRunAnalysis(_analyseRow, d.company, d.files_json);
-        };
-      }
+      $("btnReRunAnalysis")?.classList.add("hidden");
       $("analyseModal").classList.remove("hidden");
-      if (d.analysis_json) d.analysis_json._id = d.id;
-      state.lastAnalysis = d.analysis_json;
-      state.questionnaireAnswers = {};
-      $("modalBody").innerHTML = renderAnalysis(d.analysis_json, _analyseRow, d.files_json ? d.files_json.length : 0, d.files_json ? d.files_json.map(f => f.filename) : []);
-      wireQuestionnaireButtons();
+      showDeepResult(d.analysis_json || {}, row, false, d.created_at);
     } else if (d.type === "summary") {
       _analyseRow = { title: d.tender_title, source: d.source, resource_id: d.resource_id };
       // N1/N3: a custom tender gets its deadline, buyer and text back (a re-run used to be "scope undefined")
@@ -22284,6 +22340,29 @@ async function loadHistoryItem(id) {
     state._returnToHistory = false;
     await showAlert("Error loading cached record: " + err.message);
   }
+}
+
+// A clarification analysis kept in History, drawn on the Clarifications page of _analyseRow (opened from History, or
+// the Clarifications tab of a tender that already has one, e.g. after reopening its Summary from History).
+function showSavedAnalysis(d, isRunning) {
+  $("modalTitle").textContent = "Tender Clarification Analysis";
+  $("btnRunAnalysis").classList.add("hidden");
+  $("btnReRunSummary")?.classList.add("hidden");
+  const btnReRunAnalyse = $("btnReRunAnalysis");
+  if (btnReRunAnalyse) {
+    btnReRunAnalyse.classList.remove("hidden");
+    btnReRunAnalyse.disabled = isRunning;
+    btnReRunAnalyse.textContent = isRunning ? "Running Clarification Analysis…" : analyseRunLabel(true);
+    btnReRunAnalyse.onclick = () => {
+      reRunAnalysis(_analyseRow, d.company, d.files_json);
+    };
+  }
+  $("analyseModal").classList.remove("hidden");
+  if (d.analysis_json) d.analysis_json._id = d.id;
+  state.lastAnalysis = d.analysis_json;
+  state.questionnaireAnswers = {};
+  $("modalBody").innerHTML = renderAnalysis(d.analysis_json, _analyseRow, d.files_json ? d.files_json.length : 0, d.files_json ? d.files_json.map(f => f.filename) : []);
+  wireQuestionnaireButtons();
 }
 
 async function reRunAnalysis(row, company, files) {
@@ -29597,6 +29676,13 @@ function renderDocFilterChips() {
 }
 
 let _userDocsLoadSeq = 0;
+// Read the documents list as the app opens (e.g. straight after signing in), so the Documents page has it at once
+// instead of starting the read only when it is opened.
+function prefetchUserDocuments() {
+  fetch("/api/user-documents").then((r) => (r.ok ? r.json() : null)).then((d) => {
+    if (d && d.ok && !state.userDocuments) state.userDocuments = d.documents || [];
+  }).catch(() => { /* the page reads them again when opened */ });
+}
 async function loadUserDocuments() {
   const list = $("profileDocsList");
   if (!list) return;
@@ -29610,17 +29696,20 @@ async function loadUserDocuments() {
     filterAndRenderUserDocuments();
   }
   try {
-    const [profRes, docsRes] = await Promise.all([
-      fetch("/api/company-profiles").then((r) => (r.ok ? r.json() : null)).catch(() => null),
-      fetch("/api/user-documents"),
-    ]);
-    if (seq !== _userDocsLoadSeq) return;
-    if (profRes && profRes.ok && Array.isArray(profRes.profiles)) {
+    // The documents are drawn as soon as they arrive; the company list only adds the filter chips, so it is not waited for.
+    // (Signing in again starts the documents read at once, see prefetchUserDocuments, so this is usually already answered.)
+    const profP = fetch("/api/company-profiles").then((r) => (r.ok ? r.json() : null)).catch(() => null).then((profRes) => {
+      if (seq !== _userDocsLoadSeq || !profRes || !profRes.ok || !Array.isArray(profRes.profiles)) return;
       state.companyProfiles = profRes.profiles;
       const defProfile = profRes.profiles.find((p) => p.is_default) || profRes.profiles[0];
       if (defProfile && !state.defaultProfileId) state.defaultProfileId = String(defProfile.id);
-    }
-    populateUserDocsCompanyFilter(state.companyProfiles);
+      const before = $("userDocsCompanyFilter")?.value;
+      populateUserDocsCompanyFilter(state.companyProfiles);
+      if (state.userDocuments && $("userDocsCompanyFilter")?.value !== before) filterAndRenderUserDocuments();
+      else renderDocFilterChips();
+    });
+    const docsRes = await fetch("/api/user-documents");
+    if (seq !== _userDocsLoadSeq) return;
     if (!docsRes.ok) throw new Error("Failed to load documents");
     const data = await docsRes.json();
     if (seq !== _userDocsLoadSeq) return;
@@ -29630,6 +29719,7 @@ async function loadUserDocuments() {
     } else {
       list.innerHTML = `<div class="profile-doc-error">Error: ${esc(data.error)}</div>`;
     }
+    await profP;
   } catch (err) {
     if (seq === _userDocsLoadSeq) list.innerHTML = `<div class="profile-doc-error">Error: ${esc(err.message)}</div>`;
   }
@@ -30097,6 +30187,7 @@ function initAll() {
   initProfileDropdown();
   initLangDropdown();
   initTasksPanel();
+  prefetchUserDocuments();
   loadAnswerBank();
   if (typeof loadBidSupportingDocs === "function") {
     loadBidSupportingDocs();
@@ -32665,7 +32756,11 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
     }
     kept.set(key, have);
     rememberBidProfile(key, have.company);
+    // A page opened from History goes back to History when it is closed; moving to another tab is not closing it.
+    const backToHistory = state._returnToHistory;
+    state._returnToHistory = false;
     closeOverlay(fromOverlay);
+    state._returnToHistory = backToHistory;
     if (view === "summary") openSummaryModal(row);
     else if (view === "clarifications") openAnalyseModal(row);
     else if (view === "bid") openBidModal(row);

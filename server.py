@@ -1808,6 +1808,35 @@ def _custom_deep_scrape(username: str, resource_id: str, progress=None):
                               refresh=True, progress=progress)
 
 
+def _save_deep_history(username: str, source: str, resource_id: str, title: str, result: dict) -> None:
+    """A finished Deep analysis goes into History (type "deep") like a Summary or a Clarification analysis, so it can be
+    opened again without crawling. Only the latest crawl of a tender is kept: each one replaces the one before."""
+    if not username or not resource_id or not isinstance(result, dict):
+        return
+    if source == "custom" and is_stand_in_title(title):
+        try:
+            from tender_app import custom_tender as _ct
+            title = str((_ct.load(get_db_connection, username, resource_id).get("row") or {}).get("title") or title)
+        except Exception:  # noqa: BLE001
+            pass
+    saved = {**result, "resource_id": resource_id, "cached": False}
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("DELETE FROM analyses WHERE username=%s AND source=%s AND resource_id=%s AND type='deep'",
+                    (username, source, resource_id))
+        cur.execute(
+            "INSERT INTO analyses (username, source, resource_id, tender_title, company, files_json, type, analysis_json) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (username, source, resource_id, clean_history_title(real_tender_title(source, resource_id, title), HISTORY_TITLE_FALLBACK),
+             "", "[]", "deep", json.dumps(saved, default=str)))
+        conn.commit()
+        cur.close()
+        conn.close()
+    except Exception as exc:  # noqa: BLE001  History is a convenience: the crawl result is still shown
+        print("[deep] not saved to History:", exc)
+
+
 def _run_deep_scrape(source: str, resource_id: str, refresh: bool = False, progress=None, username: str | None = None):
     if source == "custom":
         if username is None:
@@ -6182,6 +6211,7 @@ Include every question, in the form's order."""
             return jsonify({"ok": False, "error": "unknown tender"}), 404
         refresh = bool(body.get("refresh"))
         _deep_user = session.get("username", "")
+        _deep_title = str(body.get("title") or "")[:300]
         if source == "custom" and _deep_user and isinstance(body.get("files"), list) and body["files"]:
             from tender_app import tender_files as _tf
             try:
@@ -6202,6 +6232,7 @@ Include every question, in the form's order."""
                 job["result"] = _run_deep_scrape(source, resource_id, refresh, progress=job["steps"].append, username=_deep_user)
                 if job["result"] is None:
                     raise RuntimeError("No tender documents to read: upload the tender's files first.")
+                _save_deep_history(_deep_user, source, resource_id, _deep_title, job["result"])
                 job["status"] = "done"
             except Exception as exc:  # noqa: BLE001
                 job["error"] = str(exc)

@@ -64,7 +64,35 @@ def test_custom_tender_reads_its_files():
     print("ok: a custom tender's Deep analysis reads its uploaded files")
 
 
+def test_deep_analysis_is_kept_in_history():
+    """9 Dec: a finished Deep analysis goes into History (type "deep"); a second run replaces the first."""
+    import json
+    import server
+    user, rid = "zz_deep_hist", "custom-zz-1"
+    try:
+        server._save_deep_history(user, "custom", rid, "Replacement Windows", {"ok": True, "deadlines": [], "resource_id": f"{user}:{rid}"})
+        server._save_deep_history(user, "custom", rid, "Replacement Windows", {"ok": True, "deadlines": [{"kind": "submission"}]})
+        conn = server.get_db_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT tender_title, analysis_json FROM analyses WHERE username=%s AND type='deep'", (user,))
+        rows = cur.fetchall()
+        cur.close()
+        conn.close()
+        assert len(rows) == 1, rows
+        assert rows[0][0] == "Replacement Windows"
+        saved = json.loads(rows[0][1])
+        assert saved["resource_id"] == rid and saved["deadlines"] == [{"kind": "submission"}]
+    finally:
+        conn = server.get_db_connection()
+        cur = conn.cursor()
+        cur.execute("DELETE FROM analyses WHERE username=%s", (user,))
+        conn.commit()
+        cur.close()
+        conn.close()
+
+
 if __name__ == "__main__":
     test_timetable_dates_and_labels()
     test_custom_tender_reads_its_files()
+    test_deep_analysis_is_kept_in_history()
     print("ALL PASSED")

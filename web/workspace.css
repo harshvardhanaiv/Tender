@@ -323,3 +323,7 @@ body.tf-shell #bidModal.ws-page #bidModalBody .pills-container {
 .ws-extra--notice .ws-extra__p { margin: 4px 0 0; color: inherit; }
 :root[data-theme="dark"] .ws-chip--notice, :root[data-theme="dark"] .ws-extra--notice { background: #0c2a3d; color: #7cc7f0; border-color: #164e63; }
 #bidModal .bid-todo-more > summary { cursor: pointer; margin-top: 8px; font-weight: 600; color: var(--accent, #2563eb); }
+
+/* A tender page (z-index 10100) sits below the top bar, but the top bar's menus (profile, language) drop down over the page.
+   While one is open, the bar is lifted above the page so the menu is not hidden behind it. */
+body:not(.results-fullscreen) .tf-masthead:has(.topbar-dropdown--open, [aria-expanded="true"]) { z-index: 10200 !important; }
