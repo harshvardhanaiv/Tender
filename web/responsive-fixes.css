@@ -225,3 +225,9 @@ body.tf-shell .results-total__sub { white-space: normal; overflow: visible; line
 .results-terms::-webkit-scrollbar-thumb, .portal-summary--live .portal-summary__chips::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--slate, #64748b) 45%, transparent); border-radius: 4px; }
 @supports not selector(::-webkit-scrollbar) { .results-terms, .portal-summary--live .portal-summary__chips { scrollbar-width: thin; } }
 .chip-multibar__warn { flex-basis: 100%; font-size: 12.5px; color: #b45309; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 6px; padding: 5px 8px; }
+
+/* M2 (9 Dec): clarifications made for another company */
+.clar-company-stale { margin: 0 0 12px; padding: 10px 14px; border: 1px solid #f59e0b; background: #fffbeb; color: #92400e; border-radius: 8px; font-size: 13px; font-weight: 600; }
+.analysis-other-company #btnCopyQuestionnaire, .analysis-other-company #btnDownloadQuestionnaire, .analysis-other-company #btnCopyAssumptions,
+.analysis-other-company #btnClarCopyEmail, .analysis-other-company #btnClarMailto, .analysis-other-company #btnClarMarkSent,
+.analysis-other-company [data-clar-copy-portal], .analysis-other-company a[href*='/clarification-log'] { opacity: .45; cursor: not-allowed; }

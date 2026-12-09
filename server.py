@@ -4911,6 +4911,8 @@ def create_app() -> Flask:
         profile_id = str(body.get("profile_id") or "").strip()
         tender = body.get("tender") or {}
         refresh = bool(body.get("refresh"))
+        from tender_app import bid_company as _bc
+        _bc.log("fit-check", session.get("username", "admin"), profile_id)
 
         print(f"[DEBUG /api/fit-score] username={username}, profile_id={profile_id}, source={source}, resource_id={resource_id}")
 
@@ -5980,6 +5982,8 @@ def create_app() -> Flask:
             conn.close()
         except Exception as e:
             print("deep-analysis profile load failed:", e)
+        from tender_app import bid_company as _bc
+        _bc.log(f"bidder-context:{request.path}", username, profile_id, name, {"id": pid, "name": name} if name else None)
         return name, "\n\n".join(parts)
 
     _BID_CHECK_CACHE: dict = {}
@@ -6807,19 +6811,15 @@ Include every question, in the form's order."""
         cur.close()
         conn.close()
 
-    def _clar_sender(username: str, company: str) -> dict:
-        """The sign-off: the named contact of the company profile the analysis was run for (spec section 6, rule 8)."""
+    def _clar_sender(username: str, company: str, profile_id=None) -> dict:
+        """The sign-off: the named contact of the company profile the analysis was run for (spec section 6, rule 8).
+        M3 (9 Dec): found by the profile id, else the name; never the default company's contact when neither matches
+        (a Windows Etc email was signed by Solitaire's contact that way). No match leaves the contact to fill in."""
         from tender_app.bid_writer import sanitize_identity, bid_contact
+        from tender_app import bid_company
         try:
-            conn = get_db_connection()
-            cur = conn.cursor()
-            cur.execute("SELECT meta_json FROM company_profiles WHERE username = %s "
-                        "ORDER BY (LOWER(TRIM(name)) = LOWER(TRIM(%s))) DESC, is_default DESC, id DESC LIMIT 1",
-                        (username, company or ""))
-            row = cur.fetchone()
-            cur.close()
-            conn.close()
-            meta = json.loads(row[0]) if row and row[0] else {}
+            hit = bid_company.resolve(get_db_connection, username, profile_id, company or "")
+            meta = hit["meta"] if hit else {}
         except Exception as e:  # noqa: BLE001
             print("Clarification sender not read:", e)
             meta = {}
@@ -6829,7 +6829,7 @@ Include every question, in the form's order."""
     def _clar_outputs(rec: dict, username: str, portal_limit: int | None = None) -> dict:
         a = rec["analysis"]
         title = (a.get("tender_title") or rec["title"])
-        mail = clarify_outputs.email(a, title=title, company=rec["company"], sender=_clar_sender(username, rec["company"]))
+        mail = clarify_outputs.email(a, title=title, company=rec["company"], sender=_clar_sender(username, rec["company"], a.get("company_profile_id")))
         qs = a.get("questions_table") or []
         return {"email": mail, "email_text": clarify_outputs.email_text(mail),
                 "portal": clarify_outputs.portal_messages(a, title=title, limit=portal_limit or clarify_outputs.PORTAL_LIMIT),
@@ -6946,6 +6946,18 @@ Include every question, in the form's order."""
         body = request.get_json(silent=True) or {}
         tender = body.get("tender") or {}
         company = (body.get("company") or "").strip()
+        # M3 (9 Dec): the tender's bidding company by id; its name is used when the page sent none
+        from tender_app import bid_company as _bc
+        _clar_pid = None
+        try:
+            _clar_hit = _bc.resolve(get_db_connection, session.get("username", "admin"), body.get("profile_id"), company)
+        except Exception as _e:  # noqa: BLE001
+            print("[analyse] company not resolved:", _e)
+            _clar_hit = None
+        if _clar_hit:
+            _clar_pid = _clar_hit["id"]
+            company = company or _clar_hit["name"]
+        _bc.log("clarifications", session.get("username", "admin"), body.get("profile_id"), company, _clar_hit)
         uploaded_files = body.get("files") or []
         pasted_text = str(body.get("text") or "").strip()
         if tender.get("source") == "custom" and tender.get("resource_id"):
@@ -7801,8 +7813,10 @@ Extract and return this JSON:
             # short citations, named sign-off), the same one the Send tab builds from the ticked questions
             if pack_run is not None and not pre_market and analysis.get("questions_table"):
                 try:
+                    if _clar_pid:
+                        analysis["company_profile_id"] = _clar_pid  # outputs rebuilt later sign off for the same company
                     _mail = clarify_outputs.email(analysis, title=title, company=company or "",
-                                                  sender=_clar_sender(username, company or ""))
+                                                  sender=_clar_sender(username, company or "", _clar_pid))
                     analysis["final_draft"] = (clarify_outputs.email_text(_mail) if not _mail["portal_only"] else
                                                "\n\n".join(clarify_outputs.portal_messages(analysis, title=title)))
                 except Exception as _e:  # noqa: BLE001
@@ -8858,9 +8872,14 @@ Return ONLY this JSON structure:
             conn = get_db_connection()
             try:
                 cur = conn.cursor()
-                cur.execute("SELECT id, title, buyer, contract_year, extracted_text, outcome FROM winning_bids "
-                            "WHERE username = %s AND (profile_id IS NULL OR profile_id = %s) ORDER BY id DESC LIMIT 60",
-                            (username, int(pid) if pid.isdigit() else -1))
+                if mode == "auto":  # M5: the company's own bids only, as the draft itself uses
+                    cur.execute("SELECT id, title, buyer, contract_year, extracted_text, outcome FROM winning_bids "
+                                "WHERE username = %s AND profile_id = %s ORDER BY id DESC LIMIT 60",
+                                (username, int(pid) if pid.isdigit() else -1))
+                else:
+                    cur.execute("SELECT id, title, buyer, contract_year, extracted_text, outcome FROM winning_bids "
+                                "WHERE username = %s AND (profile_id IS NULL OR profile_id = %s) ORDER BY id DESC LIMIT 60",
+                                (username, int(pid) if pid.isdigit() else -1))
                 library = [{"id": r[0], "title": r[1], "buyer": r[2] or "", "year": r[3] or "", "text": r[4] or "",
                             "outcome": r[5] or "unknown"} for r in cur.fetchall()]
                 cur.close()
@@ -9065,6 +9084,8 @@ Return ONLY this JSON structure:
 
         username = session.get("username", "admin")
         profile_id = body.get("profile_id")
+        from tender_app import bid_company as _bc
+        _bc.log("bid-draft", session.get("username", "admin"), profile_id, str(body.get("company") or ""))
 
         # Fetch meta_json for the selected profile to inject into Stage 3. Identity fields are validated
         # first: an invalid email or a "[Surname]" name becomes a visible [NEEDS INPUT] tag instead of
@@ -9160,9 +9181,11 @@ Return ONLY this JSON structure:
                 conn = get_db_connection()
                 cursor = conn.cursor()
                 if _pb_mode == "auto":
+                    # M5 (9 Dec): "Let TenderFlow choose" takes this company's own bids only; a shared or untagged bid is
+                    # used when the user ticks it.
                     cursor.execute(
                         "SELECT id, title, buyer, contract_year, extracted_text, outcome, profile_id FROM winning_bids "
-                        "WHERE username = %s AND (profile_id IS NULL OR profile_id = %s) ORDER BY id DESC LIMIT 60",
+                        "WHERE username = %s AND profile_id = %s ORDER BY id DESC LIMIT 60",
                         (username, int(profile_id) if str(profile_id or "").isdigit() else -1)
                     )
                 else:

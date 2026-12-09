@@ -12091,7 +12091,7 @@ async function executeAnalysisTask(task) {
     const res = await fetch(`/api/analyse${langParam}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tender: task.row, company: task.company, files: task.files,
+      body: JSON.stringify({ tender: task.row, company: task.company, profile_id: tenderCompanyId(task.row) || "", files: task.files,
         files_shown: task.files_shown || undefined, qa_text: task.qa_text }),
     });
     const data = await res.json();
@@ -12108,6 +12108,7 @@ async function executeAnalysisTask(task) {
     updateTasksUI();
 
     if (_activeModalTaskId === task.id) {
+      if (task.analysis) task.analysis._company = task.company || "";
       state.lastAnalysis = task.analysis;
       state.questionnaireAnswers = {};
       $("modalBody").innerHTML = renderAnalysis(task.analysis, task.row, task.docs_found, task.docs_used);
@@ -12932,7 +12933,45 @@ function wireQuestionnaireButtons() {
   $("btnDownloadQuestionnaire")?.addEventListener("click", () => {
     downloadQuestionnaireDoc();
   });
+  markAnalysisCompany();
 }
+
+// M2 (9 Dec): clarifications made for one company are never shown or sent as another's. When the tender's company changes
+// after a run, the result says whose it is, and copying, emailing and downloading wait for a re-run.
+function analysisMadeForOther() {
+  const a = state.lastAnalysis;
+  const made = String((a && a._company) || "").trim();
+  const now = String($("companyName")?.value || "").trim();
+  if (!made || !now) return "";
+  return companyNameKey(made) === companyNameKey(now) ? "" : made;
+}
+function markAnalysisCompany() {
+  const body = $("modalBody");
+  if (!body) return;
+  const other = analysisMadeForOther();
+  let note = $("clarCompanyStale");
+  body.classList.toggle("analysis-other-company", !!other);
+  if (!other) { note?.remove(); return; }
+  const now = String($("companyName")?.value || "").trim();
+  if (!note) {
+    note = document.createElement("div");
+    note.id = "clarCompanyStale";
+    note.className = "clar-company-stale";
+    note.setAttribute("role", "alert");
+    body.prepend(note);
+  }
+  note.textContent = `Made for ${other}, not ${now}. Re-run the analysis for ${now} before copying, emailing or downloading: the questions and sign-off name ${other}.`;
+}
+const _CLAR_EXPORT_SEL = "#btnCopyQuestionnaire, #btnDownloadQuestionnaire, #btnCopyAssumptions, #btnClarCopyEmail, #btnClarMailto, #btnClarMarkSent, [data-clar-copy-portal], a[href*='/clarification-log']";
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target.closest(_CLAR_EXPORT_SEL) : null;
+  if (!t || !t.closest("#modalBody")) return;
+  const other = analysisMadeForOther();
+  if (!other) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  _showToast(`This was made for ${other}. Re-run the analysis for ${String($("companyName")?.value || "").trim()} first.`, "error");
+}, true);
 
 async function copyQuestionnaireToClipboard() {
   if (!_analyseRow || !state.lastAnalysis?.final_draft) return;
@@ -13326,7 +13365,7 @@ async function runDeepAi(row) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         source: row.source, resource_id: row.resource_id, title: row.title,
-        profile_id: getActiveProfile()?.id || null,
+        profile_id: tenderCompanyId(row) || null,
       }),
     });
     const data = await res.json();
@@ -13402,7 +13441,7 @@ async function callFormAnswers(idx, questions, pasted) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       source: _deepRow.source, resource_id: _deepRow.resource_id, title: _deepRow.title,
-      form_url: item.url, profile_id: getActiveProfile()?.id || null,
+      form_url: item.url, profile_id: tenderCompanyId(_deepRow) || null,
       questions: questions || [], pasted_text: pasted || "",
     }),
   });
@@ -13432,7 +13471,7 @@ async function draftFormAnswers(idx, btn) {
         const pr = await fetch("/api/tender-deep-form-prefill", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ questions, profile_id: getActiveProfile()?.id || null }),
+          body: JSON.stringify({ questions, profile_id: tenderCompanyId(_deepRow) || null }),
         });
         matches = (await pr.json()).matches || {};
       } catch (e) { matches = {}; }
@@ -13493,7 +13532,7 @@ document.addEventListener("click", async (e) => {
       const res = await fetch("/api/answer-bank", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ category: "Tender form answers", question: a.question, answer: a.answer, profile_id: getActiveProfile()?.id || null }),
+        body: JSON.stringify({ category: "Tender form answers", question: a.question, answer: a.answer, profile_id: tenderCompanyId(_deepRow) || null }),
       });
       const data = await res.json();
       if (!data.ok) throw new Error(data.error || "Save failed");
@@ -14455,6 +14494,10 @@ function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccou
     const compName = (prof && prof.name) || "Company";
 
     // 3. Immediately update dropdown option labels and values across all selects synchronously
+    // M4 (9 Dec): a tender that has its bidding company keeps it; the search bar's company only fills pickers of a
+    // tender with no company yet.
+    const tenderOwns = (sel) => (sel && sel.id === "bidCompanyProfileSelect" && _bidRow && rememberedBidProfile(rowKey(_bidRow)))
+      || (sel && sel.id === "analyseCompanyProfileSelect" && _analyseRow && rememberedBidProfile(rowKey(_analyseRow)));
     const selects = [
       $("fitProfileSelect"),
       $("rmCompanyProfileSelect"),
@@ -14470,7 +14513,7 @@ function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccou
           opt.textContent = p.is_default ? `${p.name} (Default)` : p.name;
         }
       });
-      s.value = idStr;
+      if (!tenderOwns(s)) s.value = idStr;
     });
 
     if (typeof syncAnalyseCompanyNameInput === "function") syncAnalyseCompanyNameInput();
@@ -16285,6 +16328,7 @@ function viewTask(taskId) {
           reRunAnalysis(task.row, task.company, task.files);
         };
       }
+      if (task.analysis) task.analysis._company = task.company || "";
       state.lastAnalysis = task.analysis;
       state.questionnaireAnswers = {};
       $("modalBody").innerHTML = renderAnalysis(task.analysis, task.row, task.docs_found, task.docs_used);
@@ -19229,6 +19273,7 @@ $("analyseCompanyProfileSelect")?.addEventListener("change", (e) => {
     syncAnalyseCompanyNameInput();
     const bidSelect = $("bidCompanyProfileSelect");
     if (bidSelect) bidSelect.value = String(val);
+    markAnalysisCompany();
   }
 });
 $("bidTenderFiles")?.addEventListener("change", handleBidFileSelect);
@@ -22358,7 +22403,7 @@ function showSavedAnalysis(d, isRunning) {
     };
   }
   $("analyseModal").classList.remove("hidden");
-  if (d.analysis_json) d.analysis_json._id = d.id;
+  if (d.analysis_json) { d.analysis_json._id = d.id; d.analysis_json._company = d.company || ""; }
   state.lastAnalysis = d.analysis_json;
   state.questionnaireAnswers = {};
   $("modalBody").innerHTML = renderAnalysis(d.analysis_json, _analyseRow, d.files_json ? d.files_json.length : 0, d.files_json ? d.files_json.map(f => f.filename) : []);
@@ -22486,7 +22531,7 @@ async function reRunAnalysis(row, company, files) {
     const res = await fetch(`/api/analyse${langParam}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tender: activeRow, company: company || "", files: files || [], refresh: true }),
+      body: JSON.stringify({ tender: activeRow, company: company || "", profile_id: tenderCompanyId(activeRow) || "", files: files || [], refresh: true }),
     });
     const data = await res.json();
     try { refreshCredits(); } catch (_) { /* badge only */ }  // round 2: the badge showed 59 with 53 left after a re-run
@@ -22502,6 +22547,7 @@ async function reRunAnalysis(row, company, files) {
     updateTasksUI();
 
     if (_activeModalTaskId === task.id) {
+      if (data.analysis) data.analysis._company = company || "";
       state.lastAnalysis = data.analysis;
       state.questionnaireAnswers = {};
       $("modalBody").innerHTML = renderAnalysis(data.analysis, activeRow, data.docs_found || 0, data.docs_used || []);
@@ -22808,7 +22854,7 @@ function abPopulateProfileSelect(selectedProfileId) {
   const defProfile = profiles.find(p => p.is_default) || profiles[0];
   // null keeps an existing shared answer shared: editing one used to move it to the company in use
   const targetId = selectedProfileId === null ? "" : selectedProfileId || abViewProfileId() || (defProfile ? defProfile.id : "");
-  sel.innerHTML = `<option value="">Shared by all companies</option>` +
+  sel.innerHTML = `<option value="">Shared by all companies (used in every company's bids)</option>` +
     profiles.map(p => `<option value="${p.id}"${String(p.id) === String(targetId) ? " selected" : ""}>${esc(p.name)}${p.is_default ? " (Default)" : ""}</option>`).join("");
 }
 
@@ -32005,6 +32051,19 @@ function rememberedBidProfile(tenderKey) {
   return id && (state.companyProfiles || []).some((p) => String(p.id) === String(id)) ? String(id) : "";
 }
 
+// The one company a tender is bid as (M3/M4, 9 Dec): its saved choice, else the company shown on its open page, else the
+// company in use. Every generation call for a tender sends this, never the search bar's or a page filter's company.
+function tenderCompanyId(row) {
+  if (!row) return String(state.activeProfileId || "");
+  const key = rowKey(row);
+  const saved = rememberedBidProfile(key);
+  if (saved) return saved;
+  const okVal = (v) => (v && v !== "__add_new__" ? String(v) : "");
+  if (_bidRow && rowKey(_bidRow) === key && okVal($("bidCompanyProfileSelect")?.value)) return okVal($("bidCompanyProfileSelect").value);
+  if (_analyseRow && rowKey(_analyseRow) === key && okVal($("analyseCompanyProfileSelect")?.value)) return okVal($("analyseCompanyProfileSelect").value);
+  return String(state.activeProfileId || "");
+}
+
 function rememberBidProfile(tenderKey, id) {
   if (!tenderKey || !id || id === "__add_new__") return;
   const map = bidProfileMap();
@@ -32038,6 +32097,7 @@ async function refreshBidAnswerCount() {
     const data = await res.json();
     if (String(document.getElementById("bidCompanyProfileSelect")?.value || "") !== String(pid)) return;
     state.bidAnswerCount = Array.isArray(data.items) ? data.items.length : undefined;
+    state.bidAnswerItems = Array.isArray(data.items) ? data.items : [];
     state.bidAnswerCountFor = String(pid);
     if (typeof updateBidStepSummary === "function") updateBidStepSummary(3);
   } catch (e) { /* the summary keeps the Answer Bank screen's count */ }
@@ -32218,20 +32278,22 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
       link2.textContent = "Add/edit document";
     }
   } else if (stepNumber === 3) {
-    const badge = document.getElementById('abCountBadge');
-    let count = badge && badge.textContent ? parseInt(badge.textContent) || 0 : 0;
+    // M1 (9 Dec): only the bidding company's answers count here. The Answer Bank page's own list (whichever company its
+    // picker shows) used to fill this step, so after looking at Solitaire's answers an AIVHUB bid showed Solitaire's.
     const bidPid = String(document.getElementById('bidCompanyProfileSelect')?.value || "");
-    if (Number.isFinite(state.bidAnswerCount) && state.bidAnswerCountFor === bidPid) count = state.bidAnswerCount;
+    const bidItemsReady = Number.isFinite(state.bidAnswerCount) && state.bidAnswerCountFor === bidPid;
+    const count = bidItemsReady ? state.bidAnswerCount : 0;
+    if (!bidItemsReady && bidPid && bidPid !== "__add_new__" && typeof refreshBidAnswerCount === "function") refreshBidAnswerCount();
     if (summaryEl) {
-      summaryEl.textContent = `${count} answers linked`;
+      summaryEl.textContent = bidItemsReady ? `${count} answers linked` : "Reading answers…";
     }
 
     const link3 = document.getElementById('bidStepLink3');
     if (link3) {
       const totalCategories = (typeof AB_DEFAULT_CATS !== "undefined" && Array.isArray(AB_DEFAULT_CATS)) ? AB_DEFAULT_CATS.length : 9;
       let filledCategories = 0;
-      if (typeof abState !== "undefined" && Array.isArray(abState.items)) {
-        filledCategories = new Set(abState.items.map(i => i.category).filter(Boolean)).size;
+      if (bidItemsReady && Array.isArray(state.bidAnswerItems)) {
+        filledCategories = new Set(state.bidAnswerItems.map(i => i.category).filter(Boolean)).size;
       } else if (count > 0) {
         filledCategories = Math.min(count, totalCategories);
       }
