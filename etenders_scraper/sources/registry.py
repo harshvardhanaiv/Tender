@@ -503,6 +503,8 @@ def _fetch_source_batch_one(
         source_id=source_id,
         source_label=cfg["label"],
         max_results=None,
+        on_progress=on_progress,
+        should_stop=should_stop,
     )
     return source_id, batch, None
 

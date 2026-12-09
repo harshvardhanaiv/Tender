@@ -859,6 +859,19 @@ def _portal_worker(
                         find_tender.attach_buyer_places(full_batch, budget_sec=min(6.0, time_left() - _STOP_EARLY_SEC))
                     except Exception as exc:  # noqa: BLE001 - a refinement: never cost the search its rows
                         _log(job, f"buyer addresses skipped: {exc}")
+            elif source_id == "sell2wales":
+                # rows as each result page arrives, so a list stopped at its limit keeps every page read so far
+                # (re-test 9 Dec: Retry waited 90 s and still ended with the first page's 30 rows)
+                def _push_wales(rows: list[dict[str, Any]]) -> None:
+                    if not replaced():
+                        _update_job_portal(job, sources, source_id, _keeping(rows, preview), progress="fetching_all")
+
+                sid, full_batch, full_err = _fetch_source_batch(source_id, cfg, keyword, full_notes,
+                                                                on_progress=_push_wales, should_stop=stop_reading)
+                if replaced() or unwanted():
+                    return
+                if stop_reading():
+                    return  # stopped part-way at the limit: the rows read stay on screen, the watchdog says so
             else:
                 sid, full_batch, full_err = _fetch_source_batch(source_id, cfg, keyword, full_notes)
             if full_notes:

@@ -51,7 +51,7 @@
 
     // Countries, plus counties when the UK or Ireland is narrowed down
     const countries = Array.isArray(state.managedCountries) ? state.managedCountries : [];
-    const short = (name) => (name === "United Kingdom" ? "UK" : name);
+    const short = (name) => L("country_" + name, name === "United Kingdom" ? "UK" : name);
     let countryText = L("chip_all_countries", "All countries");
     if (countries.length > 2) countryText = `${countries.slice(0, 2).map(short).join(", ")} +${countries.length - 2}`;
     else if (countries.length) countryText = countries.map(short).join(", ");

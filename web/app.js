@@ -550,6 +550,20 @@ function toggleRailCollapsed() {
   try { localStorage.setItem(LS_RAIL_COLLAPSED, next ? "1" : "0"); } catch (e) {}
 }
 
+// Small screens: ☰ shows the menu with its labels; choosing a page, Escape or a tap outside closes it
+(function initRailMenu() {
+  const btn = $("btnRailMenu");
+  if (!btn) return;
+  const set = (on) => { document.body.classList.toggle("tf-rail-open", on); btn.setAttribute("aria-expanded", on ? "true" : "false"); };
+  btn.addEventListener("click", (e) => { e.stopPropagation(); set(!document.body.classList.contains("tf-rail-open")); });
+  document.addEventListener("click", (e) => {
+    if (!document.body.classList.contains("tf-rail-open")) return;
+    const inRail = e.target instanceof Element && e.target.closest(".tf-rail");
+    if (!inRail || e.target.closest(".tf-nav")) set(false);
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") set(false); });
+})();
+
 (function initRailCollapsed() {
   let saved = "0";
   try { saved = localStorage.getItem(LS_RAIL_COLLAPSED) || "0"; } catch (e) {}
@@ -4164,6 +4178,17 @@ function updateSourceErrors() {
   el.innerHTML = html;
 }
 
+// Re-test 9 Dec (bug 3): the note counted only notices placed elsewhere, so it was unclear what happened to the ones that
+// state no location. They are said apart: kept in the list, or hidden by "Hide notices with location not stated".
+function countyUnstatedSentence(cf) {
+  const u = Number(cf && cf.unstated_total) || 0;
+  if (!u) return "";
+  const hidden = Number(state.unstatedHidden) || 0;
+  const what = `${u.toLocaleString()} notice${u === 1 ? "" : "s"} with no location stated`;
+  return hidden > 0
+    ? ` ${what} ${u === 1 ? "is" : "are"} hidden as well, by “Hide notices with location not stated”.`
+    : ` ${what} ${u === 1 ? "is" : "are"} kept in the list, as ${u === 1 ? "it" : "they"} may be in your area.`;
+}
 // Says how many results the county filter is hiding, per portal. Without it a portal that
 // finished with rows looks like it returned nothing (Round 26: "ProContract never arrived").
 function updateCountyFilterNote() {
@@ -4182,8 +4207,8 @@ function updateCountyFilterNote() {
   const n = cf.hidden_total;
   el.innerHTML =
     `<strong>${n.toLocaleString()} result${n === 1 ? "" : "s"} hidden by your county filter</strong> (${breakdown}). ` +
-    `A notice is kept only when it names a place in your ${cf.counties} selected ${cf.counties === 1 ? "county" : "counties"}; ` +
-    `widen or clear the County filter to see the rest.`;
+    `These name places outside your ${cf.counties} selected ${cf.counties === 1 ? "county" : "counties"}; ` +
+    `widen or clear the County filter to see them.` + countyUnstatedSentence(cf);
   el.classList.remove("hidden");
 }
 
@@ -14418,6 +14443,8 @@ $("btnResetDate")?.addEventListener("click", () => {
 // "N closed matches hidden. Show them": a link beside the Opportunities / Awards boxes, only when something is hidden.
 // With a county chosen, notices that name no place are hidden by default: say how many, and show them on a click.
 function renderUnstatedHiddenHint(n) {
+  // the county note says whether these are hidden or kept, so it follows each change
+  Promise.resolve().then(() => { try { updateCountyFilterNote(); } catch (_) { /* no note on this page */ } });
   let el = document.getElementById("unstatedHiddenHint");
   const anchor = $("resultsGrid");
   if (!n || !anchor) { if (el) el.remove(); return; }
@@ -16300,11 +16327,17 @@ async function executeProposalTask(task) {
       let gate = {};
       try { gate = await res.json(); } catch (_) { gate = {}; }
       if (gate && gate.gate === "confirm") {
-        if (window.confirm((gate.message || "This draft may not be worth it.") + "\n\nDraft it anyway? Credits are only charged if you continue.")) {
+        // Re-test 9 Dec (new bug 11): a browser confirm() box was easy to miss (and is closed unanswered by test tools),
+        // so a No-bid looked like a dead end. The page's own dialog names both choices.
+        const msg = (gate.message || "This draft may not be worth it.") + "\n\nDraft it anyway? Credits are only charged if you continue.";
+        const go = typeof window.showConfirm === "function"
+          ? await window.showConfirm(msg, "Bid anyway?", { okText: "Draft anyway", cancelText: "Don't draft", danger: false })
+          : window.confirm(msg);
+        if (go) {
           task.confirm_draft = true;
           return executeProposalTask(task);
         }
-        throw new Error("Draft cancelled. Nothing was charged. " + (gate.message || ""));
+        throw new Error("Draft cancelled. Nothing was charged. " + (gate.message || "") + " To draft it anyway, press Generate again and choose Draft anyway.");
       }
     }
 
@@ -25072,18 +25105,18 @@ function closeSupplierIntelligenceModal() {
 }
 
 // The page's state lives in the address (/suppliers?q=serco, /suppliers/<id>) so a reload, a bookmark or a shared link returns to it.
-const SUPPLIERS_TITLE = "Suppliers · TenderFlow";
+const SUPPLIERS_TITLE_EN = "Suppliers · TenderFlow";
 let _supplierPrevTitle = "";
 let _supplierAddressQuery = null;
 function setSupplierAddress(query, supplierId) {
   try {
     if (query === null) {  // leaving the page: back to the address and title it was opened from
       if (/^\/suppliers(\/|$)/.test(location.pathname)) history.replaceState(null, "", "/");
-      if (document.title === SUPPLIERS_TITLE) document.title = _supplierPrevTitle || searchPageTitle();
+      if (document.title === localTitle(SUPPLIERS_TITLE_EN, "nav_supplier_intelligence")) document.title = _supplierPrevTitle || searchPageTitle();
       return;
     }
-    if (document.title !== SUPPLIERS_TITLE) _supplierPrevTitle = document.title;
-    document.title = SUPPLIERS_TITLE;
+    if (document.title !== localTitle(SUPPLIERS_TITLE_EN, "nav_supplier_intelligence")) _supplierPrevTitle = document.title;
+    document.title = localTitle(SUPPLIERS_TITLE_EN, "nav_supplier_intelligence");
     _supplierAddressQuery = query;
     // the selected supplier is in the address too (?id=), so one profile can be bookmarked or shared (Re-test 3 SN8)
     const parts = [];
@@ -25125,6 +25158,23 @@ const SECTION_ROUTES = [
   { path: "/aiv", title: "AIV Dashboard · TenderFlow", modal: "aivDashboardModal", button: "btnAivDashboard" },
   { path: "/saved-searches", title: "Saved searches · TenderFlow", modal: "savedSearchesModal", button: "btnManageSavedSearches" },
 ];
+// Section tab titles in the page's language (re-test 9 Dec: "Pipeline · TenderFlow", "History · TenderFlow" stayed English
+// on the French page). English keeps the titles exactly as they were.
+const SECTION_TITLE_KEYS = {
+  "/growth": "nav_growth_studio", "/answers": "nav_answer_bank", "/documents": "nav_documents", "/history": "menu_history",
+  "/pipeline": "nav_pipeline", "/profiles": "nav_company_profiles", "/account": "menu_profile", "/billing": "nav_billing",
+  "/connections": "nav_connected_apps", "/aiv": "nav_aiv_dashboard", "/saved-searches": "saved_searches",
+};
+function localTitle(enTitle, key) {
+  if (!key || !state || !state.lang || state.lang === "en" || typeof t !== "function") return enTitle;
+  const v = t(key);
+  return v && v !== key ? v + " · TenderFlow" : enTitle;
+}
+window.localTitle = localTitle; // team.js titles its panels the same way
+SECTION_ROUTES.forEach((r) => {
+  const en = r.title;
+  Object.defineProperty(r, "title", { get: () => localTitle(en, SECTION_TITLE_KEYS[r.path]), enumerable: true });
+});
 const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|documents|history|pipeline|profiles|account|billing|connections|aiv|saved-searches|buyer-workspace)(\/|$)/;
 (function wireSectionRoutes() {
   let prevTitle = "";
@@ -28225,17 +28275,17 @@ function closeBuyerIntelligenceModal() {
 }
 
 // The page's state lives in the address (/buyers?q=leeds) so a reload, a bookmark or a shared link returns to it.
-const BUYERS_TITLE = "Buyer intelligence · TenderFlow";
+const BUYERS_TITLE_EN = "Buyer intelligence · TenderFlow";
 let _buyerPrevTitle = "";
 function setBuyerAddress(query) {
   try {
     if (query === null) {
       if (/^\/buyers\/?$/.test(location.pathname)) history.replaceState(null, "", "/");
-      if (document.title === BUYERS_TITLE) document.title = _buyerPrevTitle || searchPageTitle();
+      if (document.title === localTitle(BUYERS_TITLE_EN, "nav_buyer_intelligence")) document.title = _buyerPrevTitle || searchPageTitle();
       return;
     }
-    if (document.title !== BUYERS_TITLE) _buyerPrevTitle = document.title;
-    document.title = BUYERS_TITLE;
+    if (document.title !== localTitle(BUYERS_TITLE_EN, "nav_buyer_intelligence")) _buyerPrevTitle = document.title;
+    document.title = localTitle(BUYERS_TITLE_EN, "nav_buyer_intelligence");
     history.replaceState(null, "", "/buyers" + (query ? "?q=" + encodeURIComponent(query) : ""));
   } catch (_) { /* no history */ }
 }

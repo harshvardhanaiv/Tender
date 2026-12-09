@@ -91,3 +91,135 @@ def test_page_fixes_from_the_retest():
     assert '"nav_supplier_intelligence": "Veille fournisseurs"' in tr
     filters = read("web/search-filters.js")
     assert 'L("chip_portals_selected"' in filters and 'window.addEventListener("tf:lang"' in filters
+
+
+# ── Second batch: the items left after the re-test ──────────────────────────────────────────────────────────────
+
+def test_sell2wales_hands_over_rows_page_by_page_and_stops_when_asked():
+    from etenders_scraper.sources import bravo_search as bs
+
+    def page_html(n):
+        return f"<page {n}>"
+    orig_parse, orig_total, orig_fields = bs._parse_results_html, bs._total_pages, bs._asp_form_fields
+    calls = {"posts": 0}
+
+    class FakeResp:
+        def __init__(self, text):
+            self.text = text
+
+        def raise_for_status(self):
+            pass
+
+    class FakeSession:
+        def __init__(self):
+            self.headers, self.cookies = {}, type("C", (), {"update": lambda *_: None, "get_dict": lambda *_: {}})()
+
+        def post(self, url, params=None, data=None, timeout=None):
+            calls["posts"] += 1
+            time.sleep(0.05)
+            return FakeResp(page_html(data["__EVENTARGUMENT"]))
+    bs._parse_results_html = lambda html, root: [{"title": f"Tender from {html} number one", "resource_id": html}]
+    bs._total_pages = lambda html: 10
+    bs._asp_form_fields = lambda html: {}
+    orig_session = bs.requests.Session
+    bs.requests.Session = FakeSession
+    try:
+        seen = []
+        rows = bs._wales_collect_all_pages(FakeSession(), "u", page_html(1), {}, "https://x", 5, max_pages=10,
+                                           on_page=lambda r: seen.append(len(r)))
+        assert len(rows) == 10 and seen == list(range(2, 11)), seen
+        stopped = bs._wales_collect_all_pages(FakeSession(), "u", page_html(1), {}, "https://x", 5, max_pages=10,
+                                              on_page=lambda r: None, should_stop=lambda: True)
+        assert len(stopped) == 2, "should_stop ends the wait after the page that arrived"
+    finally:
+        bs._parse_results_html, bs._total_pages, bs._asp_form_fields = orig_parse, orig_total, orig_fields
+        bs.requests.Session = orig_session
+    src = read("etenders_scraper/sources/registry.py")
+    assert "on_progress=on_progress,\n        should_stop=should_stop,\n    )\n    return source_id, batch, None" in src
+    ps_src = read("etenders_scraper/sources/progressive_search.py")
+    assert 'elif source_id == "sell2wales":' in ps_src and "_push_wales" in ps_src
+
+
+def test_etenders_documents_are_retried_and_kept_between_runs():
+    from etenders_scraper import cft_documents as cd
+    cd._DOC_CACHE.clear()
+    tries = {"n": 0}
+
+    class Resp:
+        content = b"hello world text"
+
+        def raise_for_status(self):
+            pass
+
+    class Sess:
+        headers = {}
+
+        def __init__(self):
+            self.headers = {}
+
+        def get(self, url, timeout=None):
+            tries["n"] += 1
+            if tries["n"] == 1:
+                raise TimeoutError("slow portal")
+            return Resp()
+    orig, orig_sleep = cd.requests.Session, cd.time.sleep
+    cd.requests.Session, cd.time.sleep = Sess, (lambda s: None)
+    try:
+        assert "hello world" in cd.fetch_and_extract_text("https://x/", "77", "1", "a.txt")
+        assert tries["n"] == 2, "a failed download is tried a second time"
+        assert "hello world" in cd.fetch_and_extract_text("https://x/", "77", "1", "a.txt")
+        assert tries["n"] == 2, "the next run reads the kept copy"
+    finally:
+        cd.requests.Session, cd.time.sleep = orig, orig_sleep
+        cd._DOC_CACHE.clear()
+
+
+def test_history_counts_the_portal_documents_a_run_read():
+    src = read("server.py")
+    assert "_READ_LIST_SQL" in src and 'GREATEST({_UPLOADS_SQL}, {_READ_SQL})' in src
+    import psycopg2
+    conn = psycopg2.connect(host=os.environ.get("DB_HOST", "localhost"), port=os.environ.get("DB_PORT", "5432"),
+                            dbname=os.environ.get("DB_NAME", "postgres"), user=os.environ.get("DB_USER", "postgres"),
+                            password=os.environ.get("DB_PASSWORD", "x"))
+    try:
+        import server
+        sql = server._READ_SQL if hasattr(server, "_READ_SQL") else None
+        expr = sql or ("(LENGTH(COALESCE(SUBSTRING(analysis_json FROM '\"documents_read\": \\[([^\\]]*)\\]'), '')) - "
+                       "LENGTH(REPLACE(COALESCE(SUBSTRING(analysis_json FROM '\"documents_read\": \\[([^\\]]*)\\]'), ''), '\"', ''))) / 2")
+        cur = conn.cursor()
+        cur.execute(f"SELECT {expr} FROM (SELECT %s::text AS analysis_json) t",
+                    ('{"a": 1, "documents_read": ["RFT0526.docx", "TRD.zip", "c4t.xml"], "b": 2}',))
+        assert cur.fetchone()[0] == 3
+        cur.execute(f"SELECT {expr} FROM (SELECT %s::text AS analysis_json) t", ('{"a": 1}',))
+        assert cur.fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_remaining_page_items():
+    app = read("web/app.js")
+    # county note says what happened to notices with no location stated
+    assert "function countyUnstatedSentence(cf)" in app and "countyUnstatedSentence(cf)" in app
+    # No-bid: the page's own dialog with "Draft anyway"
+    assert 'okText: "Draft anyway"' in app and "press Generate again and choose Draft anyway" in app
+    # phone menu with labels
+    assert "function initRailMenu()" in app and 'id="btnRailMenu"' in read("web/index.html")
+    assert "body.tf-rail-open .tf-rail {" in read("web/theme.css")
+    # section titles follow the language; team.js uses the same helper
+    assert "window.localTitle = localTitle;" in app and "window.localTitle(" in read("web/team.js")
+    html = read("web/index.html")
+    for key in ("menu_history", "nav_answer_bank", "nav_billing", "bl_buy", "ph_search_pipeline", "pill_tenders"):
+        assert f'data-i18n="{key}"' in html or f'data-i18n-placeholder="{key}"' in html, key
+    tr = read("web/translations.js")
+    for key in ("country_United Kingdom", "bl_buy", "ab_add", "pill_deep"):
+        assert tr.count(f'"{key}"') == 3, key
+    # sign-out at the address next to /api/auth/bypass
+    assert '@auth_bp.post("/api/auth/logout")' in read("tender_app/blueprints/auth_bp.py")
+    assert '"/api/auth/logout"' in read("server.py")
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)

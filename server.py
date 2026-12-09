@@ -4818,7 +4818,7 @@ def create_app() -> Flask:
     @app.before_request
     def check_auth():
         allowed_paths = [
-            "/login.html", "/home.html", "/pricing.html", "/api/auth/firebase", "/api/logout",
+            "/login.html", "/home.html", "/pricing.html", "/api/auth/firebase", "/api/logout", "/api/auth/logout",
             "/api/auth/forgot-password",
             # Linked from emails and opened (or POSTed by mail clients' one-click unsubscribe)
             # without a session; the handlers do their own checks.
@@ -6738,11 +6738,16 @@ Include every question, in the form's order."""
     _fn = '"filename":'
     from tender_app.tender_files import QA_FILENAME as _QA_FILE
     _qa = '"' + _QA_FILE.replace("'", "''") + '"'
-    _DOC_COUNT_SQL = (
+    _UPLOADS_SQL = (
         f"CASE WHEN LEFT(files_json, 1) = '[' THEN "
         f"(LENGTH(files_json) - LENGTH(REPLACE(files_json, '{_fn}', ''))) / {len(_fn)} "
         f"- (LENGTH(files_json) - LENGTH(REPLACE(files_json, '{_qa}', ''))) / {len(_qa)} ELSE 0 END"
     )
+    # Re-test 9 Dec (K7): only the user's uploads were counted, so a run on the portal's own documents showed no
+    # "📄 N documents". The names the run read are saved as "documents_read": [...]; each is a quoted string.
+    _READ_LIST_SQL = "COALESCE(SUBSTRING(analysis_json FROM '\"documents_read\": \\[([^\\]]*)\\]'), '')"
+    _READ_SQL = f"(LENGTH({_READ_LIST_SQL}) - LENGTH(REPLACE({_READ_LIST_SQL}, '\"', ''))) / 2"
+    _DOC_COUNT_SQL = f"GREATEST({_UPLOADS_SQL}, {_READ_SQL})"
 
     @app.get("/api/analyses")
     def get_analyses():

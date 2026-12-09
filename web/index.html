@@ -47,7 +47,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
   <link rel="stylesheet" href="/styles.css?v=164" />
-  <link rel="stylesheet" href="/theme.css?v=60" />
+  <link rel="stylesheet" href="/theme.css?v=61" />
   <link rel="stylesheet" href="/mobile.css?v=4" />
   <link rel="stylesheet" href="/responsive-fixes.css?v=26" />
   <link rel="stylesheet" href="/growth-studio.css?v=20" />
@@ -57,7 +57,7 @@
   <link rel="stylesheet" href="/tooltips.css?v=1" />
   <link rel="stylesheet" href="/connections.css?v=10" />
   <script src="/role.js?v=8"></script>
-  <script src="/translations.js?v=9"></script>
+  <script src="/translations.js?v=10"></script>
 </head>
 
 <body class="tf-shell">
@@ -166,6 +166,7 @@
 
   <div class="tf-body">
     <nav class="tf-rail" aria-label="Main">
+      <button id="btnRailMenu" class="tf-rail__menu-btn" type="button" aria-expanded="false" aria-label="Show the menu with its labels" title="Menu">☰</button>
       <div class="tf-rail__list">
         <div class="tf-rail__group tf-rail__group--top">
           <span class="tf-rail__group-text" data-i18n="group_find_work">Find work</span>
@@ -1750,7 +1751,7 @@
       <div class="modal__header">
         <div>
           <div class="pg-crumb"><span>Bid content</span><i>/</i><b>History</b></div>
-          <h2 class="modal__title" id="historyModalTitle">History</h2>
+          <h2 data-i18n="menu_history" class="modal__title" id="historyModalTitle">History</h2>
           <p class="modal__subtitle">Everything you have generated, grouped by tender so related outputs stay together.</p>
         </div>
         <button id="btnCloseHistoryModal" class="btn btn--icon" aria-label="Close history">×</button>
@@ -1760,15 +1761,15 @@
       <div id="historyFilterBar" class="tf-filterbar tf-filterbar--page">
         <label class="tf-search">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
-          <input type="text" id="historySearchInput" placeholder="Search history" aria-label="Search history" autocomplete="off" />
+          <input type="text" id="historySearchInput" data-i18n-placeholder="ph_search_history" placeholder="Search history" aria-label="Search history" autocomplete="off" />
         </label>
         <div id="historyFilterPills" class="tf-chip-group" role="group" aria-label="Type">
-          <button type="button" class="pill active" data-type="all">All</button>
-          <button type="button" class="pill" data-type="analysis">Analysis</button>
-          <button type="button" class="pill" data-type="summary">Summary</button>
-          <button type="button" class="pill" data-type="proposal">Proposal</button>
-          <button type="button" class="pill" data-type="deep" title="Deep analyses: the tender documents read section by section">Deep analysis</button>
-          <button type="button" class="pill" data-type="viewed" title="Tenders, buyers and suppliers you opened">Recently viewed</button>
+          <button data-i18n="pill_all" type="button" class="pill active" data-type="all">All</button>
+          <button data-i18n="pill_analysis" type="button" class="pill" data-type="analysis">Analysis</button>
+          <button data-i18n="pill_summary" type="button" class="pill" data-type="summary">Summary</button>
+          <button data-i18n="pill_proposal" type="button" class="pill" data-type="proposal">Proposal</button>
+          <button type="button" class="pill" data-type="deep" title="Deep analyses: the tender documents read section by section" data-i18n="pill_deep">Deep analysis</button>
+          <button type="button" class="pill" data-type="viewed" title="Tenders, buyers and suppliers you opened" data-i18n="pill_recent_viewed">Recently viewed</button>
         </div>
         <select id="historyCompanyFilter" class="tf-chip tf-chip--select" aria-label="Filter history by company" title="Filter by company profile">
           <option value="all">🏢 All Companies</option>
@@ -1797,7 +1798,7 @@
       <div class="modal__header modal__header--dashboard">
         <div>
           <div class="pg-crumb"><span>Find work</span><i>/</i><b>Pipeline</b></div>
-          <h2 class="modal__title" id="dashboardTitle">Pipeline</h2>
+          <h2 data-i18n="nav_pipeline" class="modal__title" id="dashboardTitle">Pipeline</h2>
           <p class="modal__subtitle" id="dashboardSubtitle">Tenders you are tracking, grouped by bid stage</p>
         </div>
         <div class="dashboard-header-right">
@@ -1818,14 +1819,14 @@
       <div id="pipelineFilterBar" class="tf-filterbar tf-filterbar--page">
         <label class="tf-search">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
-          <input type="text" id="pipelineSearchInput" placeholder="Search tenders, buyers or suppliers" aria-label="Search pipeline" autocomplete="off" />
+          <input type="text" id="pipelineSearchInput" data-i18n-placeholder="ph_search_pipeline" placeholder="Search tenders, buyers or suppliers" aria-label="Search pipeline" autocomplete="off" />
         </label>
         <div id="pipelineKindPills" class="tf-chip-group" role="group" aria-label="Show">
-          <button type="button" class="pill active" data-kind="all" aria-pressed="true" title="Show tenders, buyers and suppliers">All</button>
-          <button type="button" class="pill" data-kind="tender" aria-pressed="false" title="Show only tracked tenders">Tenders</button>
-          <button type="button" class="pill" data-kind="buyer" aria-pressed="false" title="Show only watched buyers">Buyers</button>
-          <button type="button" class="pill" data-kind="supplier" aria-pressed="false" title="Show only watched suppliers">Suppliers</button>
-          <button type="button" class="pill" data-kind="grant" aria-pressed="false" title="Show the grants you saved on the Funding page">Grants</button>
+          <button type="button" class="pill active" data-kind="all" aria-pressed="true" title="Show tenders, buyers and suppliers" data-i18n="pill_all">All</button>
+          <button type="button" class="pill" data-kind="tender" aria-pressed="false" title="Show only tracked tenders" data-i18n="pill_tenders">Tenders</button>
+          <button type="button" class="pill" data-kind="buyer" aria-pressed="false" title="Show only watched buyers" data-i18n="pill_buyers">Buyers</button>
+          <button type="button" class="pill" data-kind="supplier" aria-pressed="false" title="Show only watched suppliers" data-i18n="pill_suppliers">Suppliers</button>
+          <button type="button" class="pill" data-kind="grant" aria-pressed="false" title="Show the grants you saved on the Funding page" data-i18n="pill_grants">Grants</button>
         </div>
         <select id="pipelinePortalFilter" class="tf-chip tf-chip--select" aria-label="Portal">
           <option value="">All portals</option>
@@ -1910,7 +1911,7 @@
       <!-- Header -->
       <div class="ab-header">
         <div class="ab-header__left">
-          <h2 class="ab-header__title" id="abModalTitle">Answer Bank</h2>
+          <h2 data-i18n="nav_answer_bank" class="ab-header__title" id="abModalTitle">Answer Bank</h2>
           <span class="ab-header__sub">Pre-written answers that auto-fill your bid responses</span>
           <!-- whose answers are shown, at the top where it is seen (client feedback R3.1; it was a "Profile" box in the footer) -->
           <div class="ab-company">
@@ -1928,15 +1929,15 @@
           <div class="ab-tabs" id="abCatFilter">
             <!-- Tabs generated dynamically -->
           </div>
-          <button type="button" class="ab-add-btn ab-add-btn--ghost" id="abChecklistBtn" title="See which of the documents most tenders ask for you already have">✔ Document checklist</button>
-          <button type="button" class="ab-add-btn ab-add-btn--ghost" id="abStartersBtn" title="Add standard tender questions with an editable first answer">Starter packs</button>
-          <button type="button" class="ab-add-btn" id="abNewBtn">＋ Add Answer</button>
+          <button type="button" class="ab-add-btn ab-add-btn--ghost" id="abChecklistBtn" title="See which of the documents most tenders ask for you already have" data-i18n="ab_checklist">✔ Document checklist</button>
+          <button type="button" class="ab-add-btn ab-add-btn--ghost" id="abStartersBtn" title="Add standard tender questions with an editable first answer" data-i18n="ab_starters">Starter packs</button>
+          <button data-i18n="ab_add" type="button" class="ab-add-btn" id="abNewBtn">＋ Add Answer</button>
         </div>
         <div class="ab-legend-row">
           <!-- Search Bar -->
           <div class="ab-search-container">
             <svg class="ab-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
-            <input type="text" id="abSearchInput" class="ab-search-input" placeholder="Search answers..." />
+            <input type="text" id="abSearchInput" class="ab-search-input" data-i18n-placeholder="ph_search_answers" placeholder="Search answers..." />
           </div>
         </div>
       </div>
@@ -2099,11 +2100,11 @@
       <div class="modal__header bl-head">
         <div>
           <div class="pg-crumb"><span>Account</span><i>/</i><b>Billing &amp; credits</b></div>
-          <h2 id="pricingModalTitle" class="modal__title">Billing &amp; credits</h2>
+          <h2 data-i18n="nav_billing" id="pricingModalTitle" class="modal__title">Billing &amp; credits</h2>
           <div id="pricingModalSubText" class="modal__subtitle">Credits pay for AI summaries, analyses and proposals. Your plan sets the monthly allowance.</div>
         </div>
         <div class="bl-head__actions">
-          <button id="btnPricingPortal" type="button" class="pg-btn hidden" style="display:none;">Manage subscription</button>
+          <button id="btnPricingPortal" type="button" class="pg-btn hidden" style="display:none;" data-i18n="bl_manage">Manage subscription</button>
           <button id="btnPricingModalCloseX" class="btn btn--icon" aria-label="Close" title="Close">×</button>
         </div>
       </div>
@@ -2121,22 +2122,22 @@
           </div>
         </section>
 
-        <h3 class="bl-h">Plan</h3>
+        <h3 data-i18n="bl_plan" class="bl-h">Plan</h3>
         <div id="pricingModalPlanGrid" class="bl-plans">
           <div class="bl-card bl-skel"></div><div class="bl-card bl-skel"></div>
         </div>
 
-        <h3 class="bl-h">Top up credits</h3>
+        <h3 data-i18n="bl_topup" class="bl-h">Top up credits</h3>
         <p class="bl-sub" id="pricingModalExpiryNote">One-off packs. Credits expire 90 days after they are added.</p>
         <div id="pricingModalPackGrid" class="bl-packs"></div>
         <div class="bl-buy">
-          <button type="button" id="btnBuySelectedPack" class="pg-btn pg-btn--gold btn-pricing-action" data-action="checkout" disabled>Buy credits</button>
+          <button type="button" id="btnBuySelectedPack" class="pg-btn pg-btn--gold btn-pricing-action" data-action="checkout" disabled data-i18n="bl_buy">Buy credits</button>
           <span>You will review the order before paying.</span>
         </div>
       </div>
       <div class="modal__footer">
         <span>🔒 Secure payment processing via Stripe</span>
-        <button id="btnPricingModalClose" type="button" class="btn btn--secondary">Close</button>
+        <button data-i18n="btn_close" id="btnPricingModalClose" type="button" class="btn btn--secondary">Close</button>
       </div>
     </div>
   </div>
@@ -3676,7 +3677,7 @@
   <script src="/answer-bank-assist.js?v=2"></script>
   <script src="/location-pin.js?v=4"></script>
   <script src="/place-suggest.js?v=1"></script>
-  <script src="/app.js?v=403"></script>
+  <script src="/app.js?v=404"></script>
   <script src="/planning.js?v=26"></script>
   <script src="/funding.js?v=12"></script>
   <script src="/grants-board.js?v=1"></script>
@@ -3693,9 +3694,9 @@
   <script src="/email-outreach.js?v=5"></script>
   <script src="/pages.js?v=16" defer></script>
   <script src="/shell.js?v=8"></script>
-  <script src="/search-filters.js?v=17"></script>
+  <script src="/search-filters.js?v=18"></script>
   <script src="/getting-started.js?v=1"></script>
-  <script src="/team.js?v=12"></script>
+  <script src="/team.js?v=13"></script>
   <script>
     // The buyer workspace (Market Radar, market engagement) is a separate page for public sector buyers,
     // and Growth Studio is a section of this one; each menu item only appears when the server has the
