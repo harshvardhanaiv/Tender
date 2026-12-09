@@ -53,7 +53,8 @@ def test_buyer_places_the_notice():
     for row, county in ((GREEN_PARK_LIVE, ["Kent"]), (dict(GREEN_PARK_LIVE, contracting_authority="Medway Council"), ["Kent"]),
                         (dict(GREEN_PARK_LIVE, contracting_authority="Essex County Council"), ["Essex"])):
         assert buyer_counties(PLACES.place_of(row)) == county, row["contracting_authority"]
-    # a company or an NHS trust: its name is no guide to where the work is (NELFT also works in Essex)
+    # a company's name is no guide to where the work is; an NHS trust's name puts a notice in its counties (S2),
+    # though it never rules a county out (NELFT also works in Essex)
     assert buyer_counties(PLACES.place_of(dict(GREEN_PARK_LIVE, contracting_authority="Kent Boilers Limited"))) == []
     assert buyer_counties(PLACES.place_of(dict(GREEN_PARK_LIVE, contracting_authority="Kent Community Health NHS Trust"))) == []
 

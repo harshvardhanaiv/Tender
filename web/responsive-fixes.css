@@ -237,3 +237,13 @@ body.tf-shell .results-total__sub { white-space: normal; overflow: visible; line
 .bid-clar-answers summary { cursor: pointer; font-weight: 600; color: #1e3a8a; }
 .bid-clar-answers ul { margin: 8px 0 0; padding-left: 18px; max-height: 240px; overflow: auto; }
 .bid-clar-answers li { margin-bottom: 6px; }
+
+/* S3: value read from the notice's description */
+.value-from-desc { font-size: 0.78em; color: var(--text-muted, #6b7280); white-space: nowrap; }
+
+/* S4: partial cross-portal matches, collapsed and outside the count */
+.possible-dups { margin: 10px 0; padding: 8px 12px; border: 1px dashed var(--border, #d1d5db); border-radius: 8px; font-size: 13px; }
+.possible-dups summary { cursor: pointer; color: var(--text-muted, #6b7280); }
+.possible-dups ul { margin: 8px 0 0; padding-left: 18px; }
+.possible-dups li { margin-bottom: 6px; }
+.possible-dups__meta, .possible-dups__why { color: var(--text-muted, #6b7280); font-size: 12px; }

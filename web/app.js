@@ -6449,12 +6449,15 @@ function getProcurementRoute(row) {
   return "Not available";
 }
 
+// S3: the value field was empty, so the figure was read from the notice's description (tender_app/value_text.py)
+const VALUE_FROM_DESC_HTML = ` <span class="value-from-desc" title="The notice gives no value; this figure is from its description">(from description)</span>`;
+
 function getContractValue(row) {
   if (!row) return "Not available";
   const v = row.contract_value || row.awarded_can_value || row.estimated_value_eur || row.estimated_value;
   if (v != null && String(v).trim() && String(v).trim() !== "0" && String(v).trim() !== "-1") {
     const formatted = formatValue(v, row.source);
-    if (formatted) return formatted;
+    if (formatted) return formatted + (row.value_source === "description" && !row.contract_value && !row.awarded_can_value ? " (from description)" : "");
   }
   return "Not available";
 }
@@ -7847,6 +7850,7 @@ function buildResultRow(row) {
 
     const value = row.estimated_value_eur || row.estimated_value || "";
     tr.appendChild(tdText(value ? formatValue(value, row.source) : "", "col-value td--value"));
+    if (value && row.value_source === "description") tr.lastElementChild.insertAdjacentHTML("beforeend", VALUE_FROM_DESC_HTML);
     if (value && row.value_vat) tr.lastElementChild.insertAdjacentHTML("beforeend", valueVatNoteHtml(row.value_vat));
 
     tr.appendChild(tdText(row.procedure || "", "col-procedure td--procedure"));
@@ -8002,7 +8006,7 @@ function buildResultCard(row) {
   } else if (authority && authority !== "Not available") {
     bits.push(`<button type="button" class="result-card__meta-item btn-intel-badge btn-intel-badge--supplier-find" title="Find suppliers who win with ${esc(authority)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceForTender('${esc(authority)}', '${esc(row.title || '')}', true)">Supplier intel</button>`);
   }
-  if (value) bits.push(`<span class="result-card__meta-item" title="Estimated value"><span class="result-card__meta-label">Value</span> ${esc(formatValue(value, row.source))}</span>`);
+  if (value) bits.push(`<span class="result-card__meta-item" title="Estimated value"><span class="result-card__meta-label">Value</span> ${esc(formatValue(value, row.source))}${row.value_source === "description" ? VALUE_FROM_DESC_HTML : ""}</span>`);
   if (row.procedure) bits.push(`<span class="result-card__meta-item" title="Procedure"><span class="result-card__meta-label">Procedure</span> ${esc(row.procedure)}</span>`);
   const publishedName = editedAfterDeadline(row) ? "Last updated" : "Published";
   if (published) bits.push(`<span class="result-card__meta-item" title="${publishedName}"><span class="result-card__meta-label">${publishedName}</span> ${esc(noticeDate(published))}</span>`);
@@ -8397,7 +8401,34 @@ document.addEventListener("click", (e) => {
   if (btn) relaxFilter(btn.dataset.relaxFilter);
 });
 
+// S4 (9 Dec 2026): a notice on another portal that only partly matches one in the list (same buyer and a similar title but
+// another deadline, or the same title and deadline from a buyer named differently) is kept out of the list and the count,
+// and listed here, closed, so the count is the same before and after the live check.
+function renderPossibleDuplicates() {
+  const el = $("possibleDuplicates");
+  if (!el) return;
+  const list = ((state.meta && state.meta.possible_duplicates) || []).filter((r) => r && r.title);
+  if (!list.length || !(state.q || "").trim()) {
+    el.classList.add("hidden");
+    el.innerHTML = "";
+    return;
+  }
+  const wasOpen = el.open;
+  el.innerHTML = `<summary>${list.length} possible duplicate${list.length === 1 ? "" : "s"} on other portals (not counted in the results)</summary>`
+    + `<ul>${list.map((r) => {
+      const twin = r.maybe_same_as || {};
+      const url = r.detail_url || r.url || "";
+      const title = url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title);
+      return `<li>${title} <span class="possible-dups__meta">· ${esc(SOURCES_LABEL[r.source] || r.source_label || r.source || "")}`
+        + `${r.contracting_authority ? " · " + esc(r.contracting_authority) : ""}${r.submission_deadline ? " · closes " + esc(String(r.submission_deadline)) : ""}</span>`
+        + `<div class="possible-dups__why">Maybe the same as “${esc(twin.title || "")}” on ${esc(SOURCES_LABEL[twin.source] || twin.source_label || twin.source || "another portal")}: ${esc(twin.why || "")}</div></li>`;
+    }).join("")}</ul>`;
+  el.open = wasOpen;
+  el.classList.remove("hidden");
+}
+
 function renderRows() {
+  try { renderPossibleDuplicates(); } catch (e) { /* a side list: never costs the results */ }
   if (typeof syncSearchUrl === "function") syncSearchUrl();
   if (typeof distanceFilterOn === "function" && distanceFilterOn()) tenderLocator.want(state.rows); // answers redraw the list, which asks for the next batch
   const wrap = document.querySelector(".table-wrap");

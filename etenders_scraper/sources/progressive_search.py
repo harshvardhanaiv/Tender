@@ -1181,6 +1181,11 @@ def _check_time_limits(job: SearchJob, sources: dict[str, dict[str, str]], now: 
     for sid in sources:
         state = progress.get(sid)
         started = times.get(sid, {}).get("limit_from", times.get(sid, {}).get("start"))
+        if started is None and sid in QUICK_PORTALS and state in UNSETTLED_STATES:
+            # S1 (9 Dec): a capped portal with no timer of its own yet (waiting for its turn, or between a try and its
+            # automatic second try) is still inside the same 30 s, counted from when it was first asked. Find a Tender
+            # showed "checking" with no time after 100 s on a three-keyword company search.
+            started = (job.meta.get("_first_asked") or {}).get(sid) or job.started_at
         if state not in UNSETTLED_STATES or started is None:
             continue
         waited = now - started

@@ -5588,48 +5588,12 @@ def create_app() -> Flask:
             if src in _OCDS_IDS and src in SOURCES and r.get("source_label") != SOURCES[src]["label"]:
                 rows[i] = {**r, "source_label": SOURCES[src]["label"]}  # one name per portal, however old the saved row
 
-        # P1c: The same notice published on two portals (Find a Tender and Contracts Finder both carry
-        # framework and YPO notices). Same normalised title + same buyer = one tender; the first row is kept
-        # and remembers the other portals in `also_on`.
-        def _norm_key(txt):
-            return re.sub(r"[^a-z0-9]+", " ", str(txt or "").lower()).strip()
-        seen_cross: dict[tuple[str, str], dict] = {}
-        cross_deduped: list[dict] = []
-        for r in rows:
-            t_key = _norm_key(r.get("title"))
-            a_key = _norm_key(r.get("contracting_authority") or r.get("authority_name"))
-            if len(t_key) < 15 or not a_key:
-                cross_deduped.append(r)
-                continue
-            first = seen_cross.get((t_key, a_key))
-            if first is None:
-                seen_cross[(t_key, a_key)] = r
-                cross_deduped.append(r)
-                continue
-            src = (r.get("source") or "").strip()
-            if src and src != (first.get("source") or "").strip():
-                also = first.setdefault("also_on", [])
-                if src not in also:
-                    also.append(src)
-                # The other portal's copy may carry a later deadline (Matthewsgreen: Find a Tender said 1 Nov, ProContract
-                # 8 Nov after an extension): remember it, so the row is not shown as closed on the stale date (A1).
-                from etenders_scraper.sources.notice_links import parse_deadline
-                other, own = parse_deadline(r.get("submission_deadline")), parse_deadline(first.get("submission_deadline"))
-                linked = first.setdefault("linked_notices", [])
-                if not any(l.get("source") == src for l in linked):
-                    linked.append({"source": src, "source_label": r.get("source_label") or src, "title": r.get("title"),
-                                   "submission_deadline": r.get("submission_deadline"), "url": r.get("detail_url") or r.get("url"),
-                                   # so a tender tracked under this copy still shows as tracked on the merged row
-                                   "tender_key": (f"{src}:{r.get('resource_id') or r.get('ocid') or r.get('title') or ''}".strip()
-                                                  if (r.get("resource_id") or r.get("ocid") or r.get("title")) else "")})
-                if other and (own is None or other > own) and (
-                        not first.get("newer_deadline_elsewhere") or other > parse_deadline(first["newer_deadline_elsewhere"]["date"])):
-                    first["newer_deadline_elsewhere"] = {"date": other.strftime("%d/%m/%Y"), "source_label": r.get("source_label") or src}
-            # keep whichever copy carries the deadline / value if the kept one lacks them
-            for fld in ("submission_deadline", "value", "estimated_value", "description"):
-                if not first.get(fld) and r.get(fld):
-                    first[fld] = r[fld]
-        rows = cross_deduped
+        # P1c / S4: the same notice published on two portals (Find a Tender and Contracts Finder both carry framework and YPO
+        # notices): same buyer and title, or nearly the same title with the same deadline, is one tender; the first row is
+        # kept and remembers the other portals in `also_on`. A copy that only partly matches is left out of the list and
+        # the count, and sent in meta.possible_duplicates for the page's collapsed group.
+        from tender_app.notice_merge import merge_across_portals
+        rows, possible_duplicates = merge_across_portals(rows)
         _c4 = count_by_source(rows)
 
         if q_excludes:
@@ -5696,6 +5660,11 @@ def create_app() -> Flask:
             if found:
                 r["location"], r["location_source"] = found
 
+        # S3: a notice with no value takes the one its description states, marked "from description"
+        from tender_app.value_text import fill_value_from_description
+        for r in rows:
+            fill_value_from_description(r)
+
         # Where each UK / Ireland notice is, for the county filter here and in the page
         for r in rows:
             if (r.get("source") or "").lower() in UK_IE_SOURCE_IDS:
@@ -5760,6 +5729,10 @@ def create_app() -> Flask:
             meta = {}
         meta["source_counts"] = source_counts
         meta["reconciliation"] = build_count_reconciliation(_c0, _c1, _d, _c2, _c3, _c4, count_by_source(rows))
+        # only those whose likely twin is still in the list (the county filter and exclusions apply to them too)
+        _shown_titles = {(r.get("title"), r.get("source")) for r in rows}
+        meta["possible_duplicates"] = [p for p in possible_duplicates
+                                       if (p["maybe_same_as"].get("title"), p["maybe_same_as"].get("source")) in _shown_titles]
         if county_filter_info:
             meta["county_filter"] = county_filter_info
         else:
