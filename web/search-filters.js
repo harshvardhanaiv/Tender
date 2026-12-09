@@ -24,6 +24,16 @@
     chip.classList.toggle("is-set", Boolean(isSet));
   }
 
+  // Chip labels in the page's language (re-test 9 Dec: the French page kept English chips)
+  function L(key, fallback, vars) {
+    var out = typeof tl === "function" ? tl(key, vars) : key;
+    if (out === key) {
+      out = fallback;
+      Object.entries(vars || {}).forEach(function (e) { out = out.split("{" + e[0] + "}").join(String(e[1])); });
+    }
+    return out;
+  }
+
   function summariseSearch() {
     if (typeof state === "undefined") return;
 
@@ -42,7 +52,7 @@
     // Countries, plus counties when the UK or Ireland is narrowed down
     const countries = Array.isArray(state.managedCountries) ? state.managedCountries : [];
     const short = (name) => (name === "United Kingdom" ? "UK" : name);
-    let countryText = "All countries";
+    let countryText = L("chip_all_countries", "All countries");
     if (countries.length > 2) countryText = `${countries.slice(0, 2).map(short).join(", ")} +${countries.length - 2}`;
     else if (countries.length) countryText = countries.map(short).join(", ");
     const isDefault = countries.length === DEFAULT_COUNTRIES.length && DEFAULT_COUNTRIES.every((c) => countries.includes(c));
@@ -71,27 +81,27 @@
         ? available.length
         : available.filter((p) => _selectedPortals.has(p.id)).length;
       const allPortals = selected === available.length;
-      setChip("chipPortals", allPortals ? "All portals" : `${selected} of ${available.length} portals selected`, !allPortals);
+      setChip("chipPortals", allPortals ? L("chip_all_portals", "All portals") : L("chip_portals_selected", "{n} of {m} portals selected", { n: selected, m: available.length }), !allPortals);
     }
 
     // Published date
     const preset = state.dateFilterPreset || "all";
-    let publishedText = "Any date";
-    if (preset === "custom") publishedText = "Custom dates";
-    else if (preset !== "all") publishedText = `Last ${preset} days`;
+    let publishedText = L("chip_any_date", "Any date");
+    if (preset === "custom") publishedText = L("chip_custom_dates", "Custom dates");
+    else if (preset !== "all") publishedText = L("chip_last_days", "Last {n} days", { n: preset });
     setChip("chipPublished", publishedText, preset !== "all");
 
     // Distance
     const within = state.distanceMiles > 0 && state.distanceOrigin;
-    setChip("chipDistance", within ? `Within ${state.distanceMiles} mi of ${state.distanceOrigin.label}` : "Any distance", !!within);
+    setChip("chipDistance", within ? L("chip_within", "Within {n} mi of {place}", { n: state.distanceMiles, place: state.distanceOrigin.label }) : L("chip_any_distance", "Any distance"), !!within);
 
     // Estimated value
     const min = state.valueMin;
     const max = state.valueMax;
-    let valueText = "Any value";
+    let valueText = L("chip_any_value", "Any value");
     if (min != null && max != null) valueText = `${shortMoney(min)}–${shortMoney(max)}`;
     else if (min != null) valueText = `${shortMoney(min)}+`;
-    else if (max != null) valueText = `Up to ${shortMoney(max)}`;
+    else if (max != null) valueText = L("chip_up_to", "Up to {v}", { v: shortMoney(max) });
     if ((min != null || max != null) && state.valueIncludeUnstated === false) valueText += ", stated only";
     setChip("chipValue", valueText, min != null || max != null);
   }
@@ -136,6 +146,7 @@
   function refreshAll() {
     refreshers.forEach((refresh) => refresh());
   }
+  window.addEventListener("tf:lang", () => refreshAll());
 
   function clearBuyerFilters() {
     const setValue = (id, value) => {

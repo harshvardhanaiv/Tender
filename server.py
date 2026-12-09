@@ -935,6 +935,27 @@ def search_tenders_db(q="", limit=500):
         print(f"Error searching tenders in DB: {e}")
     return rows
 
+_GT_PACE_LOCK = threading.Lock()
+_GT_LAST_CALL = [0.0]
+_GT_MIN_GAP_SEC = float(os.environ.get("TRANSLATE_MIN_GAP_SEC", "0.3"))
+
+
+def _gt_pace(extra: float = 0.0) -> None:
+    """One Google Translate request at a time, at most about 3 a second across the whole server. Its limit is 5 a second;
+    deep_translator's translate_batch sends one request per text with no gap, so 20 texts hit it at once (re-test 9 Dec:
+    10 "too many requests" lines over two French searches)."""
+    with _GT_PACE_LOCK:
+        wait = _GT_LAST_CALL[0] + _GT_MIN_GAP_SEC + extra - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _GT_LAST_CALL[0] = time.monotonic()
+
+
+def _gt_rate_limited(exc: Exception) -> bool:
+    low = str(exc).lower()
+    return "too many requests" in low or "429" in low or "per second" in low
+
+
 _TRANSLATE_QUEUE: "queue.Queue[tuple[str, str]]" = None  # type: ignore[assignment]
 _TRANSLATE_QUEUED: set = set()
 _TRANSLATE_LOCK = threading.Lock()
@@ -1056,12 +1077,15 @@ def translate_texts(texts: list[str], target_lang: str, wait: bool = True) -> li
             translated_ok = False
             for attempt in range(3):
                 try:
+                    _gt_pace()
                     translated_chunks.append(translator.translate(chunk))
                     translated_ok = True
                     break
                 except Exception as e:
                     if attempt < 2:
-                        time.sleep(1 + random.random() * 2)
+                        # a rate limit is waited out for longer, and holds every other caller back with it
+                        _gt_pace(3.0 if _gt_rate_limited(e) else 0.0)
+                        time.sleep(random.random())
                     else:
                         try:
                             print("Translation error on text chunk after 3 attempts:", str(e).encode('ascii', errors='replace').decode('ascii'))
@@ -1118,20 +1142,8 @@ def translate_texts(texts: list[str], target_lang: str, wait: bool = True) -> li
             
             for i in range(0, len(missing_texts), batch_size):
                 chunk = missing_texts[i:i+batch_size]
-                chunk_translations = None
-                for attempt in range(3):
-                    try:
-                        chunk_translations = translator.translate_batch(chunk)
-                        break
-                    except Exception as e:
-                        if attempt < 2:
-                            time.sleep(2)
-                        else:
-                            try:
-                                print("Translation batch error, falling back to individual: " + str(e).encode('ascii', errors='replace').decode('ascii'))
-                            except Exception:
-                                pass
-                            chunk_translations = [translate_single_text_chunked(item, target_lang) for item in chunk]
+                # One paced request per text (translate_batch sent them all at once and ran into Google's limit)
+                chunk_translations = [translate_single_text_chunked(item, target_lang) for item in chunk]
                 
                 if chunk_translations:
                     translations.extend(chunk_translations)

@@ -376,6 +376,13 @@ body.tf-shell #buyerIntelligenceModal .buyer-tabs__filters { margin-left: auto; 
 body.tf-shell #buyerIntelligenceModal .buyer-tabs__filters .tf-chip-wrap > .tf-chip { height: 28px; padding: 0 11px; font-size: 12px; border-radius: 999px !important; background: var(--pg-card) !important; border: 1px solid var(--pg-line) !important; }
 body.tf-shell #buyerIntelligenceModal .buyer-tabs__filters .tf-popover { left: auto; right: 0; }
 body.tf-shell #buyerIntelligenceModal .buyer-tabs__filters .tf-clearall { font-size: 12px; white-space: nowrap; }
+/* Re-test 9 Dec: on a phone the filter chips ran 80 px past the screen; they wrap under the tabs instead */
+@media (max-width: 640px) {
+  body.tf-shell #buyerIntelligenceModal .buyer-tabs__filters { margin-left: 0; flex-wrap: wrap; max-width: 100%; min-width: 0; }
+  body.tf-shell #buyerIntelligenceModal .buyer-tabs__filters .tf-chip-wrap { min-width: 0; max-width: 100%; }
+  body.tf-shell #buyerIntelligenceModal .buyer-tabs__filters .tf-popover { right: auto; left: 0; max-width: calc(100vw - 24px); }
+  body.tf-shell #supplierIntelligenceModal:not(.sd-open) #supplierDetailPanel { display: none; }
+}
 
 /* ══ Supplier intelligence: page header, filter card, table of suppliers, profile as a drawer ══ */
 body.tf-shell #supplierIntelligenceModal.modal-overlay { background: var(--pg-ground) !important; }

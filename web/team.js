@@ -122,7 +122,12 @@
   function close() {
     if (ov) { ov.remove(); ov = null; }
     document.removeEventListener("keydown", onKey);
-    if (prevTitle !== null) { document.title = prevTitle; prevTitle = null; }
+    if (prevTitle !== null) {
+      // The page behind may have closed meanwhile (Escape closes both): then the search page's title, not a stale one
+      var behind = document.querySelector(".modal-overlay:not(.hidden), .cx-overlay:not(.hidden)");
+      document.title = behind || !/ · TenderFlow$/.test(prevTitle) ? prevTitle : (typeof searchPageTitle === "function" ? searchPageTitle() : "Tender search");
+      prevTitle = null;
+    }
   }
   function onKey(e) { if (e.key === "Escape") close(); }
   function open(title, sub) {
