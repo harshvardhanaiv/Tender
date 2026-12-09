@@ -1,0 +1,78 @@
+"""Fixes from the UK/IE UI test of 9 Dec: the Excel log import column (bug 1), Stop keeps the list still (bug 4),
+the supplier search on a database without supplier_stats (bug 11), page titles (bug 14) and .env.example defaults."""
+import os
+import sys
+import threading
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+
+
+def read(rel):
+    with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+        return f.read()
+
+
+def test_log_import_reads_the_buyers_answer_column():
+    from tender_app.clarify_outputs import LOG_COLUMNS, _table_pairs
+    blank = [""] * len(LOG_COLUMNS)
+
+    def row(ref, q, assumption, answer=""):
+        r = list(blank)
+        r[0], r[6], r[8], r[10] = ref, q, assumption, answer
+        return r
+    rows = [LOG_COLUMNS, row("A1", "Is TUPE in scope?", "We assume not"), row("A2", "What is the budget?", "We assume 100k", "£80,000")]
+    assert _table_pairs(rows) == [{"question": "What is the budget?", "answer": "£80,000"}]
+    # an ordinary buyer log still reads
+    assert _table_pairs([["No", "Question", "Response"], ["1", "q?", "a."]]) == [{"question": "q?", "answer": "a."}]
+
+
+def test_stop_drops_answers_still_on_their_way():
+    import test_progressive_search_status as base
+    ps = base.ps
+    ps.AUTO_RETRY = False
+    fk = base.Fakes().everyone_answers()
+    gate = threading.Event()
+    fk.first["procontract"] = lambda kw, notes: (gate.wait(20) and None) or (base.rows("procontract", 4), None)
+    job = base.start("stop holds")
+    try:
+        base.wait_for(lambda: base.snap(job)[1]["source_progress"].get("procontract") in ("loading", "first_page"),
+                      what="procontract to start")
+        ps.stop_all_search(job.job_id)
+        before = len(job.rows)
+    finally:
+        gate.set()
+    import time
+    time.sleep(1.0)
+    assert len(job.rows) == before
+    assert job.meta["source_progress"]["procontract"] == "stopped"
+
+
+def test_supplier_name_rule_sent_through_execute_has_no_question_mark():
+    from tender_app.blueprints import suppliers_bp as m
+    assert "?" not in m.SUPPLIER_NAME_NOT_PLACEHOLDER_SQL_Q
+    src = read("tender_app/blueprints/suppliers_bp.py")
+    assert 'where = ["st.listable" if use_listable else SUPPLIER_NAME_NOT_PLACEHOLDER_SQL_Q]' in src
+
+
+def test_page_titles_and_resume():
+    app = read("web/app.js")
+    assert '"Saved searches · TenderFlow", modal: "savedSearchesModal"' in app
+    assert "const late = SECTION_ROUTES.filter" in app
+    assert 'state.searchPhase === "stopped" ? resumeSearch() : resumeSearchUI()' in app
+    team = read("web/team.js")
+    assert 'document.title = (title === "Team workspace" ? "Team" : title) + " · TenderFlow"' in team
+
+
+def test_env_example_matches_code_defaults():
+    env = read(".env.example")
+    assert "SEARCH_UNCAPPED_PORTALS=pcs\n" in env and "SEARCH_QUICK_PORTAL_SEC=30\n" in env
+    assert "SEARCH_FIND_TENDER_SEC=30\n" in env
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)

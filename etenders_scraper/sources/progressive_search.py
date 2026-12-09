@@ -601,6 +601,11 @@ def _update_job_portal(
     batch.sort(key=_sort_key)
 
     with job.lock:
+        # Stopped by the user: an answer still on its way is dropped, so Stop really stops the list changing (UI test
+        # 9 Dec: "5 of 7 portals finished" became "7 of 7" and the rows changed after Stop). Resume asks the portal again.
+        if (job.cancelled or source_id in job.cancelled_sources) and \
+                (job.meta.get("source_progress") or {}).get(source_id) == "stopped":
+            return
         rows_by_source = _rows_by_source(job.rows, sources)
         seeded = (job.meta.get("_seeded") or {}).get(source_id)
         # A retried portal keeps what it had until the new attempt reads the whole list without a warning: its first

@@ -384,7 +384,9 @@
     if (!place || !Array.isArray(selectedCounties) || !selectedCounties.length) return false;
     const chosen = new Set(selectedCounties.map((c) => c.toLowerCase()));
     const hit = (list) => (list || []).some((c) => chosen.has(c.toLowerCase()));
-    return hit(place.at) || hit(place.buyer) || (Boolean(place.public || place.nhs) && hit(place.own));
+    // A buyer named for the county ("Essex Procurement Partnership") places a notice that names no place of its own,
+    // as matchRowToCounties already keeps it: it is not hidden as "location not stated".
+    return hit(place.at) || hit(place.buyer) || (!(place.at || []).length && hit(place.own));
   }
 
   function matchRowToCounties(row, selectedCounties) {

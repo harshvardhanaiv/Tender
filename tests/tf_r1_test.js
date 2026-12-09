@@ -57,6 +57,8 @@ test("a notice placed by its buyer is not hidden as 'no location stated'; a Norf
   const nobody = { ...greenParkLive, contracting_authority: "A Trust", place: { at: [], wide: true, own: [], public: false, buyer: [] } };
   assert.equal(win.placedByBuyer(nobody, SELECTED), false);
   assert.equal(win.placedByBuyer({ ...nobody, place: { ...nobody.place, buyer: ["Kent"] } }, SELECTED), true, "buyer's address");
+  // a buyer named for the county that is not a council ("Kent Procurement Partnership") places the notice too
+  assert.equal(win.placedByBuyer({ ...nobody, place: { ...nobody.place, own: ["Kent"] } }, SELECTED), true, "buyer named for Kent");
   // the page's filter: the hide rule keeps the buyer-placed row and still hides a row placed by nothing
   const src = lines.join("\n");
   assert.match(src, /placedByBuyer\(row, counties\)\)\n\s*\|\| \(!row\.location_not_stated/);

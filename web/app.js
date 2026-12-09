@@ -11069,9 +11069,12 @@ function updateSearchProgressUI() {
 
   if (state.searchPhase === "stopped") {
     if (btnPause) btnPause.disabled = true;
-    if (btnResume) btnResume.disabled = true;
+    // Resume asks the stopped portals again (UI test 9 Dec: it stayed disabled after Stop)
+    const stoppedIds = Object.entries(state.meta?.source_progress || {}).filter(([, v]) => v === "stopped").map(([k]) => k);
+    if (btnResume) btnResume.disabled = !stoppedIds.length;
     if (btnStop) btnStop.disabled = true;
-    const detailText = `${completedCount} of ${allPortals} portals finished`;
+    const finished = Math.max(0, allPortals - stoppedIds.length);
+    const detailText = `${finished} of ${allPortals} portals finished${stoppedIds.length ? `, ${stoppedIds.length} stopped` : ""}`;
     textEl.innerHTML = `<span class="search-progress-state search-progress-state--stopped">Search stopped</span> — ${detailText}`;
   } else if (state.searchPaused) {
     if (btnPause) btnPause.disabled = true;
@@ -24346,7 +24349,7 @@ function closeUserDocuments() {
 
 function initProfile() {
   $("btnPauseSearch")?.addEventListener("click", pauseSearchUI);
-  $("btnResumeSearch")?.addEventListener("click", resumeSearchUI);
+  $("btnResumeSearch")?.addEventListener("click", () => (state.searchPhase === "stopped" ? resumeSearch() : resumeSearchUI()));
   $("btnStopSearchBanner")?.addEventListener("click", stopSearch);
   $("btnProfile")?.addEventListener("click", openProfile);
   $("profileClose")?.addEventListener("click", closeProfile);
@@ -25005,14 +25008,32 @@ const SECTION_ROUTES = [
   { path: "/billing", title: "Billing & credits · TenderFlow", modal: "pricingModal", button: "navBilling" },
   { path: "/connections", title: "Connected apps · TenderFlow", modal: "connectionsModal", button: "btnConnectionsNav" },
   { path: "/aiv", title: "AIV Dashboard · TenderFlow", modal: "aivDashboardModal", button: "btnAivDashboard" },
+  { path: "/saved-searches", title: "Saved searches · TenderFlow", modal: "savedSearchesModal", button: "btnManageSavedSearches" },
 ];
-const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|documents|history|pipeline|profiles|account|billing|connections|aiv|buyer-workspace)(\/|$)/;
+const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|documents|history|pipeline|profiles|account|billing|connections|aiv|saved-searches|buyer-workspace)(\/|$)/;
 (function wireSectionRoutes() {
   let prevTitle = "";
   const start = () => {
+    // A panel built on first open (Connected apps) is not in the page yet: it is wired when it appears (UI test 9 Dec:
+    // Connected apps kept the "Tender search" title).
+    const late = SECTION_ROUTES.filter((r) => !document.getElementById(r.modal));
+    if (late.length) {
+      const watch = new MutationObserver(() => {
+        for (let i = late.length - 1; i >= 0; i--) {
+          const modal = document.getElementById(late[i].modal);
+          if (!modal) continue;
+          wire(late.splice(i, 1)[0], modal);
+          new MutationObserver(() => setTimeout(settle, 120)).observe(modal, { attributes: true, attributeFilter: ["class"] });
+        }
+        if (!late.length) watch.disconnect();
+      });
+      watch.observe(document.body, { childList: true });
+    }
     for (const r of SECTION_ROUTES) {
       const modal = document.getElementById(r.modal);
-      if (!modal) continue;
+      if (modal) wire(r, modal);
+    }
+    function wire(r, modal) {
       const sync = () => {
         const open = !modal.classList.contains("hidden");
         try {
@@ -25028,11 +25049,17 @@ const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|do
         } catch (_) { /* no history */ }
       };
       new MutationObserver(sync).observe(modal, { attributes: true, attributeFilter: ["class"] });
+      sync();
     }
-    const settle = () => {
+    // Connected apps is a "cx-overlay", not a "modal-overlay": it counts as open too
+    function anyOpen() {
+      return Boolean(document.querySelector(".modal-overlay:not(.hidden)"))
+        || SECTION_ROUTES.some((x) => { const m = document.getElementById(x.modal); return m && !m.classList.contains("hidden"); });
+    }
+    function settle() {
       // Nothing open any more: whichever section title is still on the tab (switching fast between sections can leave an old
       // one) goes back to the search page's, and a section address is released.
-      if (!document.querySelector(".modal-overlay:not(.hidden)")) {
+      if (!anyOpen()) {
         try {
           if (/ · TenderFlow$/.test(document.title) && document.title !== "Tender search") document.title = "Tender search";
           if (SECTION_ROUTES.some((x) => x.path === location.pathname)) history.replaceState(null, "", "/");
@@ -25042,12 +25069,12 @@ const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|do
       if (!r) return;
       const modal = document.getElementById(r.modal);
       if (modal && !modal.classList.contains("hidden")) return;
-      if (document.querySelector(".modal-overlay:not(.hidden)")) return;
+      if (anyOpen()) return;
       try {
         history.replaceState(null, "", "/");
         if (document.title === r.title) document.title = prevTitle || "Tender search";
       } catch (_) { /* no history */ }
-    };
+    }
     document.querySelectorAll(".modal-overlay").forEach((el) => {
       new MutationObserver(() => setTimeout(settle, 120)).observe(el, { attributes: true, attributeFilter: ["class"] });
     });

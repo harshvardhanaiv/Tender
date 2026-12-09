@@ -224,6 +224,10 @@ SUPPLIER_NAME_NOT_PLACEHOLDER_SQL = r"""(
         )
     )
 )"""
+# The same rule with no literal "?", for SQL sent through _execute (which turns every "?" into a placeholder): the
+# regex "(suitable )?" became a parameter, and the supplier search failed with "list index out of range" whenever
+# supplier_stats was not built yet (a new or empty database). "x?" is "x{0,1}"; ".*?" matches what ".*" matches.
+SUPPLIER_NAME_NOT_PLACEHOLDER_SQL_Q = SUPPLIER_NAME_NOT_PLACEHOLDER_SQL.replace(".*?", ".*").replace("?", "{0,1}")
 
 
 JOIN_SUPPLIER_AWARD_SQL = f"""(
@@ -256,7 +260,7 @@ def _count_real_suppliers(cursor, conn) -> int:
             return cursor.fetchone()[0]
     except Exception:
         pass
-    _execute(cursor, conn, f"SELECT COUNT(*) FROM suppliers s WHERE {SUPPLIER_NAME_NOT_PLACEHOLDER_SQL};")
+    _execute(cursor, conn, f"SELECT COUNT(*) FROM suppliers s WHERE {SUPPLIER_NAME_NOT_PLACEHOLDER_SQL_Q};")
     return cursor.fetchone()[0]
 
 
@@ -936,7 +940,7 @@ def _supplier_page_exact(cursor, conn, q_patterns, sme_only, vcse_only, only_awa
 
     # The placeholder-name regexes take ~6 s over all suppliers; supplier_stats already holds that
     # verdict per supplier (listable), so use it whenever the stats exist.
-    where = ["st.listable" if use_listable else SUPPLIER_NAME_NOT_PLACEHOLDER_SQL]
+    where = ["st.listable" if use_listable else SUPPLIER_NAME_NOT_PLACEHOLDER_SQL_Q]
     if sme_only:
         where.append(f"s.sme_status = 'SME' AND COALESCE(g.total_value, 0) <= {_SME_IMPLAUSIBLE_TOTAL_GBP} AND COALESCE(g.total_awards, 0) < {_SME_IMPLAUSIBLE_AWARDS}"
                      + (" AND NOT COALESCE(st.group_large, FALSE)" if use_listable else ""))
