@@ -6624,6 +6624,18 @@ Include every question, in the form's order."""
             download_name="clarification_questions.docx",
         )
 
+    # How many documents a saved run read, for the History list. Counted in the text: parsing every record's files
+    # (base64 content) would be slow. Only list-shaped records (Clarifications, Summary) are counted: a proposal's
+    # also lists company files. The pasted clarification log is not a document.
+    _fn = '"filename":'
+    from tender_app.tender_files import QA_FILENAME as _QA_FILE
+    _qa = '"' + _QA_FILE.replace("'", "''") + '"'
+    _DOC_COUNT_SQL = (
+        f"CASE WHEN LEFT(files_json, 1) = '[' THEN "
+        f"(LENGTH(files_json) - LENGTH(REPLACE(files_json, '{_fn}', ''))) / {len(_fn)} "
+        f"- (LENGTH(files_json) - LENGTH(REPLACE(files_json, '{_qa}', ''))) / {len(_qa)} ELSE 0 END"
+    )
+
     @app.get("/api/analyses")
     def get_analyses():
         username = session.get("username", "admin")
@@ -6634,17 +6646,17 @@ Include every question, in the form's order."""
             if company:
                 if company == "__none__":
                     cursor.execute(
-                        "SELECT id, source, resource_id, tender_title, company, type, created_at FROM analyses WHERE username = %s AND (company IS NULL OR TRIM(company) = '') ORDER BY id DESC",
+                        "SELECT id, source, resource_id, tender_title, company, type, created_at, " + _DOC_COUNT_SQL + " FROM analyses WHERE username = %s AND (company IS NULL OR TRIM(company) = '') ORDER BY id DESC",
                         (username,)
                     )
                 else:
                     cursor.execute(
-                        "SELECT id, source, resource_id, tender_title, company, type, created_at FROM analyses WHERE username = %s AND LOWER(TRIM(company)) = LOWER(%s) ORDER BY id DESC",
+                        "SELECT id, source, resource_id, tender_title, company, type, created_at, " + _DOC_COUNT_SQL + " FROM analyses WHERE username = %s AND LOWER(TRIM(company)) = LOWER(%s) ORDER BY id DESC",
                         (username, company)
                     )
             else:
                 cursor.execute(
-                    "SELECT id, source, resource_id, tender_title, company, type, created_at FROM analyses WHERE username = %s ORDER BY id DESC",
+                    "SELECT id, source, resource_id, tender_title, company, type, created_at, " + _DOC_COUNT_SQL + " FROM analyses WHERE username = %s ORDER BY id DESC",
                     (username,)
                 )
             rows = cursor.fetchall()
@@ -6660,7 +6672,8 @@ Include every question, in the form's order."""
                     "tender_title": clean_history_title(real_tender_title(row[1], row[2], row[3], ask_portal=False), HISTORY_TITLE_FALLBACK),   # titles saved before the clean-up show tidy too
                     "company": row[4],
                     "type": row[5],
-                    "created_at": row[6].isoformat() if hasattr(row[6], "isoformat") else str(row[6])
+                    "created_at": row[6].isoformat() if hasattr(row[6], "isoformat") else str(row[6]),
+                    "doc_count": int(row[7] or 0),
                 })
             return jsonify({"ok": True, "analyses": results})
         except Exception as e:

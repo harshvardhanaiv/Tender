@@ -11688,6 +11688,34 @@ function analyseKeptPayload(row) {
   return out;
 }
 
+// The documents row above a clarification run: the portal's documents, or a custom tender's own text and files.
+// Shown the same way however the window was opened (10 Dec: a run opened from History showed no documents until
+// the user went to Summary and back).
+function showAnalyseDocStatus(row) {
+  const docRow = $("docStatusRow");
+  const source = row.source || "";
+  const rid = row.resource_id || "";
+  const readsPack = source === "find_tender" || source === "contracts_finder";
+  if (source && rid && (source.startsWith("etenders") || readsPack)) {
+    docRow.className = "modal__doc-status";
+    docRow.innerHTML = `<span class="doc-status-loading">⏳ ${readsPack ? "Reading the tender documents…" : "Checking for tender documents on portal…"}</span>`;
+    docRow.classList.remove("hidden");
+    _checkPortalDocs(source, rid, docRow, row.detail_url || "");
+  } else if (isCustomTender(row)) {
+    // N4: a custom tender reads the user's own text and files; nothing is fetched from a portal
+    docRow.className = "modal__doc-status";
+    docRow.innerHTML = `<span class="doc-status-loading">⏳ Checking your tender text…</span>`;
+    docRow.classList.remove("hidden");
+    hydrateCustomTender(row).then(own => {
+      if (_analyseRow !== row) return;
+      docRow.innerHTML = customDocsHtml(own, (state.uploadedFiles || []).map(f => f.filename));
+      if ($("modalTitle")) $("modalTitle").textContent = $("modalTitle").textContent; // redraws the header (deadline)
+    });
+  } else {
+    docRow.classList.add("hidden");
+  }
+}
+
 function openAnalyseModal(row) {
   const rkey = rowKey(row);
   const existing = state.tasks.find(t => t.id === "analysis-" + rkey);
@@ -11720,29 +11748,7 @@ function openAnalyseModal(row) {
   const filesInput = $("tenderFiles");
   if (filesInput) filesInput.value = "";
 
-  // Show doc status
-  const docRow = $("docStatusRow");
-  const source = row.source || "";
-  const rid = row.resource_id || "";
-  const readsPack = source === "find_tender" || source === "contracts_finder";
-  if (source && rid && (source.startsWith("etenders") || readsPack)) {
-    docRow.className = "modal__doc-status";
-    docRow.innerHTML = `<span class="doc-status-loading">⏳ ${readsPack ? "Reading the tender documents…" : "Checking for tender documents on portal…"}</span>`;
-    docRow.classList.remove("hidden");
-    _checkPortalDocs(source, rid, docRow, row.detail_url || "");
-  } else if (isCustomTender(row)) {
-    // N4: a custom tender reads the user's own text and files; nothing is fetched from a portal
-    docRow.className = "modal__doc-status";
-    docRow.innerHTML = `<span class="doc-status-loading">⏳ Checking your tender text…</span>`;
-    docRow.classList.remove("hidden");
-    hydrateCustomTender(row).then(own => {
-      if (_analyseRow !== row) return;
-      docRow.innerHTML = customDocsHtml(own, (state.uploadedFiles || []).map(f => f.filename));
-      if ($("modalTitle")) $("modalTitle").textContent = $("modalTitle").textContent; // redraws the header (deadline)
-    });
-  } else {
-    docRow.classList.add("hidden");
-  }
+  showAnalyseDocStatus(row);
   $("analyseModal").classList.remove("hidden");
   // A clarification analysis this tender already has (History) is shown, not an empty page asking for a new run
   // (9 Dec: a Summary reopened from History, then the Clarifications tab, showed only "Run Clarification Analysis").
@@ -12285,7 +12291,10 @@ function renderUploadedFiles() {
   });
 }
 
-function renderAnalysis(a, row, docCount = 0, docNames = []) {
+// The pasted clarification log is sent as a file named this (tender_files.QA_FILENAME); it is not a tender document
+const QA_LOG_FILENAME = "Clarification log pasted from the portal.txt";
+// savedRun: the documents come from a saved record, where every file is one the user uploaded
+function renderAnalysis(a, row, docCount = 0, docNames = [], savedRun = false) {
   const modalTitle = $("modalTitle");
   if (modalTitle) {
     modalTitle.textContent = "Tender Clarification Analysis";
@@ -12305,7 +12314,7 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
     // Say which documents the user uploaded: they used to be labelled "fetched from portal" (fix plan H7).
     const uploadedNames = new Set((state.uploadedFiles || []).map(f => f.filename));
     // a custom tender has no portal: every document is the user's, however it was opened (Colchester review F5)
-    if (isCustomTender(row)) docNames.forEach(n => uploadedNames.add(n));
+    if (isCustomTender(row) || savedRun) docNames.forEach(n => uploadedNames.add(n));
     const nUploaded = docNames.filter(n => uploadedNames.has(n)).length;
     const nPortal = Math.max(0, docCount - nUploaded);
     const origin = nUploaded && nPortal ? ` (${nPortal} from the portal, ${nUploaded} uploaded by you)`
@@ -13048,9 +13057,13 @@ function clarificationWindowHtml(a) {
   let when = "";
   if (w.status === "closed") when = `<strong>Clarification window closed on ${esc(w.deadline)}.</strong> The questions are shown as assumptions for your tender.`;
   else if (w.deadline) {
-    const h = Number(w.hours_left);
-    const left = h >= 48 ? `${Math.floor(h / 24)} days left` : `${Math.max(0, Math.floor(h))} hours left`;
-    when = `Send questions by <strong>${esc(w.deadline)}</strong> (${left})${w.status === "closing" ? ": send the most important ones first" : ""}.`;
+    // Counted from now, not from when the run was made (a run reopened from History a week later still said "7 days
+    // left"); a record without a time (older runs, hand-made ones) said "NaN hours left".
+    const at = Date.parse(w.deadline_iso || "");
+    const h = Number.isFinite(at) ? (at - Date.now()) / 3600000
+      : (w.hours_left != null && w.hours_left !== "" ? Number(w.hours_left) : (w.days_left != null && w.days_left !== "" ? Number(w.days_left) * 24 : NaN));
+    const left = !Number.isFinite(h) ? "" : h >= 48 ? `${Math.floor(h / 24)} days left` : `${Math.max(0, Math.floor(h))} hours left`;
+    when = `Send questions by <strong>${esc(w.deadline)}</strong>${left ? ` (${left})` : ""}${w.status === "closing" ? ": send the most important ones first" : ""}.`;
   } else if (w.tender_deadline) {
     when = w.tender_deadline_passed
       ? `No separate clarification deadline is stated. <strong>The tender deadline (${esc(w.tender_deadline)}) has passed.</strong>`
@@ -22282,7 +22295,7 @@ function renderHistoryList() {
         html += `<div class="hs-row" data-id="${item.id}">
           <span class="hs-badge hs-badge--${esc(item.type || "other")}">${esc(badge)}</span>
           <div class="hs-row__main">
-            <div class="hs-row__title">${esc(label)}${item.company ? ` <span class="hs-row__company" title="Made for this company">· ${esc(item.company)}</span>` : ""}</div>
+            <div class="hs-row__title">${esc(label)}${item.company ? ` <span class="hs-row__company" title="Made for this company">· ${esc(item.company)}</span>` : ""}${item.doc_count ? ` <span class="hs-row__docs" title="Documents this run read">📄 ${item.doc_count} document${item.doc_count === 1 ? "" : "s"}</span>` : ""}</div>
             <div class="hs-row__time">${esc(timeOf(item.created_at))}${earlier.length ? ` <button type="button" class="history-card__runs" data-runs-toggle="${item.id}" aria-expanded="false">${group.runs.length} runs</button>` : ""}</div>
             ${earlier.length ? `<div class="history-card__earlier hidden" data-runs-for="${item.id}">${earlier.map(r => `<div class="history-card__earlier-row"><span>${esc(new Date(r.created_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</span> <button type="button" class="btn-history-view" data-id="${r.id}">Open</button></div>`).join("")}</div>` : ""}
           </div>
@@ -22429,6 +22442,11 @@ async function loadHistoryItem(id) {
         });
       }
       adoptTenderCompany(_analyseRow, d.company);
+      // The documents kept with this tender and the portal's documents, as when the tender is opened from Search
+      state.uploadedFiles = [];
+      if ($("fileList")) $("fileList").innerHTML = "";
+      loadAnalyseKept(_analyseRow);
+      showAnalyseDocStatus(_analyseRow);
       const rkey = rowKey(_analyseRow);
       const isRunning = state.tasks.some(t => t.id === "analysis-" + rkey && t.status === "running");
       _activeModalTaskId = isRunning ? "analysis-" + rkey : null;
@@ -22455,6 +22473,11 @@ async function loadHistoryItem(id) {
         });
       }
       adoptTenderCompany(_analyseRow, d.company);
+      // The documents kept with this tender and the portal's documents, as when the tender is opened from Search
+      state.uploadedFiles = [];
+      if ($("fileList")) $("fileList").innerHTML = "";
+      loadAnalyseKept(_analyseRow);
+      showAnalyseDocStatus(_analyseRow);
       const rkey = rowKey(_analyseRow);
       const isRunning = state.tasks.some(t => t.id === "analysis-" + rkey && t.status === "running");
       _activeModalTaskId = isRunning ? "analysis-" + rkey : null;
@@ -22561,7 +22584,8 @@ function showSavedAnalysis(d, isRunning) {
   if (d.analysis_json) { d.analysis_json._id = d.id; d.analysis_json._company = d.company || ""; }
   state.lastAnalysis = d.analysis_json;
   state.questionnaireAnswers = {};
-  $("modalBody").innerHTML = renderAnalysis(d.analysis_json, _analyseRow, d.files_json ? d.files_json.length : 0, d.files_json ? d.files_json.map(f => f.filename) : []);
+  const recFiles = (Array.isArray(d.files_json) ? d.files_json : []).filter(f => f && f.filename && f.filename !== QA_LOG_FILENAME);
+  $("modalBody").innerHTML = renderAnalysis(d.analysis_json, _analyseRow, recFiles.length, recFiles.map(f => f.filename), true);
   wireQuestionnaireButtons();
 }
 
