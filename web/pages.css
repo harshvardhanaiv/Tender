@@ -985,3 +985,4 @@ body.tf-shell #historyModal .tf-filterbar select.tf-chip--select.is-set { backgr
 .deep-alert-strip__history { margin: 2px 0 4px 10px; font-size: 11px; color: #78716c; }
 .deep-alert-strip__history summary { cursor: pointer; }
 body.tf-shell #dashboardModal .dash-nocompany { margin: 6px 28px 6px; }
+.hs-badge--deep { background: #EDE7FB; color: #5B3BA8; }

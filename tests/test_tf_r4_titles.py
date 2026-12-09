@@ -31,7 +31,7 @@ def test_stand_in_titles_are_replaced_by_the_real_one():
     finally:
         server._find_tender_in_cache, server._get_tender_details_dict = real_find, real_details
     src = Path(server.__file__).read_text()
-    assert src.count("clean_history_title(real_tender_title(source, resource_id, title), HISTORY_TITLE_FALLBACK)") == 4
+    assert src.count("clean_history_title(real_tender_title(source, resource_id, title), HISTORY_TITLE_FALLBACK)") == 5  # + the Deep analysis History save (9 Dec)
     print("ok: a stand-in title is replaced by the stored or the portal's real title before it is saved")
 
 

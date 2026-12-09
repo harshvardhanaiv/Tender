@@ -224,3 +224,4 @@ body.tf-shell .results-total__sub { white-space: normal; overflow: visible; line
 .results-terms::-webkit-scrollbar, .portal-summary--live .portal-summary__chips::-webkit-scrollbar { height: 4px; }
 .results-terms::-webkit-scrollbar-thumb, .portal-summary--live .portal-summary__chips::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--slate, #64748b) 45%, transparent); border-radius: 4px; }
 @supports not selector(::-webkit-scrollbar) { .results-terms, .portal-summary--live .portal-summary__chips { scrollbar-width: thin; } }
+.chip-multibar__warn { flex-basis: 100%; font-size: 12.5px; color: #b45309; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 6px; padding: 5px 8px; }
