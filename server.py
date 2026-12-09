@@ -7324,7 +7324,8 @@ Extract and return this JSON:
             if use_packs:
                 _prov, _key, _model = get_ai_credentials()  # read here: the worker threads have no request
                 pack_run = clarify_packs.generate(
-                    lambda prompt: call_chat_api(system="", user=prompt, max_tokens=6000, temperature=0.2,
+                    # B1 (9 Dec): temperature 0, so the same pack gives the same questions run to run
+                    lambda prompt: call_chat_api(system="", user=prompt, max_tokens=6000, temperature=0.0,
                                                  provider=_prov, api_key=_key, model=_model),
                     tender_context=tender_context, known_facts=known_facts,
                     packs=packs, documents_received=[d.get("name", "") for d in (pack_view.get("documents") or [])] or list(doc_names or []),
@@ -7635,9 +7636,18 @@ Extract and return this JSON:
                 deduped_q = checked["kept"]
                 deduped_q, _route_same = clarify_facts.drop_false_route_contradictions(deduped_q, fact_sheet)
                 deduped_q, _legal_min = clarify_packs.drop_legal_minimum_misreads(deduped_q, doc_text or "")
+                # 9 Dec re-test (A2, A3, A4, A6, A8): checks on the text, the same every run
+                from tender_app import clarify_accuracy as _acc
+                deduped_q, _same_value = _acc.check_contradictions(deduped_q)
+                deduped_q, _notice_said = _acc.drop_notice_stated(deduped_q, fact_sheet or {}, notice_only)
+                deduped_q, _lease_generic = _acc.drop_generic_for_lease(deduped_q, packs, doc_text or "")
+                _n_merge = len(deduped_q)
+                deduped_q = _acc.merge_same_clause(deduped_q)
+                print(f"[clarify] accuracy: {len(_same_value)} same-value contradictions, {len(_notice_said)} stated by the notice, "
+                      f"{len(_lease_generic)} generic on a lease, {_n_merge - len(deduped_q)} merged by clause")
                 answered_list = [a for a in (analysis.get("questions_to_avoid") or []) if isinstance(a, dict)]
                 analysis["questions_to_avoid"] = clarify_packs.tidy_answered(
-                    answered_list + already_asked + checked["answered"] + _route_same + _legal_min,
+                    answered_list + already_asked + checked["answered"] + _route_same + _legal_min + _same_value + _notice_said,
                     [d.get("name", "") for d in (pack_view.get("documents") or []) if d.get("name")] or list(doc_names or []))
                 analysis["answered_check"] = {"checked": checked["checked"] + len(already_asked),
                                               "dropped": len(checked["answered"]) + len(already_asked),
@@ -7662,8 +7672,9 @@ Extract and return this JSON:
                     # Colchester review, Block 1: documents the pack refers to that were not read are an upload prompt
                     _have = {clarify_packs.short_doc(n).lower() for n in _received} | {str(n).lower() for n in _received}
                     analysis["documents_read"] = _received
-                    analysis["missing_documents"] = [d for d in fin["missing_documents"]
-                                                     if not any(d["name"].lower() in h or h in d["name"].lower() for h in _have if len(h) > 3)]
+                    analysis["missing_documents"] = _acc.named_documents_only(
+                        [d for d in fin["missing_documents"]
+                         if not any(d["name"].lower() in h or h in d["name"].lower() for h in _have if len(h) > 3)])
                     analysis["pack_status"] = "partial" if analysis["missing_documents"] else "complete"
                     analysis["held_for_documents"] = fin.get("held_for_documents") or []
                     analysis["form_clashes"] = clarify_facts.form_clashes(fact_sheet or {})
@@ -7674,7 +7685,7 @@ Extract and return this JSON:
                                                 missing=analysis["missing_documents"])
                     analysis["coverage"] = cov
                     analysis["packs"] = [{"id": p, "label": clarify_packs.PACKS[p]["label"]} for p in packs]
-                    analysis["dropped"] = pre_dropped + fin["dropped"]
+                    analysis["dropped"] = pre_dropped + fin["dropped"] + _lease_generic
                     analysis["send_first"] = [q["ref"] for q in deduped_q if q.get("send_first")]
                     analysis["executive_summary"] = clarify_packs.summary_text(
                         deduped_q, cov, packs, notice_only=notice_only, missing=analysis.get("missing_documents"))
