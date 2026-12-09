@@ -31,3 +31,31 @@ def status_for(exc: BaseException) -> int:
     """Always a 5xx, so the credit charge is refunded (the metering refunds 5xx answers only)."""
     code = getattr(exc, "status_code", None)
     return code if isinstance(code, int) and code >= 500 else 502 if code else 500
+
+
+# 9 Dec re-test (B2): Manwood's first run failed after about 2.5 minutes and the retry worked. A busy or slow AI answer
+# is now tried again (twice, after a short wait) for that one step, instead of failing the whole run.
+def transient(exc: BaseException) -> bool:
+    code = getattr(exc, "status_code", None)
+    low = str(exc or "").lower()
+    if code in (401, 402, 403) or re.search(r"api key|unauthori[sz]ed|authentication|insufficient (balance|quota|credit)|billing", low):
+        return False
+    return (code in (408, 409, 425, 429, 500, 502, 503, 504) or "rate limit" in low or "too many requests" in low
+            or bool(re.search(r"time(d)? ?out|did not answer|unusable response|unavailable|connection|reset|temporar|overload", low)))
+
+
+def retrying(fn, tries: int = 3, waits: tuple = (3, 8), sleep=None):
+    import time as _time
+    pause = sleep or _time.sleep
+
+    def wrapped(*args, **kwargs):
+        for attempt in range(tries):
+            try:
+                return fn(*args, **kwargs)
+            except Exception as exc:  # noqa: BLE001
+                if attempt == tries - 1 or not transient(exc):
+                    raise
+                print(f"[retry] {getattr(fn, '__name__', 'AI call')} failed ({type(exc).__name__}: {str(exc)[:160]}); "
+                      f"trying again ({attempt + 2}/{tries})", flush=True)
+                pause(waits[min(attempt, len(waits) - 1)])
+    return wrapped

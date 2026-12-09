@@ -12505,7 +12505,10 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
   }
   if (a.mode === "assumptions") html += `</details></div>`;
 
-  more += fold(`Documents read${docNames.length ? ` (${docNames.length})` : ""}`, docsRead + (partial ? "" : docsCheck));
+  // B3 (9 Dec): one count, the same list as the "Documents read" panel (it said 11 above and "(1)" here)
+  const docTotal = (a.pack && Array.isArray(a.pack.documents) ? a.pack.documents.length : 0)
+    || (Array.isArray(a.documents_read) ? a.documents_read.length : 0) || docNames.length;
+  more += fold(`Documents read${docTotal ? ` (${docTotal})` : ""}`, docsRead + (partial ? "" : docsCheck));
   more += fold("Fact sheet: what the documents state", factSheetHtml(a.fact_sheet));
   more += fold("How and where to send questions", instructions);
   more += fold("Sections checked", coverage);
@@ -12745,10 +12748,25 @@ async function clarSend(payload) {
 }
 
 const _clarTimers = {};
+const _clarPending = {};
 function clarSendLater(ref, field, value) {
   clearTimeout(_clarTimers[ref + field]);
-  _clarTimers[ref + field] = setTimeout(() => clarSend({ updates: [{ ref, [field]: value }] }), 700);
+  _clarPending[ref + field] = { ref, [field]: value };
+  _clarTimers[ref + field] = setTimeout(() => clarFlush(), 400);
 }
+// B5 (9 Dec): an edit is saved (and the email, portal text and log rebuilt) as soon as the box is left or an output
+// tab is opened, not only after the typing pause: the Email tab showed the old wording until it was clicked again.
+function clarFlush() {
+  const updates = Object.values(_clarPending);
+  Object.keys(_clarPending).forEach((k) => { clearTimeout(_clarTimers[k]); delete _clarPending[k]; });
+  if (!updates.length) return Promise.resolve(null);
+  const a = state.lastAnalysis;
+  (a && a.questions_table || []).forEach((q) => { const u = updates.find((x) => x.ref === q.ref); if (u) Object.assign(q, u); });
+  return clarSend({ updates });
+}
+document.addEventListener("focusout", (e) => {
+  if (e.target instanceof Element && e.target.matches("#clarCards .clar-edit")) clarFlush();
+}, true);
 
 document.addEventListener("click", e => {
   const t = e.target;
@@ -12769,6 +12787,7 @@ document.addEventListener("click", e => {
   }
   const tab = t.closest("[data-clar-tab]");
   if (tab) {
+    clarFlush();
     document.querySelectorAll("#clarOutputs [data-clar-tab]").forEach(b => b.classList.toggle("is-active", b === tab));
     document.querySelectorAll("#clarOutputs [data-clar-pane]").forEach(p => p.classList.toggle("hidden", p.dataset.clarPane !== tab.dataset.clarTab));
     return;
@@ -14840,6 +14859,7 @@ function openBidModal(row) {
   if (typeof window.loadBidSupportingDocs === "function") window.loadBidSupportingDocs();
 
   setBidProfile(rememberedBidProfile(rkey) || state.activeProfileId);
+  showBidClarificationAnswers(row);
   loadCompanyProfiles();
 
   // Ensure all steps start collapsed (no persisted expand state)
@@ -14957,6 +14977,31 @@ function askBiddingCompany(row) {
   document.addEventListener("keydown", onEsc, true);
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !ok.disabled && !e.target.closest("[data-ask-close]")) { e.preventDefault(); choose(); } });
   (box.querySelector('input[name="bidCompanyAsk"]:checked') || box.querySelector('input[name="bidCompanyAsk"]'))?.focus();
+}
+
+// B6 (9 Dec): the buyer's answers to clarification questions, listed on the bid page before generating; the draft uses them.
+async function showBidClarificationAnswers(row) {
+  const body = $("bidModalBody");
+  if (!body || !row) return;
+  let box = $("bidClarAnswers");
+  if (!box) {
+    box = document.createElement("details");
+    box.id = "bidClarAnswers";
+    box.className = "bid-clar-answers";
+    body.parentNode.insertBefore(box, body);
+  }
+  box.classList.add("hidden");
+  const key = rowKey(row);
+  try {
+    const q = new URLSearchParams({ source: row.source || "", resource_id: String(row.resource_id || "") });
+    const d = await fetch(`/api/clarification-answers?${q}`).then((r) => r.json());
+    if (!_bidRow || rowKey(_bidRow) !== key) return;
+    const items = (d && d.answers) || [];
+    if (!items.length) return;
+    box.innerHTML = `<summary>Buyer's answers this bid will use (${items.length})</summary><ul>${items.map((x) =>
+      `<li><strong>${esc(x.question)}</strong><br>${esc(x.answer)}${x.source ? ` <span class="muted">(${esc(x.source)})</span>` : ""}</li>`).join("")}</ul>`;
+    box.classList.remove("hidden");
+  } catch (_) { /* the draft still reads them */ }
 }
 
 async function saveProposalToServer(proposalData, tenderKey) {

@@ -6945,6 +6945,8 @@ Include every question, in the form's order."""
 
         body = request.get_json(silent=True) or {}
         tender = body.get("tender") or {}
+        from tender_app.run_errors import retrying as _retrying
+        _ask_retry = _retrying(call_chat_api)  # B2 (9 Dec): a busy or slow AI step is tried again, not the whole run
         company = (body.get("company") or "").strip()
         # M3 (9 Dec): the tender's bidding company by id; its name is used when the page sent none
         from tender_app import bid_company as _bc
@@ -7162,7 +7164,7 @@ Extract and return this JSON:
 
             def _stage1(ctx):
                 try:
-                    raw = call_chat_api(system="", user=stage1_prompt.replace("{TENDER_CONTEXT}", ctx), max_tokens=4000,
+                    raw = _ask_retry(system="", user=stage1_prompt.replace("{TENDER_CONTEXT}", ctx), max_tokens=4000,
                                         temperature=0.0, provider=_s1_creds[0], api_key=_s1_creds[1], model=_s1_creds[2])
                     got = _parse_json_robust(raw) if raw else {}
                     return got if isinstance(got, dict) else {}
@@ -7206,7 +7208,7 @@ Extract and return this JSON:
             # The questions other bidders already asked, from the buyer's published clarification log(s) in the pack
             published_qa = clarify_facts.published_qa(
                 pack_view.get("_documents"),
-                lambda prompt: call_chat_api(system="", user=prompt, max_tokens=6000, temperature=0.0,
+                lambda prompt: _ask_retry(system="", user=prompt, max_tokens=6000, temperature=0.0,
                                          provider=_s1_creds[0], api_key=_s1_creds[1], model=_s1_creds[2]))
             known_facts = "\n\n".join(x for x in (clarify_facts.known_facts_block(fact_sheet),
                                                   clarify_facts.published_qa_block(published_qa)) if x)
@@ -7325,7 +7327,7 @@ Extract and return this JSON:
                 _prov, _key, _model = get_ai_credentials()  # read here: the worker threads have no request
                 pack_run = clarify_packs.generate(
                     # B1 (9 Dec): temperature 0, so the same pack gives the same questions run to run
-                    lambda prompt: call_chat_api(system="", user=prompt, max_tokens=6000, temperature=0.0,
+                    lambda prompt: _ask_retry(system="", user=prompt, max_tokens=6000, temperature=0.0,
                                                  provider=_prov, api_key=_key, model=_model),
                     tender_context=tender_context, known_facts=known_facts,
                     packs=packs, documents_received=[d.get("name", "") for d in (pack_view.get("documents") or [])] or list(doc_names or []),
@@ -7382,7 +7384,7 @@ Extract and return this JSON:
       ]
     }}"""
                     try:
-                        agent_response = call_chat_api(system="", user=agent_prompt, max_tokens=3000, temperature=0.1)
+                        agent_response = _ask_retry(system="", user=agent_prompt, max_tokens=3000, temperature=0.1)
                         agent_data = _parse_json_robust(agent_response)
                         questions = agent_data.get("questions", [])
                         for q in questions:
@@ -7507,7 +7509,7 @@ Extract and return this JSON:
     }}"""
 
                 try:
-                    merge_response = call_chat_api(system="", user=merge_prompt, max_tokens=4000, temperature=0.0)
+                    merge_response = _ask_retry(system="", user=merge_prompt, max_tokens=4000, temperature=0.0)
                     analysis = _parse_json_robust(merge_response)
                     if isinstance(analysis, list) and len(analysis) > 0:
                         analysis = {"questions_table": analysis}
@@ -7622,7 +7624,7 @@ Extract and return this JSON:
                     # before the "already answered?" check (spec R3.3)
                     _n_before = len(deduped_q)
                     deduped_q = clarify_packs.consolidate(
-                        deduped_q, lambda prompt: call_chat_api(system="", user=prompt, max_tokens=3000, temperature=0.0,
+                        deduped_q, lambda prompt: _ask_retry(system="", user=prompt, max_tokens=3000, temperature=0.0,
                                          provider=_s1_creds[0], api_key=_s1_creds[1], model=_s1_creds[2]))
                     print(f"[clarify] consolidated {_n_before} -> {len(deduped_q)} questions")
                 # Already asked by another bidder: out, with the buyer's published answer
@@ -7631,7 +7633,7 @@ Extract and return this JSON:
                 # Batch C2: drop what the pack already answers, reword what it partly answers (stage 5)
                 checked = clarify_facts.check_answered(
                     [q for q in deduped_q if isinstance(q, dict)], pack_view.get("_documents"), fact_sheet,
-                    lambda prompt: call_chat_api(system="", user=prompt, max_tokens=3500, temperature=0.0,
+                    lambda prompt: _ask_retry(system="", user=prompt, max_tokens=3500, temperature=0.0,
                                          provider=_s1_creds[0], api_key=_s1_creds[1], model=_s1_creds[2]))
                 deduped_q = checked["kept"]
                 deduped_q, _route_same = clarify_facts.drop_false_route_contradictions(deduped_q, fact_sheet)
@@ -7863,8 +7865,17 @@ Extract and return this JSON:
             from tender_app.run_errors import friendly, status_for
             message, hint = friendly(exc, "The analysis")
             print(f"[analyse] failed for {resource_id}: {type(exc).__name__}: {exc}")
+            import traceback as _tb
+            _tb.print_exc()  # B2: the whole failure in the server log, to find which step stopped
             return jsonify({"ok": False, "error": message, "hint": hint, "detail": str(exc)[:300],
                             "credits_used": 0}), status_for(exc)
+
+    @app.get("/api/clarification-answers")
+    def api_clarification_answers():
+        """B6 (9 Dec): the buyer's answers the Bid response will use, listed on the bid page before generating."""
+        items = _our_clarification_answers(session.get("username", "admin"), str(request.args.get("source") or ""),
+                                           str(request.args.get("resource_id") or ""))
+        return jsonify({"ok": True, "answers": items[:100]})
 
     @app.get("/api/summary/saved")
     def api_summary_saved():

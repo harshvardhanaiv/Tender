@@ -231,3 +231,9 @@ body.tf-shell .results-total__sub { white-space: normal; overflow: visible; line
 .analysis-other-company #btnCopyQuestionnaire, .analysis-other-company #btnDownloadQuestionnaire, .analysis-other-company #btnCopyAssumptions,
 .analysis-other-company #btnClarCopyEmail, .analysis-other-company #btnClarMailto, .analysis-other-company #btnClarMarkSent,
 .analysis-other-company [data-clar-copy-portal], .analysis-other-company a[href*='/clarification-log'] { opacity: .45; cursor: not-allowed; }
+
+/* B6 (9 Dec): the buyer's clarification answers on the bid page */
+.bid-clar-answers { margin: 8px 16px; padding: 8px 12px; border: 1px solid #bfdbfe; background: #eff6ff; border-radius: 8px; font-size: 13px; }
+.bid-clar-answers summary { cursor: pointer; font-weight: 600; color: #1e3a8a; }
+.bid-clar-answers ul { margin: 8px 0 0; padding-left: 18px; max-height: 240px; overflow: auto; }
+.bid-clar-answers li { margin-bottom: 6px; }
