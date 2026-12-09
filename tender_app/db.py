@@ -9,17 +9,21 @@ too long, is broken, or finds the spare list full is really closed. Callers are 
 """
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import time
 
 import psycopg2
+import psycopg2.errors
 import psycopg2.extensions as _ext
 
 _POOL_MAX_IDLE = int(os.environ.get("TF_DB_POOL_SIZE", "8") or 8)
 _POOL_MAX_IDLE_S = 60.0          # older spare connections may have been dropped by a firewall: open a new one instead
 _pool_lock = threading.Lock()
 _idle: list = []                  # [(connection, key, put_back_at)]
+
+log = logging.getLogger(__name__)
 
 
 def _settings(connect_timeout: int) -> dict:
@@ -153,3 +157,30 @@ def get_db_connection(connect_timeout: int = 10):
     if conn is None:
         conn = psycopg2.connect(keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3, **s)
     return PooledConnection(conn, key)
+
+
+def with_lock_timeout(cursor, work, seconds: int = 5, what: str = "schema change") -> bool:
+    """Run work() but give up after `seconds` if it cannot get a table lock; True when it ran.
+
+    Schema statements such as CREATE INDEX IF NOT EXISTS and ALTER TABLE ... IF NOT EXISTS lock the table even when they
+    change nothing. Behind one long write (an import, a sync) they wait without limit, and every request that reads the
+    table then queues behind them: on 8 Dec 2026 that took the live site down for over an hour. The statement is rolled
+    back to a savepoint when it gives up, so the caller's transaction stays usable; the next start tries again.
+    """
+    cursor.execute("SAVEPOINT patient_lock")
+    cursor.execute(f"SET LOCAL lock_timeout = '{int(seconds)}s'")
+    try:
+        work()
+    except psycopg2.errors.LockNotAvailable:
+        cursor.execute("ROLLBACK TO SAVEPOINT patient_lock")  # also undoes the SET LOCAL above
+        cursor.execute("RELEASE SAVEPOINT patient_lock")
+        log.warning("Skipped %s: the table stayed locked for %ss. It will be retried next time.", what, seconds)
+        return False
+    cursor.execute("RELEASE SAVEPOINT patient_lock")
+    cursor.execute("SET LOCAL lock_timeout TO DEFAULT")
+    return True
+
+
+def run_ddl_patiently(cursor, sql: str, seconds: int = 5) -> bool:
+    """One schema statement under with_lock_timeout."""
+    return with_lock_timeout(cursor, lambda: cursor.execute(sql), seconds, what=sql.strip().split("\n")[0][:80])

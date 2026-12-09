@@ -53,7 +53,7 @@ load_env()
 
 from tender_app.notice_merge import merge_copies
 from tender_app.docx_styles import apply_heading_styles as _apply_heading_styles, STYLES_XML as _STYLES_XML, STYLES_RELS_XML as _STYLES_RELS_XML  # noqa: E402
-from tender_app.db import get_db_connection
+from tender_app.db import get_db_connection, run_ddl_patiently
 from tender_app.db_ext import run_saas_migrations
 from tender_app.firebase_auth import init_firebase
 from tender_app.config import (
@@ -659,12 +659,14 @@ def init_db():
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
         """)
-        cursor.execute("CREATE INDEX IF NOT EXISTS idx_awards_supplier ON contract_awards(supplier_id);")
-        cursor.execute("CREATE INDEX IF NOT EXISTS idx_awards_cnum ON contract_awards(company_number);")
-        cursor.execute("CREATE INDEX IF NOT EXISTS idx_awards_authority ON contract_awards(authority_name);")
-        cursor.execute("CREATE INDEX IF NOT EXISTS idx_awards_cpv ON contract_awards(cpv_code);")
+        # These lock the table even when the index already exists. Behind a long write they would wait for ever and
+        # hold up the whole site, so each gives up after a few seconds and is retried at the next start.
+        run_ddl_patiently(cursor, "CREATE INDEX IF NOT EXISTS idx_awards_supplier ON contract_awards(supplier_id);")
+        run_ddl_patiently(cursor, "CREATE INDEX IF NOT EXISTS idx_awards_cnum ON contract_awards(company_number);")
+        run_ddl_patiently(cursor, "CREATE INDEX IF NOT EXISTS idx_awards_authority ON contract_awards(authority_name);")
+        run_ddl_patiently(cursor, "CREATE INDEX IF NOT EXISTS idx_awards_cpv ON contract_awards(cpv_code);")
         # Ingest dedups every award on notice_url; without this each check scans the table
-        cursor.execute("CREATE INDEX IF NOT EXISTS idx_awards_notice_url ON contract_awards(notice_url);")
+        run_ddl_patiently(cursor, "CREATE INDEX IF NOT EXISTS idx_awards_notice_url ON contract_awards(notice_url);")
         # Widen columns that were originally VARCHAR(255): real buyer/supplier names (e.g.
         # multi-authority consortia) can run well past that and were being rejected outright.
         # Only when a column is still not TEXT: ALTER ... TYPE takes an exclusive lock on the whole table even
@@ -676,7 +678,7 @@ def init_db():
             )
             _row = cursor.fetchone()
             if _row and _row[0] != "text":
-                cursor.execute(f"ALTER TABLE {_tbl} ALTER COLUMN {_col} TYPE TEXT;")
+                run_ddl_patiently(cursor, f"ALTER TABLE {_tbl} ALTER COLUMN {_col} TYPE TEXT;", seconds=10)
 
         conn.commit()
         print(f"[DATABASE TARGET] Active DB Engine: PostgreSQL (Host: '{db_host}', Port: '{db_port}', Database: '{db_name}')")
