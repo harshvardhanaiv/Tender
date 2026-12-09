@@ -86,8 +86,12 @@ def apply_updates(questions: list[dict], updates: list[dict]) -> list[str]:
             if status == "draft":
                 q.pop("sent_on", None)
                 q.pop("answered_on", None)
-            if status in ("sent", "answered"):
+            # B6 (9 Dec): only marking a question sent dates it. A buyer's answer pasted in (often to a question another
+            # bidder asked, or one sent outside TenderFlow) is Answered with no invented "Sent" date.
+            if status == "sent":
                 q.setdefault("sent_on", u.get("sent_on") or _today())
+            elif status == "answered" and u.get("sent_on"):
+                q.setdefault("sent_on", u["sent_on"])
             if status == "answered":
                 q["answered_on"] = u.get("answered_on") or q.get("answered_on") or _today()
         changed.append(key(q))

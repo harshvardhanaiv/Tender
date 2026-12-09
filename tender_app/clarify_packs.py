@@ -515,6 +515,11 @@ def choose_packs(cpv: str, title: str = "", description: str = "", doc_text: str
 def pack_prompts(packs: list[str]) -> dict[str, list[str]]:
     """Heading -> prompts, the common ones first, then each chosen pack's (staff transfer only for services packs)."""
     out: dict[str, list[str]] = {h: list(COMMON.get(h, [])) for h, _ in HEADINGS}
+    # 9 Dec (A6): a lease or concession alone does not get the general procurement checklist (tender validity,
+    # CHAS/ISO, exclusion grounds, abnormally low tenders, tie-breaks)
+    from tender_app.clarify_accuracy import lease_only, _GENERIC_PROCUREMENT
+    if lease_only(packs):
+        out = {h: [x for x in items if not _GENERIC_PROCUREMENT.search(x)] for h, items in out.items()}
     for p in packs:
         for h, items in PACKS[p]["prompts"].items():
             out[h] += [x for x in items if x not in out[h]]
@@ -1452,6 +1457,49 @@ _MUST_ASK: list[tuple] = [
      "Are asbestos surveys provided for the window and door surrounds (boards, mastics, soffits), and what happens "
      "if asbestos is found during installation?",
      "Asbestos found mid-installation stops work and changes the programme and price.", ""),
+    # 9 Dec (A5): Manwood L1, raised only in part: the contractor is to be Principal Contractor while another project
+    # runs on the same site. Raised on every run when the documents say both.
+    (("works", "housing", "windows"),
+     r"principal contractor[\s\S]{0,4000}?\b(?:another|separate|concurrent|adjacent|other|existing)\s+(?:construction\s+)?(?:project|contract|contractor|scheme|works)\b|"
+     r"\b(?:another|separate|concurrent|adjacent|other|existing)\s+(?:construction\s+)?(?:project|contract|contractor|scheme|works)\b[\s\S]{0,4000}?principal contractor",
+     r"", r"principal contractor", "Health, safety and CDM", "Critical",
+     "The documents appoint the contractor as Principal Contractor, while another project or contractor is working on "
+     "the same site. Who is Principal Contractor for the shared areas and access routes while both run, and how are the "
+     "two construction phase plans and site rules coordinated?",
+     "Two Principal Contractors on one site is a CDM 2015 breach; the role decides who carries site-wide safety duties and cost.",
+     r"[^.\n]{0,80}principal contractor[^.\n]{0,80}"),
+    # 9 Dec (A7): the core lease topics, asked when no question covers them (the answered check then drops any the
+    # documents answer)
+    (("lease",), r"lease|heads of terms|landlord", r"fire risk assessment (?:is|has been|will be) (?:provided|attached|enclosed|included)",
+     r"fire (?:safety|risk)|responsible person",
+     "Health, safety and CDM", "High",
+     "Who is the responsible person for fire safety under the Regulatory Reform (Fire Safety) Order 2005 once the lease "
+     "starts, and will the current fire risk assessment and the fire alarm and equipment test records be provided?",
+     "Fire safety duties pass with occupation and carry cost and legal liability.", ""),
+    (("lease",), r"lease|heads of terms|landlord",
+     r"(?:tenant|operator|lessee) (?:shall|will|is to|must) (?:pay|be responsible for|meet)[^.]{0,40}\brates\b|\brates\b (?:are|will be|shall be) (?:payable|paid|met) by",
+     r"business rates|rates relief|non-?domestic rates",
+     "Quantities and pricing", "High",
+     "Who pays the business rates for the premises, what is the current rateable value, and is any rates relief "
+     "(charitable, small business, community) expected to apply?",
+     "Business rates can be the largest running cost after rent.", ""),
+    (("lease",), r"lease|heads of terms|landlord|\brent\b",
+     r"(?:has|have) (?:not )?(?:elected|opted) to tax|option to tax (?:has|has not|is|was)|rent is (?:not )?(?:subject to|exclusive of|inclusive of) vat",
+     r"option to tax|opted to tax|\bvat\b",
+     "Quantities and pricing", "High",
+     "Has the landlord opted to tax the property, so that VAT is charged on the rent and service charges?",
+     "VAT on rent is a 20% cost for an operator that cannot recover it.", ""),
+    (("lease",), r"broadband|waste|cleaning|service contracts?|maintenance contracts?|existing contracts?", r"",
+     r"existing (?:service |maintenance )?contracts|service contracts|contracts (?:that )?(?:pass|transfer)|novat",
+     "Scope and specification", "Medium",
+     "Which existing service and maintenance contracts (broadband, waste, cleaning, lift, alarms) pass to the operator, "
+     "on what terms and end dates, and may the operator end or replace them?",
+     "Contracts taken over fix costs and suppliers for their remaining term.", ""),
+    (("lease",), r"lease|heads of terms", r"", r"break (?:clause|option|right|date)|rent review|renew",
+     "Contract and risk", "High",
+     "What are the lease's break rights (for each party and on what notice), how and when is the rent reviewed, and does "
+     "the tenant have a right to renew?",
+     "Break, review and renewal terms decide how long the operator can rely on the premises and what the rent becomes.", ""),
 ]
 
 

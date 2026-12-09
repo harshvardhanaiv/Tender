@@ -100,7 +100,20 @@ def test_the_watchdog_times_the_retry_from_the_first_ask():
     print("ok: a retry still running at 30 s from the first ask is stopped")
 
 
+def test_a_capped_portal_with_no_timer_is_still_stopped_at_30_s():
+    # S1 (9 Dec 2026): Find a Tender showed "checking" with no time after 100 s; a capped portal waiting for its turn or
+    # for its second try has no timer of its own, and is now timed from when it was first asked
+    job = _job(asked_ago=31.0)
+    job.meta["source_progress"]["nepo_open"] = "loading"
+    job.meta["_portal_times"].pop("nepo_open", None)
+    with job.lock:
+        ps._check_time_limits(job, SOURCES, time.monotonic())
+    assert job.meta["source_progress"]["nepo_open"] == "timeout", job.meta["source_progress"]
+    print("ok: a capped portal with no timer of its own is stopped 30 s after it was first asked")
+
+
 if __name__ == "__main__":
+    test_a_capped_portal_with_no_timer_is_still_stopped_at_30_s()
     test_every_capped_portal_gets_30_seconds()
     test_a_plural_is_not_a_spelling_retry()
     test_the_retry_stays_inside_the_30_seconds_and_the_wait_is_not_counted()

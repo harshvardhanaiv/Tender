@@ -549,7 +549,7 @@ def _read_buyer_address(session: requests.Session, rid: str) -> dict[str, str] |
         return None
 
 
-def attach_buyer_places(rows: list[dict[str, Any]], *, max_lookups: int = 8, budget_sec: float = 6.0) -> int:
+def attach_buyer_places(rows: list[dict[str, Any]], *, max_lookups: int = 20, budget_sec: float = 6.0) -> int:
     """Set buyer_locality / buyer_postcode / buyer_region_code on open notices whose location covers the whole country
     (Sir Roger Manwood's School lists every UK region; only its address says Kent), or that state no location at all
     ("Location not specified": Green Park school's address is County Hall, Maidstone; TF-R1). Returns how many pages were read."""

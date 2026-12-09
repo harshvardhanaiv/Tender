@@ -6449,12 +6449,15 @@ function getProcurementRoute(row) {
   return "Not available";
 }
 
+// S3: the value field was empty, so the figure was read from the notice's description (tender_app/value_text.py)
+const VALUE_FROM_DESC_HTML = ` <span class="value-from-desc" title="The notice gives no value; this figure is from its description">(from description)</span>`;
+
 function getContractValue(row) {
   if (!row) return "Not available";
   const v = row.contract_value || row.awarded_can_value || row.estimated_value_eur || row.estimated_value;
   if (v != null && String(v).trim() && String(v).trim() !== "0" && String(v).trim() !== "-1") {
     const formatted = formatValue(v, row.source);
-    if (formatted) return formatted;
+    if (formatted) return formatted + (row.value_source === "description" && !row.contract_value && !row.awarded_can_value ? " (from description)" : "");
   }
   return "Not available";
 }
@@ -7847,6 +7850,7 @@ function buildResultRow(row) {
 
     const value = row.estimated_value_eur || row.estimated_value || "";
     tr.appendChild(tdText(value ? formatValue(value, row.source) : "", "col-value td--value"));
+    if (value && row.value_source === "description") tr.lastElementChild.insertAdjacentHTML("beforeend", VALUE_FROM_DESC_HTML);
     if (value && row.value_vat) tr.lastElementChild.insertAdjacentHTML("beforeend", valueVatNoteHtml(row.value_vat));
 
     tr.appendChild(tdText(row.procedure || "", "col-procedure td--procedure"));
@@ -8002,7 +8006,7 @@ function buildResultCard(row) {
   } else if (authority && authority !== "Not available") {
     bits.push(`<button type="button" class="result-card__meta-item btn-intel-badge btn-intel-badge--supplier-find" title="Find suppliers who win with ${esc(authority)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceForTender('${esc(authority)}', '${esc(row.title || '')}', true)">Supplier intel</button>`);
   }
-  if (value) bits.push(`<span class="result-card__meta-item" title="Estimated value"><span class="result-card__meta-label">Value</span> ${esc(formatValue(value, row.source))}</span>`);
+  if (value) bits.push(`<span class="result-card__meta-item" title="Estimated value"><span class="result-card__meta-label">Value</span> ${esc(formatValue(value, row.source))}${row.value_source === "description" ? VALUE_FROM_DESC_HTML : ""}</span>`);
   if (row.procedure) bits.push(`<span class="result-card__meta-item" title="Procedure"><span class="result-card__meta-label">Procedure</span> ${esc(row.procedure)}</span>`);
   const publishedName = editedAfterDeadline(row) ? "Last updated" : "Published";
   if (published) bits.push(`<span class="result-card__meta-item" title="${publishedName}"><span class="result-card__meta-label">${publishedName}</span> ${esc(noticeDate(published))}</span>`);
@@ -8397,7 +8401,34 @@ document.addEventListener("click", (e) => {
   if (btn) relaxFilter(btn.dataset.relaxFilter);
 });
 
+// S4 (9 Dec 2026): a notice on another portal that only partly matches one in the list (same buyer and a similar title but
+// another deadline, or the same title and deadline from a buyer named differently) is kept out of the list and the count,
+// and listed here, closed, so the count is the same before and after the live check.
+function renderPossibleDuplicates() {
+  const el = $("possibleDuplicates");
+  if (!el) return;
+  const list = ((state.meta && state.meta.possible_duplicates) || []).filter((r) => r && r.title);
+  if (!list.length || !(state.q || "").trim()) {
+    el.classList.add("hidden");
+    el.innerHTML = "";
+    return;
+  }
+  const wasOpen = el.open;
+  el.innerHTML = `<summary>${list.length} possible duplicate${list.length === 1 ? "" : "s"} on other portals (not counted in the results)</summary>`
+    + `<ul>${list.map((r) => {
+      const twin = r.maybe_same_as || {};
+      const url = r.detail_url || r.url || "";
+      const title = url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title);
+      return `<li>${title} <span class="possible-dups__meta">· ${esc(SOURCES_LABEL[r.source] || r.source_label || r.source || "")}`
+        + `${r.contracting_authority ? " · " + esc(r.contracting_authority) : ""}${r.submission_deadline ? " · closes " + esc(String(r.submission_deadline)) : ""}</span>`
+        + `<div class="possible-dups__why">Maybe the same as “${esc(twin.title || "")}” on ${esc(SOURCES_LABEL[twin.source] || twin.source_label || twin.source || "another portal")}: ${esc(twin.why || "")}</div></li>`;
+    }).join("")}</ul>`;
+  el.open = wasOpen;
+  el.classList.remove("hidden");
+}
+
 function renderRows() {
+  try { renderPossibleDuplicates(); } catch (e) { /* a side list: never costs the results */ }
   if (typeof syncSearchUrl === "function") syncSearchUrl();
   if (typeof distanceFilterOn === "function" && distanceFilterOn()) tenderLocator.want(state.rows); // answers redraw the list, which asks for the next batch
   const wrap = document.querySelector(".table-wrap");
@@ -11816,7 +11847,9 @@ function closeAnalyseModal() {
   }
 }
 
-async function openSummaryModal(row, isRefresh = false) {
+// B7 (9 Dec): opening the Summary tab never starts a paid Summary. A saved one opens free; otherwise the tab shows
+// "Run Summary (N credits)" and only that button (opts.run) makes one.
+async function openSummaryModal(row, isRefresh = false, opts = {}) {
   _analyseRow = row;
   $("modalTitle").textContent = "Tender Summary & Overview";
   $("docStatusRow").classList.add("hidden");
@@ -11884,17 +11917,34 @@ async function openSummaryModal(row, isRefresh = false) {
     }
 
     const langParam = state.lang ? `?lang=${state.lang}` : "";
-    const res = await fetch(`/api/summary${langParam}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tender: activeRow, refresh: isRefresh, company: (
-        // N2/F4: the company this tender is bid as, the same on Summary, Clarifications and Bid response
-        ((state.companyProfiles || []).find(p => String(p.id) === String(rememberedBidProfile(rowKey(activeRow)))) || {}).name
-        || ($("companyName")?.value || "") || getActiveProfile()?.name || "").trim() }),
-    });
-    const data = await res.json();
-    if (!data.ok) throw new Error(data.error || "Failed to generate summary");
-    refreshCredits();
+    let data = null;
+    if (!isRefresh && !opts.run && activeRow.source && activeRow.resource_id) {
+      const q = new URLSearchParams({ source: activeRow.source, resource_id: String(activeRow.resource_id), lang: state.lang || "en" });
+      const saved = await fetch(`/api/summary/saved?${q}`).then(r => (r.ok ? r.json() : null)).catch(() => null);
+      if (_analyseRow !== row && _analyseRow !== activeRow) return; // another tender was opened meanwhile
+      if (saved && saved.saved) data = saved;
+      else {
+        const cost = (saved && saved.cost) || 3;
+        $("modalBody").innerHTML = `<div class="ws-run-prompt" style="text-align:center;padding:28px 12px">
+          <p style="margin:0 0 12px;color:#475569">No Summary has been made for this tender yet. Nothing is charged until you press Run.</p>
+          <button type="button" class="btn btn--summary" id="btnRunSummaryNow">📋 Run Summary (${cost} credits)</button></div>`;
+        $("btnRunSummaryNow")?.addEventListener("click", () => openSummaryModal(row, false, { run: true }));
+        return;
+      }
+    }
+    if (!data) {
+      const res = await fetch(`/api/summary${langParam}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tender: activeRow, refresh: isRefresh, company: (
+          // N2/F4: the company this tender is bid as, the same on Summary, Clarifications and Bid response
+          ((state.companyProfiles || []).find(p => String(p.id) === String(rememberedBidProfile(rowKey(activeRow)))) || {}).name
+          || ($("companyName")?.value || "") || getActiveProfile()?.name || "").trim() }),
+      });
+      data = await res.json();
+      if (!data.ok) throw new Error(data.error || "Failed to generate summary");
+      refreshCredits();
+    }
     if (data.summary && data.summary.tender_deadline) applyKeptDeadline(activeRow, data.summary.tender_deadline);
 
     $("modalBody").innerHTML = (data.note ? `<div class="notice notice--info" style="margin:0 0 10px;padding:8px 12px;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px">${esc(data.note)}</div>` : "")
@@ -12091,7 +12141,7 @@ async function executeAnalysisTask(task) {
     const res = await fetch(`/api/analyse${langParam}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tender: task.row, company: task.company, files: task.files,
+      body: JSON.stringify({ tender: task.row, company: task.company, profile_id: tenderCompanyId(task.row) || "", files: task.files,
         files_shown: task.files_shown || undefined, qa_text: task.qa_text }),
     });
     const data = await res.json();
@@ -12108,6 +12158,7 @@ async function executeAnalysisTask(task) {
     updateTasksUI();
 
     if (_activeModalTaskId === task.id) {
+      if (task.analysis) task.analysis._company = task.company || "";
       state.lastAnalysis = task.analysis;
       state.questionnaireAnswers = {};
       $("modalBody").innerHTML = renderAnalysis(task.analysis, task.row, task.docs_found, task.docs_used);
@@ -12485,7 +12536,10 @@ function renderAnalysis(a, row, docCount = 0, docNames = []) {
   }
   if (a.mode === "assumptions") html += `</details></div>`;
 
-  more += fold(`Documents read${docNames.length ? ` (${docNames.length})` : ""}`, docsRead + (partial ? "" : docsCheck));
+  // B3 (9 Dec): one count, the same list as the "Documents read" panel (it said 11 above and "(1)" here)
+  const docTotal = (a.pack && Array.isArray(a.pack.documents) ? a.pack.documents.length : 0)
+    || (Array.isArray(a.documents_read) ? a.documents_read.length : 0) || docNames.length;
+  more += fold(`Documents read${docTotal ? ` (${docTotal})` : ""}`, docsRead + (partial ? "" : docsCheck));
   more += fold("Fact sheet: what the documents state", factSheetHtml(a.fact_sheet));
   more += fold("How and where to send questions", instructions);
   more += fold("Sections checked", coverage);
@@ -12725,10 +12779,25 @@ async function clarSend(payload) {
 }
 
 const _clarTimers = {};
+const _clarPending = {};
 function clarSendLater(ref, field, value) {
   clearTimeout(_clarTimers[ref + field]);
-  _clarTimers[ref + field] = setTimeout(() => clarSend({ updates: [{ ref, [field]: value }] }), 700);
+  _clarPending[ref + field] = { ref, [field]: value };
+  _clarTimers[ref + field] = setTimeout(() => clarFlush(), 400);
 }
+// B5 (9 Dec): an edit is saved (and the email, portal text and log rebuilt) as soon as the box is left or an output
+// tab is opened, not only after the typing pause: the Email tab showed the old wording until it was clicked again.
+function clarFlush() {
+  const updates = Object.values(_clarPending);
+  Object.keys(_clarPending).forEach((k) => { clearTimeout(_clarTimers[k]); delete _clarPending[k]; });
+  if (!updates.length) return Promise.resolve(null);
+  const a = state.lastAnalysis;
+  (a && a.questions_table || []).forEach((q) => { const u = updates.find((x) => x.ref === q.ref); if (u) Object.assign(q, u); });
+  return clarSend({ updates });
+}
+document.addEventListener("focusout", (e) => {
+  if (e.target instanceof Element && e.target.matches("#clarCards .clar-edit")) clarFlush();
+}, true);
 
 document.addEventListener("click", e => {
   const t = e.target;
@@ -12749,6 +12818,7 @@ document.addEventListener("click", e => {
   }
   const tab = t.closest("[data-clar-tab]");
   if (tab) {
+    clarFlush();
     document.querySelectorAll("#clarOutputs [data-clar-tab]").forEach(b => b.classList.toggle("is-active", b === tab));
     document.querySelectorAll("#clarOutputs [data-clar-pane]").forEach(p => p.classList.toggle("hidden", p.dataset.clarPane !== tab.dataset.clarTab));
     return;
@@ -12932,7 +13002,45 @@ function wireQuestionnaireButtons() {
   $("btnDownloadQuestionnaire")?.addEventListener("click", () => {
     downloadQuestionnaireDoc();
   });
+  markAnalysisCompany();
 }
+
+// M2 (9 Dec): clarifications made for one company are never shown or sent as another's. When the tender's company changes
+// after a run, the result says whose it is, and copying, emailing and downloading wait for a re-run.
+function analysisMadeForOther() {
+  const a = state.lastAnalysis;
+  const made = String((a && a._company) || "").trim();
+  const now = String($("companyName")?.value || "").trim();
+  if (!made || !now) return "";
+  return companyNameKey(made) === companyNameKey(now) ? "" : made;
+}
+function markAnalysisCompany() {
+  const body = $("modalBody");
+  if (!body) return;
+  const other = analysisMadeForOther();
+  let note = $("clarCompanyStale");
+  body.classList.toggle("analysis-other-company", !!other);
+  if (!other) { note?.remove(); return; }
+  const now = String($("companyName")?.value || "").trim();
+  if (!note) {
+    note = document.createElement("div");
+    note.id = "clarCompanyStale";
+    note.className = "clar-company-stale";
+    note.setAttribute("role", "alert");
+    body.prepend(note);
+  }
+  note.textContent = `Made for ${other}, not ${now}. Re-run the analysis for ${now} before copying, emailing or downloading: the questions and sign-off name ${other}.`;
+}
+const _CLAR_EXPORT_SEL = "#btnCopyQuestionnaire, #btnDownloadQuestionnaire, #btnCopyAssumptions, #btnClarCopyEmail, #btnClarMailto, #btnClarMarkSent, [data-clar-copy-portal], a[href*='/clarification-log']";
+document.addEventListener("click", (e) => {
+  const t = e.target instanceof Element ? e.target.closest(_CLAR_EXPORT_SEL) : null;
+  if (!t || !t.closest("#modalBody")) return;
+  const other = analysisMadeForOther();
+  if (!other) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  _showToast(`This was made for ${other}. Re-run the analysis for ${String($("companyName")?.value || "").trim()} first.`, "error");
+}, true);
 
 async function copyQuestionnaireToClipboard() {
   if (!_analyseRow || !state.lastAnalysis?.final_draft) return;
@@ -13326,7 +13434,7 @@ async function runDeepAi(row) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         source: row.source, resource_id: row.resource_id, title: row.title,
-        profile_id: getActiveProfile()?.id || null,
+        profile_id: tenderCompanyId(row) || null,
       }),
     });
     const data = await res.json();
@@ -13402,7 +13510,7 @@ async function callFormAnswers(idx, questions, pasted) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       source: _deepRow.source, resource_id: _deepRow.resource_id, title: _deepRow.title,
-      form_url: item.url, profile_id: getActiveProfile()?.id || null,
+      form_url: item.url, profile_id: tenderCompanyId(_deepRow) || null,
       questions: questions || [], pasted_text: pasted || "",
     }),
   });
@@ -13432,7 +13540,7 @@ async function draftFormAnswers(idx, btn) {
         const pr = await fetch("/api/tender-deep-form-prefill", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ questions, profile_id: getActiveProfile()?.id || null }),
+          body: JSON.stringify({ questions, profile_id: tenderCompanyId(_deepRow) || null }),
         });
         matches = (await pr.json()).matches || {};
       } catch (e) { matches = {}; }
@@ -13493,7 +13601,7 @@ document.addEventListener("click", async (e) => {
       const res = await fetch("/api/answer-bank", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ category: "Tender form answers", question: a.question, answer: a.answer, profile_id: getActiveProfile()?.id || null }),
+        body: JSON.stringify({ category: "Tender form answers", question: a.question, answer: a.answer, profile_id: tenderCompanyId(_deepRow) || null }),
       });
       const data = await res.json();
       if (!data.ok) throw new Error(data.error || "Save failed");
@@ -14455,6 +14563,10 @@ function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccou
     const compName = (prof && prof.name) || "Company";
 
     // 3. Immediately update dropdown option labels and values across all selects synchronously
+    // M4 (9 Dec): a tender that has its bidding company keeps it; the search bar's company only fills pickers of a
+    // tender with no company yet.
+    const tenderOwns = (sel) => (sel && sel.id === "bidCompanyProfileSelect" && _bidRow && rememberedBidProfile(rowKey(_bidRow)))
+      || (sel && sel.id === "analyseCompanyProfileSelect" && _analyseRow && rememberedBidProfile(rowKey(_analyseRow)));
     const selects = [
       $("fitProfileSelect"),
       $("rmCompanyProfileSelect"),
@@ -14470,7 +14582,7 @@ function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccou
           opt.textContent = p.is_default ? `${p.name} (Default)` : p.name;
         }
       });
-      s.value = idStr;
+      if (!tenderOwns(s)) s.value = idStr;
     });
 
     if (typeof syncAnalyseCompanyNameInput === "function") syncAnalyseCompanyNameInput();
@@ -14778,6 +14890,7 @@ function openBidModal(row) {
   if (typeof window.loadBidSupportingDocs === "function") window.loadBidSupportingDocs();
 
   setBidProfile(rememberedBidProfile(rkey) || state.activeProfileId);
+  showBidClarificationAnswers(row);
   loadCompanyProfiles();
 
   // Ensure all steps start collapsed (no persisted expand state)
@@ -14895,6 +15008,31 @@ function askBiddingCompany(row) {
   document.addEventListener("keydown", onEsc, true);
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !ok.disabled && !e.target.closest("[data-ask-close]")) { e.preventDefault(); choose(); } });
   (box.querySelector('input[name="bidCompanyAsk"]:checked') || box.querySelector('input[name="bidCompanyAsk"]'))?.focus();
+}
+
+// B6 (9 Dec): the buyer's answers to clarification questions, listed on the bid page before generating; the draft uses them.
+async function showBidClarificationAnswers(row) {
+  const body = $("bidModalBody");
+  if (!body || !row) return;
+  let box = $("bidClarAnswers");
+  if (!box) {
+    box = document.createElement("details");
+    box.id = "bidClarAnswers";
+    box.className = "bid-clar-answers";
+    body.parentNode.insertBefore(box, body);
+  }
+  box.classList.add("hidden");
+  const key = rowKey(row);
+  try {
+    const q = new URLSearchParams({ source: row.source || "", resource_id: String(row.resource_id || "") });
+    const d = await fetch(`/api/clarification-answers?${q}`).then((r) => r.json());
+    if (!_bidRow || rowKey(_bidRow) !== key) return;
+    const items = (d && d.answers) || [];
+    if (!items.length) return;
+    box.innerHTML = `<summary>Buyer's answers this bid will use (${items.length})</summary><ul>${items.map((x) =>
+      `<li><strong>${esc(x.question)}</strong><br>${esc(x.answer)}${x.source ? ` <span class="muted">(${esc(x.source)})</span>` : ""}</li>`).join("")}</ul>`;
+    box.classList.remove("hidden");
+  } catch (_) { /* the draft still reads them */ }
 }
 
 async function saveProposalToServer(proposalData, tenderKey) {
@@ -16285,6 +16423,7 @@ function viewTask(taskId) {
           reRunAnalysis(task.row, task.company, task.files);
         };
       }
+      if (task.analysis) task.analysis._company = task.company || "";
       state.lastAnalysis = task.analysis;
       state.questionnaireAnswers = {};
       $("modalBody").innerHTML = renderAnalysis(task.analysis, task.row, task.docs_found, task.docs_used);
@@ -19229,6 +19368,7 @@ $("analyseCompanyProfileSelect")?.addEventListener("change", (e) => {
     syncAnalyseCompanyNameInput();
     const bidSelect = $("bidCompanyProfileSelect");
     if (bidSelect) bidSelect.value = String(val);
+    markAnalysisCompany();
   }
 });
 $("bidTenderFiles")?.addEventListener("change", handleBidFileSelect);
@@ -22358,7 +22498,7 @@ function showSavedAnalysis(d, isRunning) {
     };
   }
   $("analyseModal").classList.remove("hidden");
-  if (d.analysis_json) d.analysis_json._id = d.id;
+  if (d.analysis_json) { d.analysis_json._id = d.id; d.analysis_json._company = d.company || ""; }
   state.lastAnalysis = d.analysis_json;
   state.questionnaireAnswers = {};
   $("modalBody").innerHTML = renderAnalysis(d.analysis_json, _analyseRow, d.files_json ? d.files_json.length : 0, d.files_json ? d.files_json.map(f => f.filename) : []);
@@ -22486,7 +22626,7 @@ async function reRunAnalysis(row, company, files) {
     const res = await fetch(`/api/analyse${langParam}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tender: activeRow, company: company || "", files: files || [], refresh: true }),
+      body: JSON.stringify({ tender: activeRow, company: company || "", profile_id: tenderCompanyId(activeRow) || "", files: files || [], refresh: true }),
     });
     const data = await res.json();
     try { refreshCredits(); } catch (_) { /* badge only */ }  // round 2: the badge showed 59 with 53 left after a re-run
@@ -22502,6 +22642,7 @@ async function reRunAnalysis(row, company, files) {
     updateTasksUI();
 
     if (_activeModalTaskId === task.id) {
+      if (data.analysis) data.analysis._company = company || "";
       state.lastAnalysis = data.analysis;
       state.questionnaireAnswers = {};
       $("modalBody").innerHTML = renderAnalysis(data.analysis, activeRow, data.docs_found || 0, data.docs_used || []);
@@ -22808,7 +22949,7 @@ function abPopulateProfileSelect(selectedProfileId) {
   const defProfile = profiles.find(p => p.is_default) || profiles[0];
   // null keeps an existing shared answer shared: editing one used to move it to the company in use
   const targetId = selectedProfileId === null ? "" : selectedProfileId || abViewProfileId() || (defProfile ? defProfile.id : "");
-  sel.innerHTML = `<option value="">Shared by all companies</option>` +
+  sel.innerHTML = `<option value="">Shared by all companies (used in every company's bids)</option>` +
     profiles.map(p => `<option value="${p.id}"${String(p.id) === String(targetId) ? " selected" : ""}>${esc(p.name)}${p.is_default ? " (Default)" : ""}</option>`).join("");
 }
 
@@ -32005,6 +32146,19 @@ function rememberedBidProfile(tenderKey) {
   return id && (state.companyProfiles || []).some((p) => String(p.id) === String(id)) ? String(id) : "";
 }
 
+// The one company a tender is bid as (M3/M4, 9 Dec): its saved choice, else the company shown on its open page, else the
+// company in use. Every generation call for a tender sends this, never the search bar's or a page filter's company.
+function tenderCompanyId(row) {
+  if (!row) return String(state.activeProfileId || "");
+  const key = rowKey(row);
+  const saved = rememberedBidProfile(key);
+  if (saved) return saved;
+  const okVal = (v) => (v && v !== "__add_new__" ? String(v) : "");
+  if (_bidRow && rowKey(_bidRow) === key && okVal($("bidCompanyProfileSelect")?.value)) return okVal($("bidCompanyProfileSelect").value);
+  if (_analyseRow && rowKey(_analyseRow) === key && okVal($("analyseCompanyProfileSelect")?.value)) return okVal($("analyseCompanyProfileSelect").value);
+  return String(state.activeProfileId || "");
+}
+
 function rememberBidProfile(tenderKey, id) {
   if (!tenderKey || !id || id === "__add_new__") return;
   const map = bidProfileMap();
@@ -32038,6 +32192,7 @@ async function refreshBidAnswerCount() {
     const data = await res.json();
     if (String(document.getElementById("bidCompanyProfileSelect")?.value || "") !== String(pid)) return;
     state.bidAnswerCount = Array.isArray(data.items) ? data.items.length : undefined;
+    state.bidAnswerItems = Array.isArray(data.items) ? data.items : [];
     state.bidAnswerCountFor = String(pid);
     if (typeof updateBidStepSummary === "function") updateBidStepSummary(3);
   } catch (e) { /* the summary keeps the Answer Bank screen's count */ }
@@ -32218,20 +32373,22 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
       link2.textContent = "Add/edit document";
     }
   } else if (stepNumber === 3) {
-    const badge = document.getElementById('abCountBadge');
-    let count = badge && badge.textContent ? parseInt(badge.textContent) || 0 : 0;
+    // M1 (9 Dec): only the bidding company's answers count here. The Answer Bank page's own list (whichever company its
+    // picker shows) used to fill this step, so after looking at Solitaire's answers an AIVHUB bid showed Solitaire's.
     const bidPid = String(document.getElementById('bidCompanyProfileSelect')?.value || "");
-    if (Number.isFinite(state.bidAnswerCount) && state.bidAnswerCountFor === bidPid) count = state.bidAnswerCount;
+    const bidItemsReady = Number.isFinite(state.bidAnswerCount) && state.bidAnswerCountFor === bidPid;
+    const count = bidItemsReady ? state.bidAnswerCount : 0;
+    if (!bidItemsReady && bidPid && bidPid !== "__add_new__" && typeof refreshBidAnswerCount === "function") refreshBidAnswerCount();
     if (summaryEl) {
-      summaryEl.textContent = `${count} answers linked`;
+      summaryEl.textContent = bidItemsReady ? `${count} answers linked` : "Reading answers…";
     }
 
     const link3 = document.getElementById('bidStepLink3');
     if (link3) {
       const totalCategories = (typeof AB_DEFAULT_CATS !== "undefined" && Array.isArray(AB_DEFAULT_CATS)) ? AB_DEFAULT_CATS.length : 9;
       let filledCategories = 0;
-      if (typeof abState !== "undefined" && Array.isArray(abState.items)) {
-        filledCategories = new Set(abState.items.map(i => i.category).filter(Boolean)).size;
+      if (bidItemsReady && Array.isArray(state.bidAnswerItems)) {
+        filledCategories = new Set(state.bidAnswerItems.map(i => i.category).filter(Boolean)).size;
       } else if (count > 0) {
         filledCategories = Math.min(count, totalCategories);
       }

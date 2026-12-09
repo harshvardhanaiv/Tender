@@ -53,6 +53,8 @@ FIELDS: dict[str, str] = {
     "insurance_levels": "Insurance levels",
     "payment_terms": "Payment terms",
     "retention": "Retention",
+    "pricing_format": "Pricing document and format",
+    "working_hours": "Permitted working hours",
     "liquidated_damages": "Liquidated damages",
     "funding_source": "Funding",
 }
@@ -92,6 +94,10 @@ def parse_when(value: Any, _loose: bool = True) -> datetime | None:
             tz = "+00:00" if tz == "Z" else (tz if ":" in tz else f"{tz[:3]}:{tz[3:]}")
             return datetime.fromisoformat(f"{day}T{hh or '23'}:{mm or '59'}{tz}").astimezone(UK)
         return d.replace(tzinfo=UK)
+    # 9 Dec (A3): "02-12-2026" and "02.12.2026" are the UK date 2 December, the same as "02/12/2026"; "2 Dec 2026, 23:59"
+    # has a comma. Unread, they looked like a second deadline and were asked as a Critical contradiction.
+    text = re.sub(r"^(\d{1,2})[.-](\d{1,2})[.-](\d{4})\b", r"\1/\2/\3", text)
+    text = re.sub(r"\s+", " ", re.sub(r",|\bat\b", " ", text)).strip()
     for fmt in ("%d/%m/%Y %H:%M", "%d/%m/%Y", "%d %B %Y %H:%M", "%d %B %Y", "%d %b %Y %H:%M", "%d %b %Y"):
         try:
             d = datetime.strptime(text, fmt)
@@ -616,6 +622,14 @@ _FACT_TOPICS = (
                 r"(what|which) insurance", re.I), ("insurance_levels",)),
     (re.compile(r"payment terms|(how|when) (will )?(we|the contractor|suppliers?) be paid|payment (period|within)", re.I),
      ("payment_terms",)),
+    # 9 Dec (A1): Manwood still asked what the pack answers: retention, contract term and the pricing schedule
+    (re.compile(r"\bretention\b(?![^.?]{0,30}\b(data|records?|documents?|polic))", re.I), ("retention",)),
+    (re.compile(r"contract (term|duration|length|period)|(length|duration|term) of the contract|extension (option|period|year)s?|"
+                r"option to extend|initial term", re.I), ("contract_term",)),
+    (re.compile(r"pricing (schedule|document|format|template|sheet)|price schedule|schedule of rates|"
+                r"(format|template) (for|of) (the )?(price|pricing)|bill of quantities", re.I), ("pricing_format",)),
+    (re.compile(r"working hours|hours of work|site (working )?hours|permitted hours|working times|"
+                r"(times|hours) (when|that) (work|works) (can|may)", re.I), ("working_hours",)),
     (re.compile(r"clarification (process|deadline|period|route)|deadline for (questions|clarifications)|"
                 r"(how|where) (should|do|can) (we|bidders|tenderers) (submit|send|raise) (questions|clarifications)", re.I),
      ("clarification_deadline", "clarification_channel")),

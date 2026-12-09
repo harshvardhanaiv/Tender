@@ -384,7 +384,7 @@
     if (!place || !Array.isArray(selectedCounties) || !selectedCounties.length) return false;
     const chosen = new Set(selectedCounties.map((c) => c.toLowerCase()));
     const hit = (list) => (list || []).some((c) => chosen.has(c.toLowerCase()));
-    return hit(place.at) || hit(place.buyer) || (Boolean(place.public) && hit(place.own));
+    return hit(place.at) || hit(place.buyer) || (Boolean(place.public || place.nhs) && hit(place.own));
   }
 
   function matchRowToCounties(row, selectedCounties) {
@@ -417,7 +417,7 @@
       if ((place.at || []).length && !place.wide) return false;
       if ((place.own || []).length) {
         if (hit(place.own)) return true;
-        if (place.public) return false;
+        if (place.public && !place.nhs) return false;
       }
     }
     if (mentioned) return true;

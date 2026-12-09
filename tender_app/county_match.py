@@ -5,10 +5,11 @@ was lost, and a Norfolk County Council notice that mentioned Suffolk in its desc
 places are read from the fields that say where the work is, and the page gets the same answer in row["place"]
 (web/uk_counties.js applies the same rule when the selection changes without a new search):
 
-  at      counties named by the notice's location (county, town, council area or CT / ME / SS postcode)
+  at      counties named by the notice's location (county, town, council area or postcode)
   wide    the location also has an entry that is no single county: a region, a nation, "United Kingdom", or nothing
   own     counties named by the buyer's name
   public  the buyer is a council, police or fire body, so the county in its name is where it works
+  nhs     the buyer is an NHS body: its name places a notice that has no other place, but rules nothing out
   buyer   the county of the buyer's address, read for notices that say the work can be anywhere
 """
 from __future__ import annotations
@@ -26,8 +27,37 @@ _EXTRA_PLACES: dict[str, tuple[str, ...]] = {
 # ITL codes that lie inside one county
 _CODE_COUNTY = (("UKJ4", "Kent"), ("UKH3", "Essex"), ("UKH14", "Suffolk"), ("UKH15", "Norfolk"), ("UKH16", "Norfolk"),
                 ("UKH17", "Norfolk"))
-_POSTCODE_COUNTY = {"CT": "Kent", "ME": "Kent", "SS": "Essex"}
-_POSTCODE = re.compile(r"\b([A-Z]{1,2})\d[A-Z\d]?\s*\d[A-Z]{2}\b")
+# Postcode areas that lie (almost) wholly in one county (S2, 9 Dec 2026: 43 notices were hidden as "no location stated"
+# in an Essex / Kent / Suffolk search though the buyer's postcode said where they were)
+_POSTCODE_COUNTY = {
+    "CT": "Kent", "ME": "Kent", "SS": "Essex", "CM": "Essex", "CO": "Essex", "IP": "Suffolk", "NR": "Norfolk",
+    "CB": "Cambridgeshire", "LU": "Bedfordshire", "MK": "Buckinghamshire", "OX": "Oxfordshire", "RG": "Berkshire",
+    "SG": "Hertfordshire", "AL": "Hertfordshire", "WD": "Hertfordshire", "NN": "Northamptonshire", "B": "West Midlands",
+    "M": "Greater Manchester", "L": "Merseyside", "LS": "West Yorkshire", "BD": "West Yorkshire", "S": "South Yorkshire",
+    "BS": "Bristol", "EX": "Devon", "PL": "Devon", "TQ": "Devon", "TR": "Cornwall", "NG": "Nottinghamshire",
+    "LE": "Leicestershire", "DE": "Derbyshire", "CH": "Cheshire", "ST": "Staffordshire", "WR": "Worcestershire",
+    "HR": "Herefordshire", "GL": "Gloucestershire", "SN": "Wiltshire", "SP": "Wiltshire", "BA": "Somerset",
+    "TA": "Somerset", "DT": "Dorset", "BH": "Dorset", "SO": "Hampshire", "PO": "Hampshire", "LN": "Lincolnshire",
+    "YO": "North Yorkshire", "HU": "East Riding of Yorkshire", "CA": "Cumbria", "LA": "Lancashire", "PR": "Lancashire",
+    "BB": "Lancashire", "FY": "Lancashire", "DH": "Durham", "DL": "Durham", "SY": "Shropshire", "TF": "Shropshire",
+    "E": "Greater London", "EC": "Greater London", "N": "Greater London", "NW": "Greater London", "SE": "Greater London",
+    "SW": "Greater London", "W": "Greater London", "WC": "Greater London",
+}
+# Areas split between counties, by district number: (first, last, county)
+_POSTCODE_DISTRICT = {
+    "TN": ((1, 18, "Kent"), (19, 22, "East Sussex"), (23, 30, "Kent"), (31, 40, "East Sussex")),
+    "DA": ((1, 4, "Kent"), (5, 8, "Greater London"), (9, 13, "Kent"), (14, 18, "Greater London")),
+    "RM": ((1, 14, "Greater London"), (15, 20, "Essex")),
+    "BR": ((1, 8, "Greater London"),),
+}
+_POSTCODE = re.compile(r"\b([A-Z]{1,2})(\d{1,2})[A-Z]?\s*\d[A-Z]{2}\b")
+
+
+def postcode_county(area: str, district: str) -> str | None:
+    if area in _POSTCODE_COUNTY:
+        return _POSTCODE_COUNTY[area]
+    num = int(district) if district.isdigit() else -1
+    return next((c for lo, hi, c in _POSTCODE_DISTRICT.get(area, ()) if lo <= num <= hi), None)
 _BROAD = re.compile(r"^\s*(UK\s*-|UK[C-N]\s*-)|^\s*(united kingdom|great britain|england|scotland|wales|northern ireland)\s*$", re.I)
 _ITL1 = re.compile(r"\bUK[C-N](?=\s*-|\b)")
 # Bodies that work where their name says: "London Borough of Merton", "Diocese of Norwich" (TF-R1: with no place of their own
@@ -37,6 +67,9 @@ _PUBLIC = re.compile(r"\b(county council|borough council|district council|city c
                      r"|london borough|royal borough|borough of|university|diocese|combined authority)\b", re.I)
 # Portals that carry one nation's notices: a notice there that names no place is in that nation
 NATION_PORTALS = {"pcs": "Scotland", "sell2wales": "Wales", "etenders_ni": "Northern Ireland", "etenders_ie": "Ireland"}
+# NHS bodies: the counties in the name ("East Suffolk and North Essex NHS Foundation Trust") put a notice in those counties
+# (S2), but never rule a county out or become its location, since a trust can work across a border (NELFT works in Essex)
+_NHS = re.compile(r"\bnhs\b|\bintegrated care board\b|\bhospitals?\b|\bhealth(care)? (trust|board)\b", re.I)
 _NATION_IN_NAME = (("Northern Ireland", re.compile(r"\bnorthern ireland\b|\bhsc\b", re.I)),
                    ("Scotland", re.compile(r"\bscot(land|tish)\b", re.I)),
                    ("Wales", re.compile(r"\bwales\b|\bwelsh\b|\bcymru\b", re.I)))
@@ -100,7 +133,7 @@ class CountyPlaces:
         found = [name for name in sorted(set(self._canonical.values())) if (rx := self._place_regex(name)) and rx.search(text)]
         upper = text.upper()
         found += [county for code, county in _CODE_COUNTY if code in upper]
-        found += [_POSTCODE_COUNTY[m] for m in _POSTCODE.findall(upper) if m in _POSTCODE_COUNTY]
+        found += [c for area, district in _POSTCODE.findall(upper) if (c := postcode_county(area, district))]
         return list(dict.fromkeys(found))
 
     def place_of(self, row: dict[str, Any]) -> dict[str, Any]:
@@ -119,6 +152,7 @@ class CountyPlaces:
             "wide": wide or not entries,
             "own": self.named_in(buyer_name),
             "public": bool(_PUBLIC.search(buyer_name)),
+            "nhs": bool(_NHS.search(buyer_name)),
             "buyer": self.named_in(buyer_address),
         }
 
@@ -183,6 +217,6 @@ def decide(place: dict[str, Any], selected: Iterable[str], mentioned: bool) -> b
     if place.get("own"):
         if hit("own"):
             return True
-        if place.get("public"):
+        if place.get("public") and not place.get("nhs"):
             return False
     return True if mentioned else None

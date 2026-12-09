@@ -111,6 +111,9 @@ def referenced_missing(documents: list[dict[str, Any]], file_names: list[str] | 
         key = " ".join(sorted(_words(name)))
         if not key or key in found or _STANDARD.search(name):
             return
+        from tender_app.clarify_accuracy import is_document_name
+        if not is_document_name(name):  # 9 Dec (A9): "good tenantable repair" is a phrase, not a document
+            return
         if _received(name, files, title) or any(_received(name, [x], set()) for x in inside):
             return
         found[key] = {"name": name, "cited_in": where}

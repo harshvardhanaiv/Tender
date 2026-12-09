@@ -58,6 +58,23 @@ def test_a_nationwide_notice_is_placed_by_the_buyers_address():
     print("ok    test_a_nationwide_notice_is_placed_by_the_buyers_address")
 
 
+def test_buyer_postcode_and_nhs_name_place_a_notice():
+    # S2 (9 Dec 2026): notices with no place of their own were hidden as "no location stated"
+    from tender_app.county_match import buyer_counties, place_from_buyer
+    for postcode, county in (("CM1 1QH", "Essex"), ("IP1 2AA", "Suffolk"), ("CO4 5JL", "Essex"), ("TN23 1AA", "Kent"),
+                             ("TN34 1AA", "East Sussex"), ("DA1 1AA", "Kent"), ("RM17 6AA", "Essex"), ("RM1 1AA", "Greater London")):
+        assert PLACES.named_in(postcode) == [county], (postcode, PLACES.named_in(postcode))
+    row = {"location": "Location not specified", "buyer_postcode": "CM1 1QH"}
+    assert verdict(row, SOUTH_EAST) is True
+    nhs = {"location": "", "contracting_authority": "East Suffolk and North Essex NHS Foundation Trust"}
+    assert verdict(nhs, ["Suffolk"]) is True and verdict(nhs, ["Essex"]) is True
+    assert buyer_counties(PLACES.place_of(nhs)) == [] and not place_from_buyer(nhs, PLACES)
+    # a trust's name never rules a county out
+    london = {"location": "", "contracting_authority": "North East London NHS Foundation Trust"}
+    assert verdict(london, ["Essex"], mentioned=True) is True
+    print("ok    test_buyer_postcode_and_nhs_name_place_a_notice")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

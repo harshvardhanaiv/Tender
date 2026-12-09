@@ -120,6 +120,10 @@ def test_statuses_and_answers_c44():
     assert t2["status"] == "answered" and t2["answered_on"] and t2["sent_on"] == "2026-11-28"
     bid = co.answered_for_bid(qs)
     assert bid == [{"question": t2["question"], "answer": t2["answer"], "source": f"Our clarification T2, answered {t2['answered_on']}"}]
+    # B6 (9 Dec): an answer pasted to a question never marked sent is Answered with no invented Sent date
+    co.apply_updates(qs, [{"ref": "L2", "answer": "Yes, the portal accepts PDF only."}])
+    l2 = next(x for x in qs if x["ref"] == "L2")
+    assert l2["status"] == "answered" and "sent_on" not in l2
     co.apply_updates(qs, [{"ref": "T2", "status": "draft"}])
     assert "sent_on" not in t2 and t2["status"] == "draft"
     print("ok: C4.4 Draft -> Sent (date) -> Answered; the answer is ready for the Bid response")

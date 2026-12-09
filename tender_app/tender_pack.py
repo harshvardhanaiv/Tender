@@ -694,9 +694,18 @@ def _collect(resource_id: str, key: str) -> dict[str, Any] | None:
     # Every file the buyer attached (bidding documents, clarification answers, specifications, drafts ...), not only
     # "biddingDocuments": a clarification log published on Find a Tender holds the questions other bidders already asked.
     wanted, seen = [], set()
-    for d in (release.get("tender") or {}).get("documents") or []:
+    # B3 (9 Dec): Manwood listed 10 of its 12 attachments. The merged release can leave out a file an earlier release
+    # attached, so every release's tender documents are read too; and a download link may say Attachment or Document.
+    all_docs = list((release.get("tender") or {}).get("documents") or [])
+    for rel in record.get("releases") or []:
+        if isinstance(rel, dict):
+            all_docs += list((rel.get("tender") or {}).get("documents") or [])
+    for d in all_docs:
+        if not isinstance(d, dict):
+            continue
         url = d.get("url") or ""
-        if d.get("documentType") in _DOC_TYPES_SKIPPED or not _is_fat_url(url) or "/Notice/Attachment/" not in url or url in seen:
+        if (d.get("documentType") in _DOC_TYPES_SKIPPED or not _is_fat_url(url) or url in seen
+                or not re.search(r"/Notice/(?:Attachment|Document|Download)", url, re.I)):
             continue
         seen.add(url)
         wanted.append(d)

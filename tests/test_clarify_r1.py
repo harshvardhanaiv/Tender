@@ -219,7 +219,9 @@ def test_custom_tender_endpoint():
             assert len(a["published_qa"]["pairs"]) >= 4
             avoid = [x for x in a["questions_to_avoid"] if x.get("published_question")]
             assert avoid and "sinking fund" in avoid[0]["question"].lower(), a["questions_to_avoid"]
-            assert [q["question"][:20] for q in a["questions_table"]] == ["Document 2 says the "], a["questions_table"]
+            # (the lease checks of 9 Dec, A7, add the core lease topics the pasted text does not cover)
+            assert [q["question"][:20] for q in a["questions_table"] if q.get("origin") != "pack_check"] == ["Document 2 says the "], a["questions_table"]
+            assert next(q for q in a["questions_table"] if q["question"].startswith("Document 2"))["origin"] == "contradiction"
         assert SEEN[0]["pasted"] == text.strip() and SEEN[1]["pasted"] == text.strip(), "the re-run reads the saved text"
         print("ok: a custom tender's pasted text, deadline and documents are kept and reused on a re-run from History (N1, N3, N4)")
     finally:

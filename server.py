@@ -4913,6 +4913,8 @@ def create_app() -> Flask:
         profile_id = str(body.get("profile_id") or "").strip()
         tender = body.get("tender") or {}
         refresh = bool(body.get("refresh"))
+        from tender_app import bid_company as _bc
+        _bc.log("fit-check", session.get("username", "admin"), profile_id)
 
         print(f"[DEBUG /api/fit-score] username={username}, profile_id={profile_id}, source={source}, resource_id={resource_id}")
 
@@ -5588,48 +5590,12 @@ def create_app() -> Flask:
             if src in _OCDS_IDS and src in SOURCES and r.get("source_label") != SOURCES[src]["label"]:
                 rows[i] = {**r, "source_label": SOURCES[src]["label"]}  # one name per portal, however old the saved row
 
-        # P1c: The same notice published on two portals (Find a Tender and Contracts Finder both carry
-        # framework and YPO notices). Same normalised title + same buyer = one tender; the first row is kept
-        # and remembers the other portals in `also_on`.
-        def _norm_key(txt):
-            return re.sub(r"[^a-z0-9]+", " ", str(txt or "").lower()).strip()
-        seen_cross: dict[tuple[str, str], dict] = {}
-        cross_deduped: list[dict] = []
-        for r in rows:
-            t_key = _norm_key(r.get("title"))
-            a_key = _norm_key(r.get("contracting_authority") or r.get("authority_name"))
-            if len(t_key) < 15 or not a_key:
-                cross_deduped.append(r)
-                continue
-            first = seen_cross.get((t_key, a_key))
-            if first is None:
-                seen_cross[(t_key, a_key)] = r
-                cross_deduped.append(r)
-                continue
-            src = (r.get("source") or "").strip()
-            if src and src != (first.get("source") or "").strip():
-                also = first.setdefault("also_on", [])
-                if src not in also:
-                    also.append(src)
-                # The other portal's copy may carry a later deadline (Matthewsgreen: Find a Tender said 1 Nov, ProContract
-                # 8 Nov after an extension): remember it, so the row is not shown as closed on the stale date (A1).
-                from etenders_scraper.sources.notice_links import parse_deadline
-                other, own = parse_deadline(r.get("submission_deadline")), parse_deadline(first.get("submission_deadline"))
-                linked = first.setdefault("linked_notices", [])
-                if not any(l.get("source") == src for l in linked):
-                    linked.append({"source": src, "source_label": r.get("source_label") or src, "title": r.get("title"),
-                                   "submission_deadline": r.get("submission_deadline"), "url": r.get("detail_url") or r.get("url"),
-                                   # so a tender tracked under this copy still shows as tracked on the merged row
-                                   "tender_key": (f"{src}:{r.get('resource_id') or r.get('ocid') or r.get('title') or ''}".strip()
-                                                  if (r.get("resource_id") or r.get("ocid") or r.get("title")) else "")})
-                if other and (own is None or other > own) and (
-                        not first.get("newer_deadline_elsewhere") or other > parse_deadline(first["newer_deadline_elsewhere"]["date"])):
-                    first["newer_deadline_elsewhere"] = {"date": other.strftime("%d/%m/%Y"), "source_label": r.get("source_label") or src}
-            # keep whichever copy carries the deadline / value if the kept one lacks them
-            for fld in ("submission_deadline", "value", "estimated_value", "description"):
-                if not first.get(fld) and r.get(fld):
-                    first[fld] = r[fld]
-        rows = cross_deduped
+        # P1c / S4: the same notice published on two portals (Find a Tender and Contracts Finder both carry framework and YPO
+        # notices): same buyer and title, or nearly the same title with the same deadline, is one tender; the first row is
+        # kept and remembers the other portals in `also_on`. A copy that only partly matches is left out of the list and
+        # the count, and sent in meta.possible_duplicates for the page's collapsed group.
+        from tender_app.notice_merge import merge_across_portals
+        rows, possible_duplicates = merge_across_portals(rows)
         _c4 = count_by_source(rows)
 
         if q_excludes:
@@ -5696,6 +5662,11 @@ def create_app() -> Flask:
             if found:
                 r["location"], r["location_source"] = found
 
+        # S3: a notice with no value takes the one its description states, marked "from description"
+        from tender_app.value_text import fill_value_from_description
+        for r in rows:
+            fill_value_from_description(r)
+
         # Where each UK / Ireland notice is, for the county filter here and in the page
         for r in rows:
             if (r.get("source") or "").lower() in UK_IE_SOURCE_IDS:
@@ -5760,6 +5731,10 @@ def create_app() -> Flask:
             meta = {}
         meta["source_counts"] = source_counts
         meta["reconciliation"] = build_count_reconciliation(_c0, _c1, _d, _c2, _c3, _c4, count_by_source(rows))
+        # only those whose likely twin is still in the list (the county filter and exclusions apply to them too)
+        _shown_titles = {(r.get("title"), r.get("source")) for r in rows}
+        meta["possible_duplicates"] = [p for p in possible_duplicates
+                                       if (p["maybe_same_as"].get("title"), p["maybe_same_as"].get("source")) in _shown_titles]
         if county_filter_info:
             meta["county_filter"] = county_filter_info
         else:
@@ -5982,6 +5957,8 @@ def create_app() -> Flask:
             conn.close()
         except Exception as e:
             print("deep-analysis profile load failed:", e)
+        from tender_app import bid_company as _bc
+        _bc.log(f"bidder-context:{request.path}", username, profile_id, name, {"id": pid, "name": name} if name else None)
         return name, "\n\n".join(parts)
 
     _BID_CHECK_CACHE: dict = {}
@@ -6809,19 +6786,15 @@ Include every question, in the form's order."""
         cur.close()
         conn.close()
 
-    def _clar_sender(username: str, company: str) -> dict:
-        """The sign-off: the named contact of the company profile the analysis was run for (spec section 6, rule 8)."""
+    def _clar_sender(username: str, company: str, profile_id=None) -> dict:
+        """The sign-off: the named contact of the company profile the analysis was run for (spec section 6, rule 8).
+        M3 (9 Dec): found by the profile id, else the name; never the default company's contact when neither matches
+        (a Windows Etc email was signed by Solitaire's contact that way). No match leaves the contact to fill in."""
         from tender_app.bid_writer import sanitize_identity, bid_contact
+        from tender_app import bid_company
         try:
-            conn = get_db_connection()
-            cur = conn.cursor()
-            cur.execute("SELECT meta_json FROM company_profiles WHERE username = %s "
-                        "ORDER BY (LOWER(TRIM(name)) = LOWER(TRIM(%s))) DESC, is_default DESC, id DESC LIMIT 1",
-                        (username, company or ""))
-            row = cur.fetchone()
-            cur.close()
-            conn.close()
-            meta = json.loads(row[0]) if row and row[0] else {}
+            hit = bid_company.resolve(get_db_connection, username, profile_id, company or "")
+            meta = hit["meta"] if hit else {}
         except Exception as e:  # noqa: BLE001
             print("Clarification sender not read:", e)
             meta = {}
@@ -6831,7 +6804,7 @@ Include every question, in the form's order."""
     def _clar_outputs(rec: dict, username: str, portal_limit: int | None = None) -> dict:
         a = rec["analysis"]
         title = (a.get("tender_title") or rec["title"])
-        mail = clarify_outputs.email(a, title=title, company=rec["company"], sender=_clar_sender(username, rec["company"]))
+        mail = clarify_outputs.email(a, title=title, company=rec["company"], sender=_clar_sender(username, rec["company"], a.get("company_profile_id")))
         qs = a.get("questions_table") or []
         return {"email": mail, "email_text": clarify_outputs.email_text(mail),
                 "portal": clarify_outputs.portal_messages(a, title=title, limit=portal_limit or clarify_outputs.PORTAL_LIMIT),
@@ -6947,7 +6920,21 @@ Include every question, in the form's order."""
 
         body = request.get_json(silent=True) or {}
         tender = body.get("tender") or {}
+        from tender_app.run_errors import retrying as _retrying
+        _ask_retry = _retrying(call_chat_api)  # B2 (9 Dec): a busy or slow AI step is tried again, not the whole run
         company = (body.get("company") or "").strip()
+        # M3 (9 Dec): the tender's bidding company by id; its name is used when the page sent none
+        from tender_app import bid_company as _bc
+        _clar_pid = None
+        try:
+            _clar_hit = _bc.resolve(get_db_connection, session.get("username", "admin"), body.get("profile_id"), company)
+        except Exception as _e:  # noqa: BLE001
+            print("[analyse] company not resolved:", _e)
+            _clar_hit = None
+        if _clar_hit:
+            _clar_pid = _clar_hit["id"]
+            company = company or _clar_hit["name"]
+        _bc.log("clarifications", session.get("username", "admin"), body.get("profile_id"), company, _clar_hit)
         uploaded_files = body.get("files") or []
         pasted_text = str(body.get("text") or "").strip()
         if tender.get("source") == "custom" and tender.get("resource_id"):
@@ -7152,7 +7139,7 @@ Extract and return this JSON:
 
             def _stage1(ctx):
                 try:
-                    raw = call_chat_api(system="", user=stage1_prompt.replace("{TENDER_CONTEXT}", ctx), max_tokens=4000,
+                    raw = _ask_retry(system="", user=stage1_prompt.replace("{TENDER_CONTEXT}", ctx), max_tokens=4000,
                                         temperature=0.0, provider=_s1_creds[0], api_key=_s1_creds[1], model=_s1_creds[2])
                     got = _parse_json_robust(raw) if raw else {}
                     return got if isinstance(got, dict) else {}
@@ -7196,7 +7183,7 @@ Extract and return this JSON:
             # The questions other bidders already asked, from the buyer's published clarification log(s) in the pack
             published_qa = clarify_facts.published_qa(
                 pack_view.get("_documents"),
-                lambda prompt: call_chat_api(system="", user=prompt, max_tokens=6000, temperature=0.0,
+                lambda prompt: _ask_retry(system="", user=prompt, max_tokens=6000, temperature=0.0,
                                          provider=_s1_creds[0], api_key=_s1_creds[1], model=_s1_creds[2]))
             known_facts = "\n\n".join(x for x in (clarify_facts.known_facts_block(fact_sheet),
                                                   clarify_facts.published_qa_block(published_qa)) if x)
@@ -7314,7 +7301,8 @@ Extract and return this JSON:
             if use_packs:
                 _prov, _key, _model = get_ai_credentials()  # read here: the worker threads have no request
                 pack_run = clarify_packs.generate(
-                    lambda prompt: call_chat_api(system="", user=prompt, max_tokens=6000, temperature=0.2,
+                    # B1 (9 Dec): temperature 0, so the same pack gives the same questions run to run
+                    lambda prompt: _ask_retry(system="", user=prompt, max_tokens=6000, temperature=0.0,
                                                  provider=_prov, api_key=_key, model=_model),
                     tender_context=tender_context, known_facts=known_facts,
                     packs=packs, documents_received=[d.get("name", "") for d in (pack_view.get("documents") or [])] or list(doc_names or []),
@@ -7371,7 +7359,7 @@ Extract and return this JSON:
       ]
     }}"""
                     try:
-                        agent_response = call_chat_api(system="", user=agent_prompt, max_tokens=3000, temperature=0.1)
+                        agent_response = _ask_retry(system="", user=agent_prompt, max_tokens=3000, temperature=0.1)
                         agent_data = _parse_json_robust(agent_response)
                         questions = agent_data.get("questions", [])
                         for q in questions:
@@ -7496,7 +7484,7 @@ Extract and return this JSON:
     }}"""
 
                 try:
-                    merge_response = call_chat_api(system="", user=merge_prompt, max_tokens=4000, temperature=0.0)
+                    merge_response = _ask_retry(system="", user=merge_prompt, max_tokens=4000, temperature=0.0)
                     analysis = _parse_json_robust(merge_response)
                     if isinstance(analysis, list) and len(analysis) > 0:
                         analysis = {"questions_table": analysis}
@@ -7611,7 +7599,7 @@ Extract and return this JSON:
                     # before the "already answered?" check (spec R3.3)
                     _n_before = len(deduped_q)
                     deduped_q = clarify_packs.consolidate(
-                        deduped_q, lambda prompt: call_chat_api(system="", user=prompt, max_tokens=3000, temperature=0.0,
+                        deduped_q, lambda prompt: _ask_retry(system="", user=prompt, max_tokens=3000, temperature=0.0,
                                          provider=_s1_creds[0], api_key=_s1_creds[1], model=_s1_creds[2]))
                     print(f"[clarify] consolidated {_n_before} -> {len(deduped_q)} questions")
                 # Already asked by another bidder: out, with the buyer's published answer
@@ -7620,14 +7608,23 @@ Extract and return this JSON:
                 # Batch C2: drop what the pack already answers, reword what it partly answers (stage 5)
                 checked = clarify_facts.check_answered(
                     [q for q in deduped_q if isinstance(q, dict)], pack_view.get("_documents"), fact_sheet,
-                    lambda prompt: call_chat_api(system="", user=prompt, max_tokens=3500, temperature=0.0,
+                    lambda prompt: _ask_retry(system="", user=prompt, max_tokens=3500, temperature=0.0,
                                          provider=_s1_creds[0], api_key=_s1_creds[1], model=_s1_creds[2]))
                 deduped_q = checked["kept"]
                 deduped_q, _route_same = clarify_facts.drop_false_route_contradictions(deduped_q, fact_sheet)
                 deduped_q, _legal_min = clarify_packs.drop_legal_minimum_misreads(deduped_q, doc_text or "")
+                # 9 Dec re-test (A2, A3, A4, A6, A8): checks on the text, the same every run
+                from tender_app import clarify_accuracy as _acc
+                deduped_q, _same_value = _acc.check_contradictions(deduped_q)
+                deduped_q, _notice_said = _acc.drop_notice_stated(deduped_q, fact_sheet or {}, notice_only)
+                deduped_q, _lease_generic = _acc.drop_generic_for_lease(deduped_q, packs, doc_text or "")
+                _n_merge = len(deduped_q)
+                deduped_q = _acc.merge_same_clause(deduped_q)
+                print(f"[clarify] accuracy: {len(_same_value)} same-value contradictions, {len(_notice_said)} stated by the notice, "
+                      f"{len(_lease_generic)} generic on a lease, {_n_merge - len(deduped_q)} merged by clause")
                 answered_list = [a for a in (analysis.get("questions_to_avoid") or []) if isinstance(a, dict)]
                 analysis["questions_to_avoid"] = clarify_packs.tidy_answered(
-                    answered_list + already_asked + checked["answered"] + _route_same + _legal_min,
+                    answered_list + already_asked + checked["answered"] + _route_same + _legal_min + _same_value + _notice_said,
                     [d.get("name", "") for d in (pack_view.get("documents") or []) if d.get("name")] or list(doc_names or []))
                 analysis["answered_check"] = {"checked": checked["checked"] + len(already_asked),
                                               "dropped": len(checked["answered"]) + len(already_asked),
@@ -7652,8 +7649,9 @@ Extract and return this JSON:
                     # Colchester review, Block 1: documents the pack refers to that were not read are an upload prompt
                     _have = {clarify_packs.short_doc(n).lower() for n in _received} | {str(n).lower() for n in _received}
                     analysis["documents_read"] = _received
-                    analysis["missing_documents"] = [d for d in fin["missing_documents"]
-                                                     if not any(d["name"].lower() in h or h in d["name"].lower() for h in _have if len(h) > 3)]
+                    analysis["missing_documents"] = _acc.named_documents_only(
+                        [d for d in fin["missing_documents"]
+                         if not any(d["name"].lower() in h or h in d["name"].lower() for h in _have if len(h) > 3)])
                     analysis["pack_status"] = "partial" if analysis["missing_documents"] else "complete"
                     analysis["held_for_documents"] = fin.get("held_for_documents") or []
                     analysis["form_clashes"] = clarify_facts.form_clashes(fact_sheet or {})
@@ -7664,7 +7662,7 @@ Extract and return this JSON:
                                                 missing=analysis["missing_documents"])
                     analysis["coverage"] = cov
                     analysis["packs"] = [{"id": p, "label": clarify_packs.PACKS[p]["label"]} for p in packs]
-                    analysis["dropped"] = pre_dropped + fin["dropped"]
+                    analysis["dropped"] = pre_dropped + fin["dropped"] + _lease_generic
                     analysis["send_first"] = [q["ref"] for q in deduped_q if q.get("send_first")]
                     analysis["executive_summary"] = clarify_packs.summary_text(
                         deduped_q, cov, packs, notice_only=notice_only, missing=analysis.get("missing_documents"))
@@ -7803,8 +7801,10 @@ Extract and return this JSON:
             # short citations, named sign-off), the same one the Send tab builds from the ticked questions
             if pack_run is not None and not pre_market and analysis.get("questions_table"):
                 try:
+                    if _clar_pid:
+                        analysis["company_profile_id"] = _clar_pid  # outputs rebuilt later sign off for the same company
                     _mail = clarify_outputs.email(analysis, title=title, company=company or "",
-                                                  sender=_clar_sender(username, company or ""))
+                                                  sender=_clar_sender(username, company or "", _clar_pid))
                     analysis["final_draft"] = (clarify_outputs.email_text(_mail) if not _mail["portal_only"] else
                                                "\n\n".join(clarify_outputs.portal_messages(analysis, title=title)))
                 except Exception as _e:  # noqa: BLE001
@@ -7840,8 +7840,45 @@ Extract and return this JSON:
             from tender_app.run_errors import friendly, status_for
             message, hint = friendly(exc, "The analysis")
             print(f"[analyse] failed for {resource_id}: {type(exc).__name__}: {exc}")
+            import traceback as _tb
+            _tb.print_exc()  # B2: the whole failure in the server log, to find which step stopped
             return jsonify({"ok": False, "error": message, "hint": hint, "detail": str(exc)[:300],
                             "credits_used": 0}), status_for(exc)
+
+    @app.get("/api/clarification-answers")
+    def api_clarification_answers():
+        """B6 (9 Dec): the buyer's answers the Bid response will use, listed on the bid page before generating."""
+        items = _our_clarification_answers(session.get("username", "admin"), str(request.args.get("source") or ""),
+                                           str(request.args.get("resource_id") or ""))
+        return jsonify({"ok": True, "answers": items[:100]})
+
+    @app.get("/api/summary/saved")
+    def api_summary_saved():
+        """B7 (9 Dec): the saved Summary of a tender, free, or saved=false. Opening the Summary tab reads this; a new
+        Summary is made only from the "Run Summary" button, which shows its cost."""
+        username = session.get("username", "admin")
+        source = str(request.args.get("source") or "")
+        resource_id = str(request.args.get("resource_id") or "")
+        lang = str(request.args.get("lang") or "en").strip().lower()
+        summary_type = f"summary_{lang}" if lang != "en" else "summary"
+        if not source or not resource_id:
+            return jsonify({"ok": False, "error": "source and resource_id required"}), 400
+        try:
+            conn = get_db_connection()
+            try:
+                cur = conn.cursor()
+                cur.execute("SELECT analysis_json FROM analyses WHERE username = %s AND source = %s AND resource_id = %s "
+                            "AND type = %s ORDER BY id DESC LIMIT 1", (username, source, resource_id, summary_type))
+                row = cur.fetchone()
+                cur.close()
+            finally:
+                conn.close()
+        except Exception as e:  # noqa: BLE001
+            print("Saved summary not read:", e)
+            row = None
+        if row:
+            return jsonify({"ok": True, "saved": True, "summary": json.loads(row[0]), "cached": True, "credits_used": 0})
+        return jsonify({"ok": True, "saved": False, "cost": CREDIT_COST_SUMMARY})
 
     @app.post("/api/summary")
     @rate_limit(40, 3600)
@@ -8860,9 +8897,14 @@ Return ONLY this JSON structure:
             conn = get_db_connection()
             try:
                 cur = conn.cursor()
-                cur.execute("SELECT id, title, buyer, contract_year, extracted_text, outcome FROM winning_bids "
-                            "WHERE username = %s AND (profile_id IS NULL OR profile_id = %s) ORDER BY id DESC LIMIT 60",
-                            (username, int(pid) if pid.isdigit() else -1))
+                if mode == "auto":  # M5: the company's own bids only, as the draft itself uses
+                    cur.execute("SELECT id, title, buyer, contract_year, extracted_text, outcome FROM winning_bids "
+                                "WHERE username = %s AND profile_id = %s ORDER BY id DESC LIMIT 60",
+                                (username, int(pid) if pid.isdigit() else -1))
+                else:
+                    cur.execute("SELECT id, title, buyer, contract_year, extracted_text, outcome FROM winning_bids "
+                                "WHERE username = %s AND (profile_id IS NULL OR profile_id = %s) ORDER BY id DESC LIMIT 60",
+                                (username, int(pid) if pid.isdigit() else -1))
                 library = [{"id": r[0], "title": r[1], "buyer": r[2] or "", "year": r[3] or "", "text": r[4] or "",
                             "outcome": r[5] or "unknown"} for r in cur.fetchall()]
                 cur.close()
@@ -9067,6 +9109,8 @@ Return ONLY this JSON structure:
 
         username = session.get("username", "admin")
         profile_id = body.get("profile_id")
+        from tender_app import bid_company as _bc
+        _bc.log("bid-draft", session.get("username", "admin"), profile_id, str(body.get("company") or ""))
 
         # Fetch meta_json for the selected profile to inject into Stage 3. Identity fields are validated
         # first: an invalid email or a "[Surname]" name becomes a visible [NEEDS INPUT] tag instead of
@@ -9162,9 +9206,11 @@ Return ONLY this JSON structure:
                 conn = get_db_connection()
                 cursor = conn.cursor()
                 if _pb_mode == "auto":
+                    # M5 (9 Dec): "Let TenderFlow choose" takes this company's own bids only; a shared or untagged bid is
+                    # used when the user ticks it.
                     cursor.execute(
                         "SELECT id, title, buyer, contract_year, extracted_text, outcome, profile_id FROM winning_bids "
-                        "WHERE username = %s AND (profile_id IS NULL OR profile_id = %s) ORDER BY id DESC LIMIT 60",
+                        "WHERE username = %s AND profile_id = %s ORDER BY id DESC LIMIT 60",
                         (username, int(profile_id) if str(profile_id or "").isdigit() else -1)
                     )
                 else:

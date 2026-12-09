@@ -225,3 +225,25 @@ body.tf-shell .results-total__sub { white-space: normal; overflow: visible; line
 .results-terms::-webkit-scrollbar-thumb, .portal-summary--live .portal-summary__chips::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--slate, #64748b) 45%, transparent); border-radius: 4px; }
 @supports not selector(::-webkit-scrollbar) { .results-terms, .portal-summary--live .portal-summary__chips { scrollbar-width: thin; } }
 .chip-multibar__warn { flex-basis: 100%; font-size: 12.5px; color: #b45309; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 6px; padding: 5px 8px; }
+
+/* M2 (9 Dec): clarifications made for another company */
+.clar-company-stale { margin: 0 0 12px; padding: 10px 14px; border: 1px solid #f59e0b; background: #fffbeb; color: #92400e; border-radius: 8px; font-size: 13px; font-weight: 600; }
+.analysis-other-company #btnCopyQuestionnaire, .analysis-other-company #btnDownloadQuestionnaire, .analysis-other-company #btnCopyAssumptions,
+.analysis-other-company #btnClarCopyEmail, .analysis-other-company #btnClarMailto, .analysis-other-company #btnClarMarkSent,
+.analysis-other-company [data-clar-copy-portal], .analysis-other-company a[href*='/clarification-log'] { opacity: .45; cursor: not-allowed; }
+
+/* B6 (9 Dec): the buyer's clarification answers on the bid page */
+.bid-clar-answers { margin: 8px 16px; padding: 8px 12px; border: 1px solid #bfdbfe; background: #eff6ff; border-radius: 8px; font-size: 13px; }
+.bid-clar-answers summary { cursor: pointer; font-weight: 600; color: #1e3a8a; }
+.bid-clar-answers ul { margin: 8px 0 0; padding-left: 18px; max-height: 240px; overflow: auto; }
+.bid-clar-answers li { margin-bottom: 6px; }
+
+/* S3: value read from the notice's description */
+.value-from-desc { font-size: 0.78em; color: var(--text-muted, #6b7280); white-space: nowrap; }
+
+/* S4: partial cross-portal matches, collapsed and outside the count */
+.possible-dups { margin: 10px 0; padding: 8px 12px; border: 1px dashed var(--border, #d1d5db); border-radius: 8px; font-size: 13px; }
+.possible-dups summary { cursor: pointer; color: var(--text-muted, #6b7280); }
+.possible-dups ul { margin: 8px 0 0; padding-left: 18px; }
+.possible-dups li { margin-bottom: 6px; }
+.possible-dups__meta, .possible-dups__why { color: var(--text-muted, #6b7280); font-size: 12px; }
