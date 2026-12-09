@@ -164,7 +164,25 @@ ENTITY_KEY_SQL = (
 )
 
 
+_tables_ready = {"ok": False}
+
+
 def ensure_stats_tables(cursor) -> None:
+    """Create or extend the stats tables once per process, and never wait long for a lock.
+
+    The checks behind it (ALTER TABLE ... IF NOT EXISTS, CREATE INDEX IF NOT EXISTS) take table locks even when nothing
+    changes, and this runs from the once-a-minute freshness check. Behind a long import or sync they queued for an hour,
+    and every page reading supplier_stats queued behind them. So: after one success the tables are known to be there, and
+    a run that cannot get its locks in a few seconds is skipped and retried on the next check.
+    """
+    if _tables_ready["ok"]:
+        return
+    from tender_app.db import with_lock_timeout
+    if with_lock_timeout(cursor, lambda: _ensure_stats_tables(cursor), seconds=8, what="stats table setup"):
+        _tables_ready["ok"] = True
+
+
+def _ensure_stats_tables(cursor) -> None:
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS supplier_stats (
             supplier_id                  INTEGER PRIMARY KEY,
