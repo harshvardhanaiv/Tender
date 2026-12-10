@@ -716,6 +716,12 @@
                 <option value="75">75 miles</option>
                 <option value="100">100 miles</option>
                 <option value="150">150 miles</option>
+                <option value="200">200 miles</option>
+                <option value="250">250 miles</option>
+                <option value="300">300 miles</option>
+                <option value="400">400 miles</option>
+                <option value="500">500 miles</option>
+                <option value="800">Whole UK (800 miles)</option>
               </select>
               <div id="rmDistanceStatus" class="tf-distance__status" role="status"></div>
               <label class="tf-unstated"><input type="checkbox" id="rmDistanceIncludeUnknown"> Include notices with unknown distance</label>
@@ -3169,7 +3175,7 @@
           <div id="popBuyerDistance" class="tf-popover hidden" role="dialog" aria-label="Distance">
             <label class="tf-field" title="Set maximum geographic distance in miles">
               <span class="tf-field__head">Distance <span id="lblRadiusVal" class="tf-field__value">Any distance</span></span>
-              <input type="range" id="rngRadiusFilter" min="0" max="150" step="25" value="0" title="Slide to adjust maximum travel radius in miles" />
+              <input type="range" id="rngRadiusFilter" min="0" max="500" step="25" value="0" title="Slide to adjust maximum travel radius in miles" />
             </label>
             <div class="tf-field">
               <span class="tf-field__head">Measure from</span>
@@ -3677,7 +3683,8 @@
   <script src="/answer-bank-assist.js?v=2"></script>
   <script src="/location-pin.js?v=4"></script>
   <script src="/place-suggest.js?v=1"></script>
-  <script src="/app.js?v=405"></script>
+  <script src="/bid-plan-tracker.js?v=1"></script>
+  <script src="/app.js?v=406"></script>
   <script src="/planning.js?v=26"></script>
   <script src="/funding.js?v=12"></script>
   <script src="/grants-board.js?v=1"></script>
