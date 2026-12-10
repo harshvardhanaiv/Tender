@@ -9518,7 +9518,7 @@ function renderPipelineBoard() {
       const companyBadge = item.company && !($("pipelineCompanyFilter")?.hidden)
         ? `<span class="dash-card__company" title="Tracked for ${esc(item.company)}">${esc(item.company)}</span>` : "";
       return `
-        <div class="dash-card" data-key="${esc(key)}" data-stage="${esc(stage)}" draggable="true">
+        <div class="dash-card${(state.companyProfiles || []).length && !String(item.company || "").trim() ? " dash-card--nocompany" : ""}" data-key="${esc(key)}" data-stage="${esc(stage)}" draggable="true">
           <div class="dash-card__top" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">${sourceBadge}${companyBadge}${addedFromBadge}${fitHtml}${daysHtml}${deepProgressChip(key)}<button class="dash-card__remove dash-card__remove--top" data-key="${esc(key)}" title="Remove from pipeline" aria-label="Remove from pipeline">✕</button></div>
           <div class="dash-card__title">${esc(item.title || key)}</div>
           ${item.contracting_authority ? `<div class="dash-card__auth">${esc(item.contracting_authority)}</div>` : ""}
@@ -9601,11 +9601,7 @@ function wireDashboardActions(body) {
     sel.addEventListener("click", (e) => e.stopPropagation());
     sel.addEventListener("change", (e) => { e.stopPropagation(); setPipelineCompany([sel.dataset.key], sel.value); });
   });
-  body.querySelector("[data-set-no-company]")?.addEventListener("click", () => {
-    const pick = body.querySelector("#pipelineNoCompanyPick")?.value || "";
-    if (!pick) { _showToast("Choose a company first.", "info"); return; }
-    setPipelineCompany(Object.values(state.pipeline).filter((i) => !String(i.company || "").trim()).map((i) => i.tender_key), pick);
-  });
+  wirePipelineNoCompanyBar(body);
   body.querySelectorAll(".dash-card__stage-select").forEach(sel => {
     sel.addEventListener("change", (e) => {
       e.stopPropagation();
@@ -34231,14 +34227,75 @@ function pipelineCompanySelectHtml(key, company) {
   return `<select class="dash-card__company-select${cur ? "" : " is-empty"}" data-key="${esc(key)}" title="${cur ? `Tracked for ${esc(cur)}. Change the company` : "Set the company this tender is tracked for"}" aria-label="Company">${pipelineCompanyOptions(cur)}</select>`;
 }
 
+// 10 Dec: the bar lists every tracked tender without a company. Each has a tick box and its own company menu, so a
+// user with several companies can set each tender to the one it is for; "Apply to ticked" sets the ticked ones at once.
+function pipelineNoCompanyItems() {
+  return Object.entries(state.pipeline || {})
+    .filter(([, i]) => i && !String(i.company || "").trim())
+    .map(([k, i]) => ({ key: i.tender_key || k, title: String(i.title || i.tender_key || k), buyer: String(i.contracting_authority || "") }));
+}
+
 function pipelineNoCompanyBarHtml() {
   if (!(state.companyProfiles || []).length) return "";
-  const without = Object.values(state.pipeline || {}).filter((i) => !String(i.company || "").trim()).length;
+  const items = pipelineNoCompanyItems();
+  const without = items.length;
   if (!without) return "";
-  return `<div class="dash-nocompany" role="note"><span><strong>${without}</strong> tracked tender${without === 1 ? " has" : "s have"} no company set.</span>
-    <label>Set ${without === 1 ? "it" : "all of them"} to <select id="pipelineNoCompanyPick" class="tf-chip tf-chip--select">${pipelineCompanyOptions("").replace(">No company<", ">Choose a company<")}</select></label>
-    <button type="button" class="btn btn--small btn--secondary" data-set-no-company>Apply</button>
-    <span class="dash-nocompany__hint">Or set each one on its card.</span></div>`;
+  const many = (state.companyProfiles || []).length > 1;
+  const rows = items.map((i) => `<li class="dash-nocompany__row">
+      <label class="dash-nocompany__tick"><input type="checkbox" data-nocompany-tick value="${esc(i.key)}" checked aria-label="Tick ${esc(i.title)}" /></label>
+      <button type="button" class="dash-nocompany__title" data-nocompany-goto="${esc(i.key)}" title="Show this tender's card">${esc(i.title)}${i.buyer ? ` <span class="dash-nocompany__buyer">· ${esc(i.buyer)}</span>` : ""}</button>
+      <select class="dash-nocompany__pick" data-nocompany-one="${esc(i.key)}" aria-label="Company for ${esc(i.title)}">${pipelineCompanyOptions("").replace(">No company<", ">Choose a company<")}</select>
+    </li>`).join("");
+  return `<div class="dash-nocompany" role="note">
+    <div class="dash-nocompany__head"><span>⚠ <strong>${without}</strong> tracked tender${without === 1 ? " has" : "s have"} no company set.</span>
+      <span class="dash-nocompany__hint">${many ? "Pick a company for each tender below, or tick several and set them together." : "Pick the company below."} Cards without a company are outlined on the board.</span></div>
+    <ul class="dash-nocompany__list">${rows}</ul>
+    <div class="dash-nocompany__bulk">
+      ${without > 1 ? `<label><input type="checkbox" data-nocompany-all checked /> All</label>` : ""}
+      <label><span>Set ticked (<span data-nocompany-count>${without}</span>) to</span> <select id="pipelineNoCompanyPick" class="tf-chip tf-chip--select">${pipelineCompanyOptions("").replace(">No company<", ">Choose a company<")}</select></label>
+      <button type="button" class="btn btn--small btn--secondary" data-set-no-company>Apply to ticked</button>
+    </div></div>`;
+}
+
+function pipelineNoCompanyTicked(root) {
+  return [...root.querySelectorAll("[data-nocompany-tick]")].filter((c) => c.checked).map((c) => c.value);
+}
+
+function wirePipelineNoCompanyBar(body) {
+  const bar = body.querySelector(".dash-nocompany");
+  if (!bar) return;
+  const ticks = () => [...bar.querySelectorAll("[data-nocompany-tick]")];
+  const sync = () => {
+    const n = pipelineNoCompanyTicked(bar).length;
+    const c = bar.querySelector("[data-nocompany-count]"); if (c) c.textContent = String(n);
+    const all = bar.querySelector("[data-nocompany-all]");
+    if (all) { all.checked = n === ticks().length; all.indeterminate = n > 0 && n < ticks().length; }
+    const btn = bar.querySelector("[data-set-no-company]"); if (btn) btn.disabled = !n;
+  };
+  bar.addEventListener("change", (e) => {
+    const t = e.target;
+    if (t.matches("[data-nocompany-all]")) { ticks().forEach((c) => { c.checked = t.checked; }); sync(); }
+    else if (t.matches("[data-nocompany-tick]")) sync();
+    else if (t.matches("[data-nocompany-one]") && t.value) setPipelineCompany([t.dataset.nocompanyOne], t.value);
+  });
+  bar.addEventListener("click", (e) => {
+    const go = e.target.closest("[data-nocompany-goto]");
+    if (go) {
+      const card = [...body.querySelectorAll(".dash-card")].find((c) => c.dataset.key === go.dataset.nocompanyGoto);
+      if (card) {
+        card.scrollIntoView({ behavior: "smooth", block: "center" });
+        card.classList.remove("dash-card--flash"); void card.offsetWidth; card.classList.add("dash-card--flash");
+      }
+      return;
+    }
+    if (!e.target.closest("[data-set-no-company]")) return;
+    const pick = bar.querySelector("#pipelineNoCompanyPick")?.value || "";
+    const keys = pipelineNoCompanyTicked(bar);
+    if (!keys.length) { _showToast("Tick at least one tender first.", "info"); return; }
+    if (!pick) { _showToast("Choose a company first.", "info"); return; }
+    setPipelineCompany(keys, pick);
+  });
+  sync();
 }
 
 async function setPipelineCompany(keys, company) {
