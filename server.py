@@ -9207,7 +9207,7 @@ Return ONLY this JSON structure:
             fixed.append(new)
             found_all.extend(f for f in found if f not in found_all)
         out["found"] = found_all
-        out["warning"] = warning(found_all, bid_company)
+        out["warning"] = warning(found_all, bid_company, (foreign or {}).get("own_contact"))
         return tuple(fixed)
 
     def guard_saved_proposal(p, foreign, bid_company):
@@ -9315,6 +9315,14 @@ Return ONLY this JSON structure:
         # 8 Dec: a Windows Etc draft named a Solitaire Group person. What identifies the account's other companies, so
         # shared Answer Bank entries / past bids naming them are left out and the finished draft is checked.
         _foreign = _other_companies(username, profile_id, company)
+        # 10 Dec: the profile's own bid contact has another company's email (Caroline@Solitairegrp.com on Windows Etc):
+        # the writer is not given that person at all; the draft asks for the right one instead.
+        for _clash in (_foreign or {}).get("own_contact") or []:
+            if _clash.get("name"):
+                company_structured_data = company_structured_data.replace(f"of {_clash['name']}]", "of the signatory]")
+                company_structured_data = company_structured_data.replace(_clash["name"], "[NEEDS INPUT: signatory full name]")
+            company_structured_data = re.sub(re.escape(_clash.get("email") or "@@"), "[NEEDS INPUT: email address of the signatory]",
+                                             company_structured_data, flags=re.I)
 
         # Load user documents by ID and append to company_files
         user_document_ids = body.get("user_document_ids") or []
