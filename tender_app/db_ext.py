@@ -208,10 +208,27 @@ def migrate_contract_awards_table(cursor) -> None:
         cursor.execute(f"DROP INDEX IF EXISTS {old_name}")
 
 
+def _widen_text_columns(cursor, table: str, columns) -> None:
+    """Older databases made these columns VARCHAR(50); CREATE TABLE IF NOT EXISTS never
+    changes an existing table, so a long portal list in `scope` failed every save with
+    'value too long for type character varying(50)' (10 Dec live test, F.2)."""
+    cursor.execute(
+        "SELECT column_name FROM information_schema.columns "
+        "WHERE table_name = %s AND data_type = 'character varying' "
+        "AND character_maximum_length IS NOT NULL AND character_maximum_length < 2000",
+        (table,),
+    )
+    short = {r[0] for r in cursor.fetchall()}
+    for col in columns:
+        if col in short:
+            cursor.execute(f"ALTER TABLE {table} ALTER COLUMN {col} TYPE TEXT")
+
+
 def migrate_saved_searches_table(cursor) -> None:
     """Add the freshness timestamp saved-search cache refreshes update."""
     if not _pg_column_exists(cursor, "saved_searches", "last_refreshed_at"):
         cursor.execute("ALTER TABLE saved_searches ADD COLUMN last_refreshed_at TIMESTAMP")
+    _widen_text_columns(cursor, "saved_searches", ("name", "query", "scope"))
 
 
 def migrate_recent_searches_table(cursor) -> None:
@@ -220,6 +237,7 @@ def migrate_recent_searches_table(cursor) -> None:
         cursor.execute("ALTER TABLE recent_searches ADD COLUMN last_refreshed_at TIMESTAMP")
     if not _pg_column_exists(cursor, "recent_searches", "email_alerts_enabled"):
         cursor.execute("ALTER TABLE recent_searches ADD COLUMN email_alerts_enabled BOOLEAN NOT NULL DEFAULT FALSE")
+    _widen_text_columns(cursor, "recent_searches", ("query", "scope"))
 
 
 def create_search_cache_tables(cursor) -> None:

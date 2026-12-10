@@ -444,11 +444,10 @@ function loadPrefs() {
   }
 
   const savedCounties = lsGet(LS_UK_COUNTIES, null);
-  // null means never saved (first load) → default all-selected.
-  // An explicit empty array [] means user deselected all → respect that.
-  state.selectedUkCounties = savedCounties === null
-    ? (typeof UK_COUNTIES !== "undefined" ? UK_COUNTIES.map(c => c.name) : [])
-    : (Array.isArray(savedCounties) ? savedCounties : []);
+  // null (never saved) and [] (saved by the old county Clear button) both mean every county: no county filter (10 Dec D.3)
+  state.selectedUkCounties = Array.isArray(savedCounties) && savedCounties.length
+    ? savedCounties
+    : (typeof UK_COUNTIES !== "undefined" ? UK_COUNTIES.map(c => c.name) : []);
 
   // Default ON: with a county selected, a notice that names no place can't be shown to be in it, so it is hidden
   // (it used to leak through, e.g. Swindon and Trafford notices under an Essex filter). The reader can turn it off.
@@ -1422,7 +1421,10 @@ function renderRightmoveFocusFilters() {
     const activeCountries = Array.isArray(state.managedCountries) && state.managedCountries.length > 0
       ? state.managedCountries
       : DEFAULT_MANAGED_COUNTRIES;
-    const available = getAvailableCountries().filter(c => activeCountries.includes(c.name));
+    // Every country is offered, the ticked ones first: listing only the ticked ones meant a country unticked here could not be
+    // ticked again without going to My profile (10 Dec live test D.2).
+    const all = getAvailableCountries();
+    const available = all.filter(c => activeCountries.includes(c.name)).concat(all.filter(c => !activeCountries.includes(c.name)));
     const showAll = !!state.showAllRmCountries;
     const countriesToRender = showAll ? available : available.slice(0, 5);
 
@@ -1595,10 +1597,8 @@ function resetAllFilters() {
   updateTermCount();
   if (typeof updateActiveSearchKeywordBadge === "function") updateActiveSearchKeywordBadge();
 
-  // 2. Portals/Countries picker selection
-  state.managedCountries = [...DEFAULT_MANAGED_COUNTRIES];
-  lsSet(LS_MANAGED_COUNTRIES, state.managedCountries);
-  savePrefsToServer({ managed_countries: JSON.stringify(state.managedCountries) });
+  // 2. Portals/Countries picker selection. The countries are the account's own setting (My profile), not a filter: Clear all
+  // set them back to the UK alone and saved that, so Ireland was gone from every later search (10 Dec live test D.9).
 
   state.selectedUkCounties = typeof UK_COUNTIES !== "undefined" ? UK_COUNTIES.map(c => c.name) : [];
   lsSet(LS_UK_COUNTIES, state.selectedUkCounties);
@@ -2132,6 +2132,21 @@ function showStagePopover(anchorEl, row) {
   setTimeout(() => document.addEventListener("click", dismiss, true), 0);
 }
 
+// How many recent searches the chips show.
+const RECENT_SHOWN = 12;
+
+// The server keeps one row per word and portal list, so "software" searched with two portal lists came back twice.
+// The list keeps the newest of each word (it comes newest first).
+function dedupeRecentSearches(list) {
+  const seen = new Set();
+  return (list || []).filter((r) => {
+    const k = String(r && r.q || "").trim().toLowerCase();
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
 function pushRecentSearch(q, scope) {
   // "a, b" is two searches: remember each word on its own, never the combined text
   const parts = String(q || "").split(/[,;]+/).map((s) => s.trim()).filter(Boolean);
@@ -2141,34 +2156,25 @@ function pushRecentSearch(q, scope) {
   }
   const term = (q || "").trim();
   if (!term) return;
-  const entry = { q: term, scope: scope || "all", id: null, emailAlertsEnabled: true, lastRefreshedAt: null };
-
-  // If term already exists in recent searches, maintain stable consistent order and never reorder
-  const existingIdx = state.recentSearches.findIndex(
-    (r) => r.q.toLowerCase() === term.toLowerCase()
-  );
-  if (existingIdx !== -1) {
-    if (scope && state.recentSearches[existingIdx].scope !== scope) {
-      state.recentSearches[existingIdx].scope = scope;
-      lsSet(LS_RECENT, state.recentSearches);
-    }
-    updateActiveChipHighlight();
-    return;
-  }
-
-  // Only prepend brand new search terms
+  // alerts stay off until the user switches them on (10 Dec live test E.1)
+  const existing = state.recentSearches.find((r) => r.q.toLowerCase() === term.toLowerCase());
+  const entry = existing
+    ? { ...existing, q: term, scope: scope || existing.scope || "all" }
+    : { q: term, scope: scope || "all", id: null, emailAlertsEnabled: false, lastRefreshedAt: null };
+  // a repeat goes back to the top, so the list is really "most recent first" (10 Dec live test E.1)
   state.recentSearches = [
     entry,
-    ...state.recentSearches,
-  ].slice(0, 8);
+    ...state.recentSearches.filter((r) => r !== existing),
+  ].slice(0, RECENT_SHOWN);
   lsSet(LS_RECENT, state.recentSearches);
   renderSearchChips();
   // Persist to server so recent searches survive browser switches, and pick up
   // the durable server-assigned ids (needed for the fast cached-results path).
+  // Only this search is sent: sending the whole list marked every item as searched just now.
   fetch("/api/recent-searches", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ searches: state.recentSearches }),
+    body: JSON.stringify({ searches: [{ q: entry.q, scope: entry.scope }] }),
   }).then(r => r.json()).then(data => {
     if (Array.isArray(data.searches)) {
       const byKey = new Map(data.searches.map(s => [`${s.q.toLowerCase()}::${(s.scope || "all").toLowerCase()}`, s]));
@@ -2248,7 +2254,8 @@ async function loadServerRecentSearches() {
         scope: s.scope || "all",
         emailAlertsEnabled: !!s.emailAlertsEnabled,
         lastRefreshedAt: s.lastRefreshedAt || null,
-      })).slice(0, 8);
+      }));
+      state.recentSearches = dedupeRecentSearches(state.recentSearches).slice(0, RECENT_SHOWN);
       lsSet(LS_RECENT, state.recentSearches);
       renderSearchChips();
     }
@@ -2411,13 +2418,12 @@ function removeSavedSearch(q, scope) {
 }
 
 function removeRecentSearch(q, scope) {
-  state.recentSearches = state.recentSearches.filter(
-    (r) => !(r.q.toLowerCase() === q.toLowerCase() && (r.scope || "all") === (scope || "all"))
-  );
+  state.recentSearches = state.recentSearches.filter((r) => r.q.toLowerCase() !== q.toLowerCase());
   lsSet(LS_RECENT, state.recentSearches);
   renderSearchChips();
-  // Sync to server so deletions propagate
-  const url = `/api/recent-searches?q=${encodeURIComponent(q)}&scope=${encodeURIComponent(scope || "all")}`;
+  // Sync to server so deletions propagate. Every portal list's copy goes: one left behind came back
+  // after a reload (10 Dec live test E.7, "bathrooms").
+  const url = `/api/recent-searches?q=${encodeURIComponent(q)}&scope=*`;
   fetch(url, { method: "DELETE" }).catch(() => { });
 }
 
@@ -2946,6 +2952,10 @@ window.removeManagedCountry = function (countryName) {
 
 window.toggleManagedCountry = function (countryName) {
   const idx = state.managedCountries.indexOf(countryName);
+  if (idx !== -1 && state.managedCountries.length === 1) {
+    _showToast(`${countryName} is the only country on. Tick another country first, then untick this one.`, "info");
+    return;
+  }
   if (idx !== -1) {
     state.managedCountries.splice(idx, 1);
     // Uncheck portals of this country
@@ -2974,7 +2984,8 @@ window.toggleManagedCountry = function (countryName) {
   if (typeof updateResultsTotal === "function") updateResultsTotal();
   if (typeof updateRightmoveResultsCount === "function") updateRightmoveResultsCount();
 
-  if (state.q && state.q.trim()) loadPage(false, true);
+  // the search on screen did not ask the portals of a country just added: it runs again over the new list (10 Dec live test D.2)
+  if (typeof rerunIfSearchWidened === "function") rerunIfSearchWidened();
 };
 
 window.toggleCountryPortalsSelection = function (countryName, action) {
@@ -2996,7 +3007,8 @@ window.toggleCountryPortalsSelection = function (countryName, action) {
   if (typeof updateResultsTotal === "function") updateResultsTotal();
   if (typeof updateRightmoveResultsCount === "function") updateRightmoveResultsCount();
 
-  if (state.q && state.q.trim()) loadPage(false, true);
+  // a portal the search on screen never asked runs it again; a narrower choice only filters (10 Dec live test D.4)
+  if (typeof rerunIfSearchWidened === "function") rerunIfSearchWidened();
 };
 
 window.togglePortalSelection = function (portalId) {
@@ -3018,7 +3030,8 @@ window.togglePortalSelection = function (portalId) {
   if (typeof updateResultsTotal === "function") updateResultsTotal();
   if (typeof updateRightmoveResultsCount === "function") updateRightmoveResultsCount();
 
-  if (state.q && state.q.trim()) loadPage(false, true);
+  // a portal the search on screen never asked runs it again; a narrower choice only filters (10 Dec live test D.4)
+  if (typeof rerunIfSearchWidened === "function") rerunIfSearchWidened();
 };
 
 function savePortalSelection() {
@@ -3029,6 +3042,7 @@ function savePortalSelection() {
   savePrefsToServer({ selected_portals: _selectedPortals ? JSON.stringify([..._selectedPortals]) : "null" });
   syncNativeScope();
   updateSearchPanelSummary();
+  if (typeof rerunIfSearchWidened === "function") rerunIfSearchWidened();
 }
 
 function loadPortalPrefs() {
@@ -3402,6 +3416,7 @@ window.toggleCountyRegionAccordion = function (regionKey) {
 };
 
 function onCountySelectionChanged() {
+  if (!Array.isArray(state.selectedUkCounties) || !state.selectedUkCounties.length) state.selectedUkCounties = allCountyNames();
   const sidebarBody = document.querySelector(".filter-sidebar__body");
   const sidebarScroll = sidebarBody ? sidebarBody.scrollTop : null;
 
@@ -3427,6 +3442,7 @@ function onCountySelectionChanged() {
   if (typeof savePrefsToServer === "function" && !state._applyingFilters) {
     savePrefsToServer({ selected_uk_counties: JSON.stringify(state.selectedUkCounties) });
   }
+  if (typeof rerunIfSearchWidened === "function") rerunIfSearchWidened();
 
   if (sidebarBody && sidebarScroll !== null) {
     sidebarBody.scrollTop = sidebarScroll;
@@ -3493,7 +3509,7 @@ window.toggleCountySelection = function (countyName, isChecked) {
 };
 
 window.clearCountyFilter = function () {
-  state.selectedUkCounties = [];
+  state.selectedUkCounties = allCountyNames();
   if ($("countyFilterSearchInput")) $("countyFilterSearchInput").value = "";
   onCountySelectionChanged();
 };
@@ -3641,7 +3657,15 @@ function renderRmCountyMultiSelect(hasUk, hasIreland) {
     filteredCounties = filteredCounties.filter(c => typeof c === "object" && c.region === "Ireland");
   }
 
-  const selected = Array.isArray(state.selectedUkCounties) ? state.selectedUkCounties : [];
+  // every county ticked is no county filter: shown as "All Counties" with none ticked, so ticking Kent gives Kent alone
+  const selected = activeCountySelection();
+  // one way to change the counties from here: saved, the sidebar redrawn, the search run again when it widens (10 Dec D.3)
+  const setCounties = (list) => {
+    state.selectedUkCounties = list.length ? list : allCountyNames();
+    renderRmCountyMultiSelect(hasUk, hasIreland);
+    onCountySelectionChanged();
+    updateRightmoveResultsCount();
+  };
 
   // 1. Render Chips in Trigger Box
   if (selected.length === 0) {
@@ -3697,7 +3721,8 @@ function renderRmCountyMultiSelect(hasUk, hasIreland) {
   const searchText = ($("rmCountySearchInput")?.value || "").toLowerCase().trim();
   
   let listCounties = filteredCounties;
-  if (_activeCountyRegionFilter && _activeCountyRegionFilter !== "all") {
+  // typing looks through every region, not only the open tab ("Kent" found nothing with the Wales tab open: 10 Dec D.3)
+  if (_activeCountyRegionFilter && _activeCountyRegionFilter !== "all" && !searchText) {
     listCounties = listCounties.filter(c => (typeof c === "object" ? c.region : "") === _activeCountyRegionFilter);
   }
 
@@ -3781,21 +3806,11 @@ function renderRmCountyMultiSelect(hasUk, hasIreland) {
       const regionCountyObjs = (UK_COUNTIES || []).filter(c => typeof c === "object" && c.region === rName);
       const regionNames = regionCountyObjs.map(c => c.name);
 
-      if (!Array.isArray(state.selectedUkCounties)) state.selectedUkCounties = [];
-      const currentSelected = state.selectedUkCounties;
+      const currentSelected = selected;
       const allSelected = regionNames.every(n => currentSelected.includes(n));
-
-      if (allSelected) {
-        state.selectedUkCounties = currentSelected.filter(n => !regionNames.includes(n));
-      } else {
-        state.selectedUkCounties = Array.from(new Set([...currentSelected, ...regionNames]));
-      }
-
-      lsSet(LS_UK_COUNTIES, state.selectedUkCounties);
-      renderRmCountyMultiSelect(hasUk, hasIreland);
-      if (typeof updateUkCountyFilterVisibility === "function") updateUkCountyFilterVisibility();
-      if (typeof renderRows === "function") renderRows();
-      updateRightmoveResultsCount();
+      setCounties(allSelected
+        ? currentSelected.filter(n => !regionNames.includes(n))
+        : Array.from(new Set([...currentSelected, ...regionNames])));
     });
   });
 
@@ -3804,16 +3819,7 @@ function renderRmCountyMultiSelect(hasUk, hasIreland) {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       const countyToRemove = btn.dataset.county;
-      if (countyToRemove === "__all__") {
-        state.selectedUkCounties = [];
-      } else {
-        state.selectedUkCounties = (state.selectedUkCounties || []).filter(c => c !== countyToRemove);
-      }
-      lsSet(LS_UK_COUNTIES, state.selectedUkCounties);
-      renderRmCountyMultiSelect(hasUk, hasIreland);
-      if (typeof updateUkCountyFilterVisibility === "function") updateUkCountyFilterVisibility();
-      if (typeof renderRows === "function") renderRows();
-      updateRightmoveResultsCount();
+      setCounties(countyToRemove === "__all__" ? [] : selected.filter(c => c !== countyToRemove));
     });
   });
 
@@ -3821,19 +3827,9 @@ function renderRmCountyMultiSelect(hasUk, hasIreland) {
   optionsListEl.querySelectorAll('input[type="checkbox"]').forEach(chk => {
     chk.addEventListener("change", (e) => {
       const countyName = e.target.value;
-      if (!Array.isArray(state.selectedUkCounties)) state.selectedUkCounties = [];
-      if (e.target.checked) {
-        if (!state.selectedUkCounties.includes(countyName)) {
-          state.selectedUkCounties.push(countyName);
-        }
-      } else {
-        state.selectedUkCounties = state.selectedUkCounties.filter(c => c !== countyName);
-      }
-      lsSet(LS_UK_COUNTIES, state.selectedUkCounties);
-      renderRmCountyMultiSelect(hasUk, hasIreland);
-      if (typeof updateUkCountyFilterVisibility === "function") updateUkCountyFilterVisibility();
-      if (typeof renderRows === "function") renderRows();
-      updateRightmoveResultsCount();
+      setCounties(e.target.checked
+        ? Array.from(new Set([...selected, countyName]))
+        : selected.filter(c => c !== countyName));
     });
   });
 }
@@ -3874,11 +3870,11 @@ function initRmCountyMultiSelectEvents() {
 
   if (clearBtn) {
     clearBtn.addEventListener("click", () => {
-      state.selectedUkCounties = [];
-      lsSet(LS_UK_COUNTIES, state.selectedUkCounties);
+      state.selectedUkCounties = allCountyNames();
       const hasUk = state.managedCountries.includes("United Kingdom");
       const hasIreland = state.managedCountries.includes("Ireland");
       renderRmCountyMultiSelect(hasUk, hasIreland);
+      onCountySelectionChanged();
       if (typeof updateUkCountyFilterVisibility === "function") updateUkCountyFilterVisibility();
       if (typeof renderRows === "function") renderRows();
       updateRightmoveResultsCount();
@@ -3981,6 +3977,32 @@ function setStatus(text) {
   $("status").textContent = text || "";
 }
 
+// Every county name: what "All Counties" means. An empty list used to be saved by the county Clear button; the server read it
+// as "all" but the page's own filter as "none", and every UK tender disappeared (10 Dec live test D.3).
+function allCountyNames() {
+  return typeof UK_COUNTIES !== "undefined" && Array.isArray(UK_COUNTIES) ? UK_COUNTIES.map((c) => (typeof c === "object" ? c.name : c)) : [];
+}
+
+// The search on screen was asked of some portals and counties. A filter change that only narrows them filters what is there;
+// one that widens them (a portal, country or county it never asked about) runs it again, or the new choice showed nothing new
+// while the chip said "All portals" (10 Dec live test D.4).
+var _widenTimer = null;
+function rerunIfSearchWidened() {
+  if (!(state.q || "").trim() || !state._searchedWith || state._applyingFilters) return;
+  clearTimeout(_widenTimer);
+  _widenTimer = setTimeout(() => {
+    const was = state._searchedWith;
+    if (!was || !(state.q || "").trim()) return;
+    const scopeNow = getScopeValue();
+    const portals = (sc) => (sc === "all" ? null : new Set(sc.split(",")));
+    const before = portals(was.scope), now = portals(scopeNow);
+    const morePortals = before !== null && (now === null || [...now].some((id) => !before.has(id)));
+    const cBefore = was.counties, cNow = activeCountySelection();
+    const moreCounties = cBefore.length > 0 && (cNow.length === 0 || cNow.some((c) => !cBefore.includes(c)));
+    if (morePortals || moreCounties) search();
+  }, 700);
+}
+
 // The county filter only applies once the reader has narrowed the selection. With every county ticked (the saved default)
 // it excluded nothing the reader had chosen, yet it still dropped notices that name no listed county ("N results hidden by
 // your county filter") with no filter visible anywhere. All counties selected means no county filter.
@@ -4048,7 +4070,8 @@ async function applyDistanceControls() {
   if (origin) {
     if (state.distanceFromManual) lsSet(LS_DISTANCE_FROM, text);
     const unknownNote = (state.distanceIncludeUnknown ? " Notices with no known place stay in the list." : " Notices with no known place are hidden.")
-      + (state.distanceStrict ? " So are areas that only partly reach the limit." : " Areas that partly reach the limit stay in.");
+      // "So are areas…" read as if those stayed in too, after "stay in the list" (10 Dec live test D.6)
+      + (state.distanceStrict ? " Areas that only partly reach the limit are hidden." : " Areas that partly reach the limit stay in.");
     setDistanceStatus(`Within ${miles} miles of ${text}${distanceFromWhose(text)}, in a straight line.${unknownNote}`);
   } else if (!(miles > 0)) {
     setDistanceStatus(text ? `Measuring from ${text}${distanceFromWhose(text)}. Now choose a distance under Within.` : "");
@@ -4714,14 +4737,19 @@ async function _openCachedSearch(kind, searchId, q, scope) {
   renderSkeletonRows();
 
   const endpoint = kind === "saved" ? `/api/saved-searches/${searchId}/results` : `/api/recent-searches/${searchId}/results`;
+  // A slow answer (or a 524 after a minute) must not take over a search the user started since: it used to run this
+  // search live over "Search together" about 70 s later (10 Dec live test E.4).
+  const superseded = () => myToken !== state._cacheOpenToken;
   try {
     const res = await fetch(endpoint);
+    if (superseded()) return;
     if (!res.ok) {
       console.warn(`Cached ${kind} search fetch failed, falling back to live search`);
       runChipSearch(q, scope);
       return;
     }
     const data = await res.json();
+    if (superseded()) return;
     if (!data.success && data.rows === undefined) {
       runChipSearch(q, scope);
       return;
@@ -4744,6 +4772,7 @@ async function _openCachedSearch(kind, searchId, q, scope) {
     // merge it in without disturbing what's already on screen.
     _backgroundRefreshCachedSearch(kind, searchId, myToken);
   } catch (err) {
+    if (superseded()) return;
     console.error(`Error opening ${kind} search:`, err);
     runChipSearch(q, scope);
   }
@@ -5221,9 +5250,18 @@ function looseHintHtml(loose, showing) {
 
 // Beside the count: what the Opportunities / Awarded tab leaves out, in words, with a button that shows it. A link
 // reading "8,171 closed hidden — see Awarded / All" was not understood.
-function hiddenStatusHtml(hidden, tabFilter) {
+function hiddenStatusHtml(hidden, tabFilter, openCount) {
   const closed = tabFilter === "opportunities";
-  const what = `${closed ? "closed or awarded" : "still open"} tender${hidden === 1 ? "" : "s"}`;
+  const plural = (n) => (n === 1 ? "" : "s");
+  // the Awarded tab also leaves out closed tenders with no award notice: they were all called "still open" (280 for 105 open,
+  // 10 Dec live test D.1)
+  const open = Number.isFinite(openCount) ? Math.min(openCount, hidden) : hidden;
+  const noAward = closed ? 0 : hidden - open;
+  const what = closed
+    ? `closed or awarded tender${plural(hidden)}`
+    : noAward > 0
+      ? `tender${plural(hidden)} (${open.toLocaleString()} still open, ${noAward.toLocaleString()} closed with no award notice)`
+      : `still open tender${plural(hidden)}`;
   const why = closed
     ? "You are looking at Opportunities, which lists only tenders you can still bid for"
     : "You are looking at Awarded, which leaves out tenders that are still open";
@@ -5295,8 +5333,13 @@ function updateResultsTotal(rowsNow) {
       state.statusFilter = "all";
       const withAll = filteredAndSortedRows().length;
       const hidden = withAll - tabCount;
+      let openCount;
+      if (tabFilter === "awards" && hidden > 0) {
+        state.statusFilter = "opportunities";
+        openCount = filteredAndSortedRows().length;
+      }
       if (hidden > 0) {
-        hiddenHint = ` · ${hiddenStatusHtml(hidden, tabFilter)}`;
+        hiddenHint = ` · ${hiddenStatusHtml(hidden, tabFilter, openCount)}`;
       }
     } finally {
       state.statusFilter = tabFilter;
@@ -6743,7 +6786,8 @@ function handleTableColumnSort(colId) {
 
   setTimeout(() => {
     if (colId === "fit") {
-      state.sort = state.sort === "fit_deep_desc" ? null : "fit_deep_desc";
+      // highest first, then lowest first, then unsorted, like the other columns (10 Dec live test D.10)
+      state.sort = state.sort === "fit_deep_desc" ? "fit_deep_asc" : state.sort === "fit_deep_asc" ? null : "fit_deep_desc";
     } else if (colId === "value") {
       state.sort = state.sort === "value_asc" ? "value_desc"
         : state.sort === "value_desc" ? null
@@ -7475,10 +7519,11 @@ function _filteredAndSortedRows() {
     // Starring ("Watching") intentionally has no effect on sort order here -- it used to
     // unconditionally pin watched rows to the top regardless of the active column sort, which
     // meant e.g. sorting by Title (asc or desc) never actually reordered a starred row.
-    if (state.sort === "fit_deep_desc" && fitActive()) {
+    if ((state.sort === "fit_deep_desc" || state.sort === "fit_deep_asc") && fitActive()) {
       const da = getRowFit(a)?.score ?? -1;
       const db = getRowFit(b)?.score ?? -1;
-      return db - da;
+      if (da === -1 || db === -1) return (da === -1) - (db === -1);   // unscored rows last either way
+      return state.sort === "fit_deep_asc" ? da - db : db - da;
     }
     if (state.sort === "value_asc" || state.sort === "value_desc") {
       const av = parseValueNum(a);
@@ -7592,8 +7637,8 @@ function updateSortHeader() {
     let isSorted = false;
 
     if (colId === "fit") {
-      isSorted = state.sort === "fit_deep_desc";
-      arrow = isSorted ? " ↓" : " ↕";
+      isSorted = state.sort === "fit_deep_desc" || state.sort === "fit_deep_asc";
+      arrow = state.sort === "fit_deep_asc" ? " ↑" : isSorted ? " ↓" : " ↕";
     } else if (state.sort === `${colId}_asc`) {
       isSorted = true;
       arrow = " ↑";
@@ -8433,12 +8478,12 @@ function updateFitColumnVisibility() {
 
   const thFit = $("thFit");
   if (thFit) {
-    const arrow = (on && state.sort === "fit_deep_desc") ? " ↓" : " ↕";
+    const arrow = !on ? " ↕" : state.sort === "fit_deep_desc" ? " ↓" : state.sort === "fit_deep_asc" ? " ↑" : " ↕";
     const label = thFit.querySelector(".fit-sort-label");
     if (label) {
       label.innerHTML = `${t("th_ai_fit")}${arrow}`;
     }
-    thFit.classList.toggle("th--sorted", on && state.sort === "fit_deep_desc");
+    thFit.classList.toggle("th--sorted", on && (state.sort === "fit_deep_desc" || state.sort === "fit_deep_asc"));
   }
 }
 
@@ -10410,7 +10455,8 @@ function updateStopButton() {
 
   const updateBtn = (b) => {
     if (!b) return;
-    if (state.searchPhase === "loading" && state.jobId) {
+    // shown from the moment a search starts, not only once the server has named its job (10 Dec live test G.3)
+    if (state.searchPhase === "loading" && (state.jobId || !document.body.classList.contains("search-quiet"))) {
       b.classList.remove("hidden");
       b.textContent = "Stop";
       b.className = "btn btn--danger";
@@ -10464,7 +10510,16 @@ function updateStopButton() {
 }
 
 async function stopSearch() {
-  if (!state.jobId) return;
+  if (!state.jobId) {
+    // still starting: nothing on the server to stop yet, so the start is dropped (a later answer is ignored)
+    if (state.searchPhase !== "loading") return;
+    _searchGeneration++;
+    try { state._startCtrl?.abort("stopped"); } catch (e) { /* already done */ }
+    state._userStopped = true;
+    _endSearchWithError("Search stopped before any portal answered. Press Search to run it again.");
+    renderRows();
+    return;
+  }
   try {
     const res = await fetch("/api/search/stop", {
       method: "POST",
@@ -10619,11 +10674,10 @@ function _endSearchWithError(message) {
 // after a faster, newer response already rendered, silently overwriting the correct state/count.
 let _searchGeneration = 0;
 let _lastSettledRowCount = 0;
-// Timestamp the current search started, so the majority-portals guard below can give up and
-// show whatever partial rows exist once a search has been running a while, instead of leaving
-// the table on skeletons indefinitely when a portal stalls (see MAJORITY_GUARD_TIMEOUT_MS).
+// When the current search started (the start request's own time limit counts from it).
 let _searchStartedAt = 0;
-const MAJORITY_GUARD_TIMEOUT_MS = 5000;
+// How long the request that starts a search may take before the page gives up and says so.
+const START_TIMEOUT_MS = 60000;
 
 // One progress request at a time. The timer, returning to the tab, a filter change and Retry / Stop / Resume could each
 // ask while an earlier request was still out; on a slow server they piled up (five at once on the live site, 3 Dec 2026)
@@ -10680,8 +10734,11 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
     // empty until its slowest portal finished, however many rows the others had returned.
     _lastSettledRowCount = 0;
     state.meta = null;
+    state._searchedWith = { scope, counties: activeCountySelection() };
     state._starting = startingPortals(scope);
     try { renderPortalSummary(); updateSearchProgressUI(); } catch (e) { console.error("renderPortalSummary error:", e); }
+    // the header's total and per-word counts belonged to the last search until this one's first answer (10 Dec live test)
+    try { updateResultsTotal(); } catch (e) { /* non-critical */ }
   }
   if (!isPoll) {
     setStatus(
@@ -10746,14 +10803,24 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
   }
   // A search that cannot be read must end in "stopped": left on "loading" it showed "Searching: ..." with a spinner
   // for ever. A poll throws instead, so pollSearchProgress retries a few times and then says the server is gone.
+  // The start answers at once now; one that hangs (the gateway gave up at 100 s with a 524 while the page sat on
+  // "Searching… 0 of 8", 10 Dec live test) ends with a message after START_TIMEOUT_MS. Stop also cancels it.
   let res;
+  const ctrl = !isPoll && typeof AbortController !== "undefined" ? new AbortController() : null;
+  const startTimer = ctrl ? setTimeout(() => ctrl.abort("timeout"), START_TIMEOUT_MS) : null;
+  if (ctrl) state._startCtrl = ctrl;
   try {
-    res = await fetch(url);
+    res = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
   } catch (err) {
     if (myGeneration !== _searchGeneration) return;
     if (isPoll) throw err;
-    _endSearchWithError("Could not reach the server, so this search did not run. Check your connection and press Search to try again.");
+    _endSearchWithError(ctrl && ctrl.signal.aborted && ctrl.signal.reason === "timeout"
+      ? "The server is busy and did not start this search within a minute. Press Search to try again."
+      : "Could not reach the server, so this search did not run. Check your connection and press Search to try again.");
     return;
+  } finally {
+    if (startTimer) clearTimeout(startTimer);
+    if (ctrl && state._startCtrl === ctrl) state._startCtrl = null;
   }
   if (myGeneration !== _searchGeneration) return; // superseded by a newer search while this was in flight
   if (!res.ok) {
@@ -10761,7 +10828,11 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
     let detail = "";
     try { detail = await res.text(); } catch (e) { /* the status line below still says it failed */ }
     if (myGeneration !== _searchGeneration) return;
-    _endSearchWithError(`Error: ${detail || `HTTP ${res.status}`}`);
+    // a gateway's error page is a whole HTML document: say what happened instead of printing it
+    const gateway = res.status === 502 || res.status === 503 || res.status === 504 || res.status === 524 || /^\s*</.test(detail);
+    _endSearchWithError(gateway
+      ? `The server is busy and did not answer (HTTP ${res.status}), so this search did not run. Press Search to try again.`
+      : `Error: ${detail || `HTTP ${res.status}`}`);
     return;
   }
   if (isNewSearch) {
@@ -10787,28 +10858,6 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
     return;
   }
   const rowsBefore = (state.rows || []).length;
-  // While a progressive search is still loading, don't let the panel flash down to a tiny
-  // partial count just because one fast portal reported in before the others have -- hold the
-  // loading skeleton (renderRows() already shows one whenever state.rows is empty and
-  // searchPhase is "loading") until EITHER (a) this search's own rows catch up to what a prior,
-  // already-settled search had shown, or (b) at least half the selected portals have actually
-  // reported in. (a) alone doesn't cover a cold page load (nothing settled yet to compare
-  // against -- _lastSettledRowCount starts at 0, so a single early portal's 1 result passed
-  // straight through); (b) catches that case too, without suppressing genuine progressive
-  // reveal once most portals are in. Once this search actually completes, its real result
-  // always wins and gets shown however small, so a genuinely narrower search still settles
-  // correctly rather than getting stuck waiting for a count it will never reach.
-  // (b) is capped by MAJORITY_GUARD_TIMEOUT_MS: a wide multi-portal search where one portal is
-  // slow/stalled would otherwise leave the table on skeletons for however long that portal takes
-  // (seen up to 100+s), which reads as broken rather than "still searching". Past the timeout,
-  // whatever has actually come back is shown instead -- still never a shrink below what's already
-  // settled, just no longer blocked on a portal-count majority that may be a while coming.
-  const _stillLoadingSources = data.meta?.loading_sources || [];
-  const _allPortalsCount = data.meta?.total_sources_count
-    || (typeof getActiveSelectedPortalsCount === "function" ? getActiveSelectedPortalsCount() : 1);
-  const _completedPortals = Math.max(0, _allPortalsCount - _stillLoadingSources.length);
-  const _majorityGuardTimedOut = _searchStartedAt > 0 && (Date.now() - _searchStartedAt) >= MAJORITY_GUARD_TIMEOUT_MS;
-  const majorityStillPending = (_completedPortals * 2 < _allPortalsCount) && !_majorityGuardTimedOut;
   // A combined (comma) search painted from saved results keeps that list, and its count, until every word is done.
   const holdForTerms = incomingPhase === "loading" && state.instantFrom && state.rows.length
     && typeof SearchCache !== "undefined" && SearchCache.splitTerms(engQ).length > 1;
@@ -10863,7 +10912,11 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
     displayRows = titleHit.length ? keptTitle.concat(titleHit, keptNow.filter((r) => !titleMatchesSearch(r))) : keptNow;
     state._pendingNew = held;
   }
-  if (!holdForTerms && !(incomingPhase === "loading" && (incomingRows.length < _lastSettledRowCount || majorityStillPending))) {
+  // Rows go on screen as soon as any portal returns them (10 Dec: "when any tender loads it should show in table/card so the user
+  // doesn't need to wait"). Held back only when the answer has none yet, or has fewer than a list already painted from saved results.
+  const _wouldShrink = incomingPhase === "loading" && (
+    (incomingRows.length === 0 && state.rows.length > 0) || (state.instantFrom && incomingRows.length < _lastSettledRowCount));
+  if (!holdForTerms && !_wouldShrink) {
     state.rows = displayRows;
   }
   state.total = data.total != null ? data.total + (shownRows.length - incomingRows.length) : null;
@@ -10961,7 +11014,13 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
   try { renderPortalsInCountries(); } catch (e) { console.error("renderPortalsInCountries error:", e); }
   try { updateDateSliderBounds(); } catch (e) { console.error("updateDateSliderBounds error:", e); }
   try { updateResultsTotal(); } catch (e) { console.error("updateResultsTotal error:", e); }
-  renderRows();
+  // A poll that brings no new tender leaves the list as it is: redrawing it every second while a slow portal was still
+  // running made clicks on a row miss (10 Dec live test). Any new row, a page or view change, or the end of the search redraws.
+  const _pollSig = isPoll && state.searchPhase === "loading"
+    ? `${state.view}|${state.currentPage}|${state.pageSize}|${state.rows.map(rowKey).join(",")}`
+    : null;
+  if (!_pollSig || _pollSig !== state._lastPollSig) renderRows();
+  state._lastPollSig = _pollSig;
   try { updateSearchPanelSummary(); } catch (e) { console.error("updateSearchPanelSummary error:", e); }
 
   if (state.searchPhase === "loading" && state.jobId && !state.searchPaused) {
@@ -11181,7 +11240,9 @@ function updateSearchProgressUI() {
 
   track.classList.remove("hidden");
   track.setAttribute("data-active", "true");
-  setSearchControlsHidden(starting); // there is nothing to pause or stop until the server has the search
+  setSearchControlsHidden(false);
+  // nothing to pause until the server has the search; Stop works at once (it drops the start: 10 Dec live test G.3)
+  if (starting) ["btnPauseSearch", "btnResumeSearch"].forEach((id) => $(id)?.classList.add("hidden"));
   // "N of M finished" and who is being waited for both come from the same per-portal list, so the
   // line can only ever name portals that have genuinely not settled.
   const portalList = currentPortalList();
@@ -11229,7 +11290,9 @@ function updateSearchProgressUI() {
       ? SearchStatus.waitingNote(portalList, esc)
       : (loadingSources.length > 0 && loadingSources.length <= 2
         ? ` — waiting on ${loadingSources.map((id) => esc(SOURCES_LABEL[id] || id)).join(" and ")}`
-        : "");
+        : "")
+      // every portal is in but the saved notices of earlier searches are still being read (server: meta.stored_loading)
+      + (!loadingSources.length && state.meta?.stored_loading ? " — adding saved notices…" : "");
     // Some portals take several minutes. After a minute, with others in, say the results are ready to use and the
     // rest are still being added, instead of showing the whole search as unfinished.
     const startedAt = typeof _searchStartedAt === "number" ? _searchStartedAt : 0;
@@ -14476,6 +14539,11 @@ function updateDateSliderBounds() {
     const now = new Date();
     minTime = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     maxTime = minTime + (30 * 24 * 60 * 60 * 1000);
+  }
+  // nothing is published in the future: a mistyped date on one notice ran the Published slider to 2029 (10 Dec live test D.5)
+  if (dateType === "published") {
+    const endOfToday = new Date(); endOfToday.setHours(23, 59, 59, 999);
+    maxTime = Math.max(minTime, Math.min(maxTime, endOfToday.getTime()));
   }
 
   // If slider values haven't been set, or are out of bounds
