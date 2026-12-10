@@ -403,7 +403,12 @@ def api_recent_searches():
         q = request.args.get("q", "").strip()
         scope = request.args.get("scope", "").strip()
         try:
-            if q:
+            if q and scope == "*":   # the word under every portal list
+                cur.execute(
+                    "SELECT id FROM recent_searches WHERE username = %s AND LOWER(query) = LOWER(%s)",
+                    (username, q),
+                )
+            elif q:
                 cur.execute(
                     "SELECT id FROM recent_searches WHERE username = %s AND LOWER(query) = LOWER(%s) AND LOWER(scope) = LOWER(%s)",
                     (username, q, scope or "all"),
@@ -419,7 +424,12 @@ def api_recent_searches():
                     except Exception:
                         pass
 
-            if q:
+            if q and scope == "*":
+                cur.execute(
+                    "DELETE FROM recent_searches WHERE username = %s AND LOWER(query) = LOWER(%s)",
+                    (username, q),
+                )
+            elif q:
                 cur.execute(
                     "DELETE FROM recent_searches WHERE username = %s AND LOWER(query) = LOWER(%s) AND LOWER(scope) = LOWER(%s)",
                     (username, q, scope or "all"),
@@ -461,7 +471,7 @@ def api_recent_searches():
 
     # POST — non-destructive upsert. Existing (query, scope) rows keep their id,
     # email alert toggle, and cache — only searched_at is bumped. New ones are
-    # inserted with alerts on by default. Rows not in the incoming list are untouched.
+    # inserted with alerts off until the user switches them on. Rows not in the incoming list are untouched.
     body = request.get_json(silent=True) or {}
     searches = body.get("searches", [])
     if not isinstance(searches, list):
@@ -497,7 +507,8 @@ def api_recent_searches():
             else:
                 cur.execute(
                     "INSERT INTO recent_searches (username, query, scope, searched_at, email_alerts_enabled) "
-                    "VALUES (%s, %s, %s, CURRENT_TIMESTAMP, TRUE) "
+                    # alerts stay off until the user switches them on, as for saved searches (10 Dec live test E.1)
+                    "VALUES (%s, %s, %s, CURRENT_TIMESTAMP, FALSE) "
                     # the page saves the same new search from two places at once; the second one used to answer 500
                     "ON CONFLICT (username, query, scope) DO UPDATE SET searched_at = CURRENT_TIMESTAMP",
                     (username, q, scope),

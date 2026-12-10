@@ -4094,6 +4094,10 @@ _SEARCH_DB_PART: dict = {}
 # Measured live: with 90 s the copy expired while Find a Tender was still running (up to 150 s), and the next poll stalled 14.5 s
 # on the repeated reads. It must outlast a whole search; a new search (no job named) always reads afresh.
 SEARCH_DB_PART_TTL_SEC = float(os.environ.get("SEARCH_DB_PART_TTL_SEC", "600"))
+# Reads of that part running in the background, by search, with when they started. A search counts as finished only once its
+# read is in, or after SEARCH_DB_PART_WAIT_SEC, so a stuck database read never keeps a search "loading" for ever.
+_SEARCH_DB_INFLIGHT: dict = {}
+SEARCH_DB_PART_WAIT_SEC = float(os.environ.get("SEARCH_DB_PART_WAIT_SEC", "120"))
 
 
 def _summary_incomplete(summary: dict) -> bool:
@@ -5662,13 +5666,11 @@ def create_app() -> Flask:
         # so they are read once per search and kept for SEARCH_DB_PART_TTL_SEC (the live portal rows and the saved fallback are not cached).
         import time as _time_mod
         _part_key = (q.lower(), scope, lang)
-        # a poll of a running search (it names its job) reuses the reads; a new search reads them afresh
-        _part = _SEARCH_DB_PART.get(_part_key) if (request.args.get("jobId") or "").strip() else None
-        _use_index = os.environ.get("SEARCH_USE_INDEX", "1") != "0"
-        if _part is not None and _time_mod.time() - _part["at"] < SEARCH_DB_PART_TTL_SEC:
-            db_rows, index_rows, index_fresh, _cpv_rows = list(_part["db"]), list(_part["index"]), dict(_part["fresh"]), list(_part["cpv"])
-            _saved_ocds = list(_part.get("saved") or [])
-        else:
+
+        def _read_stored_part():
+            """The stored-notice, index, CPV and saved Find a Tender reads of this search. Under load they took 20 to 70 s, and
+            the first answer waited for them, so the page had no rows, no job and no Stop button that long; past 100 s the
+            gateway answered 524 and the page sat on "Searching… 0 of 8" (10 Dec live test). They now run beside the search."""
             # Query database master store for stored tenders matching query q
             db_rows = search_tenders_db(q, limit=500)
             if db_rows:
@@ -5723,11 +5725,51 @@ def create_app() -> Flask:
                 except Exception as exc:  # the saved copy is a top-up: a failure must never cost the search its rows
                     print(f"[Search] saved notices skipped: {exc}", flush=True)
                     _saved_ocds = []
-            _SEARCH_DB_PART[_part_key] = {"at": _time_mod.time(), "db": list(db_rows or []), "index": list(index_rows),
-                                          "fresh": dict(index_fresh), "cpv": list(_cpv_rows), "saved": list(_saved_ocds)}
+            return {"at": _time_mod.time(), "db": list(db_rows or []), "index": list(index_rows),
+                    "fresh": dict(index_fresh), "cpv": list(_cpv_rows), "saved": list(_saved_ocds)}
+
+        def _store_part(part):
+            _SEARCH_DB_PART[_part_key] = part
             if len(_SEARCH_DB_PART) > 60:
                 for _k in sorted(_SEARCH_DB_PART, key=lambda k: _SEARCH_DB_PART[k]["at"])[:20]:
                     _SEARCH_DB_PART.pop(_k, None)
+
+        def _read_in_background():
+            try:
+                _store_part(_read_stored_part())
+            except Exception as exc:  # the stored rows are a top-up: an empty part ends the wait instead of holding the search
+                print(f"[Search] stored notices skipped: {exc}", flush=True)
+                _store_part({"at": _time_mod.time(), "db": [], "index": [], "fresh": {}, "cpv": [], "saved": []})
+            finally:
+                _SEARCH_DB_INFLIGHT.pop(_part_key, None)
+
+        _is_poll = bool((request.args.get("jobId") or "").strip())
+        _use_index = os.environ.get("SEARCH_USE_INDEX", "1") != "0"
+        _part = _SEARCH_DB_PART.get(_part_key)
+        stored_pending = False
+        if not use_progressive:
+            _part = _read_stored_part()   # one answer, no polls to carry the rest
+            _store_part(_part)
+        else:
+            _fresh = _part is not None and _time_mod.time() - _part["at"] < SEARCH_DB_PART_TTL_SEC
+            # a new search reads afresh; a poll re-reads only when its copy is too old
+            _hung = _time_mod.time() - _SEARCH_DB_INFLIGHT.get(_part_key, _time_mod.time()) >= SEARCH_DB_PART_WAIT_SEC
+            if (not _is_poll or not _fresh) and (_part_key not in _SEARCH_DB_INFLIGHT or _hung):
+                _SEARCH_DB_INFLIGHT[_part_key] = _time_mod.time()
+                threading.Thread(target=_read_in_background, daemon=True, name="search-stored-part").start()
+            _started = _SEARCH_DB_INFLIGHT.get(_part_key)
+            # until the new read is in, the search is not complete (polls go on), and a copy from before is shown meanwhile
+            stored_pending = (_started is not None and _time_mod.time() - _started < SEARCH_DB_PART_WAIT_SEC
+                              and not getattr(job, "cancelled", False))   # a stopped search stays stopped
+        if _part is None:
+            _part = {"at": 0, "db": [], "index": [], "fresh": {}, "cpv": [], "saved": []}
+        db_rows, index_rows, index_fresh, _cpv_rows = list(_part["db"]), list(_part["index"]), dict(_part["fresh"]), list(_part["cpv"])
+        _saved_ocds = list(_part.get("saved") or [])
+        if stored_pending:
+            meta = dict(meta) if isinstance(meta, dict) else {}
+            meta["stored_loading"] = True
+            if phase == "complete":
+                phase = "loading"
         # A portal that could not answer (Find a Tender answers HTTP 429 under load) or is still running is said to be served
         # from its saved notices (Re-test 5 TN4); the notices themselves are in the result either way.
         failed_ocds = _ocds_portals_needing_saved(meta, rows, scope)
