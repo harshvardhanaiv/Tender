@@ -17461,6 +17461,7 @@ function renderProposal(p, row) {
           ${stage4WarningBannerHtml}
           ${decisionCardHtml}
           ${scoringHtml}
+          ${keyPeopleCardHtml(p.key_people, p.bid_company || p.company)}
           ${qaCardHtml}
           ${placeholdersWarningCardHtml}
           <div class="analysis-section" style="margin-bottom: 0;">
@@ -20508,7 +20509,9 @@ function cpGoToStep(n) {
   }
 
   const _bk = $("cpBrandKitCard");
-  if (_bk) { _bk.style.display = (n === 4) ? "" : "none"; if (n === 4) loadBrandKitFields(); }
+  // 10 Dec: the brand kit and key people sit under the profile form (they were in a hidden block and could not be reached)
+  if (_bk) { _bk.style.display = ""; loadBrandKitFields(); }
+  try { window.TFKeyPeople && window.TFKeyPeople.load(cpState.editId); } catch (e) { /* optional */ }
 
   // Update progress bar fill
   const fill = $("cpProgressFill");
@@ -20734,6 +20737,7 @@ async function cpSaveProfile() {
     }
     if (result.ok && result.id) {
       cpState.editId = result.id;
+      try { window.TFKeyPeople && window.TFKeyPeople.load(result.id); loadBrandKitFields(); } catch (e) { /* optional */ }
     }
     cpState.dirty = false;
     await loadCompanyProfiles();
@@ -21860,6 +21864,7 @@ async function cpSaveProfileAndNext() {
     }
     if (result.ok && result.id) {
       cpState.editId = result.id;
+      try { window.TFKeyPeople && window.TFKeyPeople.load(result.id); loadBrandKitFields(); } catch (e) { /* optional */ }
     }
     cpState.dirty = false;
     await loadCompanyProfiles();
@@ -34124,4 +34129,29 @@ if (typeof document !== "undefined") {
     if (e.target && /CompanyProfileSelect|profileSelect/i.test(e.target.id || "")) setTimeout(updateCompanyPill, 0);
   });
   setInterval(updateCompanyPill, 1500);
+}
+
+
+// 10 Dec: the tender's required roles and qualifications against the company's key people (Company profiles → Key people).
+function keyPeopleCardHtml(kp, company) {
+  if (!kp || typeof kp !== "object") return "";
+  const filled = kp.filled || [], missing = kp.missing || [], exp = kp.expired || [], people = kp.people || [];
+  if (!filled.length && !missing.length && !exp.length && !people.length) return "";
+  const li = (t, color) => `<li style="margin:3px 0;color:${color}">${t}</li>`;
+  const fmt = (iso) => { const d = new Date(String(iso) + "T00:00:00"); return isNaN(d) ? esc(iso) : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }); };
+  const rows = []
+    .concat(exp.filter(e => e.status === "expired").map(e => li(`⛔ ${esc(e.person)}: ${esc(e.qualification)} expired ${fmt(e.expires)}. The draft does not claim it; renew it or update the date.`, "#991b1b")))
+    .concat(missing.map(m => li(`⚠ Required: ${esc(m)}. No one in your key people matches it.`, "#92400e")))
+    .concat(exp.filter(e => e.status === "expiring").map(e => li(`⏳ ${esc(e.person)}: ${esc(e.qualification)} expires ${fmt(e.expires)}.`, "#92400e")))
+    .concat(filled.map(f => li(`✓ ${esc(f.requirement)}: <strong>${esc(f.person)}</strong>${f.role ? ` (${esc(f.role)})` : ""}`, "#166534")));
+  const noCv = people.filter(x => !x.has_cv).map(x => x.name);
+  const intro = people.length
+    ? `${people.length} key ${people.length === 1 ? "person" : "people"} of ${esc(company || "this company")} were given to the writer${noCv.length ? `; no CV yet for ${esc(noCv.slice(0, 4).join(", "))}${noCv.length > 4 ? "…" : ""}` : ""}.`
+    : `${esc(company || "This company")} has no key people yet, so every named role in this draft is a NEEDS INPUT.`;
+  return `<div class="analysis-section" style="margin-bottom:14px;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px">
+    <h4 style="margin:0 0 6px;font-size:14px">Key people for this bid</h4>
+    <p style="margin:0 0 6px;font-size:12.5px;color:#475569">${intro}</p>
+    ${rows.length ? `<ul style="margin:0;padding-left:4px;list-style:none;font-size:13px">${rows.join("")}</ul>` : ""}
+    <button type="button" class="btn btn--small" style="margin-top:8px" onclick="openCpEditForCurrentBidProfile()">${people.length ? "Edit key people and CVs" : "Add key people and CVs"}</button>
+  </div>`;
 }

@@ -1703,13 +1703,7 @@
             </div>
           </div>
 
-          <!-- Stubs for other variables/containers to prevent JS errors -->
-          <div style="display:none!important;" aria-hidden="true">
-            <div id="cpStep1" class="cp-step-panel"></div>
-            <div id="cpStep2" class="cp-step-panel"></div>
-            <div id="cpStep3" class="cp-step-panel"></div>
-            <div id="cpStep4" class="cp-step-panel"></div>
-        <details id="cpBrandKitCard" class="bid-step-card" style="padding:10px 14px; margin-top:12px;">
+          <details id="cpBrandKitCard" class="bid-step-card" style="padding:10px 14px; margin-top:12px;">
           <summary style="cursor:pointer; font-weight:600;">Brand kit for bids <span id="cpBrandKitSummary" style="font-weight:400; color:var(--text-muted); font-size:12px; margin-left:8px;"></span></summary>
           <div style="margin-top:10px; font-size:12px; display:grid; gap:8px;">
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end;">
@@ -1726,6 +1720,17 @@
             <div id="brandKitStatus" style="color:var(--text-muted);"></div>
           </div>
         </details>
+          <details id="cpKeyPeopleCard" class="bid-step-card" style="padding:10px 14px; margin-top:12px;">
+            <summary style="cursor:pointer; font-weight:600;">Key people and CVs <span id="cpKeyPeopleSummary" style="font-weight:400; color:var(--text-muted); font-size:12px; margin-left:8px;"></span></summary>
+            <div id="cpKeyPeopleBody" style="margin-top:10px;"></div>
+          </details>
+
+          <!-- Stubs for other variables/containers to prevent JS errors -->
+          <div style="display:none!important;" aria-hidden="true">
+            <div id="cpStep1" class="cp-step-panel"></div>
+            <div id="cpStep2" class="cp-step-panel"></div>
+            <div id="cpStep3" class="cp-step-panel"></div>
+            <div id="cpStep4" class="cp-step-panel"></div>
           </div>
 
         </div><!-- /cp-body -->
@@ -3696,8 +3701,9 @@
   <script src="/place-suggest.js?v=1"></script>
   <script src="/bid-plan-tracker.js?v=1"></script>
   <script src="/message-center.js?v=3"></script>
+  <script src="/key-people.js?v=1"></script>
   <script src="/scoring-view.js?v=2"></script>
-  <script src="/app.js?v=409"></script>
+  <script src="/app.js?v=410"></script>
   <script src="/planning.js?v=26"></script>
   <script src="/funding.js?v=12"></script>
   <script src="/grants-board.js?v=1"></script>
