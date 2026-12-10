@@ -14855,7 +14855,11 @@ function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccou
     const pickFor = (row) => (row && typeof rememberedBidProfile === "function" ? rememberedBidProfile(rowKey(row)) : "");
     const bidPick = pickFor(typeof _bidRow !== "undefined" ? _bidRow : null);
     const analysePick = pickFor(typeof _analyseRow !== "undefined" ? _analyseRow : null);
-    if ($("bidCompanyProfileSelect")) $("bidCompanyProfileSelect").value = bidPick || idStr;
+    if ($("bidCompanyProfileSelect")) {
+      const before = $("bidCompanyProfileSelect").value;
+      $("bidCompanyProfileSelect").value = bidPick || idStr;
+      if (before !== $("bidCompanyProfileSelect").value && !$("bidModal")?.classList.contains("hidden")) { try { loadBrandKit(); } catch (e) { /* optional */ } }
+    }
     if ($("analyseCompanyProfileSelect")) $("analyseCompanyProfileSelect").value = analysePick || idStr;
     if (typeof syncAnalyseCompanyNameInput === "function") syncAnalyseCompanyNameInput();
   }
@@ -15661,21 +15665,207 @@ function renderBidPlan(plan) {
     <div class="bid-plan" style="padding:14px 4px;font-size:13px;line-height:1.5;">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap;">
         <h3 style="margin:0;font-size:15px;">🗺 Bid plan</h3>
-        <span style="font-size:11.5px;color:var(--muted,#64748b);">Internal. Not part of the submission.</span>
+        <span style="font-size:11.5px;color:var(--muted,#64748b);">Internal. Not part of the submission.${plan._saved ? ` <button type="button" class="bpt-btn" id="btnBidPlanRebuild" title="Read the tender documents again and rebuild the plan. Ticks and notes stay with items that are unchanged.">↻ Rebuild from documents</button>` : ""}</span>
       </div>
       ${head ? `<div style="color:var(--muted,#64748b);margin-top:2px;">${head}</div>` : ""}
       ${(plan.warnings || []).length ? `<div style="margin-top:10px;padding:8px 12px;border-radius:8px;background:#fef3c7;color:#78350f;"><ul style="margin:0 0 0 16px;padding:0;">${li(plan.warnings)}</ul></div>` : ""}
       ${plan.notice_kind === "pre_market" ? `<div style="margin-top:10px;padding:8px 12px;border-radius:8px;background:#e0f2fe;color:#075985;"><strong>Notice, not open for bids.</strong> Nothing can be submitted yet, so there are no files to prepare.</div>` : ""}
+      ${(typeof window !== "undefined" && window.BidPlanTracker) ? `<div id="bidPlanTrackTop"></div><div id="bidPlanTrack"></div>` : `
       ${sect(plan.notice_kind === "pre_market" ? "What to do" : "How to bid", `<ol style="margin:0 0 0 20px;padding:0;">${li(plan.steps || [])}</ol>`)}
       ${plan.notice_kind === "pre_market" ? "" : sect(`Files to prepare (${(plan.files || []).length})`, `<div style="display:grid;gap:8px;">${files}</div>`)}
       ${sect("Timetable", dates ? `<table style="border-collapse:collapse;font-size:12.5px;">${dates}</table><div style="font-size:11.5px;color:var(--muted,#64748b);margin-top:4px;">⚑ = you have to do something by this date.</div>` : "")}
       ${sect("Mandatory requirements", mand ? `<ul style="margin:0 0 0 18px;padding:0;">${mand}</ul>` : "")}
       ${sect("Buyer's published rulings (these override the tender text)", rulings ? `<ul style="margin:0 0 0 18px;padding:0;">${rulings}</ul>` : "")}
       ${sect("How it is scored", scoring ? `<ul style="margin:0 0 0 18px;padding:0;">${scoring}</ul>` : "")}
-      ${(rq.excluded || []).length ? sect("Must not be offered", `<p style="margin:0;">${esc(rq.excluded.join(", "))}</p>`) : ""}
+      ${(rq.excluded || []).length ? sect("Must not be offered", `<p style="margin:0;">${esc(rq.excluded.join(", "))}</p>`) : ""}`}
+      ${(typeof window !== "undefined" && window.BidPlanTracker) && (plan.dates || []).some(d => d.action && !d.passed) ? `<div style="font-size:11.5px;color:var(--muted,#64748b);margin-top:4px;">⚑ = you have to do something by this date.</div>` : ""}
       ${plan.empty ? `<p>The documents did not state what to submit. Upload the buyer's invitation to tender or instructions and run the plan again.</p>` : ""}
       ${(plan.documents_read || []).length ? `<div style="margin-top:14px;font-size:11.5px;color:var(--muted,#64748b);">Read: ${esc(plan.documents_read.join("; "))}</div>` : ""}
     </div>`;
+}
+
+// Bid plan tracker (owner side): tick boxes and notes on every item, Edit on every section, and delegating items or
+// sections to a team member or anyone by email. The delegate gets a private link (plan.html) and the owner can be
+// emailed when they tick or add notes. Saved per tender on the server, so it is there when the bid is reopened.
+let _bpt = null;
+let _bptTeam = null;
+function _bptHeaders() { return { "Content-Type": "application/json" }; }
+async function _bptCall(method, url, body) {
+  const r = await fetch(url, { method, headers: _bptHeaders(), body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || d.ok === false) throw new Error(d.error || "That did not save. Try again.");
+  return d;
+}
+function _bptLabel(id) {
+  const T = window.BidPlanTracker;
+  if (!_bpt || !T) return "";
+  const secs = T.sections(_bpt.plan, _bpt.state);
+  if (String(id).startsWith("section:")) {
+    const s = secs.find(x => "section:" + x.key === id);
+    return s ? `${s.title} (whole section)` : "";
+  }
+  for (const s of secs) { const it = s.items.find(i => i.id === id); if (it) return it.text; }
+  return "";
+}
+async function initBidPlanTracker(plan, loaded, save) {
+  const T = window.BidPlanTracker;
+  if (!T || !$("bidPlanTrack")) return;
+  T.injectCss();
+  const key = _bidRow ? rowKey(_bidRow) : "";
+  _bpt = { key, plan, state: (loaded && loaded.state) || { items: {}, sections: {} }, delegates: (loaded && loaded.delegates) || [] };
+  $("btnBidPlanRebuild")?.addEventListener("click", () => runBidPlan(null, true));
+  drawBidPlanTracker();
+  if (key && save) {
+    try {
+      const d = await _bptCall("PUT", "/api/bid-plan/tracker", { tender_key: key, title: plan.title || (_bidRow && _bidRow.title) || "", plan });
+      if (_bpt && _bpt.key === key) { _bpt.state = d.state || _bpt.state; _bpt.delegates = d.delegates || []; drawBidPlanTracker(); }
+    } catch (e) { console.warn("bid plan not kept:", e); }
+  }
+}
+function drawBidPlanTracker() {
+  const T = window.BidPlanTracker;
+  const host = $("bidPlanTrack"), top = $("bidPlanTrackTop");
+  if (!T || !host || !_bpt) return;
+  const p = T.progress(_bpt.plan, _bpt.state);
+  const can = Boolean(_bpt.key);
+  const dels = _bpt.delegates || [];
+  if (top) {
+    top.innerHTML = `<div class="bpt-top">
+        <span><strong>${p.done} of ${p.total}</strong> done</span>
+        <span class="bpt-bar" aria-hidden="true"><i style="width:${p.total ? Math.round(100 * p.done / p.total) : 0}%"></i></span>
+        ${can ? `<button type="button" class="bpt-btn bpt-btn--primary" id="btnBptDelegate">👤 Delegate…</button>` : `<span class="bpt-hint">Ticks and notes are kept once the plan belongs to a tender.</span>`}
+      </div>
+      ${dels.length ? `<div class="bpt-dels" aria-label="Delegates">${dels.map(d => `
+        <div class="bpt-del" data-token="${esc(d.token)}">
+          <span><strong>${esc(d.name || d.email)}</strong>${d.name ? ` <span class="bpt-hint">${esc(d.email)}</span>` : ""}
+            · ${d.role === "edit" ? "can edit" : "can tick and add notes"} · ${(d.items || []).length} part${(d.items || []).length === 1 ? "" : "s"}
+            · <span class="bpt-hint">${d.last_seen ? "opened " + esc(window.BidPlanTracker.when(d.last_seen)) : "not opened yet"}</span></span>
+          <span class="bpt-sec__tools">
+            <label class="bpt-hint" title="Email me when they tick an item or add a note"><input type="checkbox" data-bpt-notify ${d.notify_owner ? "checked" : ""} /> Email me updates</label>
+            <button type="button" class="bpt-btn" data-bpt-copy="${esc(d.link)}">Copy link</button>
+            <button type="button" class="bpt-btn" data-bpt-remind="1">Email reminder</button>
+            <button type="button" class="bpt-btn" data-bpt-remove="1">Remove</button>
+          </span>
+        </div>`).join("")}</div>` : ""}`;
+    $("btnBptDelegate")?.addEventListener("click", () => openBptDelegate(null));
+    top.querySelectorAll(".bpt-del").forEach(row => {
+      const token = row.dataset.token;
+      row.querySelector("[data-bpt-notify]")?.addEventListener("change", e => {
+        _bptCall("PATCH", `/api/bid-plan/tracker/delegates/${encodeURIComponent(token)}`, { notify_owner: e.target.checked })
+          .then(() => { const d = dels.find(x => x.token === token); if (d) d.notify_owner = e.target.checked; })
+          .catch(err => showToast(err.message, "error"));
+      });
+      row.querySelector("[data-bpt-copy]")?.addEventListener("click", e => {
+        const link = e.target.getAttribute("data-bpt-copy");
+        (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject()).then(() => showToast("Link copied"))
+          .catch(() => window.prompt("Copy the link:", link));
+      });
+      row.querySelector("[data-bpt-remind]")?.addEventListener("click", async () => {
+        try {
+          const d = await _bptCall("POST", `/api/bid-plan/tracker/delegates/${encodeURIComponent(token)}/remind`);
+          showToast(d.emailed ? "Reminder emailed" : "The email could not be sent. Copy the link and send it yourself.", d.emailed ? "success" : "error");
+        } catch (err) { showToast(err.message, "error"); }
+      });
+      row.querySelector("[data-bpt-remove]")?.addEventListener("click", async () => {
+        const d = dels.find(x => x.token === token) || {};
+        const ok = window.showConfirm ? await window.showConfirm(`${d.name || d.email}'s link will stop working. Their ticks and notes stay on the plan.`, "Remove this delegate?", { okText: "Remove", cancelText: "Keep" }) : confirm("Remove this delegate?");
+        if (!ok) return;
+        try {
+          await _bptCall("DELETE", `/api/bid-plan/tracker/delegates/${encodeURIComponent(token)}`);
+          _bpt.delegates = dels.filter(x => x.token !== token);
+          drawBidPlanTracker();
+        } catch (err) { showToast(err.message, "error"); }
+      });
+    });
+  }
+  T.render(host, {
+    plan: _bpt.plan, state: _bpt.state, delegates: dels, canEdit: can, canTick: can, owner: can,
+    onItem: async (id, patch) => {
+      try {
+        const d = await _bptCall("POST", "/api/bid-plan/tracker/item", Object.assign({ tender_key: _bpt.key, id }, patch));
+        _bpt.state = d.state;
+      } catch (err) { showToast(err.message, "error"); }
+      drawBidPlanTracker();
+    },
+    onSection: async (key, lines) => {
+      try {
+        const d = await _bptCall("POST", "/api/bid-plan/tracker/section", { tender_key: _bpt.key, key, lines });
+        _bpt.state = d.state;
+      } catch (err) { showToast(err.message, "error"); }
+      drawBidPlanTracker();
+    },
+    onDelegate: (what) => openBptDelegate(what),
+  });
+}
+async function _bptTeamMembers() {
+  if (_bptTeam) return _bptTeam;
+  try {
+    const r = await fetch("/api/team");
+    const d = await r.json().catch(() => ({}));
+    _bptTeam = (d && d.team && Array.isArray(d.members)) ? d.members.filter(m => m.username && m.username !== d.me) : [];
+  } catch (e) { _bptTeam = []; }
+  return _bptTeam;
+}
+// what: {items: [ids], title} from an item's or section's Delegate button, or null (the top button: pick sections)
+async function openBptDelegate(what) {
+  const T = window.BidPlanTracker;
+  if (!T || !_bpt || !_bpt.key) return;
+  const members = await _bptTeamMembers();
+  const secs = T.sections(_bpt.plan, _bpt.state);
+  const pickSections = !what;
+  const box = document.createElement("div");
+  box.className = "bpt-dlg";
+  box.innerHTML = `<div class="bpt-dlg__box" role="dialog" aria-modal="true" aria-labelledby="bptDlgTitle">
+      <h3 id="bptDlgTitle">Delegate ${pickSections ? "part of the bid plan" : "this " + (what.items[0].startsWith("section:") ? "section" : "item")}</h3>
+      ${pickSections ? `<div class="bpt-hint">Pick the sections they should work on.</div>
+        ${secs.map(s => `<label class="bpt-opt"><input type="checkbox" data-sec="${esc(s.key)}" /> ${esc(s.title)} <span class="bpt-hint">(${s.items.length})</span></label>`).join("")}`
+        : `<div style="padding:6px 8px;background:var(--surface-2,#f8fafc);border-radius:8px;">${esc(what.title || _bptLabel(what.items[0]))}</div>`}
+      ${members.length ? `<label>Team member
+        <select id="bptWho"><option value="">Someone else (enter their email)</option>${members.map(m => `<option value="${esc(m.username)}">${esc(m.username)}</option>`).join("")}</select></label>` : ""}
+      <label>Email<input type="email" id="bptEmail" placeholder="name@company.co.uk" autocomplete="off" /></label>
+      <label>Name <span class="bpt-hint">(optional)</span><input type="text" id="bptName" maxlength="80" autocomplete="off" /></label>
+      <label>What they can do</label>
+      <label class="bpt-opt"><input type="radio" name="bptRole" value="contribute" checked /> Contribute: tick items and add notes</label>
+      <label class="bpt-opt"><input type="radio" name="bptRole" value="edit" /> Edit: also change the text of any section</label>
+      <label>Message <span class="bpt-hint">(optional, goes in the email)</span><textarea id="bptMsg" rows="3" maxlength="1500" placeholder="e.g. Please get the insurance certificates by Friday."></textarea></label>
+      <label class="bpt-opt"><input type="checkbox" id="bptSend" checked /> Email them the invitation now</label>
+      <label class="bpt-opt"><input type="checkbox" id="bptNotify" checked /> Email me when they tick an item or add a note</label>
+      <div class="bpt-hint">They get a private link to this plan. No account is needed; you can remove the link at any time.</div>
+      <div id="bptDlgErr" class="bpt-hint" style="color:#b91c1c;" role="alert"></div>
+      <div class="bpt-row" style="justify-content:flex-end;margin-top:12px;">
+        <button type="button" class="bpt-btn" data-x="1">Cancel</button>
+        <button type="button" class="bpt-btn bpt-btn--primary" id="bptDlgGo">Delegate</button>
+      </div></div>`;
+  document.body.appendChild(box);
+  const close = () => { box.remove(); document.removeEventListener("keydown", onKey); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", onKey);
+  box.addEventListener("click", e => { if (e.target === box || e.target.hasAttribute("data-x")) close(); });
+  box.querySelector("#bptWho")?.addEventListener("change", e => { const v = e.target.value; const em = box.querySelector("#bptEmail"); em.value = v; em.disabled = Boolean(v); });
+  (box.querySelector("#bptWho") || box.querySelector("#bptEmail")).focus();
+  box.querySelector("#bptDlgGo").addEventListener("click", async (ev) => {
+    const err = box.querySelector("#bptDlgErr");
+    const items = pickSections ? [...box.querySelectorAll("[data-sec]:checked")].map(c => "section:" + c.dataset.sec) : what.items;
+    const email = (box.querySelector("#bptEmail").value || "").trim();
+    if (!items.length) { err.textContent = "Pick at least one section."; return; }
+    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) { err.textContent = "Enter a valid email address."; return; }
+    ev.target.disabled = true;
+    try {
+      const d = await _bptCall("POST", "/api/bid-plan/tracker/delegates", {
+        tender_key: _bpt.key, email, name: box.querySelector("#bptName").value, items, labels: items.map(_bptLabel),
+        role: (box.querySelector('input[name="bptRole"]:checked') || {}).value || "contribute",
+        message: box.querySelector("#bptMsg").value, send_email: box.querySelector("#bptSend").checked,
+        notify_owner: box.querySelector("#bptNotify").checked });
+      _bpt.delegates = d.delegates || _bpt.delegates;
+      close();
+      drawBidPlanTracker();
+      if (box.querySelector("#bptSend").checked && !d.emailed) {
+        if (window.showAlert) await window.showAlert(`The email could not be sent. Send them this link yourself:\n\n${d.link}`, "Email not sent");
+      } else {
+        showToast(d.emailed ? `Invitation emailed to ${email}` : "Delegated. Copy their link from the list to send it.", "success");
+      }
+    } catch (e2) { err.textContent = e2.message; ev.target.disabled = false; }
+  });
 }
 
 let _lastBidPlanQuestions = [];
@@ -16020,10 +16210,24 @@ function syncBrandStep() {
   if (note) note.hidden = !(anon && anon.checked);
 }
 
-async function runBidPlan() {
+async function runBidPlan(ev, rebuild = false) {
   if (_bidPlanBusy) return;
   const body = $("bidModalBody");
   const btn = $("btnBidPlan");
+  // A plan built before (with its ticks, notes and delegates) opens at once; "Rebuild from documents" reads them again.
+  if (!rebuild && _bidRow && window.BidPlanTracker) {
+    try {
+      const r = await fetch(`/api/bid-plan/tracker?tender_key=${encodeURIComponent(rowKey(_bidRow))}`);
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && d.ok && d.plan) {
+        _lastBidPlanQuestions = Array.isArray(d.plan.questions) ? d.plan.questions : [];
+        if (body) body.innerHTML = renderBidPlan(Object.assign({}, d.plan, { _saved: true }));
+        initBidPlanTracker(d.plan, d, false);
+        revealBidResults();
+        return;
+      }
+    } catch (e) { /* build it below */ }
+  }
   const pastedText = $("bidTenderText")?.value?.trim() || "";
   const files = [...(state.bidUploadedFiles || [])];
   if (!_bidRow && !files.length && !pastedText) {
@@ -16044,7 +16248,8 @@ async function runBidPlan() {
     if (!res.ok || !data.ok) throw new Error(data.error || "The plan could not be built.");
     _lastBidPlanQuestions = Array.isArray(data.plan?.questions) ? data.plan.questions : [];
     _lastStyleData = null;   // the Answer plan tab reads the new questions next time (release 12)
-    if (body) body.innerHTML = renderBidPlan(data.plan);
+    if (body) body.innerHTML = renderBidPlan(Object.assign({}, data.plan, { _saved: Boolean(_bidRow) }));
+    try { initBidPlanTracker(data.plan, null, true); } catch (e) { console.warn("bid plan tracker:", e); }
     revealBidResults();
   } catch (e) {
     const needsDocs = /not enough tender text/i.test(e.message || "");
@@ -19480,7 +19685,7 @@ $("bidModal")?.addEventListener("click", (e) => {
   if (e.target === $("bidModal")) closeBidModal();
 });
 $("btnRunBidAssistant")?.addEventListener("click", runBidAssistant);
-$("btnBidPlan")?.addEventListener("click", runBidPlan);
+$("btnBidPlan")?.addEventListener("click", (e) => runBidPlan(e, false));
 $("btnReRunBidAssistant")?.addEventListener("click", () => runBidAssistant(true));
 $("btnPauseBidAssistant")?.addEventListener("click", (e) => {
   e.preventDefault();
@@ -19738,12 +19943,24 @@ $("bidStepCheck5")?.addEventListener("change", rememberPastBidPrefs);
 $("bidPastBidsMode")?.addEventListener("change", rememberPastBidPrefs);
 
 // The bid screen only reads the kit (to show it and enable the switch); the fields are edited in Company profiles.
+// Several calls can be in flight when a bid opens (the modal opens, then the bid's own company is set). Only the answer
+// for the company the picker shows now is used: an older answer for another company used to arrive last and show
+// "No brand kit yet" although the bidding company has one.
+let _brandKitSeq = 0;
+function _brandKitProfileId() {
+  const v = String($("bidCompanyProfileSelect")?.value || "");
+  if (v && v !== "__add_new__") return v;
+  const remembered = (_bidRow && typeof rememberedBidProfile === "function") ? rememberedBidProfile(rowKey(_bidRow)) : "";
+  return String(remembered || state.activeProfileId || "");
+}
 async function loadBrandKit() {
-  const pid = $("bidCompanyProfileSelect")?.value || "";
+  const pid = _brandKitProfileId();
+  const seq = ++_brandKitSeq;
   const sum = $("bidBrandSummary"), on = $("bidBrandingOn");
   try {
-    const res = await fetch(`/api/brand-kit?profile_id=${encodeURIComponent(pid)}&logo=1`);
+    const res = await fetch(`/api/brand-kit?profile_id=${encodeURIComponent(pid)}&logo=1`, { cache: "no-store" });
     const data = await res.json().catch(() => ({}));
+    if (seq !== _brandKitSeq || pid !== _brandKitProfileId()) return;   // a newer call (or another company) wins
     const kit = data && data.exists ? data.kit : null;
     _brandKitCache = kit;
     // A reopened bid keeps its own switch (saved per bid); a new bid starts on when the company has a kit.
@@ -19806,6 +20023,7 @@ $("btnSaveBrandKit")?.addEventListener("click", async () => {
     st.textContent = "Brand kit saved. It applies to the Word file of every bid made as this company.";
     _brandLogoB64 = null;
     loadBrandKitFields();
+    try { loadBrandKit(); } catch (e) { /* the bid page reads it when it opens */ }   // an open bid shows it at once
   } catch (err) { st.textContent = err.message; }
 });
 $("bidUserDocUploadInput")?.addEventListener("change", (e) => {
@@ -22119,6 +22337,8 @@ function populateCompanyProfileDropdown() {
   });
 
   syncAnalyseCompanyNameInput();
+  // the bid picker may now show another company (or the options arrived after the kit was read): read its kit again
+  if (!$("bidModal")?.classList.contains("hidden")) { try { loadBrandKit(); } catch (e) { /* optional */ } }
 
   if (typeof updateBidStepSummary === "function") {
     updateBidStepSummary(1);
@@ -32480,6 +32700,7 @@ function setBidProfile(id) {
   if (!sel || !id) return;
   sel.value = String(id);
   state.bidAnswerCount = undefined;
+  try { loadBrandKit(); } catch (e) { /* the kit reloads on the next change */ }
   try { refreshBidAnswerCount(); loadBidUserDocsChecklist(null, false); loadBidWinningBids(); } catch (e) { /* the steps reload on the next change */ }
   if (typeof updateBidStepSummary === "function") { updateBidStepSummary(1); updateBidStepSummary(2); }
 }

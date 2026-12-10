@@ -126,14 +126,41 @@ def header_rels(ext):
             'Target="media/brand_logo.%s"/></Relationships>' % ext)
 
 
+def _company_key(name):
+    """The same company written two ways ("AIVHUB Limited", "aivhub ltd") gives one key, as companyNameKey in app.js."""
+    import re
+    return re.sub(r"[^a-z0-9]+", " ", re.sub(r"\blimited\b", "ltd", str(name or "").lower())).strip()
+
+
 def load_kit(conn, username, profile_id):
-    """The saved kit for this company profile, or the account-wide one, or None."""
+    """The saved kit for this company profile, else one saved on another profile of the same company (the pickers show
+    one of two same-named profiles, which need not be the one the kit was saved on), else the account-wide one, else None."""
     import json
+    pid = int(profile_id or 0)
     cur = conn.cursor()
     try:
-        cur.execute("SELECT kit_json FROM brand_kits WHERE username=%s AND profile_id IN (%s, 0) "
-                    "ORDER BY profile_id DESC LIMIT 1", (username, int(profile_id or 0)))
+        cur.execute("SELECT kit_json FROM brand_kits WHERE username=%s AND profile_id=%s", (username, pid))
         row = cur.fetchone()
+        if not row and pid:
+            try:
+                cur.execute("SELECT name FROM company_profiles WHERE id=%s AND username=%s", (pid, username))
+                me = cur.fetchone()
+                if me and _company_key(me[0]):
+                    cur.execute("SELECT p.name, b.kit_json FROM brand_kits b JOIN company_profiles p "
+                                "ON p.id=b.profile_id AND p.username=b.username WHERE b.username=%s "
+                                "ORDER BY b.updated_at DESC NULLS LAST", (username,))
+                    for name, kit_json in cur.fetchall():
+                        if _company_key(name) == _company_key(me[0]):
+                            row = (kit_json,)
+                            break
+            except Exception:  # noqa: BLE001 - the account-wide kit below still applies
+                try:
+                    conn.rollback()
+                except Exception:  # noqa: BLE001
+                    pass
+        if not row and pid:
+            cur.execute("SELECT kit_json FROM brand_kits WHERE username=%s AND profile_id=%s", (username, 0))
+            row = cur.fetchone()
     finally:
         cur.close()
     if not row or not row[0]:
