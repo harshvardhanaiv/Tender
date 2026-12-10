@@ -1,0 +1,11 @@
+{
+  "name": "tenderflow-e2e",
+  "private": true,
+  "description": "Browser tests of the main flows against a running local app. See README.md.",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 main-flows.test.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

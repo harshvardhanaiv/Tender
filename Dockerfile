@@ -1,12 +1,14 @@
 # Stage 1: build the frontend (minified, content-hash versions, pre-compressed). Node is used only here;
-# the running image stays Python-only. If a script does not parse, the build (and so the deploy) stops here.
+# the running image stays Python-only. If a script does not parse, or the TypeScript in frontend/src has a type error,
+# the build (and so the deploy) stops here.
 FROM node:22-slim AS frontend
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY frontend/build.mjs ./
+COPY frontend/build.mjs frontend/tsconfig.json ./
+COPY frontend/src ./src
 COPY web /build/web
-RUN node build.mjs
+RUN npm run build
 
 # Stage 2: the app. Use an official Python runtime as a parent image
 FROM python:3.10-slim

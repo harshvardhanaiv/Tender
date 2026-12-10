@@ -10,3 +10,4 @@ NOT_REQUIRED
 web_dist
 frontend/node_modules
 node_modules
+e2e/node_modules

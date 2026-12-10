@@ -334,6 +334,33 @@ const state = {
   focusMode: false,
   managedCountries: ["United Kingdom"],
 };
+
+// Day 2 (10 Dec 2026): the React parts of the page read the search company from one shared store
+// (frontend/src/store/company.ts). Every change of state.activeProfileId or state.companyProfiles, wherever in this
+// file it happens, is published as a "tf:company" event and kept in window.tfCompany for a reader that starts later.
+(function publishCompanyChoice() {
+  let active = state.activeProfileId;
+  let profiles = state.companyProfiles;
+  const send = () => {
+    const snap = {
+      activeId: String(active || ""),
+      profiles: (Array.isArray(profiles) ? profiles : []).map((p) => ({ id: String(p && p.id), name: String((p && p.name) || "") })),
+    };
+    window.tfCompany = snap;
+    try { window.dispatchEvent(new CustomEvent("tf:company", { detail: snap })); } catch (e) { /* no listener can break the app */ }
+  };
+  Object.defineProperty(state, "activeProfileId", {
+    enumerable: true, configurable: true,
+    get() { return active; },
+    set(v) { if (v === active) return; active = v; send(); },
+  });
+  Object.defineProperty(state, "companyProfiles", {
+    enumerable: true, configurable: true,
+    get() { return profiles; },
+    set(v) { profiles = v; send(); },
+  });
+  send();
+})();
 window.state = state;
 
 const $ = (id) => document.getElementById(id);
@@ -34518,10 +34545,15 @@ function showAnalyseFailure(task, errorHtml) {
   }
 }
 
-// N9 (9 Dec evening): Billing & credits lists each charge, refund and top-up, so a charge can be checked
+// N9 (9 Dec evening): Billing & credits lists each charge, refund and top-up, so a charge can be checked.
+// Day 2: in the built app React draws this list (frontend/src/screens/CreditHistory.tsx); the code below stays as the
+// fallback for the source pages and for a React file that does not load.
 async function loadCreditHistory() {
   const box = $("pricingModalHistory");
   if (!box) return;
+  if (window.TFReact && typeof window.TFReact.mountCreditHistory === "function") {
+    try { await window.TFReact.mountCreditHistory(box); return; } catch (e) { console.warn("Credit history: React part did not load, using the built-in list", e); }
+  }
   try {
     const r = await fetch("/api/billing/history?limit=200", { cache: "no-store" });
     const d = await r.json();
