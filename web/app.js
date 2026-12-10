@@ -26335,6 +26335,7 @@ function renderSupplierMap(cards) {
   if (!mapWrap) return;
   showSupplierMapLoading(false);
 
+  if (typeof L === "undefined" && window.tfWhenLeaflet && window.tfWhenLeaflet(() => renderSupplierMap(cards))) return;
   if (typeof L === "undefined") {
     mapWrap.innerHTML = `<div style="display:flex; align-items:center; justify-content:center; height:100%; color:var(--muted,#64748b); font-size:12px; padding:20px; text-align:center;">Map library failed to load. Check your connection and reload the page.</div>`;
     return;
@@ -29626,6 +29627,7 @@ function renderBuyerMap(cards) {
   if (!mapWrap) return;
   showBuyerMapLoading(false);
 
+  if (typeof L === "undefined" && window.tfWhenLeaflet && window.tfWhenLeaflet(() => renderBuyerMap(cards))) return;
   if (typeof L === "undefined") {
     mapWrap.innerHTML = `<div style="display:flex; align-items:center; justify-content:center; height:100%; color:var(--muted,#64748b); font-size:12px; padding:20px; text-align:center;">Map library failed to load. Check your connection and reload the page.</div>`;
     return;
@@ -34441,7 +34443,9 @@ if (typeof document !== "undefined") {
   document.addEventListener("change", (e) => {
     if (e.target && /CompanyProfileSelect|profileSelect/i.test(e.target.id || "")) setTimeout(updateCompanyPill, 0);
   });
-  setInterval(updateCompanyPill, 1500);
+  // paused in a background tab (Day 1 speed plan); redrawn at once when the tab is shown again
+  setInterval(() => { if (!document.hidden) updateCompanyPill(); }, 1500);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) updateCompanyPill(); });
 }
 
 

@@ -281,7 +281,7 @@
     sel._pgChips = true;
     paint();
     // a script that resets the select (Clear all, a saved search) does not fire change: repaint while the page is open
-    setInterval(() => { if (sel.offsetParent !== null || wrap.offsetParent !== null) paint(); }, 600);
+    setInterval(() => { if (!document.hidden && (sel.offsetParent !== null || wrap.offsetParent !== null)) paint(); }, 600);  // paused in a background tab
   }
 
   // ── Planning leads: the three figures above the list ──
@@ -393,7 +393,8 @@
       }
     }
     refresh();
-    setInterval(refresh, 500);
+    setInterval(() => { if (!document.hidden) refresh(); }, 500);  // paused in a background tab
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   }
 
   // ── Tender search: the Table / Cards switch joins the result count row, so the table gets the height ──

@@ -89,6 +89,7 @@
     var step = opts.stepMiles > 0 ? opts.stepMiles : 1;
     var miles = opts.radiusMiles > 0 ? Math.min(opts.radiusMiles, maxMiles) : Math.min(25, maxMiles);
     miles = Math.max(step, Math.min(maxMiles, Math.round(miles / step) * step));
+    if (!root.L && root.tfWhenLeaflet && root.tfWhenLeaflet(function () { openPicker(start, done, opts); })) return;
     if (!root.L) { if (root.showToast) root.showToast("The map is still loading. Try again in a moment.", "error"); return; }
     var from = valid(start) ? start : LONDON;
     var chosen = null;

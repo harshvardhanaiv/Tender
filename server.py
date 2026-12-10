@@ -135,7 +135,14 @@ from etenders_scraper.sources.registry import UK_IE_SOURCE_IDS
 
 
 
-STATIC_DIR = APP_DIR / "web"
+# Day 1 speed plan (10 Dec): with FRONTEND_DIST=1 (set in the Docker image, which runs frontend/build.mjs) pages are
+# served from web_dist/: minified files, ?v=<content hash> on every script and stylesheet, and .br/.gz copies made at
+# build time. Otherwise (python server.py in development) web/ is served as it is, so an edit shows on the next reload.
+_WEB_DIST = APP_DIR / "web_dist"
+STATIC_BUILT = os.environ.get("FRONTEND_DIST", "0").strip() == "1" and (_WEB_DIST / ".build.json").is_file()
+if os.environ.get("FRONTEND_DIST", "0").strip() == "1" and not STATIC_BUILT:
+    print("WARNING: FRONTEND_DIST=1 but web_dist/ has not been built (cd frontend && npm ci && npm run build); serving web/.")
+STATIC_DIR = _WEB_DIST if STATIC_BUILT else APP_DIR / "web"
 
 _SCHEMA_INIT_LOCK_KEY = 7_204_190_001  # arbitrary app-wide number for the start-up schema lock
 
@@ -4218,10 +4225,33 @@ def create_app() -> Flask:
             )
         return response
 
+    def _send_precompressed(response):
+        """A built file goes out as the .br/.gz copy made at build time: no compressing on every request."""
+        if not STATIC_BUILT or request.endpoint != "static" or response.status_code != 200 or response.headers.get("Content-Encoding"):
+            return False
+        accept = request.headers.get("Accept-Encoding", "")
+        name = str((request.view_args or {}).get("filename") or "")
+        for enc, ext in (("br", ".br"), ("gzip", ".gz")):
+            if enc not in accept:
+                continue
+            path = (STATIC_DIR / name).resolve()
+            packed = path.with_name(path.name + ext)
+            if STATIC_DIR.resolve() not in path.parents or not packed.is_file():
+                continue
+            response.direct_passthrough = False
+            response.set_data(packed.read_bytes())
+            response.headers["Content-Encoding"] = enc
+            response.headers.add("Vary", "Accept-Encoding")
+            response.headers["Content-Length"] = str(len(response.get_data()))
+            return True
+        return False
+
     @app.after_request
     def gzip_text_responses(response):
         # The 1.4 MB app.js and the CSS go out uncompressed otherwise (unless a proxy compresses them).
         try:
+            if _send_precompressed(response):
+                return response
             if (response.status_code != 200 or response.headers.get("Content-Encoding")
                     or "gzip" not in request.headers.get("Accept-Encoding", "")
                     or response.mimetype not in ("text/html", "text/css", "text/javascript", "application/javascript",
@@ -4250,8 +4280,12 @@ def create_app() -> Flask:
             response.cache_control.public = True
         # Short cache for JS/CSS - allows normal refresh to be instant
         elif path.endswith((".js", ".css")):
-            response.cache_control.max_age = 3600   # 1 hour
-            response.cache_control.public = True
+            if STATIC_BUILT and request.args.get("v"):
+                # the built pages name each file with the hash of its content: a changed file gets a new URL
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            else:
+                response.cache_control.max_age = 3600   # 1 hour
+                response.cache_control.public = True
         # HTML (including the app shell served at "/") and API - always revalidate
         elif path == "/" or path.endswith(".html") or path.startswith("/api/"):
             response.cache_control.no_cache = True

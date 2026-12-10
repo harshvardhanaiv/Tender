@@ -40,12 +40,48 @@
   <!-- Was missing the /dist/ segment, so this 404'd and every <i class="ti ti-..."> icon
        across the app silently rendered as nothing. -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.46.0/dist/tabler-icons.min.css" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
-  <!-- Groups overlapping/near-identical buyer coordinates (common here — many buyers only
-       resolve to a city-level fallback, not a real address) into a single count bubble
-       instead of pins stacking invisibly on top of each other. -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+  <script>
+    // Day 1 speed plan (10 Dec): the map library (Leaflet + marker clusters, 5 files from the CDN) held up the first paint
+    // of every page. It now loads after the page is up, or at once when a map is opened first. Clusters group buyers
+    // that share city-level coordinates into one count bubble instead of pins stacking on top of each other.
+    (function () {
+      var CDN = "https://cdn.jsdelivr.net/npm/";
+      var pending = null, failed = false;
+      function css(href, sri) {
+        var l = document.createElement("link"); l.rel = "stylesheet"; l.href = href;
+        if (sri) { l.integrity = sri; l.crossOrigin = ""; }
+        document.head.appendChild(l);
+      }
+      function js(src, sri) {
+        return new Promise(function (ok, bad) {
+          var s = document.createElement("script"); s.src = src; s.async = false;
+          if (sri) { s.integrity = sri; s.crossOrigin = ""; }
+          s.onload = ok; s.onerror = bad; document.head.appendChild(s);
+        });
+      }
+      window.tfLeaflet = function () {
+        if (window.L && window.L.markerClusterGroup) return Promise.resolve(window.L);
+        if (pending) return pending;
+        css(CDN + "leaflet@1.9.4/dist/leaflet.css", "sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=");
+        css(CDN + "leaflet.markercluster@1.5.3/dist/MarkerCluster.css");
+        css(CDN + "leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css");
+        pending = js(CDN + "leaflet@1.9.4/dist/leaflet.js", "sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=")
+          .then(function () { return js(CDN + "leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js").catch(function () {}); })
+          .then(function () { return window.L; }, function (e) { failed = true; pending = null; throw e; });
+        return pending;
+      };
+      // A map drawn before the library is in: waits for it and draws again (true), or false when it could not load,
+      // so the caller shows its "map library failed to load" message.
+      window.tfWhenLeaflet = function (redraw) {
+        if (window.L || failed) return false;
+        window.tfLeaflet().then(redraw, function () { redraw(); });
+        return true;
+      };
+      window.addEventListener("load", function () {
+        (window.requestIdleCallback || function (f) { setTimeout(f, 1500); })(function () { window.tfLeaflet().catch(function () {}); }, { timeout: 4000 });
+      });
+    })();
+  </script>
   <link rel="stylesheet" href="/styles.css?v=164" />
   <link rel="stylesheet" href="/theme.css?v=61" />
   <link rel="stylesheet" href="/mobile.css?v=4" />
@@ -3675,8 +3711,6 @@
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script src="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
   <script src="/itl-regions.js?v=2"></script>
   <script src="/uk_counties.js?v=127"></script>
   <script src="/name-format.js?v=2"></script>
@@ -3701,14 +3735,14 @@
   </div>
 
   <script src="/answer-bank-assist.js?v=2"></script>
-  <script src="/location-pin.js?v=4"></script>
+  <script src="/location-pin.js?v=5"></script>
   <script src="/place-suggest.js?v=1"></script>
   <script src="/bid-plan-tracker.js?v=1"></script>
   <script src="/message-center.js?v=3"></script>
   <script src="/key-people.js?v=1"></script>
   <script src="/scoring-view.js?v=3"></script>
-  <script src="/app.js?v=416"></script>
-  <script src="/planning.js?v=26"></script>
+  <script src="/app.js?v=417"></script>
+  <script src="/planning.js?v=27"></script>
   <script src="/funding.js?v=12"></script>
   <script src="/grants-board.js?v=1"></script>
   <script src="/funding-ai.js?v=8"></script>
@@ -3722,9 +3756,9 @@
   <script src="/growth-inbox.js?v=5"></script>
   <script src="/growth-studio.js?v=27"></script>
   <script src="/email-outreach.js?v=5"></script>
-  <script src="/pages.js?v=16" defer></script>
+  <script src="/pages.js?v=17" defer></script>
   <script src="/shell.js?v=8"></script>
-  <script src="/search-filters.js?v=18"></script>
+  <script src="/search-filters.js?v=19"></script>
   <script src="/getting-started.js?v=1"></script>
   <script src="/team.js?v=13"></script>
   <script>

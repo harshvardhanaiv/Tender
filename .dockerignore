@@ -7,3 +7,6 @@ __pycache__
 .git
 *.db
 NOT_REQUIRED
+web_dist
+frontend/node_modules
+node_modules
