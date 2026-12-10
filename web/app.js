@@ -13780,7 +13780,7 @@ function savedRecordIds(row) {
   });
   return out;
 }
-async function savedRecordFor(row, type, company) {
+async function savedRecordFor(row, type, company, { exact = false } = {}) {
   if (!row || !row.source || !row.resource_id) return null;
   try {
     let items = [];
@@ -13792,7 +13792,8 @@ async function savedRecordFor(row, type, company) {
     items.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));  // ids rise with time: newest first
     if (!items.length) return null;
     const want = String(company || "").trim().toLowerCase();
-    const pick = (want && items.find((h) => String(h.company || "").trim().toLowerCase() === want)) || items[0];
+    const pick = (want && items.find((h) => String(h.company || "").trim().toLowerCase() === want)) || (exact ? null : items[0]);
+    if (!pick) return null;
     const rec = await (await fetch(`/api/analyses/${pick.id}`)).json();
     return rec && rec.ok ? rec.analysis : null;
   } catch (e) {
@@ -14990,7 +14991,7 @@ function updateFitControlsVisibility() {
 // change the account default, so they pass { makeDefault: false }: the choice then lasts for this page
 // view only. They used to rewrite the default every time, which is how "Civenta (Default)" kept
 // coming back after a session (Round 27).
-function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccountDefault = false } = {}) {
+function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccountDefault = false, serverDone = false, quiet = false } = {}) {
   if (val === "__add_new__") {
     const activeVal = state.activeProfileId || "";
     if ($("fitProfileSelect")) $("fitProfileSelect").value = activeVal;
@@ -15033,7 +15034,7 @@ function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccou
       (state.companyProfiles || []).forEach(p => {
         p.is_default = (String(p.id) === idStr);
       });
-      try {
+      if (!serverDone) try {
         fetch(`/api/company-profiles/${idStr}/set-default`, { method: "POST" })
           .catch(err => console.error("Error setting default profile:", err));
       } catch (e) {
@@ -15127,7 +15128,7 @@ function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccou
     }
 
     // 9. Show toast confirmation
-    if (typeof cpShowToast === "function") {
+    if (!quiet && typeof cpShowToast === "function") {
       cpShowToast(setAccountDefault
         ? `"${compName}" set as default company profile — applied everywhere`
         : `Scoring tenders against "${compName}". Your default profile is unchanged.`, "info");
@@ -20077,7 +20078,8 @@ function confirmedTenderWorkChange(select, val, key) {
 // the reader has answered.
 function confirmedBidCompanyChange(select, val) {
   const key = rowKey(_bidRow);
-  const prev = rememberedBidProfile(key);
+  // the company of the draft on screen first (a draft reopened from History can be for another company than the tender's)
+  const prev = proposalOnScreenCompanyId() || rememberedBidProfile(key);
   if (!prev || prev === String(val)) return true;
   const running = state.tasks.some((t) => t.id === "proposal-" + key && t.status === "running");
   if (!running && !_lastProposal) return confirmedTenderWorkChange(select, val, key);
@@ -20088,8 +20090,10 @@ function confirmedBidCompanyChange(select, val) {
     showAlert(`A bid response is being written for ${nameOf(prev)}. Press Stop Generation before changing the company.`, "Change company");
     return false;
   }
-  window.showConfirm(`The draft on screen was written for ${nameOf(prev)}. Changing to ${nameOf(val)} clears it from this page, with any company files added here. Generate again for ${nameOf(val)}.`,
-    "Change company", { okText: "Change and clear", cancelText: "Keep current company" }).then((ok) => {
+  window.showConfirm(`The draft on screen was written for ${nameOf(prev)}. Change this bid to ${nameOf(val)}? `
+    + `The ${nameOf(prev)} draft stays in History and comes back here when you switch back to ${nameOf(prev)}. `
+    + `${nameOf(val)}'s own latest draft for this tender is shown if it has one.`,
+    "Change company", { okText: "Change company", cancelText: "Keep current company" }).then((ok) => {
     if (!ok || !_bidRow || rowKey(_bidRow) !== key) return;
     _lastProposal = null;
     _activeModalTaskId = null;
@@ -20129,6 +20133,7 @@ $("bidCompanyProfileSelect")?.addEventListener("change", (e) => {
     if (analyseSelect) analyseSelect.value = String(val);
     syncAnalyseCompanyNameInput();
     if (_bidRow) rememberBidProfile(rowKey(_bidRow), val);
+    if (_bidRow) showProposalForCompany(val);
   }
   loadBidUserDocsChecklist(null, false);
   loadBidWinningBids();
@@ -20138,6 +20143,54 @@ $("bidCompanyProfileSelect")?.addEventListener("change", (e) => {
   }
 });
 let _bidNoBidConfirmed = "";
+// 10 Dec live: a draft opened from History and the company switched cleared the page, and switching back did not bring
+// the draft back. The draft on screen is always the one of the chosen company: its latest saved draft for this
+// tender, or the empty page when it has none.
+function proposalOnScreenCompanyId() {
+  if (!_lastProposal) return "";
+  const name = String(_lastProposal.bid_company || _lastProposal.company || (_bidRow && _bidRow.company) || "").trim();
+  if (!name) return "";
+  const p = (state.companyProfiles || []).find((x) => companyNameKey(x.name) === companyNameKey(name));
+  return p ? String(p.id) : "";
+}
+function clearBidDraftOnScreen() {
+  _lastProposal = null;
+  _activeModalTaskId = null;
+  state.resolvedPlaceholders = {};
+  $("bidModalBody").innerHTML = renderBidModalPlaceholder();
+  $("btnReRunBidAssistant")?.classList.add("hidden");
+  const run = $("btnRunBidAssistant");
+  if (run) { run.disabled = false; run.textContent = "📝 Generate Bid Response"; run.classList.remove("hidden"); }
+}
+async function showProposalForCompany(val) {
+  const row = _bidRow;
+  const key = row && rowKey(row);
+  if (!key || state.tasks.some((t) => t.id === "proposal-" + key && (t.status === "running" || t.isPaused))) return;
+  if (_lastProposal && proposalOnScreenCompanyId() === String(val)) return;
+  const name = companyNameById(val);
+  const rec = name ? await savedRecordFor(row, "proposal", name, { exact: true }) : null;
+  // the reader may have moved on while History answered
+  if (_bidRow !== row || String($("bidCompanyProfileSelect")?.value || "") !== String(val)) return;
+  if (!rec || !rec.analysis_json) {
+    if (_lastProposal) clearBidDraftOnScreen();
+    return;
+  }
+  const p = rec.analysis_json;
+  if (!p.bid_company) p.bid_company = rec.company || name;
+  row.company = rec.company || name;
+  _lastProposal = p;
+  _activeModalTaskId = null;
+  state.resolvedPlaceholders = {};
+  ((p.bid_response || {}).all_placeholders || []).forEach((ph) => { state.resolvedPlaceholders[ph.placeholder_text] = ""; });
+  $("btnRunBidAssistant")?.classList.add("hidden");
+  const re = $("btnReRunBidAssistant");
+  if (re) { re.classList.remove("hidden"); re.disabled = false; re.textContent = "🔄 Re-run Bid Response"; re.onclick = () => runBidAssistant(true); }
+  $("bidModalBody").innerHTML = renderProposal(p, row);
+  wireBidResultButtons();
+  try { loadBrandKit(); renderBidPreview(); } catch (e) { /* preview is optional */ }
+  wireTabNavigation();
+  if (typeof showToast === "function") showToast(`Showing ${name}'s saved draft for this tender.`, "info");
+}
 // Re-test 9 Dec (new bug 1): on Summary / Clarifications the company changed at once, with the work on screen made for
 // the other one, and the tender's saved company changed with it. Now the same one question as on Bid response.
 function analyseWorkOnScreen() {
@@ -21233,81 +21286,17 @@ async function setDefaultCompanyProfile(id) {
       return (a.name || "").localeCompare(b.name || "");
     });
 
-    const prof = (state.companyProfiles || []).find(p => String(p.id) === String(id));
-    const compName = (prof && prof.name) || data.name || "Company";
-
     state.defaultProfileId = String(id);
-    state.activeProfileId = String(id);
-    lsSet(LS_PROFILE, String(id));
-
-    // 2. Update History filter to this new default company
-    state.historyCompanyFilter = compName;
-    const historyFilter = $("historyCompanyFilter");
-    if (historyFilter) {
-      Array.from(historyFilter.options).forEach(opt => {
-        if (!opt.value || opt.value === "all" || opt.value === "__none__") return;
-        const p = (state.companyProfiles || []).find(p => p.name === opt.value);
-        if (p) opt.textContent = p.is_default ? `${p.name} (Default)` : p.name;
-      });
-      historyFilter.value = compName;
-    }
-    if (typeof renderHistoryList === "function" && $("historyModal") && !$("historyModal").classList.contains("hidden")) {
-      renderHistoryList();
-    }
-
-    // 3. Update Documents filter to this new default company
-    const docsFilter = $("userDocsCompanyFilter");
-    if (docsFilter) {
-      Array.from(docsFilter.options).forEach(opt => {
-        if (!opt.value || opt.value === "all" || opt.value === "global") return;
-        const p = (state.companyProfiles || []).find(p => String(p.id) === String(opt.value));
-        if (p) opt.textContent = p.is_default ? `${p.name} (Default)` : p.name;
-      });
-      docsFilter.value = String(id);
-      if ($("userDocumentsModal") && !$("userDocumentsModal").classList.contains("hidden") && typeof filterAndRenderUserDocuments === "function") {
-        filterAndRenderUserDocuments();
-      }
-    }
-
-    // 4. Update dropdowns across the application synchronously
-    const selects = [
-      $("fitProfileSelect"),
-      $("rmCompanyProfileSelect"),
-      $("bidCompanyProfileSelect"),
-      $("analyseCompanyProfileSelect")
-    ].filter(Boolean);
-
-    selects.forEach(s => {
-      Array.from(s.options).forEach(opt => {
-        if (!opt.value || opt.value === "__add_new__") return;
-        const p = (state.companyProfiles || []).find(p => String(p.id) === String(opt.value));
-        if (p) opt.textContent = p.is_default ? `${p.name} (Default)` : p.name;
-      });
-      s.value = String(id);
-    });
-
-    const abFilter = $("abProfileFilter");
-    if (abFilter) abFilter.value = String(id);
-    const abFld = $("abFldProfile");
-    if (abFld) abFld.value = String(id);
-
-    if (typeof syncAnalyseCompanyNameInput === "function") syncAnalyseCompanyNameInput();
-
-    // 5. If Buyer or Supplier Intelligence is open, refresh it
-    if ($("buyerIntelligenceModal") && !$("buyerIntelligenceModal").classList.contains("hidden") && typeof refreshBuyerIntelligenceView === "function") {
-      refreshBuyerIntelligenceView();
-    }
-    if ($("supplierIntelligenceModal") && !$("supplierIntelligenceModal").classList.contains("hidden") && typeof refreshSupplierIntelligenceView === "function") {
-      refreshSupplierIntelligenceView();
-    }
-
-    // 6. Re-render list view in modal
+    // 10 Dec live: "Set as default" changed some pickers only, overwrote the company of a tender on screen, and did not
+    // save the company in use to the account (after the next sign-in "Searching as" showed the old company). It now
+    // goes through the same path as the search bar: search, scores, filters and saved preference follow; an open
+    // tender keeps its own company.
+    handleCompanyProfileSelectionChange(String(id), { makeDefault: true, setAccountDefault: true, serverDone: true, quiet: true });
+    if (typeof populateCompanyProfileDropdown === "function") populateCompanyProfileDropdown();
+    if (typeof updateCompanyPill === "function") updateCompanyPill();
     renderCpProfilesList();
-
-    // 7. Re-render rows to update fit scores/recommendations
-    if (typeof renderRows === "function") renderRows();
-
-    cpShowToast(`"${compName}" set as default — applied everywhere in History, Documents, Search & Bids`, "success");
+    const compName = companyNameById(id) || data.name || "Company";
+    cpShowToast(`"${compName}" is now the default: search, Documents, Answer Bank and new tenders use it. A tender already worked on as another company keeps that company.`, "success");
   } catch (err) {
     showToastError(err.message || "Failed to set default profile");
   }
@@ -22706,7 +22695,7 @@ function populateCompanyProfileDropdown() {
     // N2/F4: one bidding company per tender. The tender's own choice comes first on every page; the bid picker's
     // leftover value (the last tender's company) used to win, so Thanet went back to Solitaire.
     const tenderPick = select.id === "analyseCompanyProfileSelect" && _analyseRow ? rememberedBidProfile(rowKey(_analyseRow))
-      : (select.id === "bidCompanyProfileSelect" && _bidRow ? rememberedBidProfile(rowKey(_bidRow)) : "");
+      : (select.id === "bidCompanyProfileSelect" && _bidRow ? (proposalOnScreenCompanyId() || rememberedBidProfile(rowKey(_bidRow))) : "");
     const currentVal = tenderPick || ((select.id === "bidCompanyProfileSelect" && select.value && select.value !== "__add_new__")
       ? select.value : savedProfile);
     select.innerHTML = "";
@@ -33084,6 +33073,9 @@ function rememberedBidProfile(tenderKey) {
 function tenderCompanyId(row) {
   if (!row) return String(state.activeProfileId || "");
   const key = rowKey(row);
+  // 10 Dec live: a draft reopened from History is worked on as the company it was written for, on every label and run
+  const draftCo = _bidRow && rowKey(_bidRow) === key && !$("bidModal")?.classList.contains("hidden") ? proposalOnScreenCompanyId() : "";
+  if (draftCo) return draftCo;
   const saved = rememberedBidProfile(key);
   if (saved) return saved;
   const okVal = (v) => (v && v !== "__add_new__" ? String(v) : "");
