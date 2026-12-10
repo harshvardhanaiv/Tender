@@ -1797,6 +1797,35 @@ async function loadPipeline() {
   } catch {/* ignore */ }
 }
 
+// Message center (web/message-center.js): how its "Open tender" and "Open bid plan" buttons open things here.
+function _mcRowFor(key, title) {
+  const k = String(key || "");
+  const row = (state.rows || []).find(r => rowKey(r) === k) || state.pipeline[k]
+    || Object.values(state.pipeline || {}).find(p => deepAlertKey(p.tender_key) === deepAlertKey(k));
+  if (row) return row;
+  const i = k.indexOf(":");
+  return i > 0 ? { source: k.slice(0, i), resource_id: k.slice(i + 1), title: String(title || "").replace(/^.*?:\s*/, "") } : null;
+}
+if (typeof window !== "undefined") {
+  window.TFMessageCenter = window.TFMessageCenter || { open: {} };
+  window.TFMessageCenter.open = Object.assign(window.TFMessageCenter.open || {}, {
+    tender: (a, m) => {
+      const row = _mcRowFor(a.tender_key, m && m.title);
+      if (!row) return $("btnDashboard")?.click();
+      if (!$("dashboardModal")?.classList.contains("hidden")) closeDashboard();
+      state.autoExpandDetails = true;
+      loadDetails(row);
+    },
+    bidplan: async (a, m) => {
+      const row = _mcRowFor(a.tender_key, m && m.title);
+      if (!row) return;
+      openBidModal(row);
+      // the saved plan (with its ticks and the delegate's changes) opens without any credits
+      setTimeout(() => { if (_bidRow && rowKey(_bidRow) === rowKey(row)) runBidPlan(null, false); }, 300);
+    },
+  });
+}
+
 // ── Deep-analysis alerts: changed deadlines / new forms from the nightly re-crawl, and response forms not yet ticked as done ──
 let _deepAlerts = [];
 let _deepProgress = {};
@@ -1825,6 +1854,7 @@ async function loadDeepAlerts() {
     const data = await res.json();
     _deepAlerts = data.alerts || [];
     _deepProgress = data.progress || {};
+    if (window.TFMessageCenter && window.TFMessageCenter.refresh) window.TFMessageCenter.refresh();
     if (typeof renderRows === "function") renderRows();
     if ($("dashboardBody") && !$("dashboardBody").closest(".hidden")) renderPipelineBoard();
   } catch {/* alerts are optional */ }
@@ -5573,7 +5603,8 @@ window.showConfirm = function (message, title = "Confirm", options = {}) {
     }
 
     if (titleEl) titleEl.innerText = title;
-    msgEl.innerHTML = esc(message).replace(/\n/g, "<br>");
+    // options.html: a dialog with structure (the "do not bid" advice with its score and reasons); the text stays the fallback
+    msgEl.innerHTML = options.html ? options.html : esc(message).replace(/\n/g, "<br>");
     btnOk.textContent = okText;
     btnCancel.textContent = cancelText;
     btnOk.style.backgroundColor = danger ? "#ef4444" : "var(--primary, #2563eb)";
@@ -9695,6 +9726,7 @@ function bidDecisionCardHtml(d, stages) {
     : verdict === "Bid with partner" ? ["#fde68a", "#fffbeb", "#92400e", "🤝"]
     : verdict === "Bid" ? ["#bbf7d0", "#f0fdf4", "#166534", "✅"] : ["#e5e7eb", "#f9fafb", "#374151", "📅"];
   const fit = d && d.fit_score != null ? ` · fit ${Number(d.fit_score)}/100 on the evidence` : "";
+  const SV = typeof window !== "undefined" && window.ScoringView && d && d.fit_score != null ? window.ScoringView : null;
   const list = (title, items) => items.length
     ? `<div style="margin-top:8px"><strong style="font-size:12px">${esc(title)}</strong><ul class="placeholder-warning-list" style="margin-top:4px">${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul></div>` : "";
   const mand = d && Array.isArray(d.mandatory) ? d.mandatory.filter(m => m.status !== "met").map(m => `${m.requirement}: ${m.status}${m.note ? " (" + m.note + ")" : ""}`) : [];
@@ -9709,8 +9741,9 @@ function bidDecisionCardHtml(d, stages) {
   ].join("");
   return `
     <div class="placeholder-warning-card" style="border-color:${tone[0]};background:${tone[1]}">
-      <h4 class="placeholder-warning-title" style="color:${tone[2]}">${tone[3]} ${verdict ? `Advice: ${esc(verdict)}${esc(fit)}` : "Stages already passed"}</h4>
+      <h4 class="placeholder-warning-title" style="color:${tone[2]};display:flex;align-items:center;gap:8px;flex-wrap:wrap">${tone[3]} ${verdict ? `Advice: ${esc(verdict)}${SV ? " " + SV.badge(d) : esc(fit)}` : "Stages already passed"}</h4>
       ${d && d.summary ? `<p style="margin:4px 0 0;font-size:13px">${esc(d.summary)}</p>` : ""}
+      ${SV && verdict && verdict !== "Bid" ? list("Why", SV.reasons(d)) : ""}
       ${d && Array.isArray(d.adjusted_because) && d.adjusted_because.length ? `<p style="margin:4px 0 0;font-size:12px;opacity:.8">Changed to this verdict because: ${esc(d.adjusted_because.join("; "))}.</p>` : ""}
       ${list("What your company data doesn't show", gaps.slice(0, 3))}
       ${list("Stages already passed", passed.map(s => s.detail))}
@@ -12076,7 +12109,7 @@ async function openSummaryModal(row, isRefresh = false, opts = {}) {
     if (data.summary && data.summary.tender_deadline) applyKeptDeadline(activeRow, data.summary.tender_deadline);
 
     $("modalBody").innerHTML = (data.note ? `<div class="notice notice--info" style="margin:0 0 10px;padding:8px 12px;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px">${esc(data.note)}</div>` : "")
-      + renderSummary(data.summary, activeRow);
+      + renderSummary((window._lastSummaryData = data.summary), activeRow);
     // 8 Dec re-test T3: after a live run the Re-run button (with its cost) is offered, as on a Summary reopened from History.
     // A Summary with empty sections is re-run free.
     const reSum = $("btnReRunSummary");
@@ -12122,10 +12155,66 @@ function renderSummary(s, row) {
       <h3>${title} <span class="ws-count">${items.length}</span></h3>
       <ul class="analysis-list">${items.map(item => `<li>${esc(item)}</li>`).join("")}</ul>
     </div>` : "";
+  html += summaryScoringHtml(s, row);
   html += list("Scope of work", s.scope_of_work);
   html += list("Requirements", s.requirements);
   html += list("Eligibility and criteria", s.eligibility);
   return html;
+}
+
+// Issue 1.5: the Summary's "How bids are scored" section. The weights come from the Summary; the free fit check adds
+// where the company is strongest and weakest and the pass/fail position (shown at once when it has run before).
+let _svRow = null;
+function summaryScoringHtml(s, row, decision) {
+  const SV = typeof window !== "undefined" ? window.ScoringView : null;
+  if (!SV) return "";
+  _svRow = row || null;
+  const pid = row && typeof tenderCompanyId === "function" ? tenderCompanyId(row) : "";
+  const dec = decision || (row && pid ? cachedBidCheck(row, pid) : null);
+  const company = pid ? ((state.companyProfiles || []).find(p => String(p.id) === String(pid)) || {}).name : "";
+  const btn = !dec && row && pid
+    ? `<div style="margin-top:10px"><button type="button" class="btn btn--small" data-sv-fit="1">Check where ${company ? esc(company) + " is" : "you are"} strongest and weakest (free)</button></div>`
+    : (!pid ? `<p class="sv-note">Choose a company profile to see where you are strongest and weakest.</p>` : "");
+  const crit = Array.isArray(s && s.scoring_criteria) ? s.scoring_criteria : [];
+  const inner = SV.section({
+    decision: dec, criteria: crit, split: (s && s.scoring_split) || "",
+    title: "How bids are scored" + (dec && company ? ` · ${company}` : ""),
+    unratedNote: "Weights as the buyer's documents give them.",
+    emptyNote: "No scoring weights were found in this Summary. Summaries made before 10 Dec do not list them: Re-run to add them, or run the free check below, which reads them from the notice.",
+    actionHtml: btn,
+  });
+  return `<div id="svSummaryScoring">${inner}</div>`;
+}
+
+function bidCheckKey(row, profileId, text) {
+  const body = String(text || "").slice(0, 12000);
+  return "tf_bid_check_" + String(rowKey(row)).replace(/[^A-Za-z0-9:_-]/g, "_").slice(0, 100) + "_" + profileId
+    + (body ? "_t" + body.length : "");
+}
+function cachedBidCheck(row, profileId) {
+  const saved = lsGet(bidCheckKey(row, profileId, ""), null);
+  return saved && saved.at && Date.now() - saved.at < 24 * 3600 * 1000 && saved.decision ? saved.decision : null;
+}
+if (typeof document !== "undefined") {
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest && e.target.closest("[data-sv-fit]");
+    if (!b) return;
+    const row = _svRow || _analyseRow;
+    const pid = row ? tenderCompanyId(row) : "";
+    if (!row || !pid) return;
+    b.disabled = true;
+    b.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span> Checking your fit…`;
+    const dec = await fetchBidCheck(row, pid, "");
+    const box = $("svSummaryScoring");
+    if (!box) return;
+    if (!dec) {
+      b.disabled = false;
+      b.textContent = "The check could not run just now. Try again";
+      return;
+    }
+    const s = window._lastSummaryData || {};
+    box.outerHTML = summaryScoringHtml(s, row, dec);
+  });
 }
 
 // N10: the fit check before a run takes a few seconds; the Run buttons say so at once instead of looking dead.
@@ -16398,8 +16487,8 @@ async function _runBidAssistantInner(isRefresh = false) {
     if (pre.show) {
       const go = window.showConfirm
         ? await window.showConfirm(pre.message, pre.noBid ? "Advice: do not bid" : "Before we write your bid",
-            pre.noBid ? { okText: "Generate anyway", cancelText: "Don't generate", danger: true }
-                      : { okText: "Generate", cancelText: "Add documents first", danger: false })
+            pre.noBid ? { okText: "Generate anyway", cancelText: "Don't generate", danger: true, html: pre.html }
+                      : { okText: "Generate", cancelText: "Add documents first", danger: false, html: pre.html })
         : window.confirm(pre.message);
       if (!go) {
         if (!pre.noBid) openBidUploadStep();
@@ -17316,6 +17405,13 @@ function renderProposal(p, row) {
 
   // Bid / no-bid advice made before drafting (fix plan M16): the verdict, why, and what the company can't evidence.
   const decisionCardHtml = bidDecisionCardHtml(p.bid_decision, p.stage_warnings);
+  // Issue 1.5: the buyer's scoring criteria and their weights, where this bid is strongest and weakest, and the
+  // pass/fail position, from the fit check on the documents (or the dissection's criteria when there is no check)
+  const scoringHtml = (typeof window !== "undefined" && window.ScoringView)
+    ? window.ScoringView.section({ decision: p.bid_decision, criteria: (p.dissection || {}).evaluation_criteria,
+        title: "Scoring criteria: where this bid wins and loses marks",
+        unratedNote: "Weights as the buyer's documents give them. The fit check did not rate your evidence on this run." })
+    : "";
 
   const hasClarificationsRun = Boolean(p.clarifications && (p.clarifications.questions?.length || p.clarifications.strategic_notes));
   const stage4WarningBannerHtml = hasClarificationsRun ? "" : `
@@ -17334,6 +17430,7 @@ function renderProposal(p, row) {
           ${companyMixupHtml(p)}
           ${stage4WarningBannerHtml}
           ${decisionCardHtml}
+          ${scoringHtml}
           ${qaCardHtml}
           ${placeholdersWarningCardHtml}
           <div class="analysis-section" style="margin-bottom: 0;">
@@ -17706,7 +17803,17 @@ function bidPreflight(row, uploads, pastedText, wbTitles, confirmedRecently, cos
     + [...warnings, ...info].map(w => "• " + w).join("\n\n")
     + (noBid ? `\n\nGenerate anyway? This uses ${cost}${dlCost}, and the advice stays: do not bid unless you add a partner.`
               : `\n\nGenerate now? This uses ${cost}${dlCost}.`);
-  return { show: show || noBid || preMarket, warnings, info, message, noBid, preMarket };
+  // Issue 1.6: the advice with its score (hover for how it was worked out) and the reasons, then the usual notes.
+  let html = "";
+  const SV = typeof window !== "undefined" ? window.ScoringView : null;
+  if (fitCheck && fitCheck.verdict && fitCheck.verdict !== "Bid" && SV) {
+    const fitLine = (l) => /^Fit check from the notice/.test(l);
+    html = SV.adviceHtml(fitCheck)
+      + `<div style="font-weight:700;margin:10px 0 4px">Before we write your bid:</div>`
+      + [...warnings, ...info].filter(w => !fitLine(w)).map(w => `<p style="margin:0 0 8px">• ${esc(w).replace(/\n/g, "<br>")}</p>`).join("")
+      + `<p style="margin:10px 0 0;font-weight:600">${noBid ? `Generate anyway? This uses ${esc(cost)}${esc(dlCost)}, and the advice stays: do not bid unless you add a partner.` : `Generate now? This uses ${esc(cost)}${esc(dlCost)}.`}</p>`;
+  }
+  return { show: show || noBid || preMarket, warnings, info, message, html, noBid, preMarket };
 }
 
 // Fresh portal details refresh the row, but never with a stand-in or an empty value: when Contracts Finder did not
@@ -17770,8 +17877,7 @@ async function fetchPublicTenderDocs(row) {
 async function fetchBidCheck(row, profileId, text) {
   if (!row || !profileId) return null;
   const body = String(text || "").slice(0, 12000);
-  const key = "tf_bid_check_" + String(rowKey(row)).replace(/[^A-Za-z0-9:_-]/g, "_").slice(0, 100) + "_" + profileId
-    + (body ? "_t" + body.length : "");
+  const key = bidCheckKey(row, profileId, text);
   const saved = lsGet(key, null);
   if (saved && saved.at && Date.now() - saved.at < 24 * 3600 * 1000 && saved.decision) return saved.decision;
   const ctl = typeof AbortController === "function" ? new AbortController() : null;
@@ -17809,8 +17915,12 @@ async function confirmFitBeforeSpend(row, what, profileId) {
     const note = fit.notice_kind === "pre_market" ? " This is also a notice, not a tender: nothing can be submitted yet." : "";
     const who = (state.companyProfiles || []).find(p => String(p.id) === pid)?.name;
     const msg = "The fit check" + (who ? ` for ${who}` : "") + " advises NOT to bid" + score + ". " + brief + note + "\n\n" + what + " uses credits. Run it anyway?";
+    const html = window.ScoringView
+      ? window.ScoringView.adviceHtml(fit) + (who ? `<p style="margin:6px 0 0;font-size:12px;color:#475569">Checked for ${esc(who)}.</p>` : "")
+        + (note ? `<p style="margin:6px 0 0">${esc(note.trim())}</p>` : "") + `<p style="margin:10px 0 0;font-weight:600">${esc(what)} uses credits. Run it anyway?</p>`
+      : "";
     return window.showConfirm
-      ? await window.showConfirm(msg, "Advice: do not bid", { okText: "Run anyway", cancelText: "Don't run", danger: true })
+      ? await window.showConfirm(msg, "Advice: do not bid", { okText: "Run anyway", cancelText: "Don't run", danger: true, html })
       : window.confirm(msg);
   } catch (e) {
     return true;
@@ -22876,7 +22986,7 @@ async function loadHistoryItem(id) {
         };
       }
       $("analyseModal").classList.remove("hidden");
-      $("modalBody").innerHTML = renderSummary(d.analysis_json, _analyseRow);
+      $("modalBody").innerHTML = renderSummary((window._lastSummaryData = d.analysis_json), _analyseRow);
     } else if (d.type === "proposal") {
       _bidRow = { title: d.tender_title, source: d.source, resource_id: d.resource_id, company: d.company };
       const rkey = rowKey(_bidRow);

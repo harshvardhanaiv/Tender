@@ -1,0 +1,344 @@
+// Scoring criteria view, shared by the Summary tab, the Bid response tab and the "do not bid" advice.
+//  - section(): the buyer's scoring criteria with their weights, grouped (Technical, Commercial, Sustainability...),
+//    and, once the fit check has rated the company's evidence, where the bidder is strongest and weakest and the
+//    pass/fail (compliance) position.
+//  - badge(): "38/100" with a hover / focus explanation of how the score was worked out.
+//  - reasons(): plain reasons behind a "do not bid" advice.
+// Pure functions plus HTML strings; module.exports for the node tests.
+(function (root) {
+  "use strict";
+  const RATING = { strong: 1, partial: 0.5, none: 0 };
+  const RATING_LABEL = { strong: "Strong evidence", partial: "Partial evidence", none: "No evidence" };
+  const CATS = [
+    ["Commercial / price", /\b(price|pricing|cost|costs|commercial|financ\w*|value for money|rates?|fees?|tariff)\b/i],
+    ["Sustainability & social value", /\b(social value|sustainab\w*|environment\w*|carbon|net.?zero|climate|green|community benefit|ethical|modern slavery|equality|diversity)\b/i],
+    ["Experience", /\b(experience|case stud\w*|track record|references?|previous|past performance|similar contracts?|capabilit\w* statement)\b/i],
+  ];
+  const DEFAULT_CAT = "Technical & quality";
+
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  function num(v) {
+    if (v == null || v === "") return null;
+    const m = String(v).replace(/,/g, "").match(/-?\d+(?:\.\d+)?/);
+    if (!m) return null;
+    const n = Number(m[0]);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+
+  function category(c) {
+    const given = String(c.category || "").trim();
+    if (given && !/^other$/i.test(given)) {
+      for (const [name, re] of CATS) if (re.test(given)) return name;
+      if (/technical|quality|method|delivery/i.test(given)) return DEFAULT_CAT;
+      return given.slice(0, 40);
+    }
+    const text = `${c.type || ""} ${c.criterion || ""}`;
+    for (const [name, re] of CATS) if (re.test(text)) return name;
+    return DEFAULT_CAT;
+  }
+
+  // One shape from the fit check ({criterion, weight, rating, evidence}), the Summary ({criterion, weight, category})
+  // and the bid dissection ({criterion, weighting_percent, type}).
+  function normalise(list) {
+    return (Array.isArray(list) ? list : []).filter((c) => c && String(c.criterion || c.name || "").trim()).map((c) => {
+      const rating = String(c.rating || "").toLowerCase();
+      const row = {
+        criterion: String(c.criterion || c.name).trim(),
+        weight: num(c.weight != null ? c.weight : c.weighting_percent != null ? c.weighting_percent : c.weighting),
+        rating: rating in RATING ? rating : null,
+        evidence: String(c.evidence || "").trim(),
+        type: String(c.type || "").trim(),
+        category: String(c.category || "").trim(),
+      };
+      row.group = category(row);
+      return row;
+    });
+  }
+
+  // The fit score as the server works it out (tender_app/bid_decision.py normalise_decision): each criterion's rating
+  // (strong 1, partial 0.5, none 0) weighted by its share of the marks; equal shares when no weights are given.
+  function breakdown(list) {
+    const rows = normalise(list);
+    const total = rows.reduce((s, r) => s + (r.weight || 0), 0);
+    rows.forEach((r) => { r.share = total > 0 ? (100 * (r.weight || 0)) / total : rows.length ? 100 / rows.length : 0; });
+    const rated = rows.filter((r) => r.rating);
+    rows.forEach((r) => {
+      r.earned = r.rating ? r.share * RATING[r.rating] : null;
+      r.lost = r.rating ? r.share - r.earned : null;
+    });
+    const score = rated.length && rated.length === rows.length ? Math.round(rows.reduce((s, r) => s + r.earned, 0)) : null;
+    const groups = [];
+    rows.forEach((r) => {
+      let g = groups.find((x) => x.name === r.group);
+      if (!g) { g = { name: r.group, share: 0, weight: 0, earned: 0, rated: 0, rows: [] }; groups.push(g); }
+      g.share += r.share;
+      g.weight += r.weight || 0;
+      g.rows.push(r);
+      if (r.rating) { g.earned += r.earned; g.rated += 1; }
+    });
+    groups.sort((a, b) => b.share - a.share);
+    const strongest = rated.filter((r) => RATING[r.rating] > 0)
+      .sort((a, b) => RATING[b.rating] - RATING[a.rating] || b.share - a.share).slice(0, 3);
+    const weakest = rated.filter((r) => RATING[r.rating] < 1).sort((a, b) => b.lost - a.lost || a.criterion.localeCompare(b.criterion)).slice(0, 3);
+    return { rows, groups, weighted: total > 0, statedTotal: total, rated: rated.length, score, strongest, weakest };
+  }
+
+  function compliance(mandatory) {
+    const list = (Array.isArray(mandatory) ? mandatory : []).filter((m) => m && m.requirement);
+    const by = (s) => list.filter((m) => String(m.status || "").toLowerCase() === s);
+    return { total: list.length, met: by("met"), unclear: by("not evidenced"), notMet: by("not met") };
+  }
+
+  const pct = (n) => (n == null ? "—" : (Math.round(n * 10) / 10).toString().replace(/\.0$/, "") + "%");
+  const pts = (n) => (n == null ? "—" : String(Math.round(n * 10) / 10).replace(/\.0$/, ""));
+
+  // Plain reasons for the advice, most decisive first.
+  function reasons(d) {
+    if (!d) return [];
+    const out = [];
+    const c = compliance(d.mandatory);
+    c.notMet.forEach((m) => out.push(`Pass/fail requirement not met: ${m.requirement}${m.note ? ` (${m.note})` : ""}. A fail here usually excludes the bid before it is scored.`));
+    const b = breakdown(d.criteria);
+    b.rows.filter((r) => r.rating === "none").sort((x, y) => y.share - x.share).slice(0, 4)
+      .forEach((r) => out.push(`No evidence for "${r.criterion}"${b.weighted || b.rows.length > 1 ? ` (${pct(r.share)} of the marks)` : ""}${r.evidence && !/^none/i.test(r.evidence) ? `: ${r.evidence}` : ""}.`));
+    if (c.unclear.length) {
+      out.push(`${c.unclear.length} pass/fail requirement${c.unclear.length === 1 ? " is" : "s are"} not shown in your company data: ${c.unclear.slice(0, 3).map((m) => m.requirement).join("; ")}${c.unclear.length > 3 ? "; …" : ""}.`);
+    }
+    (Array.isArray(d.capability_gaps) ? d.capability_gaps : []).slice(0, 3).forEach((g) => out.push(`Gap: ${g}`));
+    (Array.isArray(d.adjusted_because) ? d.adjusted_because : []).forEach((a) => out.push(`Advice changed to ${d.verdict} because ${a}.`));
+    if (d.tender_closed) out.push("The submission deadline has passed.");
+    if (!out.length && d.summary) out.push(String(d.summary));
+    return Array.from(new Set(out)).slice(0, 8);
+  }
+
+  // How the score was worked out, line by line (the hover text).
+  function explain(d) {
+    if (!d) return [];
+    const b = breakdown(d.criteria);
+    const lines = [];
+    if (!b.rows.length) {
+      lines.push("The fit check found no scored criteria to rate, so the advice rests on the requirements and gaps below.");
+    } else {
+      lines.push(`Each of the buyer's scored criteria is rated on the evidence in your company data: strong counts in full, partial counts half, none counts zero, weighted by ${b.weighted ? "the buyer's marks" : "equal shares (the buyer gives no weights)"}.`);
+      b.rows.slice(0, 10).forEach((r) => lines.push(`${r.criterion} (${pct(r.share)}): ${r.rating || "not rated"} → ${pts(r.earned)} of ${pts(r.share)}`));
+      if (b.rows.length > 10) lines.push(`…and ${b.rows.length - 10} more`);
+    }
+    const c = compliance(d.mandatory);
+    if (c.total) lines.push(`Pass/fail: ${c.met.length} met, ${c.unclear.length} not shown, ${c.notMet.length} not met.`);
+    lines.push("As a guide: 65 or more = bid, 35 to 64 = bid with a partner, under 35 = do not bid. A pass/fail requirement not met is a no-bid whatever the score.");
+    return lines;
+  }
+
+  function scoreOf(d) {
+    if (!d) return null;
+    if (d.fit_score != null && Number.isFinite(Number(d.fit_score))) return Math.round(Number(d.fit_score));
+    return breakdown(d.criteria).score;
+  }
+
+  function tone(score, verdict) {
+    if (verdict === "No-bid" || (score != null && score < 35)) return "low";
+    if (verdict === "Bid with partner" || (score != null && score < 65)) return "mid";
+    return "high";
+  }
+
+  // "38/100" with the explanation on hover, focus or tap.
+  function badge(d, opts) {
+    const s = scoreOf(d);
+    if (s == null) return "";
+    const o = opts || {};
+    const lines = explain(d);
+    const id = "svTip" + Math.random().toString(36).slice(2, 8);
+    return `<span class="sv-score sv-score--${tone(s, d.verdict)}${o.large ? " sv-score--large" : ""}" tabindex="0" role="button" aria-describedby="${id}">`
+      + `<span class="sv-score__n">${s}</span><span class="sv-score__of">/100</span><span class="sv-score__i" aria-hidden="true">ⓘ</span>`
+      + `<span class="sv-tip" role="tooltip" id="${id}"><strong>How ${s}/100 was worked out</strong>${lines.map((l) => `<span class="sv-tip__l">${esc(l)}</span>`).join("")}</span></span>`;
+  }
+
+  // The full "Do not bid" explanation (dialogs and cards): verdict, score, reasons, then the workings.
+  const tight = (h) => h.replace(/>\s+</g, "><").replace(/\n\s*/g, " ");
+
+  function adviceHtml(d) {
+    return tight(adviceHtmlRaw(d));
+  }
+  function adviceHtmlRaw(d) {
+    if (!d || !d.verdict) return "";
+    const why = reasons(d);
+    const lines = explain(d);
+    const t = tone(scoreOf(d), d.verdict);
+    return `<div class="sv-advice sv-advice--${t}">
+      <div class="sv-advice__head"><span class="sv-advice__verdict">${d.verdict === "No-bid" ? "Advice: do not bid" : "Advice: " + esc(d.verdict)}</span>${badge(d, { large: true })}</div>
+      ${why.length ? `<div class="sv-advice__why"><strong>Why</strong><ul>${why.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div>` : ""}
+      ${lines.length ? `<details class="sv-advice__how"><summary>How the score was worked out</summary><ul>${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>` : ""}
+    </div>`;
+  }
+
+  function bar(share, earned) {
+    const w = Math.max(0, Math.min(100, share));
+    const e = earned == null ? null : Math.max(0, Math.min(w, earned));
+    return `<span class="sv-bar" aria-hidden="true"><span class="sv-bar__w" style="width:${w}%"></span>${e == null ? "" : `<span class="sv-bar__e" style="width:${e}%"></span>`}</span>`;
+  }
+
+  // The scoring criteria section. opts: {criteria, decision, split, title, emptyNote, actionHtml}
+  function section(opts) {
+    const o = opts || {};
+    const d = o.decision || null;
+    const useDecision = d && Array.isArray(d.criteria) && d.criteria.length;
+    let src = useDecision ? d.criteria : o.criteria;
+    if (useDecision && Array.isArray(o.criteria) && o.criteria.length) {
+      // the fit check gives no categories: take the Summary's category for the same criterion
+      const key = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+      const cats = o.criteria.filter((c) => c && c.category).map((c) => [key(c.criterion || c.name), c.category]);
+      src = src.map((c) => {
+        if (c.category) return c;
+        const k = key(c.criterion);
+        const hit = cats.find(([n]) => n && (k === n || k.startsWith(n) || n.startsWith(k)));
+        return hit ? Object.assign({}, c, { category: hit[1] }) : c;
+      });
+    }
+    const b = breakdown(src);
+    if (!b.rows.length && !o.emptyNote) return "";
+    const head = `<div class="sv-head"><h3 class="sv-title">${esc(o.title || "Scoring criteria")}</h3>${useDecision ? badge(d) : ""}</div>`;
+    if (!b.rows.length) {
+      return `<div class="sv-card">${head}<p class="sv-note">${esc(o.emptyNote)}</p>${o.actionHtml || ""}</div>`;
+    }
+    const rated = b.rated > 0;
+    const statedNote = b.weighted
+      ? (Math.abs(b.statedTotal - 100) > 1 ? ` The weights given add up to ${pts(b.statedTotal)}, so they are shown as shares of 100.` : "")
+      : " The documents give no weights, so each criterion is shown as an equal share.";
+    const split = o.split ? `<p class="sv-split">${esc(o.split)}</p>` : "";
+    const groups = b.groups.length > 1 || !rated ? `<div class="sv-groups">${b.groups.map((g) => `<div class="sv-group">
+        <div class="sv-group__top"><span class="sv-group__name">${esc(g.name)}</span><span class="sv-group__pct">${b.weighted || b.rows.length > 1 ? pct(g.share) : ""}</span></div>
+        ${bar(g.share, g.rated === g.rows.length && rated ? g.earned : null)}
+        ${rated && g.rated === g.rows.length ? `<div class="sv-group__sub">likely ${pts(g.earned)} of ${pts(g.share)} marks</div>` : ""}</div>`).join("")}</div>` : "";
+    const table = `<table class="sv-table"><thead><tr><th>Criterion</th><th>Weight</th>${rated ? "<th>Your evidence</th><th>Likely marks</th>" : "<th>Area</th>"}</tr></thead><tbody>
+      ${b.rows.map((r) => `<tr class="${r.rating ? "sv-r--" + r.rating : ""}"><td><div class="sv-crit">${esc(r.criterion)}</div>${r.evidence && rated ? `<div class="sv-ev">${esc(r.evidence)}</div>` : ""}</td>
+        <td class="sv-num">${r.weight != null ? pct(r.weight) : b.weighted ? "not stated" : pct(r.share)}</td>
+        ${rated ? `<td><span class="sv-pill sv-pill--${esc(r.rating || "none")}">${esc(RATING_LABEL[r.rating] || "Not rated")}</span></td><td class="sv-num">${pts(r.earned)} / ${pts(r.share)}</td>`
+          : `<td>${esc(r.group)}</td>`}</tr>`).join("")}</tbody></table>`;
+    let sw = "";
+    if (rated) {
+      const li = (r, good) => `<li><strong>${esc(r.criterion)}</strong> <span class="sv-muted">(${pct(r.share)} of the marks)</span>: ${good
+        ? (r.rating === "strong" ? "you can show direct evidence, so expect most of these marks" : "related evidence only; add a case study to lift it")
+        : (r.rating === "none" ? `nothing in your data, so up to ${pts(r.lost)} marks are at risk` : `partial evidence, about ${pts(r.lost)} marks at risk`)}</li>`;
+      sw = `<div class="sv-sw">
+        <div class="sv-sw__col sv-sw__col--good"><div class="sv-sw__t">Strongest</div>${b.strongest.length ? `<ul>${b.strongest.map((r) => li(r, true)).join("")}</ul>` : `<p class="sv-muted">No criterion has evidence in your company data yet.</p>`}</div>
+        <div class="sv-sw__col sv-sw__col--bad"><div class="sv-sw__t">Weakest (most marks at risk)</div>${b.weakest.length ? `<ul>${b.weakest.map((r) => li(r, false)).join("")}</ul>` : `<p class="sv-muted">Nothing: every criterion has strong evidence.</p>`}</div></div>`;
+    }
+    let comp = "";
+    if (useDecision) {
+      const c = compliance(d.mandatory);
+      if (c.total) {
+        const all = c.met.length === c.total;
+        const cls = c.notMet.length ? "bad" : all ? "good" : "warn";
+        const msg = c.notMet.length
+          ? `${c.notMet.length} not met: a fail on a pass/fail requirement usually excludes the bid before any marks are given.`
+          : all ? "All met: you clear the compliance gate, so every mark above is open to you."
+            : `${c.unclear.length} not shown in your company data. Add the evidence (certificate, policy, insurance) to Company profiles, or the bid may fail at this gate.`;
+        comp = `<div class="sv-comp sv-comp--${cls}"><div class="sv-comp__t">Compliance (pass/fail): ${c.met.length} of ${c.total} met</div><p>${esc(msg)}</p>
+          ${c.notMet.length || c.unclear.length ? `<ul>${c.notMet.map((m) => `<li>✗ ${esc(m.requirement)}${m.note ? ` <span class="sv-muted">(${esc(m.note)})</span>` : ""}</li>`).join("")}${c.unclear.map((m) => `<li>? ${esc(m.requirement)}${m.note ? ` <span class="sv-muted">(${esc(m.note)})</span>` : ""}</li>`).join("")}</ul>` : ""}</div>`;
+      }
+    }
+    const foot = rated
+      ? `<p class="sv-note">Likely marks are an estimate from the evidence in your company data, not the buyer's marking. They show where to spend your writing time.${statedNote}</p>`
+      : `<p class="sv-note">${esc(o.unratedNote || "Weights as the buyer's documents give them.")}${statedNote}</p>`;
+    return tight(`<div class="sv-card">${head}${split}${groups}${table}${sw}${comp}${foot}${o.actionHtml || ""}</div>`);
+  }
+
+  const CSS = `
+.sv-card{border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px;margin:0 0 16px;background:#fff}
+.sv-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.sv-title{margin:0;font-size:15px;flex:1}
+.sv-split{margin:0 0 8px;font-size:13px;font-weight:600;color:#334155}
+.sv-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:8px 0 12px}
+.sv-group{border:1px solid #eef2f7;border-radius:10px;padding:8px 10px;background:#f8fafc}
+.sv-group__top{display:flex;justify-content:space-between;gap:6px;font-size:12.5px;font-weight:600}
+.sv-group__pct{font-variant-numeric:tabular-nums;font-size:15px;font-weight:700}
+.sv-group__sub{font-size:11.5px;color:#475569;margin-top:4px}
+.sv-bar{position:relative;display:block;height:8px;border-radius:4px;background:#e2e8f0;margin-top:6px;overflow:hidden}
+.sv-bar__w{position:absolute;inset:0 auto 0 0;background:#cbd5e1}
+.sv-bar__e{position:absolute;inset:0 auto 0 0;background:#16a34a}
+.sv-table{width:100%;border-collapse:collapse;font-size:12.5px}
+.sv-table th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#64748b;border-bottom:1px solid #e2e8f0;padding:6px}
+.sv-table td{border-bottom:1px solid #f1f5f9;padding:7px 6px;vertical-align:top}
+.sv-num{white-space:nowrap;font-variant-numeric:tabular-nums}
+.sv-crit{font-weight:600}
+.sv-ev{color:#64748b;font-size:11.5px;margin-top:2px}
+.sv-pill{display:inline-block;border-radius:999px;padding:1px 8px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.sv-pill--strong{background:#dcfce7;color:#166534}.sv-pill--partial{background:#fef3c7;color:#92400e}.sv-pill--none{background:#fee2e2;color:#991b1b}
+.sv-sw{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.sv-sw__col{border-radius:10px;padding:8px 12px;font-size:12.5px}
+.sv-sw__col ul{margin:4px 0 0;padding-left:18px}
+.sv-sw__col--good{background:#f0fdf4;border:1px solid #bbf7d0}
+.sv-sw__col--bad{background:#fef2f2;border:1px solid #fecaca}
+.sv-sw__t{font-weight:700;font-size:12.5px}
+.sv-comp{margin-top:12px;border-radius:10px;padding:8px 12px;font-size:12.5px}
+.sv-comp p{margin:2px 0}
+.sv-comp ul{margin:4px 0 0;padding-left:18px;list-style:none}
+.sv-comp__t{font-weight:700}
+.sv-comp--good{background:#f0fdf4;border:1px solid #bbf7d0}
+.sv-comp--warn{background:#fffbeb;border:1px solid #fde68a}
+.sv-comp--bad{background:#fef2f2;border:1px solid #fecaca}
+.sv-muted{color:#64748b}
+.sv-note{font-size:11.5px;color:#64748b;margin:10px 0 0}
+.sv-score{position:relative;display:inline-flex;align-items:baseline;gap:1px;border-radius:999px;padding:2px 9px;font-weight:700;font-size:13px;cursor:help;outline-offset:2px;white-space:nowrap}
+.sv-score--large{font-size:17px;padding:3px 12px}
+.sv-score__of{font-size:.75em;opacity:.75}
+.sv-score__i{font-size:.75em;margin-left:4px;opacity:.7}
+.sv-score--low{background:#fee2e2;color:#991b1b}.sv-score--mid{background:#fef3c7;color:#92400e}.sv-score--high{background:#dcfce7;color:#166534}
+.sv-tip{display:none;position:absolute;z-index:2147483600;top:calc(100% + 6px);left:0;width:min(360px,80vw);background:#0f172a;color:#f8fafc;border-radius:8px;padding:10px 12px;font-size:12px;font-weight:400;line-height:1.45;white-space:normal;text-align:left;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.sv-tip strong{display:block;margin-bottom:4px;font-size:12.5px}
+.sv-tip__l{display:block;margin-top:3px}
+.sv-score:hover .sv-tip,.sv-score:focus .sv-tip,.sv-score:focus-within .sv-tip{display:block}
+.sv-advice{border-radius:10px;padding:10px 12px;margin:0 0 12px;text-align:left}
+.sv-advice--low{background:#fef2f2;border:1px solid #fecaca}
+.sv-advice--mid{background:#fffbeb;border:1px solid #fde68a}
+.sv-advice--high{background:#f0fdf4;border:1px solid #bbf7d0}
+.sv-advice__head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.sv-advice__verdict{font-weight:800;font-size:15px}
+.sv-advice--low .sv-advice__verdict{color:#991b1b}
+.sv-advice__why{margin-top:8px;font-size:13px}
+.sv-advice__why ul,.sv-advice__how ul{margin:4px 0 0;padding-left:18px}
+.sv-advice__why li{margin-bottom:3px}
+.sv-advice__how{margin-top:6px;font-size:12px}
+.sv-advice__how summary{cursor:pointer;font-weight:600}
+@media (max-width:640px){.sv-sw{grid-template-columns:1fr}.sv-table th:nth-child(2),.sv-table td:nth-child(2){display:none}}
+[data-theme="dark"] .sv-card{background:#0f172a;border-color:#334155}
+[data-theme="dark"] .sv-group{background:#1e293b;border-color:#334155}`;
+
+  function placeTip(e) {
+    const sc = e.target && e.target.closest && e.target.closest(".sv-score");
+    if (!sc) return;
+    const tip = sc.querySelector(".sv-tip");
+    if (!tip) return;
+    const r = sc.getBoundingClientRect();
+    const w = Math.min(360, window.innerWidth - 16);
+    tip.style.position = "fixed";
+    tip.style.width = w + "px";
+    tip.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + "px";
+    tip.style.top = (r.bottom + 6) + "px";
+    requestAnimationFrame(() => {
+      const h = tip.offsetHeight;
+      if (r.bottom + 6 + h > window.innerHeight - 8 && r.top - 6 - h > 8) tip.style.top = (r.top - 6 - h) + "px";
+    });
+  }
+
+  function injectCss() {
+    if (typeof document === "undefined" || document.getElementById("svCss")) return;
+    const st = document.createElement("style");
+    st.id = "svCss";
+    st.textContent = CSS;
+    document.head.appendChild(st);
+    document.addEventListener("mouseover", placeTip);
+    document.addEventListener("focusin", placeTip);
+  }
+
+  const api = { normalise, category, breakdown, compliance, reasons, explain, scoreOf, badge, adviceHtml, section, injectCss, esc };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  if (root) {
+    root.ScoringView = api;
+    if (typeof document !== "undefined") {
+      if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", injectCss);
+      else injectCss();
+    }
+  }
+})(typeof window !== "undefined" ? window : null);
