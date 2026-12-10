@@ -524,3 +524,26 @@ def cost_conflicts(questions: list[dict], packs: list[str], documents: list[dict
         o.pop("_pair", None)
         o.pop("_items", None)
     return out
+
+
+# 10 Dec live test: a question read "an permitted channel". "an" before a word that starts with a consonant sound is "a".
+# Words with a silent h ("an hour") and capitals read letter by letter ("an NHS trust", "an SME") keep "an".
+_AN_BEFORE = re.compile(r"\b([Aa])n\s+([A-Za-z][\w-]*)")
+_SILENT_H = ("hour", "honest", "honour", "honor", "heir")
+
+
+def _a_or_an(m: "re.Match") -> str:
+    a, word = m.group(1), m.group(2)
+    low = word.lower()
+    if low[0] in "aeiou" or low.startswith(_SILENT_H) or (word.isupper() and len(word) > 1) or len(word) == 1:
+        return m.group(0)
+    return f"{a} {word}"
+
+
+def fix_articles(questions: list[dict]) -> list[dict]:
+    """'an permitted channel' reads 'a permitted channel' in the question and its reason."""
+    for q in questions:
+        for k in ("question", "reason", "why"):
+            if isinstance(q.get(k), str):
+                q[k] = _AN_BEFORE.sub(_a_or_an, q[k])
+    return questions

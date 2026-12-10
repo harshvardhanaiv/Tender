@@ -12114,6 +12114,7 @@ async function openSummaryModal(row, isRefresh = false, opts = {}) {
     $("modalBody").innerHTML = (data.note ? `<div class="notice notice--info" style="margin:0 0 10px;padding:8px 12px;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px">${esc(data.note)}</div>` : "")
       + renderSummary((window._lastSummaryData = data.summary), activeRow);
     window._lastSummaryCompany = String(data.company || "").trim();
+    markSummaryCompany();
     // 8 Dec re-test T3: after a live run the Re-run button (with its cost) is offered, as on a Summary reopened from History.
     // A Summary with empty sections is re-run free.
     const reSum = $("btnReRunSummary");
@@ -12141,6 +12142,24 @@ function summaryIncomplete(s) {
   if (Array.isArray(s.incomplete) && s.incomplete.length) return true;
   return ["scope_of_work", "eligibility"].some(k => Array.isArray(s[k]) && s[k].length === 1 && /^refer to tender documentation/i.test(String(s[k][0])));
 }
+// 10 Dec live test: a deadline from the notice showed raw ("2027-01-22T12:00:00+00:00"). An ISO date reads as
+// "22 Jan 2027, 12:00" (UK time); any other text is shown as the documents give it.
+function readableDeadline(v) {
+  const t = String(v == null ? "" : v).trim();
+  const m = t.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/);
+  if (!m) return t;
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  if (!m[4]) return `${Number(m[3])} ${months[Number(m[2]) - 1]} ${m[1]}`;
+  const d = new Date(m[6] ? t.replace(" ", "T") : `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00Z`);
+  if (isNaN(d)) return t;
+  try {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short",
+      year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d).map((p) => [p.type, p.value]));
+    return `${parts.day} ${parts.month} ${parts.year}, ${parts.hour}:${parts.minute}`;
+  } catch (e) {
+    return `${Number(m[3])} ${months[Number(m[2]) - 1]} ${m[1]}, ${m[4]}:${m[5]}`;
+  }
+}
 function renderSummary(s, row) {
   // 8 Dec UI refresh: the same layout as Clarifications. The key facts and the overview first, then the detail.
   let html = getDeadlinePassedBannerHtml(row);
@@ -12148,8 +12167,8 @@ function renderSummary(s, row) {
   const kv = (k, v) => `<div class="ws-kv"><div class="ws-kv__k">${k}</div><div class="ws-kv__v">${esc(v || "—")}</div></div>`;
   html += `<div class="ws-overview">
     <div class="ws-overview__grid">
-      ${kv("Tender deadline", kd.submission || (row && row.submission_deadline) || "")}
-      ${kv("Clarification deadline", kd.clarification || "")}
+      ${kv("Tender deadline", readableDeadline(kd.submission || (row && row.submission_deadline) || ""))}
+      ${kv("Clarification deadline", readableDeadline(kd.clarification || ""))}
       ${kv("Contract duration", kd.duration || "")}
       ${kv("Estimated value", s.estimated_value || "")}
     </div>
@@ -12825,7 +12844,8 @@ function clarOverviewHtml(a, windowHtml) {
     by("medium") ? `<span class="ws-stat">${by("medium")} Medium</span>` : "",
     cov ? `<span class="ws-stat">${esc(cov)}</span>` : "",
     missing ? `<span class="ws-stat ws-stat--warn">Partial: ${missing} document${missing === 1 ? "" : "s"} missing</span>`
-      : (a.pack_status === "complete" ? `<span class="ws-stat ws-stat--ok">All referenced documents read</span>` : ""),
+      : (a.pack_status === "complete" && !a.notice_only ? `<span class="ws-stat ws-stat--ok">All referenced documents read</span>`
+        : (a.notice_only ? `<span class="ws-stat ws-stat--warn">Notice only: the tender documents were not read</span>` : "")),
   ].filter(Boolean).join("");
   return `<div class="ws-overview">
     <div class="ws-overview__stats">${chips}</div>
@@ -13368,6 +13388,7 @@ function analysisMadeForOther() {
 function markAnalysisCompany() {
   const body = $("modalBody");
   if (!body) return;
+  if (body.querySelector(_CLAR_EXPORT_SEL) && _analyseRow && state.lastAnalysis) noteTenderWork(_analyseRow, "analysis", state.lastAnalysis._company);
   // N4 (9 Dec evening): only with clarification questions on screen, never on the Summary tab
   const other = body.querySelector(_CLAR_EXPORT_SEL) ? analysisMadeForOther() : "";
   let note = $("clarCompanyStale");
@@ -13383,6 +13404,37 @@ function markAnalysisCompany() {
     body.prepend(note);
   }
   note.textContent = `These questions were written for ${other}, not ${now}${signed ? `, and the email names ${other}` : ""}. To use them for ${now}, re-run the analysis with ${now} selected.`;
+}
+// 10 Dec live test (C.4, D.5, F.4): after "Change company" the other company's Summary stayed on screen under the new
+// company's name. It stays readable (it is saved in History), but says whose it is and offers the run for the tender's company.
+function summaryMadeForOther() {
+  const body = $("modalBody");
+  if (!body || !body.querySelector(".ws-overview")) return "";
+  const made = String(window._lastSummaryCompany || "").trim();
+  const now = _analyseRow && typeof summaryRunCompany === "function" ? summaryRunCompany(_analyseRow) : "";
+  if (!made || !now) return "";
+  return companyNameKey(made) === companyNameKey(now) ? "" : made;
+}
+function markSummaryCompany() {
+  const body = $("modalBody");
+  if (!body) return;
+  if (body.querySelector(".ws-overview") && _analyseRow) noteTenderWork(_analyseRow, "summary", window._lastSummaryCompany);
+  const other = summaryMadeForOther();
+  let note = $("summaryCompanyStale");
+  body.classList.toggle("summary-other-company", !!other);
+  if (!other) { note?.remove(); return; }
+  const now = summaryRunCompany(_analyseRow);
+  if (!note) {
+    note = document.createElement("div");
+    note.id = "summaryCompanyStale";
+    note.className = "clar-company-stale";
+    note.setAttribute("role", "alert");
+    body.prepend(note);
+  }
+  const cost = typeof creditCostText === "function" ? creditCostText("summary") : "";
+  note.innerHTML = `This Summary was made for <strong>${esc(other)}</strong>. This tender is now bid as <strong>${esc(now)}</strong>, `
+    + `so nothing below is for ${esc(now)}. <button type="button" class="btn btn--small btn--summary" data-summary-rerun>Run Summary for ${esc(now)}${cost ? ` (${esc(cost)})` : ""}</button>`;
+  note.querySelector("[data-summary-rerun]").onclick = () => openSummaryModal(_analyseRow, true);
 }
 const _CLAR_EXPORT_SEL = "#btnCopyQuestionnaire, #btnDownloadQuestionnaire, #btnCopyAssumptions, #btnClarMailto, #btnClarMarkSent, [data-clar-copy], [data-clar-mark-sent], [data-clar-copy-portal], a[href*='/clarification-log']";
 // M2 (9 Dec), softened 9 Dec re-test: copying was blocked outright (greyed buttons and an error) when the run was made
@@ -15201,6 +15253,7 @@ function openBidModal(row) {
   }
   _bidRow = row;
   _lastProposal = null;
+  loadTenderWork(row);
   // (the company chosen for this tender before is restored below)
   // Opening another tender must not show the last tender's Answer plan, learned style or Bid plan questions.
   _lastStyleData = null;
@@ -19888,6 +19941,59 @@ $("btnStopBidAssistant")?.addEventListener("click", (e) => {
   e.preventDefault();
   stopTask();
 });
+// 10 Dec live test (D.4): the Bid response tab asked only when a bid draft was on screen, so a tender with a Summary or
+// Clarifications for one company switched to another with no question. The tender's latest Summary and Clarifications are
+// known here (from this visit, or read from History when the tab opens), and the same question as on the other tabs is asked.
+function tenderWorkMap() { return (state._tenderWork = state._tenderWork || {}); }
+function noteTenderWork(row, type, company) {
+  const key = row && rowKey(row);
+  const c = String(company || "").trim();
+  if (!key || !c) return;
+  (tenderWorkMap()[key] = tenderWorkMap()[key] || {})[type] = c;
+}
+async function loadTenderWork(row) {
+  if (!row || !row.source || !row.resource_id || typeof savedRecordIds !== "function") return;
+  const key = rowKey(row);
+  try {
+    let items = [];
+    for (const [src, id] of savedRecordIds(row)) {
+      const q = `source=${encodeURIComponent(src)}&resource_id=${encodeURIComponent(id)}`;
+      const list = await (await fetch(`/api/analyses/history?${q}`)).json();
+      items = items.concat((list && list.ok && list.history) || []);
+    }
+    items.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
+    const have = tenderWorkMap()[key] || {};
+    ["summary", "analysis"].forEach((type) => {
+      const hit = items.find((h) => h.type === type && String(h.company || "").trim());
+      if (hit && !have[type]) have[type] = String(hit.company).trim();
+    });
+    tenderWorkMap()[key] = have;
+  } catch (e) { /* no question is asked; the tabs still mark work made for another company */ }
+}
+function tenderWorkForOther(key, newName) {
+  const w = tenderWorkMap()[key] || {};
+  const other = [["summary", "Summary"], ["analysis", "Clarifications"]]
+    .filter(([t]) => w[t] && companyNameKey(w[t]) !== companyNameKey(newName));
+  if (!other.length) return null;
+  return { company: w[other[0][0]], what: other.map(([, label]) => label).join(" and ") };
+}
+function confirmedTenderWorkChange(select, val, key) {
+  const nameOf = (id) => (state.companyProfiles || []).find((p) => String(p.id) === String(id))?.name || "the other company";
+  const other = tenderWorkForOther(key, nameOf(val));
+  if (!other) return true;
+  if (select.dataset.confirmed === String(val)) { delete select.dataset.confirmed; return true; }
+  const prev = rememberedBidProfile(key);
+  if (prev) select.value = prev;
+  window.showConfirm(`This tender's ${other.what} ${other.what.includes(" and ") ? "were" : "was"} made for ${other.company}. `
+    + `Change this tender to ${nameOf(val)}? What was made for ${other.company} stays in History; run it again to get it for ${nameOf(val)}.`,
+  "Change company", { okText: "Change company", cancelText: "Keep current company" }).then((ok) => {
+    if (!ok || !_bidRow || rowKey(_bidRow) !== key) return;
+    select.value = String(val);
+    select.dataset.confirmed = String(val);
+    select.dispatchEvent(new Event("change"));
+  });
+  return false;
+}
 // True when the company of this bid may change now. Otherwise the picker goes back, and the change is made (or not) after
 // the reader has answered.
 function confirmedBidCompanyChange(select, val) {
@@ -19895,7 +20001,7 @@ function confirmedBidCompanyChange(select, val) {
   const prev = rememberedBidProfile(key);
   if (!prev || prev === String(val)) return true;
   const running = state.tasks.some((t) => t.id === "proposal-" + key && t.status === "running");
-  if (!running && !_lastProposal) return true;
+  if (!running && !_lastProposal) return confirmedTenderWorkChange(select, val, key);
   if (select.dataset.confirmed === String(val)) { delete select.dataset.confirmed; return true; }
   select.value = prev;
   const nameOf = (id) => (state.companyProfiles || []).find((p) => String(p.id) === String(id))?.name || "the other company";
@@ -20010,14 +20116,13 @@ $("analyseCompanyProfileSelect")?.addEventListener("change", (e) => {
     return;
   }
   if (val !== undefined && val !== "") {
-    // Route through the shared handler so the AI fit score (cached per-tender
-    // only, not per-profile) gets cleared and recomputed for the newly
-    // selected company instead of silently showing the old profile's score.
-    handleCompanyProfileSelectionChange(val, { makeDefault: false });
+    // 10 Dec live test: the tender's company is a choice for this tender only. It went through the search bar's handler,
+    // so after closing the tender the search said "Searching as" the tender's company and re-ranked the results.
     syncAnalyseCompanyNameInput();
     const bidSelect = $("bidCompanyProfileSelect");
-    if (bidSelect) bidSelect.value = String(val);
+    if (bidSelect && bidSelect.value !== String(val)) { if (typeof setBidProfile === "function") setBidProfile(val); else bidSelect.value = String(val); }
     markAnalysisCompany();
+    markSummaryCompany();
   }
 });
 $("bidTenderFiles")?.addEventListener("change", handleBidFileSelect);
@@ -22669,13 +22774,17 @@ function populateHistoryCompanyFilter() {
   const sorted = Array.from(companies).sort((a, b) => a.localeCompare(b));
   const hasNoCompany = (state.historyItems || []).some(item => !item.company || !item.company.trim());
 
-  let html = '<option value="all">🏢 All Companies</option>';
+  // each option shows its number of runs, and they add up to the "All Companies" number (10 Dec live test G.2)
+  const runs = new Map();
+  (state.historyItems || []).forEach(item => { const k = String(item.company || "").trim().toLowerCase(); runs.set(k, (runs.get(k) || 0) + 1); });
+  const n = (k) => ` (${runs.get(k) || 0})`;
+  let html = `<option value="all">🏢 All Companies (${(state.historyItems || []).length})</option>`;
   sorted.forEach(c => {
     const isDef = (defName && c.toLowerCase() === defName.toLowerCase());
-    html += `<option value="${esc(c)}">${esc(c)}${isDef ? " (Default)" : ""}</option>`;
+    html += `<option value="${esc(c)}">${esc(c)}${isDef ? " (Default)" : ""}${n(c.toLowerCase())}</option>`;
   });
   if (hasNoCompany) {
-    html += '<option value="__none__">📋 General / No Company</option>';
+    html += `<option value="__none__">📋 General / No Company${n("")}</option>`;
   }
 
   sel.innerHTML = html;
@@ -22835,7 +22944,8 @@ function renderHistoryList() {
 
   const groups = groupHistoryRuns(filtered);
   if (countLabel) {
-    countLabel.textContent = `${groups.length} ${groups.length === 1 ? 'item' : 'items'}` + (groups.length < filtered.length ? ` (${filtered.length} runs)` : "");
+    // one wording for every filter, so the counts can be compared: "12 tenders · 21 runs"
+    countLabel.textContent = `${groups.length} ${groups.length === 1 ? 'item' : 'items'} · ${filtered.length} ${filtered.length === 1 ? 'run' : 'runs'}`;
   }
 
   if (filtered.length === 0) {
@@ -22951,7 +23061,9 @@ function historyCompanyMatches(item) {
   if (!want || want === "all") return true;
   const c = String(item.company || "").toLowerCase().trim();
   if (want === "__none__") return !c;
-  return !c || c === String(want).toLowerCase().trim();
+  // 10 Dec live test (G.2): runs with no company were counted under every company, so the companies' counts added up to
+  // more than "All companies". They are listed under "General / No Company" only.
+  return c === String(want).toLowerCase().trim();
 }
 
 function updateHistoryPillCounts() {
@@ -23006,13 +23118,12 @@ function adoptTenderCompany(row, companyName) {
   const name = String(companyName || "").trim().toLowerCase();
   // 8 Dec re-test T9: a run reopened from History shows the company it was made for (a Windows Etc run showed Solitaire,
   // the company last used on the Bid response, so a Re-run would have quietly run as the other company)
+  // 10 Dec live test (G.3): opening a saved run also changed the tender's company, with no question. Now only a tender
+  // with no company yet takes the run's company; otherwise the run is shown marked as made for its own company
+  // (markSummaryCompany / markAnalysisCompany), and the tender keeps its company.
   if (name) {
     const hit = (state.companyProfiles || []).find((p) => String(p.name || "").trim().toLowerCase() === name);
-    const before = rememberedBidProfile(key);
-    if (hit && String(before || "") !== String(hit.id)) {
-      rememberBidProfile(key, hit.id);
-      if (before && typeof showToast === "function") showToast(`This run was made for ${hit.name}: shown with that company.`, "info");
-    }
+    if (hit && !rememberedBidProfile(key)) rememberBidProfile(key, hit.id);
   }
   if (typeof populateCompanyProfileDropdown === "function") populateCompanyProfileDropdown();
   if (typeof syncAnalyseCompanyNameInput === "function") syncAnalyseCompanyNameInput();
@@ -23093,8 +23204,9 @@ async function loadHistoryItem(id) {
         };
       }
       $("analyseModal").classList.remove("hidden");
-      $("modalBody").innerHTML = renderSummary((window._lastSummaryData = d.analysis_json), _analyseRow);
       window._lastSummaryCompany = String(d.company || "").trim();
+      $("modalBody").innerHTML = renderSummary((window._lastSummaryData = d.analysis_json), _analyseRow);
+      markSummaryCompany();
     } else if (d.type === "proposal") {
       _bidRow = { title: d.tender_title, source: d.source, resource_id: d.resource_id, company: d.company };
       const rkey = rowKey(_bidRow);

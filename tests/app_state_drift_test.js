@@ -325,7 +325,9 @@ test("every picker outside the filter bar asks for makeDefault: false", () => {
   // Release 5 (QA new defect 5): the bid picker is for THIS bid and no longer routes through the shared handler.
   // Release 7 re-test: a filter on History only filters History and no longer calls the shared handler.
   // Client feedback R3.1/R3.8: the Answer Bank's company box only chooses whose answers are listed, and no longer calls it either.
-  assert.equal(callers.length - keepsDefault.length, 2, "analysis and buyer recommendations each pass makeDefault: false");
+  // 10 Dec live test (B.4): the tender's company on Summary/Clarifications no longer calls it either, so it cannot change
+  // the search company. Only buyer recommendations pass makeDefault: false now.
+  assert.equal(callers.length - keepsDefault.length, 1, "buyer recommendations pass makeDefault: false");
 });
 
 test("saving a profile auto-selects it only when it is becoming the default", () => {

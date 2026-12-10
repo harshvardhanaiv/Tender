@@ -58,11 +58,11 @@ test("F4 + 8 Dec T9: History reopens a run with its own company; the search bar'
     { companyProfiles: [{ id: 229, name: "Windows Etc Ltd" }, { id: 230, name: "Solitaire Group Limited" }] }, () => {}, () => {});
   run({ k: "a" }, "windows etc ltd");
   assert.equal(remembered.a, "229", "a tender with no choice takes the run's company");
-  // 8 Dec re-test T9: a run reopened from History shows the company it was made for, not the one last used on the tender
-  // (a Windows Etc Clarifications run showed Solitaire, so a Re-run would have run as the other company)
+  // 10 Dec live test (G.3) replaces 8 Dec T9: opening a saved run changed the tender's company with no question. The tender
+  // keeps its company; the run is marked as made for its own company and a Re-run says which company it runs for.
   remembered.b = "230";
   run({ k: "b" }, "Windows Etc Ltd");
-  assert.equal(remembered.b, "229", "the run's own company is shown");
+  assert.equal(remembered.b, "230", "the tender keeps its company");
   run({ k: "c" }, "");
   assert.equal(remembered.c, undefined, "a run with no company leaves the tender's choice alone");
 });
