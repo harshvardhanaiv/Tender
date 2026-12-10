@@ -23,6 +23,17 @@ def response_status(result) -> int:
         return 200
 
 
+def _ref() -> str:
+    """The tender a charge is for, so Billing & credits can list it (N9, 9 Dec evening)."""
+    try:
+        body = request.get_json(silent=True) or {}
+        t = body.get("tender") if isinstance(body.get("tender"), dict) else {}
+        title = str(t.get("title") or body.get("title") or body.get("tender_title") or "").strip()
+        return title[:250]
+    except Exception:
+        return ""
+
+
 def require_credits(cost: int, reason: str, get_db_connection, skip_if=None):
     """Deduct credits before handler; refund on 5xx failure.
 
@@ -60,7 +71,8 @@ def require_credits(cost: int, reason: str, get_db_connection, skip_if=None):
             deducted = False
             try:
                 if not skip_charge:
-                    consume_credits(conn, username, cost, reason)
+                    ref = _ref()
+                    consume_credits(conn, username, cost, reason, ref)
                     deducted = True
                 conn.close()
                 result = fn(*args, **kwargs)
@@ -69,7 +81,7 @@ def require_credits(cost: int, reason: str, get_db_connection, skip_if=None):
                 if deducted and response_status(result) >= 500:
                     try:
                         rconn = get_db_connection()
-                        refund_credits(rconn, username, cost, f"refund_{reason}")
+                        refund_credits(rconn, username, cost, f"refund_{reason}", _ref())
                         rconn.close()
                     except Exception:
                         pass
@@ -97,7 +109,7 @@ def require_credits(cost: int, reason: str, get_db_connection, skip_if=None):
                 if deducted:
                     try:
                         rconn = get_db_connection()
-                        refund_credits(rconn, username, cost, f"refund_{reason}")
+                        refund_credits(rconn, username, cost, f"refund_{reason}", _ref())
                         rconn.close()
                     except Exception:
                         pass

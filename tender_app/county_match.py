@@ -182,18 +182,72 @@ def buyer_counties(place: dict[str, Any]) -> list[str]:
     return list(place.get("buyer") or []) or (list(place.get("own") or []) if place.get("public") else [])
 
 
+_ADDRESS_FIELDS = ("buyer_address", "address", "contact_address", "buyer_town", "buyer_city", "delivery_address",
+                   "place_of_performance", "nuts", "nuts_code", "description")
+
+
+def postcode_counties(row: dict[str, Any]) -> list[str]:
+    """S2: a UK postcode anywhere on the notice (the buyer's address in the description, a delivery address)."""
+    found: list[str] = []
+    for k in _ADDRESS_FIELDS:
+        text = str(row.get(k) or "").upper()
+        if not text:
+            continue
+        for area, district in _POSTCODE.findall(text[:20000]):
+            c = postcode_county(area, district)
+            if c and c not in found:
+                found.append(c)
+    return found
+
+
+def buyer_key(name: Any) -> str:
+    """One key per buyer across portals: "London Borough of Harrow" and "Harrow Council" are one buyer (S4)."""
+    t = str(name or "").lower().replace("&", " and ")
+    t = re.sub(r"\b(the|london borough of|royal borough of|borough of|city of|county of|metropolitan|borough|district|county|"
+               r"city|council|cc|bc|dc|mbc|ltd|limited|plc|uk)\b", " ", t)
+    return re.sub(r"[^a-z0-9]+", " ", t).strip()
+
+
+def fill_from_same_buyer(rows: list[dict[str, Any]], places: "CountyPlaces") -> int:
+    """S2: a notice with no place takes the county the same buyer's other notices in the results give. Returns how many."""
+    known: dict[str, list[str]] = {}
+    for r in rows:
+        if row_place_unstated(r):
+            continue
+        pl = places.place_of(r)
+        counties = (pl.get("buyer") or []) or ([] if pl.get("wide") else (pl.get("at") or []))
+        key = buyer_key(r.get("contracting_authority"))
+        if key and counties and len(counties) <= 2:
+            known.setdefault(key, counties)
+    n = 0
+    for r in rows:
+        if not row_place_unstated(r):
+            continue
+        counties = known.get(buyer_key(r.get("contracting_authority")))
+        if counties:
+            r["location"] = ", ".join(counties)
+            r["location_source"] = "the buyer's other notices"
+            n += 1
+    return n
+
+
 def place_from_buyer(row: dict[str, Any], places: "CountyPlaces") -> bool:
     """A notice that names no place of its own takes its buyer's county as its location, with the buyer's town when it is
     known ("Maidstone, Kent", from "buyer's address"), before it is called "no location" (TF-R1). True when set."""
     if not row_place_unstated(row):
         return False
-    counties = buyer_counties(places.place_of(row))
+    place = places.place_of(row)
+    counties = buyer_counties(place)
+    source = None
+    if not counties:
+        counties = postcode_counties(row)
+        source = "postcode on the notice" if counties else None
     if not counties:
         return False
     town = str(row.get("buyer_locality") or "").strip()
     lower = {c.lower() for c in counties}
     row["location"] = ", ".join(([town.title() if town.isupper() else town] if town and town.lower() not in lower else []) + counties)
-    row["location_source"] = "buyer's address" if row.get("buyer_locality") or row.get("buyer_postcode") else "buyer"
+    row["location_source"] = source or ("buyer's address" if row.get("buyer_locality") or row.get("buyer_postcode") else "buyer")
     return True
 
 

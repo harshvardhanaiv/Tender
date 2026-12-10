@@ -301,10 +301,13 @@ def log_rows(questions: list[dict]) -> list[list[str]]:
     for q in logged(questions):
         doc, where = _source_parts(q)
         sent = q.get("sent_on") or ("Not yet sent" if q.get("status", "draft") == "draft" else "")
-        rows.append([key(q), q.get("priority") or "", q.get("group_title") or q.get("category") or "", doc,
+        rows.append([key(q), q.get("priority") or "Medium", q.get("group_title") or q.get("category") or q.get("heading") or "General", doc or "Tender documents",
                      where or "Not stated", q.get("quote") or q.get("issue") or f"Not quoted: see {q.get('reference') or doc}", q.get("question") or "",
-                     q.get("why_it_matters") or q.get("bid_impact") or "",
-                     q.get("assumption_if_unanswered") or "", sent,
+                     q.get("why_it_matters") or q.get("bid_impact") or "It affects how the bid is priced, planned or written.",
+                     # B8 (9 Dec evening): columns A-J are always filled
+                     q.get("assumption_if_unanswered") or q.get("assumption")
+                     or "If unanswered, we will price and plan on the most reasonable reading of the documents and state "
+                        "it as an assumption in our tender.", sent,
                      q.get("answer") or "", q.get("answered_on") or "", q.get("impact") or ""])
     return rows
 
