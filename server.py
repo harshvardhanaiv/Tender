@@ -93,6 +93,7 @@ from tender_app.blueprints.market_engagement_bp import init_market_engagement_bl
 from tender_app.blueprints.funding_bp import init_funding_blueprint
 from tender_app.blueprints.team_bp import init_team_blueprint
 from tender_app.blueprints.plan_bp import init_plan_blueprint
+from tender_app.blueprints.messages_bp import init_messages_blueprint
 from tender_app.blueprints.policy_bp import init_policy_blueprint
 from tender_app.blueprints.growth_bp import init_growth_blueprint
 from tender_app.blueprints.email_bp import init_email_blueprint
@@ -3167,6 +3168,27 @@ def _tender_detail_json(source: str, resource_id: str, bypass_cache: bool = Fals
 
 # ── Email Deadline Alerts ──────────────────────────────────────────────────────
 
+def _clean_scoring_criteria(raw) -> list:
+    """The Summary's scoring criteria: name, weight (a number or None, never guessed) and category; at most 30."""
+    out = []
+    for c in raw if isinstance(raw, list) else []:
+        if not isinstance(c, dict):
+            continue
+        name = " ".join(str(c.get("criterion") or "").split())[:160]
+        if not name:
+            continue
+        w = c.get("weight")
+        try:
+            w = float(re.sub(r"[^0-9.]", "", str(w))) if w not in (None, "", "null") else None
+        except ValueError:
+            w = None
+        if w is not None and not (0 < w <= 100):
+            w = None
+        out.append({"criterion": name, "weight": (int(w) if w is not None and w == int(w) else w),
+                    "category": str(c.get("category") or "").strip()[:40]})
+    return out[:30]
+
+
 def _parse_deadline_date(deadline_str: str):
     """Parse a submission deadline string to a date object. Returns None if unparseable."""
     if not deadline_str:
@@ -4287,6 +4309,7 @@ def create_app() -> Flask:
     app.register_blueprint(init_funding_blueprint(get_db_connection))
     app.register_blueprint(init_team_blueprint(get_db_connection))
     app.register_blueprint(init_plan_blueprint(get_db_connection))
+    app.register_blueprint(init_messages_blueprint(get_db_connection, deep_alerts_for_user, _parse_deadline_date))
     app.register_blueprint(init_policy_blueprint(get_db_connection))
     if ENABLE_BUYER_WORKSPACE:
         app.register_blueprint(init_market_radar_blueprint(get_db_connection))
@@ -8163,6 +8186,13 @@ Extract and return this JSON:
                     "role": "Commercial & Timeline Lead",
                     "instruction": "Extract estimated contract value, payment structure, contract duration, submission deadline, and clarification deadline.",
                     "schema": '"estimated_value": "estimated contract value", "key_deadlines": {"submission": "submission deadline details", "clarification": "clarification end date", "duration": "contract duration"}'
+                },
+                {
+                    # Issue 1.5: how the bids are scored, with the weights the documents give
+                    "key": "scoring",
+                    "role": "Evaluation Analyst",
+                    "instruction": "Set out how the bids will be scored. List each scored criterion or question with the weight (percentage of the total marks) exactly as the documents give it, at the most detailed level that has a weight; when only group totals are given (e.g. Technical 50%, Commercial 30%, Social value 20%), list those. Do not list a group and also its parts. Give null for a weight the documents do not state: never invent one. Leave out pass/fail requirements, which are not scored. Also give the headline split as one line if the documents state it.",
+                    "schema": '"scoring_split": "the headline split, e.g. Quality 60% / Price 30% / Social value 10%, or empty", "scoring_criteria": [{"criterion": "the buyer\'s name for it", "weight": "number or null", "category": "Technical | Commercial | Sustainability & social value | Experience | Other"}]'
                 }
             ]
 
@@ -8204,8 +8234,8 @@ Return ONLY valid JSON with no markdown fences:
             # 8 Dec re-test: one run's scope came back empty and showed only "Refer to tender documentation for full
             # scope"; a part that returns nothing usable is asked once more
             _main_key = {"executive": "overview", "technical": "scope_of_work", "compliance": "eligibility", "commercial": "key_deadlines"}
-            _retry = [ag for ag in summary_agents if not (summary_parts.get(ag["key"]) or {}).get(_main_key[ag["key"]])]
-            if _retry and len(_retry) < len(summary_agents):
+            _retry = [ag for ag in summary_agents if ag["key"] in _main_key and not (summary_parts.get(ag["key"]) or {}).get(_main_key[ag["key"]])]
+            if _retry and len(_retry) < len(_main_key):
                 with ThreadPoolExecutor(max_workers=len(_retry)) as executor:
                     for k, res_obj in executor.map(_run_summary_agent, _retry):
                         if isinstance(res_obj, dict) and res_obj.get(_main_key[k]):
@@ -8219,6 +8249,7 @@ Return ONLY valid JSON with no markdown fences:
             tech_part = summary_parts.get("technical") or {}
             comp_part = summary_parts.get("compliance") or {}
             comm_part = summary_parts.get("commercial") or {}
+            score_part = summary_parts.get("scoring") or {}
 
             summary_data = {
                 "title": title,
@@ -8232,7 +8263,9 @@ Return ONLY valid JSON with no markdown fences:
                     "clarification": clarif_end or "Not specified",
                     "duration": duration or "Not specified"
                 },
-                "estimated_value": comm_part.get("estimated_value") or value or "Not specified"
+                "estimated_value": comm_part.get("estimated_value") or value or "Not specified",
+                "scoring_split": str(score_part.get("scoring_split") or "").strip()[:200],
+                "scoring_criteria": _clean_scoring_criteria(score_part.get("scoring_criteria")),
             }
             _missing = [n for n, part, k in (("overview", exec_part, "overview"), ("scope of work", tech_part, "scope_of_work"),
                                              ("eligibility", comp_part, "eligibility"), ("deadlines", comm_part, "key_deadlines"))

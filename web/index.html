@@ -85,6 +85,15 @@
 
     <div class="tf-masthead__right">
       <button id="btnUploadCustomTender" class="topbar-btn topbar-btn--cta" type="button" data-i18n="btn_bid_custom">＋ Bid on custom tender</button>
+      <button id="btnMessageCenter" class="topbar-btn mc-btn" type="button" title="Message center: notifications and alerts"
+        aria-label="Message center" aria-haspopup="dialog" aria-expanded="false" aria-controls="messageCenterPanel">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+        </svg>
+        <span class="mc-btn__label">Messages</span>
+        <span id="messageCenterBadge" class="mc-btn__badge" hidden>0</span>
+      </button>
+      <div id="messageCenterPanel" class="mc-panel" role="dialog" aria-label="Message center" hidden></div>
       <button id="btnCredits" class="topbar-btn topbar-btn--credits topbar-btn--loading" type="button"
         title="Credits — click to view plans">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -3684,7 +3693,9 @@
   <script src="/location-pin.js?v=4"></script>
   <script src="/place-suggest.js?v=1"></script>
   <script src="/bid-plan-tracker.js?v=1"></script>
-  <script src="/app.js?v=406"></script>
+  <script src="/message-center.js?v=2"></script>
+  <script src="/scoring-view.js?v=2"></script>
+  <script src="/app.js?v=407"></script>
   <script src="/planning.js?v=26"></script>
   <script src="/funding.js?v=12"></script>
   <script src="/grants-board.js?v=1"></script>

@@ -55,6 +55,11 @@ def _base_url():
         return request.host_url.rstrip("/")
 
 
+def _post(conn, username, kind, title, body="", **kw):
+    from tender_app.blueprints.messages_bp import post_message
+    post_message(conn, username, kind, title, body, **kw)
+
+
 def _link(token):
     return f"{_base_url()}/plan.html?t={token}"
 
@@ -343,6 +348,12 @@ def share_get(token):
         if not d:
             return _err("This link has expired or was removed. Ask the person who sent it for a new one.", 404)
         row = _row(cur, d["owner"], d["tender_key"])
+        cur.execute("UPDATE bid_plan_delegates SET last_seen = NOW() AT TIME ZONE 'utc' WHERE token = %s AND last_seen IS NULL",
+                    (token,))
+        if cur.rowcount and row:
+            _post(conn, d["owner"], "plan", f"{d['name'] or d['email']} opened the bid plan you shared",
+                  row[0] or "", action={"type": "bidplan", "tender_key": d["tender_key"], "label": "Open bid plan"},
+                  dedupe=f"planopen:{token[:40]}")
         cur.execute("UPDATE bid_plan_delegates SET last_seen = NOW() AT TIME ZONE 'utc' WHERE token = %s", (token,))
         conn.commit()
         others = [{"name": x["name"], "email": x["email"], "items": x["items"]} for x in _delegates(cur, d["owner"], d["tender_key"])]
@@ -377,6 +388,10 @@ def _share_change(token, apply, describe):
             conn.rollback()
             return _err(problem, 403 if "not allowed" in problem else 400)
         _save_state(cur, d["owner"], d["tender_key"], state)
+        # Message center: always, whatever the email setting; one message per delegate per day, newest line first
+        _post(conn, d["owner"], "plan", f"{who} updated your bid plan: {row[0] or 'a tender'}", describe(body),
+              action={"type": "bidplan", "tender_key": d["tender_key"], "label": "Open bid plan"},
+              dedupe=f"plan:{token[:40]}:{datetime.utcnow().date().isoformat()}", append=True)
         if d["notify_owner"]:
             pending = (d["pending"] + [describe(body)])[-30:]
             last = d["last_notified"]
