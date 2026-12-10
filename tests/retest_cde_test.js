@@ -29,7 +29,8 @@ assert.equal(vat(""), "");
 const state = { historyCompanyFilter: "Windows Etc Ltd" };
 const match = new Function("state", `${fn("historyCompanyMatches")}; return historyCompanyMatches;`)(state);
 const items = [{ company: "Windows Etc Ltd" }, { company: "Solitaire Group Limited" }, { company: "" }];
-assert.equal(items.filter(match).length, 2, "the company's own items and those with no company");
+// 10 Dec live test G.2: runs with no company are listed under "General / No Company" only, so the counts add up
+assert.equal(items.filter(match).length, 1, "only the company's own items");
 state.historyCompanyFilter = "__none__";
 assert.equal(items.filter(match).length, 1);
 assert.ok(fn("updateHistoryPillCounts").includes(".filter(historyCompanyMatches)"));

@@ -1752,6 +1752,9 @@ def coverage(questions: list[dict], nothing_to_ask: list[str], headings: dict[st
     return out
 
 
+_NUM_WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten"}
+
+
 def summary_text(questions: list[dict], cov: list[dict], packs: list[str], notice_only: bool,
                  missing: list[dict] | None = None) -> str:
     n = len(questions)
@@ -1764,7 +1767,12 @@ def summary_text(questions: list[dict], cov: list[dict], packs: list[str], notic
             f"(sections covered {covered}/{len(cov)}), "
             f"checked against the {labels} pack{'s' if len(packs) > 1 else ''}. "
             f"{contra} come{'s' if contra == 1 else ''} from contradictions between documents; {crit} "
-            f"{'is' if crit == 1 else 'are'} critical. The ten marked \"Send first\" matter most.")
+            f"{'is' if crit == 1 else 'are'} critical.")
+    # 10 Dec live test: "The ten marked Send first" with 8 questions. The number is the number marked.
+    first = sum(1 for q in questions if q.get("send_first"))
+    if first:
+        text += (" The one marked \"Send first\" matters most." if first == 1 else
+                 f" The {_NUM_WORDS.get(first, str(first))} marked \"Send first\" matter most.")
     if missing:
         text = (f"Partial: {len(missing)} referenced document{'s are' if len(missing) != 1 else ' is'} missing "
                 f"({', '.join(d['name'] for d in missing[:6])}{' …' if len(missing) > 6 else ''}). Upload "

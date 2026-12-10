@@ -29,8 +29,13 @@ jobs:
       ENABLE_SCHEDULERS: "0"
     steps:
       - uses: actions/checkout@v4
+      # Some Python tests (test_key_people, test_message_center) run web/*.js through node
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
       - run: pip install -r requirements.txt
       - run: python -c "from tender_app.config import FREE_TRIAL_CREDITS; from tender_app.credits import InsufficientCredits; print('imports ok')"
       - run: python -c "import server; app = server.create_app(); print('app ok')"
       - run: pip install pytest
       - run: python scripts/run_tests.py
+      - run: node --test tests/*_test.js

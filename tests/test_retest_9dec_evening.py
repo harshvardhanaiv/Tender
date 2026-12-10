@@ -212,6 +212,21 @@ def test_b8_log_first_ten_columns_filled():
     assert len(row) == 13 and all(row[:10]), row[:10]
 
 
+def test_live_10dec_send_first_count_and_articles():
+    """10 Dec live test: 'The ten marked Send first' with 8 questions; 'an permitted channel'."""
+    from tender_app import clarify_packs as cp
+    from tender_app.clarify_accuracy import fix_articles
+    qs = [{"question": f"Q{i}?", "priority": "High", "group": "A", "send_first": True} for i in range(8)]
+    text = cp.summary_text(qs, [], ["works"], False)
+    assert 'The eight marked "Send first" matter most.' in text and "ten" not in text
+    one = cp.summary_text(qs[:1], [], ["works"], False)
+    assert 'The one marked "Send first" matters most.' in one
+    none = cp.summary_text([dict(q, send_first=False) for q in qs], [], ["works"], False)
+    assert "Send first" not in none
+    out = fix_articles([{"question": "Is an permitted channel or an hour, an NHS portal, an email allowed?"}])
+    assert out[0]["question"] == "Is a permitted channel or an hour, an NHS portal, an email allowed?"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

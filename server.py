@@ -7829,6 +7829,7 @@ Extract and return this JSON:
                 deduped_q, _not_in_docs = _acc.check_citations(deduped_q, pack_view.get("_documents"))
                 deduped_q, _stated = _acc.drop_stated_facts(deduped_q, pack_view.get("_documents"), doc_text or "")
                 deduped_q += _acc.cost_conflicts(deduped_q, packs, pack_view.get("_documents"))
+                deduped_q = _acc.fix_articles(deduped_q)
                 print(f"[clarify] accuracy (9 Dec pm): {len(_not_in_docs)} not in the documents, {len(_stated)} stated by them")
                 _n_merge = len(deduped_q)
                 deduped_q = _acc.merge_same_clause(deduped_q)
@@ -7865,7 +7866,10 @@ Extract and return this JSON:
                     analysis["missing_documents"] = _acc.named_documents_only(
                         [d for d in fin["missing_documents"]
                          if not any(d["name"].lower() in h or h in d["name"].lower() for h in _have if len(h) > 3)])
-                    analysis["pack_status"] = "partial" if analysis["missing_documents"] else "complete"
+                    # 10 Dec live test: a notice-only run said "All referenced documents read" and "Only the notice could
+                    # be read" together. With only the notice read, the pack is not complete.
+                    analysis["pack_status"] = ("partial" if analysis["missing_documents"]
+                                               else "notice_only" if notice_only else "complete")
                     analysis["held_for_documents"] = fin.get("held_for_documents") or []
                     analysis["form_clashes"] = clarify_facts.form_clashes(fact_sheet or {})
                     if fin.get("priority_note"):
