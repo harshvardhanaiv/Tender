@@ -12186,6 +12186,26 @@ function summaryScoringHtml(s, row, decision) {
   return `<div id="svSummaryScoring">${inner}</div>`;
 }
 
+// The Summary as plain text for the fit check: overview, scope, requirements, eligibility and the scoring weights.
+function summaryCheckText(s) {
+  if (!s || typeof s !== "object") return "";
+  const parts = [];
+  const add = (label, v) => {
+    const items = (Array.isArray(v) ? v : [v]).map(x => typeof x === "string" ? x
+      : (x && typeof x === "object" ? Object.values(x).filter(y => typeof y === "string" || typeof y === "number").join(" – ") : ""))
+      .filter(Boolean);
+    if (items.length) parts.push(label + ":\n" + items.map(x => "- " + x).join("\n"));
+  };
+  if (s.overview) parts.push("Overview: " + s.overview);
+  add("Scope of work", s.scope_of_work);
+  add("Requirements", s.requirements);
+  add("Eligibility and criteria", s.eligibility);
+  if (s.scoring_split) parts.push("Scoring split: " + s.scoring_split);
+  add("Scoring criteria", (s.scoring_criteria || []).map(c => c && (c.criterion + (c.weight != null ? ` (${c.weight}%)` : ""))));
+  const out = parts.join("\n\n");
+  return out.length >= 200 ? out.slice(0, 12000) : "";
+}
+
 function bidCheckKey(row, profileId, text) {
   const body = String(text || "").slice(0, 12000);
   return "tf_bid_check_" + String(rowKey(row)).replace(/[^A-Za-z0-9:_-]/g, "_").slice(0, 100) + "_" + profileId
@@ -12204,15 +12224,25 @@ if (typeof document !== "undefined") {
     if (!row || !pid) return;
     b.disabled = true;
     b.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span> Checking your fit…`;
-    const dec = await fetchBidCheck(row, pid, "");
+    const s = window._lastSummaryData || {};
+    // The Summary was read from the tender documents, so the check judges on it rather than on the (often short) notice.
+    const text = summaryCheckText(s);
+    const dec = await fetchBidCheck(row, pid, text, { timeoutMs: 90000 });
     const box = $("svSummaryScoring");
     if (!box) return;
     if (!dec) {
       b.disabled = false;
-      b.textContent = "The check could not run just now. Try again";
+      b.textContent = "Try the check again";
+      const why = b.parentNode && b.parentNode.querySelector(".sv-fit-err");
+      const p = why || document.createElement("p");
+      p.className = "sv-note sv-fit-err";
+      p.style.color = "#b91c1c";
+      p.textContent = "The check could not run: " + (fetchBidCheck.lastError || "unknown error.");
+      if (!why && b.parentNode) b.parentNode.appendChild(p);
       return;
     }
-    const s = window._lastSummaryData || {};
+    // shown at once next time the Summary opens
+    if (text) lsSet(bidCheckKey(row, pid, ""), { at: Date.now(), decision: dec });
     box.outerHTML = summaryScoringHtml(s, row, dec);
   });
 }
@@ -17874,14 +17904,15 @@ async function fetchPublicTenderDocs(row) {
 
 // Bid / no-bid from the notice and profile before credits are spent (fix plan M16). Free, cached for a day per
 // tender and profile; any failure or a 25 s wait just leaves it out of the box.
-async function fetchBidCheck(row, profileId, text) {
+async function fetchBidCheck(row, profileId, text, opts) {
   if (!row || !profileId) return null;
   const body = String(text || "").slice(0, 12000);
   const key = bidCheckKey(row, profileId, text);
   const saved = lsGet(key, null);
   if (saved && saved.at && Date.now() - saved.at < 24 * 3600 * 1000 && saved.decision) return saved.decision;
+  fetchBidCheck.lastError = "";
   const ctl = typeof AbortController === "function" ? new AbortController() : null;
-  const timer = ctl ? setTimeout(() => ctl.abort(), 25000) : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), (opts && opts.timeoutMs) || 25000) : null;
   try {
     const res = await fetch("/api/bid-check", {
       method: "POST",
@@ -17889,11 +17920,16 @@ async function fetchBidCheck(row, profileId, text) {
       body: JSON.stringify({ tender: row, profile_id: profileId, ...(body ? { text: body } : {}) }),
       ...(ctl ? { signal: ctl.signal } : {}),
     });
-    if (!res.ok) return null;
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      fetchBidCheck.lastError = (data && data.error) || (res.status === 429 ? "Too many fit checks this hour. Try again later." : `The server answered ${res.status}.`);
+      return null;
+    }
+    if (data && !data.decision) fetchBidCheck.lastError = data.note || "The check gave no result.";
     if (data && data.decision) { lsSet(key, { at: Date.now(), decision: data.decision }); setNoticeKind(row, data.decision.notice_kind); }
     return (data && data.decision) || null;
   } catch (e) {
+    fetchBidCheck.lastError = e && e.name === "AbortError" ? "The check took too long." : "The server could not be reached.";
     return null;
   } finally {
     if (timer) clearTimeout(timer);
