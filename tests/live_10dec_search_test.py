@@ -77,6 +77,9 @@ def test_search_reads_stored_notices_in_background():
     assert 'if phase == "complete":\n                phase = "loading"' in body
     assert 'not getattr(job, "cancelled", False)' in body
     assert "SEARCH_DB_PART_WAIT_SEC" in src and "_SEARCH_DB_INFLIGHT: dict = {}" in src
+    # a quick database still answers within the first request
+    assert "if _done.wait(SEARCH_DB_PART_QUICK_SEC):" in body
+    assert 'SEARCH_DB_PART_QUICK_SEC = float(os.environ.get("SEARCH_DB_PART_QUICK_SEC", "1.5"))' in src
 
 
 if __name__ == "__main__":

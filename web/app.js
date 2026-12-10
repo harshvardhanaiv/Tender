@@ -11857,11 +11857,24 @@ document.addEventListener("click", e => {
   const row = window._detailRow || (typeof _analyseRow !== "undefined" ? _analyseRow : null);
   if (row) changeCustomDeadline(row);
 });
-function customDocsHtml(own, extraFiles = []) {
-  const names = [...(own ? own.pasted : []), ...(own ? own.files : []), ...extraFiles.filter(n => !(own && own.files.includes(n)))];
+// 10 Dec: the files in the upload box above were listed a second time here. They are counted, not listed again;
+// only pasted text and files not shown above get a chip.
+function customDocsHtml(own, shownAbove = []) {
+  const pasted = own ? own.pasted : [], files = own ? own.files : [];
+  const above = new Set(shownAbove);
+  const names = [...pasted, ...files, ...shownAbove.filter(n => !files.includes(n))];
   if (!names.length) return `<span class="doc-status-none">📝 No tender text yet: paste the tender text on the Bid response tab or upload the documents here.</span>`;
-  return `<span class="doc-status-found">📝 Using your pasted text / uploads (${names.length} document${names.length > 1 ? "s" : ""}):</span>`
-    + `<div class="file-list" style="margin-top:6px">${names.map(n => `<span class="file-chip">📄 ${esc(n)}</span>`).join("")}</div>`;
+  const extra = [...pasted, ...files.filter(n => !above.has(n))];
+  const label = `📝 Using your pasted text / uploads (${names.length} document${names.length > 1 ? "s" : ""})`;
+  if (!extra.length) return `<span class="doc-status-found">${label}: the files listed above.</span>`;
+  return `<span class="doc-status-found">${label}${above.size ? ": the files above and" : ":"}</span>`
+    + `<div class="file-list" style="margin-top:6px">${extra.map(n => `<span class="file-chip">📄 ${esc(n)}</span>`).join("")}</div>`;
+}
+// The documents row follows the upload box when a file is added, loaded or removed
+function refreshCustomDocsRow() {
+  const docRow = $("docStatusRow");
+  if (!docRow || !_analyseRow || !isCustomTender(_analyseRow) || !state._customOwn || state._customOwn.key !== rowKey(_analyseRow)) return;
+  docRow.innerHTML = customDocsHtml(state._customOwn.own, (state.uploadedFiles || []).map(f => f.filename));
 }
 
 // N1: the files and the pasted clarification log kept with this tender, shown in the Clarifications window so every run
@@ -11918,6 +11931,7 @@ function showAnalyseDocStatus(row) {
     docRow.classList.remove("hidden");
     hydrateCustomTender(row).then(own => {
       if (_analyseRow !== row) return;
+      state._customOwn = { key: rowKey(row), own };
       docRow.innerHTML = customDocsHtml(own, (state.uploadedFiles || []).map(f => f.filename));
       if ($("modalTitle")) $("modalTitle").textContent = $("modalTitle").textContent; // redraws the header (deadline)
     });
@@ -12616,6 +12630,7 @@ function renderUploadedFiles() {
       renderUploadedFiles();
     });
   });
+  refreshCustomDocsRow();
 }
 
 // The pasted clarification log is sent as a file named this (tender_files.QA_FILENAME); it is not a tender document

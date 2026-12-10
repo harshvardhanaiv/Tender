@@ -227,6 +227,19 @@ def test_live_10dec_send_first_count_and_articles():
     assert out[0]["question"] == "Is a permitted channel or an hour, an NHS portal, an email allowed?"
 
 
+def test_live_10dec_old_tag_raises_no_company_warning():
+    """10 Dec live: a QA test 3 draft for AIVHUB showed 'mentioned YOUR SPEC, YOUR SPEC LTD' although the only mention
+    was an older release's tag, which is tidied away. A real mention is named once and leaves no stray 'LTD'."""
+    foreign = g.others([(1, "AIVHUB LTD", "{}", ""), (2, "YOUR SPEC LTD", "{}", "")], 1)
+    old = "Signed by [NEEDS INPUT: name of the AIVHUB LTD person (this said Jane Roe, who is listed under YOUR SPEC LTD)]."
+    out, found = g.scrub(old, foreign, "AIVHUB LTD")
+    assert found == [] and "YOUR SPEC" not in out, (out, found)
+    out, found = g.scrub("We worked with YOUR SPEC LTD.", foreign, "AIVHUB LTD")
+    assert out == "We worked with [NEEDS INPUT: check this part for AIVHUB LTD].", out
+    msg = g.warning(found, "AIVHUB LTD")
+    assert "mentioned YOUR SPEC LTD (" in msg and "YOUR SPEC, " not in msg, msg
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

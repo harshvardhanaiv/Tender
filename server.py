@@ -4098,6 +4098,8 @@ SEARCH_DB_PART_TTL_SEC = float(os.environ.get("SEARCH_DB_PART_TTL_SEC", "600"))
 # read is in, or after SEARCH_DB_PART_WAIT_SEC, so a stuck database read never keeps a search "loading" for ever.
 _SEARCH_DB_INFLIGHT: dict = {}
 SEARCH_DB_PART_WAIT_SEC = float(os.environ.get("SEARCH_DB_PART_WAIT_SEC", "120"))
+# How long one request waits for that read before answering without it.
+SEARCH_DB_PART_QUICK_SEC = float(os.environ.get("SEARCH_DB_PART_QUICK_SEC", "1.5"))
 
 
 def _summary_incomplete(summary: dict) -> bool:
@@ -5734,6 +5736,8 @@ def create_app() -> Flask:
                 for _k in sorted(_SEARCH_DB_PART, key=lambda k: _SEARCH_DB_PART[k]["at"])[:20]:
                     _SEARCH_DB_PART.pop(_k, None)
 
+        _done = threading.Event()
+
         def _read_in_background():
             try:
                 _store_part(_read_stored_part())
@@ -5742,6 +5746,7 @@ def create_app() -> Flask:
                 _store_part({"at": _time_mod.time(), "db": [], "index": [], "fresh": {}, "cpv": [], "saved": []})
             finally:
                 _SEARCH_DB_INFLIGHT.pop(_part_key, None)
+                _done.set()
 
         _is_poll = bool((request.args.get("jobId") or "").strip())
         _use_index = os.environ.get("SEARCH_USE_INDEX", "1") != "0"
@@ -5757,6 +5762,9 @@ def create_app() -> Flask:
             if (not _is_poll or not _fresh) and (_part_key not in _SEARCH_DB_INFLIGHT or _hung):
                 _SEARCH_DB_INFLIGHT[_part_key] = _time_mod.time()
                 threading.Thread(target=_read_in_background, daemon=True, name="search-stored-part").start()
+                # a quick database answers within this request, as before; only a slow one is left to the polls
+                if _done.wait(SEARCH_DB_PART_QUICK_SEC):
+                    _part = _SEARCH_DB_PART.get(_part_key)
             _started = _SEARCH_DB_INFLIGHT.get(_part_key)
             # until the new read is in, the search is not complete (polls go on), and a copy from before is shown meanwhile
             stored_pending = (_started is not None and _time_mod.time() - _started < SEARCH_DB_PART_WAIT_SEC
