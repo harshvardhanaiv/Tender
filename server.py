@@ -94,6 +94,7 @@ from tender_app.blueprints.funding_bp import init_funding_blueprint
 from tender_app.blueprints.team_bp import init_team_blueprint
 from tender_app.blueprints.plan_bp import init_plan_blueprint
 from tender_app.blueprints.messages_bp import init_messages_blueprint
+from tender_app.blueprints.people_bp import init_people_blueprint, people_for as _key_people_for, people_by_profile as _key_people_by_profile
 from tender_app.blueprints.policy_bp import init_policy_blueprint
 from tender_app.blueprints.growth_bp import init_growth_blueprint
 from tender_app.blueprints.email_bp import init_email_blueprint
@@ -4310,6 +4311,12 @@ def create_app() -> Flask:
     app.register_blueprint(init_team_blueprint(get_db_connection))
     app.register_blueprint(init_plan_blueprint(get_db_connection))
     app.register_blueprint(init_messages_blueprint(get_db_connection, deep_alerts_for_user, _parse_deadline_date))
+
+    def _people_ai_json(system, user, max_tokens):
+        out = call_chat_api(system=system, user=user, max_tokens=max_tokens, temperature=0.1, response_format_json=True)
+        got = _parse_json_robust(out)
+        return got if isinstance(got, dict) else None
+    app.register_blueprint(init_people_blueprint(get_db_connection, _people_ai_json))
     app.register_blueprint(init_policy_blueprint(get_db_connection))
     if ENABLE_BUYER_WORKSPACE:
         app.register_blueprint(init_market_radar_blueprint(get_db_connection))
@@ -6092,6 +6099,11 @@ def create_app() -> Flask:
             conn.close()
         except Exception as e:
             print("deep-analysis profile load failed:", e)
+        if pid:   # 10 Dec: the company's key people and their qualifications count towards the fit
+            from tender_app import key_people as _kp
+            _ppl = _key_people_for(get_db_connection, username, pid, with_cv_text=False)
+            if _ppl:
+                parts.append(_kp.block(_ppl)[:5000])
         from tender_app import bid_company as _bc
         _bc.log(f"bidder-context:{request.path}", username, profile_id, name, {"id": pid, "name": name} if name else None)
         return name, "\n\n".join(parts)
@@ -9185,6 +9197,10 @@ Return ONLY this JSON structure:
                 cur = conn.cursor()
                 cur.execute("SELECT id, name, meta_json, profile_text FROM company_profiles WHERE username = %s", (username,))
                 rows = cur.fetchall()
+                # each company's key people are its own: named in another company's bid they are flagged
+                from tender_app.key_people import guard_text as _kp_guard
+                _ppl = _key_people_by_profile(get_db_connection, username)
+                rows = [(r[0], r[1], r[2], ((r[3] or "") + "\n" + _kp_guard(_ppl.get(r[0]))).strip()) for r in rows]
                 cur.close()
             finally:
                 conn.close()
@@ -9207,7 +9223,7 @@ Return ONLY this JSON structure:
             fixed.append(new)
             found_all.extend(f for f in found if f not in found_all)
         out["found"] = found_all
-        out["warning"] = warning(found_all, bid_company)
+        out["warning"] = warning(found_all, bid_company, (foreign or {}).get("own_contact"))
         return tuple(fixed)
 
     def guard_saved_proposal(p, foreign, bid_company):
@@ -9312,9 +9328,23 @@ Return ONLY this JSON structure:
             except Exception as e:
                 print("Failed to load company profile meta_json for proposal:", e)
         bid_company = company_label(company, profile_meta)
+        # 10 Dec: the company's key people (roles, qualifications with expiry, CVs) for the team section and named roles
+        from tender_app import key_people as _kp
+        _key_people = _key_people_for(get_db_connection, username, profile_id) if profile_id else []
+        if _key_people:
+            company_structured_data = (company_structured_data if company_structured_data != "No structured company data available."
+                                       else "") + "\n\n" + _kp.block(_key_people)
         # 8 Dec: a Windows Etc draft named a Solitaire Group person. What identifies the account's other companies, so
         # shared Answer Bank entries / past bids naming them are left out and the finished draft is checked.
         _foreign = _other_companies(username, profile_id, company)
+        # 10 Dec: the profile's own bid contact has another company's email (Caroline@Solitairegrp.com on Windows Etc):
+        # the writer is not given that person at all; the draft asks for the right one instead.
+        for _clash in (_foreign or {}).get("own_contact") or []:
+            if _clash.get("name"):
+                company_structured_data = company_structured_data.replace(f"of {_clash['name']}]", "of the signatory]")
+                company_structured_data = company_structured_data.replace(_clash["name"], "[NEEDS INPUT: signatory full name]")
+            company_structured_data = re.sub(re.escape(_clash.get("email") or "@@"), "[NEEDS INPUT: email address of the signatory]",
+                                             company_structured_data, flags=re.I)
 
         # Load user documents by ID and append to company_files
         user_document_ids = body.get("user_document_ids") or []
@@ -10383,6 +10413,20 @@ Return ONLY valid JSON with no markdown fences:
                     (stage2_result, stage3_result, stage4_result), _foreign, bid_company, _mix)
                 if _mix.get("warning"):
                     qa_report["issues"].insert(0, {"check": "company", "severity": "P1", "section": "Whole bid", "detail": _mix["warning"]})
+                # 10 Dec: the tender's required roles and qualifications against the company's key people
+                _kp_result = None
+                try:
+                    _s1 = stage1_result if isinstance(stage1_result, dict) else {}
+                    _team = (stage3_result or {}).get("team_and_personnel") if isinstance(stage3_result, dict) else None
+                    _kp_reqs = _kp.role_requirements(list(_s1.get("mandatory_requirements") or [])
+                                                     + list((_team or {}).get("personnel_placeholders") or [] if isinstance(_team, dict) else []))
+                    if _key_people or _kp_reqs:
+                        _kp_result = _kp.match(_kp_reqs, _key_people)
+                        _kp_result["people"] = [{"name": p["name"], "role": p.get("role") or "", "has_cv": p.get("has_cv")}
+                                                for p in _key_people]
+                        qa_report["issues"].extend(_kp.qa_issues(_kp_result))
+                except Exception as _e:
+                    print("Key people check skipped:", _e)
 
                 # Stage 5: Gantt timeline extraction
                 yield json.dumps({"status": "progress", "stage": 5, "message": "Extracting Gantt project timeline... (Stage 5/5)"}) + "\n"
@@ -10462,6 +10506,7 @@ Return ONLY valid JSON with no markdown fences:
                         (stage1_result or {}).get("format_requirements") if isinstance(stage1_result, dict) else {},
                         combined_tender_text[:200000]),
                     "bid_decision": bid_decision,
+                    "key_people": _kp_result,
                     "stage_warnings": passed_stages,
                     "effective_deadline": effective_deadline.strftime("%d/%m/%Y") if effective_deadline else "",
                     "deadline_display": _deadline_display(stage1_result),

@@ -26,7 +26,20 @@ _PERSON_CUE = re.compile(r"(personnel|director|manager|contact|lead|team|signato
 _NOT_A_NAME = {"key personnel", "project manager", "contracts manager", "managing director", "health safety", "site manager",
                "quality manager", "account manager", "operations director", "finance director", "technical director",
                "united kingdom", "great britain", "city council", "county council", "borough council", "district council",
-               "social value", "answer bank", "the company", "our team", "customer care", "resident liaison"}
+               "social value", "answer bank", "the company", "our team", "customer care", "resident liaison",
+               "companies house", "head office", "registered office", "trading standards", "public liability",
+               "employers liability", "professional indemnity", "dun bradstreet", "constructionline gold"}
+# "Companies House", "Victoria Street", "Essex County": a place or body, not a person
+# (not Lane, Hall, Park, Court, Bank, Way: surnames too)
+_ORG_LAST = {"house", "street", "road", "avenue", "office", "council", "county", "trust", "centre", "center",
+             "group", "limited", "ltd", "services", "authority", "agency", "board", "square",
+             "standards", "insurance", "liability", "certificate", "registration", "number", "gold", "silver", "plus"}
+_WEBMAIL = {"gmail", "googlemail", "outlook", "hotmail", "live", "yahoo", "icloud", "me", "aol", "btinternet", "btopenworld",
+            "sky", "virginmedia", "talktalk", "protonmail", "proton", "mail", "gmx", "zoho", "msn"}
+_GENERIC_WORD = {"the", "group", "limited", "ltd", "services", "solutions", "holdings", "company", "plumbing", "heating",
+                 "building", "construction", "contractors", "contracting", "property", "properties", "homes", "home",
+                 "energy", "electrical", "maintenance", "facilities", "management", "consulting", "consultancy", "united",
+                 "british", "national", "general", "global", "international", "north", "south", "east", "west"}
 _COMPANY_SUFFIX = re.compile(r"\s+(?:ltd\.?|limited|plc|llp|group|uk|holdings|services|co\.?)$", re.I)
 _COMPANY_KEYS = ("org_name", "legal_name", "company_name", "trading_name", "business_name")
 
@@ -52,6 +65,8 @@ def _people_in(text: str) -> set[str]:
             if name.lower() in _NOT_A_NAME or _PERSON_CUE.fullmatch(name.split()[-1] or ""):
                 continue
             if any(w.lower() in ("the", "our", "and", "for", "with", "ltd", "limited", "group", "council") for w in name.split()):
+                continue
+            if name.split()[-1].lower() in _ORG_LAST:
                 continue
             found.add(name)
     return found
@@ -92,6 +107,56 @@ def identity(name: str, meta: Any, profile_text: str = "") -> dict:
             "text": text.lower()}
 
 
+_CONTACT_KEY = re.compile(r"^(contact_name|contact|name|email|e_mail|contact_email)(?:_(\d+))?$", re.I)
+
+
+def _brands(companies: Iterable[str]) -> set[str]:
+    """Distinctive words of a company's names ("solitaire" from "Solitaire Plumbing and Heating Limited")."""
+    out = set()
+    for c in companies or ():
+        for w in re.findall(r"[a-z0-9]+", str(c).lower()):
+            if len(w) >= 4 and w not in _GENERIC_WORD:
+                out.add(w)
+                break  # the first distinctive word names the company
+    return out
+
+
+def _contact_sets(meta: dict) -> list[dict]:
+    groups: dict[int, dict] = {}
+    for k, v in (meta or {}).items():
+        m = _CONTACT_KEY.match(str(k))
+        if m and isinstance(v, str) and v.strip() and "[NEEDS INPUT" not in v:
+            kind = "email" if "mail" in m.group(1).lower() else "name"
+            groups.setdefault(int(m.group(2) or 1), {})[kind] = v.strip()
+    return [groups[i] for i in sorted(groups)]
+
+
+def own_contact_conflicts(rows: list, own: tuple) -> list[dict]:
+    """Contacts in the bidding company's OWN profile whose email belongs to another company on the account
+    (10 Dec: Windows Etc's profile gave Caroline Corrigan, Caroline@Solitairegrp.com, as its contact, so every Windows
+    Etc bid was signed by a Solitaire person and the company check let her through as Windows Etc's own)."""
+    mine = identity(own[1], own[2], own[3] if len(own) > 3 else "")
+    my_brands = _brands(mine["companies"])
+    out = []
+    for c in _contact_sets(_meta(own[2])):
+        email = c.get("email", "").lower()
+        if "@" not in email:
+            continue
+        domain = email.split("@", 1)[1]
+        base = domain.split(".")[0]
+        if base in _WEBMAIL or any(b in base for b in my_brands):
+            continue
+        for r in rows:
+            if str(r[0]) == str(own[0]):
+                continue
+            ident = identity(r[1], r[2], r[3] if len(r) > 3 else "")
+            their_domains = {e.split("@", 1)[1] for e in ident["emails"] if "@" in e}
+            if domain in their_domains or any(b in base for b in _brands(ident["companies"])):
+                out.append({"name": c.get("name", ""), "email": c.get("email", ""), "belongs_to": str(r[1] or "another company")})
+                break
+    return out
+
+
 def others(profiles: Iterable[tuple], chosen_id: Any) -> dict:
     """The other companies' identities. profiles: (id, name, meta_json, profile_text) rows of the same account."""
     rows = list(profiles or [])
@@ -111,6 +176,14 @@ def others(profiles: Iterable[tuple], chosen_id: Any) -> dict:
                 if kind == "companies" and any(term.lower() in c.lower() or c.lower() in term.lower() for c in mine["companies"] if c):
                     continue
                 out[kind].setdefault(term, label)
+    if own is not None:
+        clash = own_contact_conflicts(rows, own)
+        if clash:
+            out["own_contact"] = clash
+            for c in clash:
+                out["emails"].setdefault(c["email"].lower(), c["belongs_to"])
+                if c["name"] and _PERSON.fullmatch(c["name"]):
+                    out["people"].setdefault(c["name"], c["belongs_to"])
     return out
 
 
@@ -152,8 +225,11 @@ def scrub(obj: Any, foreign: dict, bid_company: str = "") -> tuple[Any, list[dic
     def fix(s: str) -> str:
         for kind, term, owner in mentions(s, foreign):
             found.setdefault((kind, term), {"kind": {"people": "person", "emails": "email", "phones": "phone"}.get(kind, "company"), "term": term, "belongs_to": owner})
+            # inside an existing tag ("[NEEDS INPUT: job title of Caroline Corrigan]") the name becomes "the signatory",
+            # not a tag inside a tag
+            s = re.sub(r"\[NEEDS INPUT:[^\]]*\]", lambda m: _pattern(term, kind).sub("the signatory", m.group(0)), s)
             if kind == "people":
-                s = _pattern(term, kind).sub(f"[NEEDS INPUT: name of the {who} person (this said {term}, who is listed under {owner})]", s)
+                s = _pattern(term, kind).sub(f"[NEEDS INPUT: name of the {who} person]", s)
             elif kind == "emails":
                 s = _pattern(term, kind).sub(f"[NEEDS INPUT: {who} email address]", s)
             elif kind == "phones":
@@ -174,9 +250,16 @@ def scrub(obj: Any, foreign: dict, bid_company: str = "") -> tuple[Any, list[dic
     return walk(obj), list(found.values())
 
 
-def warning(found: list[dict], bid_company: str) -> str:
-    if not found:
+def warning(found: list[dict], bid_company: str, own_contact: list | None = None) -> str:
+    if not found and not own_contact:
         return ""
+    fix = ""
+    if own_contact:
+        c = own_contact[0]
+        fix = (f" {bid_company or 'This company'}'s own profile gives {c['name'] or 'a contact'} ({c['email']}) as its bid contact, "
+               f"but that is a {c['belongs_to']} email address. Change the contact in Company profiles.")
+    if not found:
+        return f"This draft is for {bid_company or 'the selected company'}." + fix
     people = [f["term"] for f in found if f["kind"] == "person"]
     comps = sorted({f["term"] for f in found if f["kind"] == "company"})
     owners = sorted({f["belongs_to"] for f in found})
@@ -188,4 +271,4 @@ def warning(found: list[dict], bid_company: str) -> str:
     if comps:
         parts.append(f"mentions {', '.join(comps)}")
     return (f"This draft is for {bid_company or 'the selected company'} but " + "; ".join(parts)
-            + f". These belong to {', '.join(owners)}. Check these parts before you send it.")
+            + f". These belong to {', '.join(owners)}. Check these parts before you send it." + fix)

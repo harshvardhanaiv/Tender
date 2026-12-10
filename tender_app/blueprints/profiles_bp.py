@@ -166,6 +166,13 @@ def api_delete_company_profile(profile_id: int):
         if cursor.rowcount == 0:
             conn.close()
             return jsonify({"ok": False, "error": "Profile not found"}), 404
+        # the company's key people (and their CVs) go with it
+        cursor.execute("SAVEPOINT kp_del")
+        try:
+            cursor.execute("DELETE FROM company_people WHERE profile_id = %s AND username = %s", (profile_id, username))
+            cursor.execute("RELEASE SAVEPOINT kp_del")
+        except Exception:
+            cursor.execute("ROLLBACK TO SAVEPOINT kp_del")  # the table does not exist yet
         # Ensure a remaining profile is set as default if none is currently default
         cursor.execute("SELECT id FROM company_profiles WHERE username = %s AND is_default = TRUE", (username,))
         if not cursor.fetchone():

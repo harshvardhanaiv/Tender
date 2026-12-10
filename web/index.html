@@ -84,6 +84,8 @@
     </div>
 
     <div class="tf-masthead__right">
+      <span id="tfCompanyPill" class="topbar-btn tf-company-pill" role="status" hidden
+        title="The company you are working as"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9v.01M9 12v.01M9 15v.01M9 18v.01"/></svg><span class="tf-company-pill__k">Company</span><span class="tf-company-pill__v"></span></span>
       <button id="btnUploadCustomTender" class="topbar-btn topbar-btn--cta" type="button" data-i18n="btn_bid_custom">＋ Bid on custom tender</button>
       <button id="btnMessageCenter" class="topbar-btn mc-btn" type="button" title="Message center: notifications and alerts"
         aria-label="Message center" aria-haspopup="dialog" aria-expanded="false" aria-controls="messageCenterPanel">
@@ -1701,13 +1703,7 @@
             </div>
           </div>
 
-          <!-- Stubs for other variables/containers to prevent JS errors -->
-          <div style="display:none!important;" aria-hidden="true">
-            <div id="cpStep1" class="cp-step-panel"></div>
-            <div id="cpStep2" class="cp-step-panel"></div>
-            <div id="cpStep3" class="cp-step-panel"></div>
-            <div id="cpStep4" class="cp-step-panel"></div>
-        <details id="cpBrandKitCard" class="bid-step-card" style="padding:10px 14px; margin-top:12px;">
+          <details id="cpBrandKitCard" class="bid-step-card" style="padding:10px 14px; margin-top:12px;">
           <summary style="cursor:pointer; font-weight:600;">Brand kit for bids <span id="cpBrandKitSummary" style="font-weight:400; color:var(--text-muted); font-size:12px; margin-left:8px;"></span></summary>
           <div style="margin-top:10px; font-size:12px; display:grid; gap:8px;">
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end;">
@@ -1724,6 +1720,17 @@
             <div id="brandKitStatus" style="color:var(--text-muted);"></div>
           </div>
         </details>
+          <details id="cpKeyPeopleCard" class="bid-step-card" style="padding:10px 14px; margin-top:12px;">
+            <summary style="cursor:pointer; font-weight:600;">Key people and CVs <span id="cpKeyPeopleSummary" style="font-weight:400; color:var(--text-muted); font-size:12px; margin-left:8px;"></span></summary>
+            <div id="cpKeyPeopleBody" style="margin-top:10px;"></div>
+          </details>
+
+          <!-- Stubs for other variables/containers to prevent JS errors -->
+          <div style="display:none!important;" aria-hidden="true">
+            <div id="cpStep1" class="cp-step-panel"></div>
+            <div id="cpStep2" class="cp-step-panel"></div>
+            <div id="cpStep3" class="cp-step-panel"></div>
+            <div id="cpStep4" class="cp-step-panel"></div>
           </div>
 
         </div><!-- /cp-body -->
@@ -3693,9 +3700,10 @@
   <script src="/location-pin.js?v=4"></script>
   <script src="/place-suggest.js?v=1"></script>
   <script src="/bid-plan-tracker.js?v=1"></script>
-  <script src="/message-center.js?v=2"></script>
+  <script src="/message-center.js?v=3"></script>
+  <script src="/key-people.js?v=1"></script>
   <script src="/scoring-view.js?v=2"></script>
-  <script src="/app.js?v=408"></script>
+  <script src="/app.js?v=410"></script>
   <script src="/planning.js?v=26"></script>
   <script src="/funding.js?v=12"></script>
   <script src="/grants-board.js?v=1"></script>

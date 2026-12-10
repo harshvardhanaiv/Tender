@@ -35,8 +35,9 @@
     st.textContent = `
 .mc-btn{position:relative;gap:6px}
 @media (max-width:760px){.mc-btn__label{display:none}.mc-btn__badge{position:absolute;top:-5px;right:-6px;margin:0}}
-.mc-btn__badge{position:static;margin-left:2px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#dc2626;color:#fff;font-size:11px;font-weight:700;line-height:18px;text-align:center;box-shadow:0 0 0 2px #fff}
+.mc-btn__badge{position:static;margin-left:2px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#dc2626;color:#fff !important;font-size:11px;font-weight:700;line-height:18px;text-align:center;box-shadow:0 0 0 2px #fff}
 .mc-btn__badge[hidden]{display:none}
+body.tf-shell .tf-masthead .topbar-btn .mc-btn__badge,.mc-btn .mc-btn__badge{color:#fff !important;background:#dc2626 !important}
 .mc-panel{position:fixed;top:64px;right:16px;width:min(420px,calc(100vw - 24px));max-height:calc(100vh - 84px);display:flex;flex-direction:column;background:#fff;color:#0f172a;border:1px solid #e2e8f0;border-radius:12px;box-shadow:0 18px 48px rgba(15,23,42,.22);z-index:2147482000;overflow:hidden}
 .mc-panel[hidden]{display:none}
 .mc-head{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid #e2e8f0}

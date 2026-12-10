@@ -17461,6 +17461,7 @@ function renderProposal(p, row) {
           ${stage4WarningBannerHtml}
           ${decisionCardHtml}
           ${scoringHtml}
+          ${keyPeopleCardHtml(p.key_people, p.bid_company || p.company)}
           ${qaCardHtml}
           ${placeholdersWarningCardHtml}
           <div class="analysis-section" style="margin-bottom: 0;">
@@ -18481,7 +18482,7 @@ function renderBidTodosCard() {
         <span class="bid-todo__hint">${esc(it.hint)}</span></div>
       <div class="bid-todo__meta">In: ${esc(it.sections.join(", "))}${it.count > 1 ? ` · ${it.count} places` : ""}</div>
       <div class="bid-todo__act">
-        <input type="text" class="bid-todo__in" value="${esc(_todoDrafts[it.tag] != null ? _todoDrafts[it.tag] : it.value)}" placeholder="${it.kind === "input" ? "Type the value" : "Correct it here if needed"}" aria-label="Value for ${esc(it.hint)}" />
+        <input type="text" class="bid-todo__in" value="${esc(_todoDrafts[it.tag] != null ? _todoDrafts[it.tag] : it.value)}" placeholder="${it.kind === "input" ? "Enter response" : "Correct it here if needed"}" aria-label="Value for ${esc(it.hint)}" />
         <button type="button" class="btn btn--small bid-todo__put">${it.value ? "Confirm" : "Put in draft"}</button>
         <button type="button" class="btn btn--small bid-todo__go">Show in draft</button>
       </div></li>`).join("");
@@ -20508,7 +20509,9 @@ function cpGoToStep(n) {
   }
 
   const _bk = $("cpBrandKitCard");
-  if (_bk) { _bk.style.display = (n === 4) ? "" : "none"; if (n === 4) loadBrandKitFields(); }
+  // 10 Dec: the brand kit and key people sit under the profile form (they were in a hidden block and could not be reached)
+  if (_bk) { _bk.style.display = ""; loadBrandKitFields(); }
+  try { window.TFKeyPeople && window.TFKeyPeople.load(cpState.editId); } catch (e) { /* optional */ }
 
   // Update progress bar fill
   const fill = $("cpProgressFill");
@@ -20734,6 +20737,7 @@ async function cpSaveProfile() {
     }
     if (result.ok && result.id) {
       cpState.editId = result.id;
+      try { window.TFKeyPeople && window.TFKeyPeople.load(result.id); loadBrandKitFields(); } catch (e) { /* optional */ }
     }
     cpState.dirty = false;
     await loadCompanyProfiles();
@@ -21860,6 +21864,7 @@ async function cpSaveProfileAndNext() {
     }
     if (result.ok && result.id) {
       cpState.editId = result.id;
+      try { window.TFKeyPeople && window.TFKeyPeople.load(result.id); loadBrandKitFields(); } catch (e) { /* optional */ }
     }
     cpState.dirty = false;
     await loadCompanyProfiles();
@@ -33620,6 +33625,7 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
       bar.className = "ws-bar";
       modal.insertBefore(bar, modal.firstChild);
     }
+    window._wsCompanyRow = row || null;
     const rawWhen = row && row.submission_deadline ? String(row.submission_deadline).trim() : "";
     const when = /^[-–—.\s]*$|^(unknown|not stated|n\/a)/i.test(rawWhen) ? "" : rawWhen;
     const notice = isPreMarketNotice(row);
@@ -33630,6 +33636,7 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
       </div>
       <h1 class="ws-bar__title">${esc((row && row.title) || "Tender")}</h1>
       <div class="ws-bar__chips">
+        ${wsCompanyChip(row)}
         ${(() => { const b = (row && row.contracting_authority) || (typeof _lastProposal !== "undefined" && _lastProposal && _lastProposal.buyer_name) || ""; return b ? `<span class="ws-chip">${esc(b)}</span>` : ""; })()}
         ${row && row.source_label ? `<span class="ws-chip">${esc(row.source_label)}</span>` : (row && row.source ? `<span class="ws-chip">${esc(row.source)}</span>` : "")}
         ${notice ? `<span class="ws-chip ws-chip--notice" title="A pre-market notice: nothing can be submitted yet">Notice · not open for bids</span>`
@@ -34076,4 +34083,75 @@ function valueVatNoteHtml(vat) {
   if (vat === "excl") return ` <span class="value-vat" title="The notice gives this figure without VAT">excl. VAT</span>`;
   if (vat === "incl") return ` <span class="value-vat value-vat--incl" title="The notice gives this figure with VAT included">incl. VAT</span>`;
   return "";
+}
+
+
+// Issue 1.9 (10 Dec): the company a tender is worked on as is always on screen, so a Windows Etc bid is never mistaken
+// for a Solitaire one. On a tender page the header and the top bar say "Bidding as"; elsewhere the top bar says which
+// company the search ranks results for.
+function companyNameById(id) {
+  const p = (state.companyProfiles || []).find(x => String(x.id) === String(id));
+  return p ? String(p.name || "").trim() : "";
+}
+function wsCompanyChip(row) {
+  const name = row && typeof tenderCompanyId === "function" ? companyNameById(tenderCompanyId(row)) : "";
+  return name ? `<span class="ws-chip ws-chip--company" data-ws-company title="Every tab of this tender (Summary, Clarifications, Bid response) is worked on as this company. Change it in the company box of the Bid response tab.">Bidding as: <strong>${esc(name)}</strong></span>` : "";
+}
+function updateCompanyPill() {
+  if (typeof document === "undefined") return;
+  const pill = document.getElementById("tfCompanyPill");
+  if (!pill) return;
+  const onTender = document.body.classList.contains("ws-open") && window._wsCompanyRow;
+  const id = onTender ? tenderCompanyId(window._wsCompanyRow) : String(state.activeProfileId || "");
+  const name = companyNameById(id);
+  const k = onTender ? "Bidding as" : "Searching as";
+  pill.hidden = !name;
+  if (!name) return;
+  const kEl = pill.querySelector(".tf-company-pill__k"), vEl = pill.querySelector(".tf-company-pill__v");
+  if (kEl.textContent !== k) kEl.textContent = k;
+  if (vEl.textContent !== name) vEl.textContent = name;
+  pill.classList.toggle("tf-company-pill--bid", !!onTender);
+  pill.title = onTender ? `This tender is being worked on as ${name}.` : `Search results are ranked for ${name}. A tender you open uses the company chosen for it, shown here as "Bidding as".`;
+  document.querySelectorAll("[data-ws-company] strong").forEach(el => { if (el.textContent !== name && onTender) el.textContent = name; });
+}
+if (typeof document !== "undefined") {
+  const css = document.createElement("style");
+  css.textContent = `.tf-company-pill{display:inline-flex;align-items:center;gap:6px;max-width:300px;cursor:default;white-space:nowrap}
+.tf-company-pill[hidden]{display:none}
+.tf-company-pill__k{font-weight:500;opacity:.75}
+.tf-company-pill__v{font-weight:700;overflow:hidden;text-overflow:ellipsis}
+.tf-company-pill--bid{border-color:#7c3aed !important;background:#f5f3ff !important}
+.ws-chip.ws-chip--company{background:#f5f3ff;border:1px solid #7c3aed;color:#4c1d95}
+@media (max-width:1100px){.tf-company-pill__k{display:none}.tf-company-pill{max-width:170px}}
+@media (max-width:640px){.tf-company-pill{display:none}}`;
+  document.head.appendChild(css);
+  document.addEventListener("change", (e) => {
+    if (e.target && /CompanyProfileSelect|profileSelect/i.test(e.target.id || "")) setTimeout(updateCompanyPill, 0);
+  });
+  setInterval(updateCompanyPill, 1500);
+}
+
+
+// 10 Dec: the tender's required roles and qualifications against the company's key people (Company profiles → Key people).
+function keyPeopleCardHtml(kp, company) {
+  if (!kp || typeof kp !== "object") return "";
+  const filled = kp.filled || [], missing = kp.missing || [], exp = kp.expired || [], people = kp.people || [];
+  if (!filled.length && !missing.length && !exp.length && !people.length) return "";
+  const li = (t, color) => `<li style="margin:3px 0;color:${color}">${t}</li>`;
+  const fmt = (iso) => { const d = new Date(String(iso) + "T00:00:00"); return isNaN(d) ? esc(iso) : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }); };
+  const rows = []
+    .concat(exp.filter(e => e.status === "expired").map(e => li(`⛔ ${esc(e.person)}: ${esc(e.qualification)} expired ${fmt(e.expires)}. The draft does not claim it; renew it or update the date.`, "#991b1b")))
+    .concat(missing.map(m => li(`⚠ Required: ${esc(m)}. No one in your key people matches it.`, "#92400e")))
+    .concat(exp.filter(e => e.status === "expiring").map(e => li(`⏳ ${esc(e.person)}: ${esc(e.qualification)} expires ${fmt(e.expires)}.`, "#92400e")))
+    .concat(filled.map(f => li(`✓ ${esc(f.requirement)}: <strong>${esc(f.person)}</strong>${f.role ? ` (${esc(f.role)})` : ""}`, "#166534")));
+  const noCv = people.filter(x => !x.has_cv).map(x => x.name);
+  const intro = people.length
+    ? `${people.length} key ${people.length === 1 ? "person" : "people"} of ${esc(company || "this company")} were given to the writer${noCv.length ? `; no CV yet for ${esc(noCv.slice(0, 4).join(", "))}${noCv.length > 4 ? "…" : ""}` : ""}.`
+    : `${esc(company || "This company")} has no key people yet, so every named role in this draft is a NEEDS INPUT.`;
+  return `<div class="analysis-section" style="margin-bottom:14px;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px">
+    <h4 style="margin:0 0 6px;font-size:14px">Key people for this bid</h4>
+    <p style="margin:0 0 6px;font-size:12.5px;color:#475569">${intro}</p>
+    ${rows.length ? `<ul style="margin:0;padding-left:4px;list-style:none;font-size:13px">${rows.join("")}</ul>` : ""}
+    <button type="button" class="btn btn--small" style="margin-top:8px" onclick="openCpEditForCurrentBidProfile()">${people.length ? "Edit key people and CVs" : "Add key people and CVs"}</button>
+  </div>`;
 }
