@@ -86,6 +86,45 @@ def test_clean_scoring_criteria():
                    {"criterion": "Silly", "weight": None, "category": ""}]
 
 
+def test_clean_scoring_sub_criteria():
+    from server import _clean_scoring_criteria
+    out = _clean_scoring_criteria([
+        {"criterion": "Quality", "weight": 60}, {"criterion": "Methodology", "parent": "Quality", "weight_in_parent": 50},
+        {"criterion": "Team", "parent": "Quality", "weight": 15}, {"criterion": "Price", "weight": 40, "parent": "Price"}])
+    assert out[1] == {"criterion": "Methodology", "weight": 30, "category": "", "parent": "Quality", "weight_in_parent": 50}
+    assert out[2]["weight_in_parent"] == 25 and "parent" not in out[3], out
+
+
+def test_scoring_view_sub_criteria():
+    script = r"""
+const S = require(process.argv[1]);
+const strip = h => h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+const summary = [{criterion:"Quality",weight:60},{criterion:"Methodology",parent:"Quality",weight:30,weight_in_parent:50},
+  {criterion:"Mobilisation",parent:"Quality",weight:15},{criterion:"Team",parent:"Quality"},{criterion:"Price",weight:40}];
+const dec = {verdict:"Bid", fit_score:63, criteria:[{criterion:"Methodology",weight:30,rating:"strong"},
+  {criterion:"Mobilisation",weight:15,rating:"partial"},{criterion:"Team",weight:15,rating:"none"},{criterion:"Price",weight:40,rating:"partial"}], mandatory:[]};
+const whole = {verdict:"Bid", fit_score:60, criteria:[{criterion:"Quality",weight:60,rating:"strong"},{criterion:"Price",weight:40,rating:"partial"}]};
+console.log(JSON.stringify({
+  plain: strip(S.section({criteria: summary})),
+  rated: strip(S.section({decision: dec, criteria: summary})),
+  whole: strip(S.section({decision: whole, criteria: summary})),
+  diss: strip(S.section({criteria: [{criterion:"Quality",weighting_percent:70,sub_criteria:["Approach (50%)","Resources - 30%","Risk 20%"]},{criterion:"Price",weighting_percent:30}]})),
+  score: S.breakdown(S.normalise(summary).length ? dec.criteria : []).score,
+  leaves: S.normalise(summary).map(r => [r.criterion, Math.round(r.weight)]),
+}));
+"""
+    r = subprocess.run(["node", "-e", script, str(ROOT / "web/scoring-view.js")], capture_output=True, text=True, check=True)
+    o = json.loads(r.stdout)
+    # the sub-criteria are what is marked; the main criterion is their heading with its own weight
+    assert o["leaves"] == [["Methodology", 30], ["Mobilisation", 15], ["Team", 15], ["Price", 40]], o["leaves"]
+    assert "Quality 3 sub-criteria 60%" in o["plain"] and "↳ Methodology 30% 50% of Quality" in o["plain"]
+    assert "↳ Team ≈ 15% ≈ 25% of Quality" in o["plain"] and "shared equally" in o["plain"]
+    assert "Quality 3 sub-criteria 60% 37.5 / 60" in o["rated"] and "↳ Team 15% 25% of Quality No evidence 0 / 15" in o["rated"]
+    assert "Quality 60% Strong evidence 60 / 60 ↳ Methodology 30% 50% of Quality part of Quality" in o["whole"]
+    assert "↳ Approach 35% 50% of Quality" in o["diss"] and "↳ Risk 14% 20% of Quality" in o["diss"]
+    assert o["score"] == 58   # 30 + 7.5 + 0 + 20
+
+
 def test_scoring_view_in_node():
     script = r"""
 const S = require(process.argv[1]);

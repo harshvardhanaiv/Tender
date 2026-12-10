@@ -38,22 +38,90 @@
     return DEFAULT_CAT;
   }
 
-  // One shape from the fit check ({criterion, weight, rating, evidence}), the Summary ({criterion, weight, category})
-  // and the bid dissection ({criterion, weighting_percent, type}).
+  const key = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const near = (a, b) => { const x = key(a), y = key(b); return !!x && !!y && (x === y || x.startsWith(y) || y.startsWith(x)); };
+
+  // One shape from the fit check ({criterion, weight, rating, evidence}), the Summary ({criterion, weight, category,
+  // parent, weight_in_parent}) and the bid dissection ({criterion, weighting_percent, type, sub_criteria: ["Methodology (20%)"]}).
   function normalise(list) {
-    return (Array.isArray(list) ? list : []).filter((c) => c && String(c.criterion || c.name || "").trim()).map((c) => {
+    const out = [];
+    (Array.isArray(list) ? list : []).filter((c) => c && String(c.criterion || c.name || "").trim()).forEach((c) => {
       const rating = String(c.rating || "").toLowerCase();
       const row = {
         criterion: String(c.criterion || c.name).trim(),
         weight: num(c.weight != null ? c.weight : c.weighting_percent != null ? c.weighting_percent : c.weighting),
+        weightInParent: num(c.weight_in_parent),
+        parent: String(c.parent || "").trim(),
         rating: rating in RATING ? rating : null,
         evidence: String(c.evidence || "").trim(),
         type: String(c.type || "").trim(),
         category: String(c.category || "").trim(),
       };
-      row.group = category(row);
-      return row;
+      if (near(row.parent, row.criterion)) row.parent = "";
+      out.push(row);
+      // the dissection lists sub-criteria as text: "Methodology (20%)", "Mobilisation - 10%", "Team"
+      (Array.isArray(c.sub_criteria) ? c.sub_criteria : []).forEach((sc) => {
+        const t = String(typeof sc === "object" && sc ? (sc.criterion || sc.name || "") : sc || "").trim();
+        if (!t) return;
+        const m = t.match(/(\d+(?:\.\d+)?)\s*%/);
+        const name = t.replace(/[\s:(–-]*\d+(?:\.\d+)?\s*%\)?\s*$/, "").replace(/\s*\(\s*\)$/, "").trim() || t;
+        out.push({ criterion: name, weight: m ? Number(m[1]) : (typeof sc === "object" && sc ? num(sc.weight) : null), weightInParent: null,
+                   parent: row.criterion, rating: null, evidence: "", type: row.type, category: row.category, fromText: true });
+      });
     });
+    return structure(out);
+  }
+
+  // Criteria with sub-criteria: the sub-criteria are what is marked, the main criterion is their total. Each sub-criterion
+  // gets its weight as a share of the total marks and of its main criterion; the main criterion's weight is kept for the
+  // heading. Returns the rows to score (sub-criteria and criteria without any), each sub-criterion carrying .parentRow.
+  function structure(rows) {
+    const parents = new Map();
+    rows.forEach((r) => {
+      if (!r.parent) return;
+      let p = rows.find((x) => !x.parent && near(x.criterion, r.parent));
+      if (!p) {   // a main criterion named only by its sub-criteria
+        p = parents.get(key(r.parent)) || { criterion: r.parent, weight: null, parent: "", rating: null, evidence: "", type: "", category: "", virtual: true };
+      }
+      parents.set(key(p.criterion), p);
+      r.parentRow = p;
+    });
+    parents.forEach((p) => {
+      const kids = rows.filter((r) => r.parentRow === p);
+      p.children = kids;
+      p.group = category(p);
+      // sub-weights given as shares of the main criterion (they add up to 100 while the main criterion is worth less)
+      const stated = kids.filter((k) => k.weight != null);
+      const sum = stated.reduce((a, k) => a + k.weight, 0);
+      if (p.weight != null && p.weight < 99 && stated.length === kids.length && kids.length > 1 && Math.abs(sum - 100) <= 1
+          && Math.abs(sum - p.weight) > 1) {
+        kids.forEach((k) => { k.weightInParent = k.weight; k.weight = (p.weight * k.weight) / 100; });
+      }
+      kids.forEach((k) => {
+        if (k.weight == null && k.weightInParent != null && p.weight != null) k.weight = (p.weight * k.weightInParent) / 100;
+        if (k.weightInParent == null && k.weight != null && p.weight != null && p.weight > 0) k.weightInParent = (100 * k.weight) / p.weight;
+      });
+      if (p.weight == null && kids.every((k) => k.weight != null)) p.weight = kids.reduce((a, k) => a + k.weight, 0);
+      // sub-criteria without weights share what their main criterion is worth (shown as approximate)
+      const open = kids.filter((k) => k.weight == null);
+      if (open.length && p.weight != null) {
+        const left = p.weight - kids.reduce((a, k) => a + (k.weight || 0), 0);
+        if (left > 0) open.forEach((k) => { k.weight = left / open.length; k.weightInParent = (100 * k.weight) / p.weight; k.approx = true; });
+      }
+    });
+    const isParent = (r) => [...parents.values()].includes(r);
+    const leaves = [];
+    rows.forEach((r) => {
+      if (r.parentRow) return;
+      if (isParent(r)) leaves.push(...r.children);
+      else leaves.push(r);
+    });
+    parents.forEach((p) => { if (p.virtual) p.children.forEach((k) => { if (!leaves.includes(k)) leaves.push(k); }); });
+    leaves.forEach((r) => {
+      // a sub-criterion with no area of its own belongs to its main criterion's area (Social value: Local jobs)
+      r.group = r.parentRow && !r.category && !CATS.some(([, re]) => re.test(r.criterion)) ? r.parentRow.group : category(r);
+    });
+    return leaves;
   }
 
   // The fit score as the server works it out (tender_app/bid_decision.py normalise_decision): each criterion's rating
@@ -184,18 +252,29 @@
     const d = o.decision || null;
     const useDecision = d && Array.isArray(d.criteria) && d.criteria.length;
     let src = useDecision ? d.criteria : o.criteria;
-    if (useDecision && Array.isArray(o.criteria) && o.criteria.length) {
-      // the fit check gives no categories: take the Summary's category for the same criterion
-      const key = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-      const cats = o.criteria.filter((c) => c && c.category).map((c) => [key(c.criterion || c.name), c.category]);
+    // the Summary's structure (main criteria and their sub-criteria with weights), for the headings and sub-rows
+    const plan = Array.isArray(o.criteria) && o.criteria.length ? normalise(o.criteria) : [];
+    const planParents = [];
+    plan.forEach((r) => { if (r.parentRow && !planParents.includes(r.parentRow)) planParents.push(r.parentRow); });
+    if (useDecision && plan.length) {
+      // the fit check gives no categories or parents: take the Summary's for the same criterion
       src = src.map((c) => {
-        if (c.category) return c;
-        const k = key(c.criterion);
-        const hit = cats.find(([n]) => n && (k === n || k.startsWith(n) || n.startsWith(k)));
-        return hit ? Object.assign({}, c, { category: hit[1] }) : c;
+        const hit = plan.find((r) => near(r.criterion, c.criterion));
+        if (!hit) return c;
+        const add = {};
+        if (!c.category && (hit.category || hit.group)) add.category = hit.category || hit.group;
+        if (!c.parent && hit.parentRow) { add.parent = hit.parentRow.criterion; if (hit.weightInParent != null) add.weight_in_parent = hit.weightInParent; }
+        return Object.assign({}, c, add);
       });
     }
     const b = breakdown(src);
+    // a main criterion missing from the fit check's own list takes its weight from the Summary
+    b.rows.forEach((r) => {
+      if (r.parentRow && r.parentRow.virtual) {
+        const pp = planParents.find((p) => near(p.criterion, r.parentRow.criterion));
+        if (pp && pp.weight != null && r.parentRow.weight == null) r.parentRow.weight = pp.weight;
+      }
+    });
     if (!b.rows.length && !o.emptyNote) return "";
     const head = `<div class="sv-head"><h3 class="sv-title">${esc(o.title || "Scoring criteria")}</h3>${useDecision ? badge(d) : ""}</div>`;
     if (!b.rows.length) {
@@ -210,14 +289,57 @@
         <div class="sv-group__top"><span class="sv-group__name">${esc(g.name)}</span><span class="sv-group__pct">${b.weighted || b.rows.length > 1 ? pct(g.share) : ""}</span></div>
         ${bar(g.share, g.rated === g.rows.length && rated ? g.earned : null)}
         ${rated && g.rated === g.rows.length ? `<div class="sv-group__sub">likely ${pts(g.earned)} of ${pts(g.share)} marks</div>` : ""}</div>`).join("")}</div>` : "";
-    const table = `<table class="sv-table"><thead><tr><th>Criterion</th><th>Weight</th>${rated ? "<th>Your evidence</th><th>Likely marks</th>" : "<th>Area</th>"}</tr></thead><tbody>
-      ${b.rows.map((r) => `<tr class="${r.rating ? "sv-r--" + r.rating : ""}"><td><div class="sv-crit">${esc(r.criterion)}</div>${r.evidence && rated ? `<div class="sv-ev">${esc(r.evidence)}</div>` : ""}</td>
-        <td class="sv-num">${r.weight != null ? pct(r.weight) : b.weighted ? "not stated" : pct(r.share)}</td>
+    const wCell = (r) => {
+      const w = r.weight != null ? (r.approx ? "≈ " : "") + pct(r.weight) : b.weighted ? "not stated" : pct(r.share);
+      const inP = r.parentRow && r.weightInParent != null
+        ? `<div class="sv-ev">${r.approx ? "≈ " : ""}${pct(r.weightInParent)} of ${esc(r.parentRow.criterion)}</div>` : "";
+      return `<td class="sv-num">${w}${inP}</td>`;
+    };
+    const leafRow = (r) => `<tr class="${r.rating ? "sv-r--" + r.rating : ""}${r.parentRow ? " sv-sub" : ""}"><td><div class="sv-crit">${r.parentRow ? '<span class="sv-sub__mark" aria-hidden="true">↳</span>' : ""}${esc(r.criterion)}</div>${r.evidence && rated ? `<div class="sv-ev">${esc(r.evidence)}</div>` : ""}</td>
+        ${wCell(r)}
         ${rated ? `<td><span class="sv-pill sv-pill--${esc(r.rating || "none")}">${esc(RATING_LABEL[r.rating] || "Not rated")}</span></td><td class="sv-num">${pts(r.earned)} / ${pts(r.share)}</td>`
-          : `<td>${esc(r.group)}</td>`}</tr>`).join("")}</tbody></table>`;
+          : `<td>${esc(r.group)}</td>`}</tr>`;
+    const headRow = (p, kids) => {
+      const share = kids.reduce((a, k) => a + (k.share || 0), 0);
+      const allRated = rated && kids.every((k) => k.rating);
+      const earned = kids.reduce((a, k) => a + (k.earned || 0), 0);
+      return `<tr class="sv-parent"><td><div class="sv-crit">${esc(p.criterion)}</div><div class="sv-ev">${kids.length} sub-criteri${kids.length === 1 ? "on" : "a"}</div></td>
+        <td class="sv-num">${p.weight != null ? pct(p.weight) : "not stated"}</td>
+        ${rated ? `<td></td><td class="sv-num">${allRated ? `${pts(earned)} / ${pts(share)}` : ""}</td>` : `<td>${esc(p.group || category(p))}</td>`}</tr>`;
+    };
+    // sub-criteria the Summary lists under a criterion the fit check rated as a whole: shown for their weights, not rated
+    const infoRows = (r) => {
+      if (r.parentRow) return "";
+      const pp = planParents.find((p) => near(p.criterion, r.criterion));
+      if (!pp || !pp.children || !pp.children.length) return "";
+      return pp.children.map((k) => `<tr class="sv-sub sv-sub--info"><td><div class="sv-crit"><span class="sv-sub__mark" aria-hidden="true">↳</span>${esc(k.criterion)}</div></td>
+        <td class="sv-num">${k.weight != null ? (k.approx ? "≈ " : "") + pct(k.weight) : "not stated"}${k.weightInParent != null ? `<div class="sv-ev">${k.approx ? "≈ " : ""}${pct(k.weightInParent)} of ${esc(r.criterion)}</div>` : ""}</td>
+        ${rated ? `<td colspan="2" class="sv-ev">part of ${esc(r.criterion)}</td>` : `<td>${esc(k.group)}</td>`}</tr>`).join("");
+    };
+    const body = [];
+    const done = new Set();
+    // in the buyer's order, as the Summary lists the criteria
+    const at = (r) => { const i = plan.findIndex((x) => near(x.criterion, r.criterion)); return i < 0 ? 999 : i; };
+    const ordered = plan.length ? b.rows.map((r, i) => [r, i]).sort((x, y) => at(x[0]) - at(y[0]) || x[1] - y[1]).map((x) => x[0]) : b.rows;
+    ordered.forEach((r) => {
+      if (r.parentRow) {
+        if (done.has(r.parentRow)) return;
+        done.add(r.parentRow);
+        const kids = ordered.filter((x) => x.parentRow === r.parentRow);
+        body.push(headRow(r.parentRow, kids) + kids.map(leafRow).join(""));
+      } else {
+        body.push(leafRow(r) + infoRows(r));
+      }
+    });
+    const table = `<table class="sv-table"><thead><tr><th>Criterion</th><th>Weight</th>${rated ? "<th>Your evidence</th><th>Likely marks</th>" : "<th>Area</th>"}</tr></thead><tbody>
+      ${body.join("")}</tbody></table>`;
+    const hasSubs = b.rows.some((r) => r.parentRow) || planParents.length;
+    const subNote = hasSubs ? " Sub-criteria (↳) show their share of the total marks and, below it, their share of the main criterion." : "";
+    const approxNote = body.join("").includes("≈")
+      ? " ≈ marks a sub-criterion whose weight is not stated: its main criterion's weight is shared equally." : "";
     let sw = "";
     if (rated) {
-      const li = (r, good) => `<li><strong>${esc(r.criterion)}</strong> <span class="sv-muted">(${pct(r.share)} of the marks)</span>: ${good
+      const li = (r, good) => `<li><strong>${esc(r.criterion)}</strong><span class="sv-muted">&nbsp;(${pct(r.share)} of the marks)</span>: ${good
         ? (r.rating === "strong" ? "you can show direct evidence, so expect most of these marks" : "related evidence only; add a case study to lift it")
         : (r.rating === "none" ? `nothing in your data, so up to ${pts(r.lost)} marks are at risk` : `partial evidence, about ${pts(r.lost)} marks at risk`)}</li>`;
       sw = `<div class="sv-sw">
@@ -239,8 +361,8 @@
       }
     }
     const foot = rated
-      ? `<p class="sv-note">Likely marks are an estimate from the evidence in your company data, not the buyer's marking. They show where to spend your writing time.${statedNote}</p>`
-      : `<p class="sv-note">${esc(o.unratedNote || "Weights as the buyer's documents give them.")}${statedNote}</p>`;
+      ? `<p class="sv-note">Likely marks are an estimate from the evidence in your company data, not the buyer's marking. They show where to spend your writing time.${statedNote}${subNote}${approxNote}</p>`
+      : `<p class="sv-note">${esc(o.unratedNote || "Weights as the buyer's documents give them.")}${statedNote}${subNote}${approxNote}</p>`;
     return tight(`<div class="sv-card">${head}${split}${groups}${table}${sw}${comp}${foot}${o.actionHtml || ""}</div>`);
   }
 
@@ -262,6 +384,11 @@
 .sv-table td{border-bottom:1px solid #f1f5f9;padding:7px 6px;vertical-align:top}
 .sv-num{white-space:nowrap;font-variant-numeric:tabular-nums}
 .sv-crit{font-weight:600}
+.sv-parent td{background:#f8fafc;border-top:1px solid #e2e8f0}
+.sv-parent .sv-crit{font-weight:700}
+.sv-sub .sv-crit{font-weight:500;padding-left:14px;position:relative}
+.sv-sub__mark{position:absolute;left:0;color:#94a3b8}
+.sv-sub--info td{color:#475569}
 .sv-ev{color:#64748b;font-size:11.5px;margin-top:2px}
 .sv-pill{display:inline-block;border-radius:999px;padding:1px 8px;font-size:11.5px;font-weight:600;white-space:nowrap}
 .sv-pill--strong{background:#dcfce7;color:#166534}.sv-pill--partial{background:#fef3c7;color:#92400e}.sv-pill--none{background:#fee2e2;color:#991b1b}
@@ -332,7 +459,7 @@
     document.addEventListener("focusin", placeTip);
   }
 
-  const api = { normalise, category, breakdown, compliance, reasons, explain, scoreOf, badge, adviceHtml, section, injectCss, esc };
+  const api = { normalise, structure, category, breakdown, compliance, reasons, explain, scoreOf, badge, adviceHtml, section, injectCss, esc };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) {
     root.ScoringView = api;

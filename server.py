@@ -3170,7 +3170,18 @@ def _tender_detail_json(source: str, resource_id: str, bypass_cache: bool = Fals
 # ── Email Deadline Alerts ──────────────────────────────────────────────────────
 
 def _clean_scoring_criteria(raw) -> list:
-    """The Summary's scoring criteria: name, weight (a number or None, never guessed) and category; at most 30."""
+    """The Summary's scoring criteria: name, weight (% of the total, a number or None, never guessed), category, and for
+    a sub-criterion its parent and its weight within the parent; at most 40. A sub-criterion given only as a share of its
+    parent gets its share of the total worked out from the parent's weight (Methodology 50% of Quality 60% = 30%)."""
+    def _w(v):
+        try:
+            w = float(re.sub(r"[^0-9.]", "", str(v))) if v not in (None, "", "null") else None
+        except ValueError:
+            return None
+        if w is None or not (0 < w <= 100):
+            return None
+        return int(w) if w == int(w) else round(w, 2)
+
     out = []
     for c in raw if isinstance(raw, list) else []:
         if not isinstance(c, dict):
@@ -3178,16 +3189,24 @@ def _clean_scoring_criteria(raw) -> list:
         name = " ".join(str(c.get("criterion") or "").split())[:160]
         if not name:
             continue
-        w = c.get("weight")
-        try:
-            w = float(re.sub(r"[^0-9.]", "", str(w))) if w not in (None, "", "null") else None
-        except ValueError:
-            w = None
-        if w is not None and not (0 < w <= 100):
-            w = None
-        out.append({"criterion": name, "weight": (int(w) if w is not None and w == int(w) else w),
-                    "category": str(c.get("category") or "").strip()[:40]})
-    return out[:30]
+        parent = " ".join(str(c.get("parent") or "").split())[:160]
+        row = {"criterion": name, "weight": _w(c.get("weight")), "category": str(c.get("category") or "").strip()[:40]}
+        if parent and parent.lower() != name.lower():
+            row["parent"] = parent
+            row["weight_in_parent"] = _w(c.get("weight_in_parent"))
+        out.append(row)
+    by_name = {r["criterion"].lower(): r for r in out if not r.get("parent")}
+    for r in out:
+        p = by_name.get(str(r.get("parent") or "").lower())
+        if not p or p.get("weight") is None:
+            continue
+        if r["weight"] is None and r.get("weight_in_parent") is not None:
+            w = p["weight"] * r["weight_in_parent"] / 100
+            r["weight"] = int(w) if w == int(w) else round(w, 2)
+        elif r["weight"] is not None and r.get("weight_in_parent") is None and r["weight"] <= p["weight"]:
+            w = 100 * r["weight"] / p["weight"]
+            r["weight_in_parent"] = int(w) if w == int(w) else round(w, 1)
+    return out[:40]
 
 
 def _parse_deadline_date(deadline_str: str):
@@ -8203,8 +8222,8 @@ Extract and return this JSON:
                     # Issue 1.5: how the bids are scored, with the weights the documents give
                     "key": "scoring",
                     "role": "Evaluation Analyst",
-                    "instruction": "Set out how the bids will be scored. List each scored criterion or question with the weight (percentage of the total marks) exactly as the documents give it, at the most detailed level that has a weight; when only group totals are given (e.g. Technical 50%, Commercial 30%, Social value 20%), list those. Do not list a group and also its parts. Give null for a weight the documents do not state: never invent one. Leave out pass/fail requirements, which are not scored. Also give the headline split as one line if the documents state it.",
-                    "schema": '"scoring_split": "the headline split, e.g. Quality 60% / Price 30% / Social value 10%, or empty", "scoring_criteria": [{"criterion": "the buyer\'s name for it", "weight": "number or null", "category": "Technical | Commercial | Sustainability & social value | Experience | Other"}]'
+                    "instruction": "Set out how the bids will be scored, as the documents structure it. List each main criterion (e.g. Quality, Price, Social value) with its weight as a percentage of the total marks. When a main criterion has sub-criteria or questions with their own weights (e.g. Quality 60%: Methodology 25%, Mobilisation 15%, Team 20%), list each sub-criterion as its own entry with \"parent\" set to the main criterion's exact name. Give \"weight\" as a percentage of the TOTAL marks; when the documents give a sub-criterion's weight as a share of its main criterion (e.g. 'Methodology: 50% of the quality score'), put that number in \"weight_in_parent\" and give \"weight\" only if the documents also state it as a share of the total. Give null for any weight the documents do not state: never invent or calculate one. Leave out pass/fail requirements, which are not scored. Also give the headline split as one line if the documents state it.",
+                    "schema": '"scoring_split": "the headline split, e.g. Quality 60% / Price 30% / Social value 10%, or empty", "scoring_criteria": [{"criterion": "the buyer\'s name for it", "parent": "the main criterion\'s name for a sub-criterion, else empty", "weight": "percentage of the total marks, number or null", "weight_in_parent": "percentage of its main criterion, number or null", "category": "Technical | Commercial | Sustainability & social value | Experience | Other"}]'
                 }
             ]
 
