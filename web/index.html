@@ -1168,14 +1168,14 @@
               <option value="off">off</option>
             </select>
             <div class="bid-choices" id="bidPastBody">
-              <label class="bid-choice"><input type="radio" name="bidPastMode" value="auto" checked /><span><b>Let TenderFlow choose</b><small>Picks the closest bids from your library. Won bids count most.</small></span></label>
+              <label class="bid-choice"><input type="radio" name="bidPastMode" value="auto" checked /><span><b>Let TenderFlow choose</b><small>Picks the closest of <span data-bid-co>this company</span>'s own past bids. Won bids count most. Shared bids are used only if you tick them.</small></span></label>
               <div class="bid-choice-sub" id="bidWillUse"></div>
               <label class="bid-choice"><input type="radio" name="bidPastMode" value="library" /><span><b>Choose from my uploaded bids</b><small>Tick the bids whose style this one should follow.</small></span></label>
               <div class="bid-choice-sub" id="bidPastLibBox" hidden>
                 <div id="bidWinningBidsContainer" class="hidden">
                   <div id="bidWinningBidsChecklist" class="bid-lib"><!-- filled by loadBidWinningBids --></div>
                 </div>
-                <div class="bid-step-meta" id="bidPastLibEmpty">No past bids in your library yet. Choose "Upload a new winning bid".</div>
+                <div class="bid-step-meta" id="bidPastLibEmpty">No past bids for this company yet. Choose "Upload a new winning bid".</div>
               </div>
               <label class="bid-choice"><input type="radio" name="bidPastMode" value="upload" /><span><b>Upload a new winning bid</b><small>.docx, .pdf or .txt. It is added to your private library too.</small></span></label>
               <div class="bid-choice-sub" id="bidPastUpBox" hidden>
@@ -2156,6 +2156,9 @@
           <button type="button" id="btnBuySelectedPack" class="pg-btn pg-btn--gold btn-pricing-action" data-action="checkout" disabled data-i18n="bl_buy">Buy credits</button>
           <span>You will review the order before paying.</span>
         </div>
+        <h3 class="bl-h" style="margin-top:22px;">Credit history</h3>
+        <p class="bl-sub">Every charge, refund and top-up, newest first.</p>
+        <div id="pricingModalHistory" class="bl-history"><p class="bl-sub">Loading…</p></div>
       </div>
       <div class="modal__footer">
         <span>🔒 Secure payment processing via Stripe</span>
@@ -3703,7 +3706,7 @@
   <script src="/message-center.js?v=3"></script>
   <script src="/key-people.js?v=1"></script>
   <script src="/scoring-view.js?v=3"></script>
-  <script src="/app.js?v=410"></script>
+  <script src="/app.js?v=411"></script>
   <script src="/planning.js?v=26"></script>
   <script src="/funding.js?v=12"></script>
   <script src="/grants-board.js?v=1"></script>

@@ -128,7 +128,7 @@ def check_contradictions(questions: list[dict]) -> tuple[list[dict], list[dict]]
             kept.append(q)
             continue
         parts = _parts(q)
-        same = same_values(parts)
+        same = same_values(parts) or ("the same weightings" if same_percentages(parts) else "")
         if same:
             dropped.append({**q, "answered_in": "; ".join(_sources(q)) or "the tender documents",
                             "answer": f"Not a contradiction: the sources give the same value ({same}), written differently."})
@@ -303,3 +303,224 @@ def is_document_name(name: str) -> bool:
 
 def named_documents_only(missing: list[dict] | None) -> list[dict]:
     return [m for m in missing or [] if is_document_name(str((m or {}).get("name") or ""))]
+
+
+# ---------------------------------------------------------------------------
+# 9 Dec evening re-test: A1 (questions on what the documents state), A3 (false contradictions, drafting slips),
+# A5 (cost responsibilities that differ between documents) and citations that are not in the documents (E1)
+# ---------------------------------------------------------------------------
+
+def _norm_text(text: Any) -> str:
+    return " ".join(re.findall(r"[a-z0-9£%]+", str(text or "").lower()))
+
+
+def document_texts(documents: list[dict] | None) -> list[tuple[str, str]]:
+    """(name, normalised text) of every document read."""
+    out = []
+    for d in documents or []:
+        if not isinstance(d, dict) or d.get("status") == "not_read":
+            continue
+        text = " ".join(str(c[2]) for c in d.get("chunks") or [] if isinstance(c, (list, tuple)) and len(c) > 2)
+        if text.strip():
+            out.append((str(d.get("name") or ""), _norm_text(text)))
+    return out
+
+
+def quote_found(quote: str, texts: list[tuple[str, str]]) -> bool:
+    """The quoted passage is in one of the documents: word for word, or most of it (a PDF breaks lines and hyphens)."""
+    q = _norm_text(quote)
+    if len(q) < 12 or not texts:
+        return True
+    if any(q in t for _, t in texts):
+        return True
+    words = q.split()
+    if len(words) < 6:
+        return False
+    shingles = [" ".join(words[i:i + 5]) for i in range(len(words) - 4)]
+    best = max(sum(1 for s in shingles if s in t) / len(shingles) for _, t in texts)
+    return best >= 0.5
+
+
+_UNCLEAR = re.compile(r"unclear|ambigu|conflict|contradict|inconsisten|differ|whereas|\bbut\b|however|not (?:stated|clear|specified|"
+                      r"defined|given|provided)|does not (?:state|say|specify|define)|silent|missing|either|whether .{3,80}\bor\b|"
+                      r"two (?:different|dates|figures)|both", re.I)
+_CONFIRM_ONLY = re.compile(r"please confirm (?:our understanding|that)|confirm our understanding|we (?:understand|assume|note) that|"
+                           r"can you confirm (?:that|our understanding)|is it correct that", re.I)
+
+
+def check_citations(questions: list[dict], documents: list[dict] | None) -> tuple[list[dict], list[dict]]:
+    """(kept, dropped). A question whose quotation is in none of the documents read is not asked: its premise is not in
+    the pack (Colchester E1: "the tendered price is fixed (Schedule of Works)", which the pack does not say). A
+    contradiction needs each side to be in the documents. Without documents (a notice-only run) nothing is checked; when
+    most quotations fail to match, the documents were not read well enough to judge, so only contradictions are checked."""
+    texts = document_texts(documents)
+    if not texts:
+        return questions, []
+    misses = []
+    for q in questions:
+        parts = [p for p in _parts(q) if len(_norm_text(p)) >= 12 and len(_norm_text(p).split()) >= 3]
+        if q.get("origin") in ("pack_check", "missing_document") or q.get("from_facts") or q.get("from_code") or not parts:
+            continue
+        bad = [p for p in parts if not quote_found(p, texts)]
+        if bad:
+            misses.append((id(q), bad))
+    checkable = [q for q in questions if _parts(q)]
+    loose = len(misses) > max(3, len(checkable) // 2)
+    miss = dict(misses)
+    kept, dropped = [], []
+    for q in questions:
+        bad = miss.get(id(q))
+        if not bad or (loose and q.get("origin") != "contradiction"):
+            kept.append(q)
+            continue
+        what = bad[0][:160]
+        dropped.append({**q, "answered_in": "the tender documents",
+                        "answer": (f"Not asked: one side of this contradiction is not in the documents (\"{what}\")."
+                                   if q.get("origin") == "contradiction" else
+                                   f"Not asked: the passage it relies on is not in the documents (\"{what}\").")})
+    return kept, dropped
+
+
+_DUPLICATE_SLIP = re.compile(r"duplicat|repeat(?:s|ed)?\b|same (?:wording|text) as|identical (?:to|wording)|appears twice|"
+                             r"numbering|misnumber|cross-?reference", re.I)
+_PERCENT = re.compile(r"(\d{1,3}(?:\.\d+)?)\s?%")
+
+
+def tidy_contradictions(questions: list[dict]) -> list[dict]:
+    """A3: a drafting slip (a clause repeated, a numbering error) is not a contradiction and is rated Medium; weightings
+    that add up to the same split are not a contradiction (handled by same_percentages)."""
+    for q in questions:
+        if q.get("origin") != "contradiction":
+            continue
+        text = f"{q.get('question') or ''} {q.get('issue') or ''}"
+        if _DUPLICATE_SLIP.search(text):
+            q["origin"] = "pack_prompt"
+            q["contradiction_untagged"] = "a drafting slip, not two values"
+            q["priority"] = "Medium"
+    return questions
+
+
+def same_percentages(parts: list[str]) -> bool:
+    """Each side gives the same weightings ("Quality 50% / Social Value 10% / Commercial 40%" twice, written differently)."""
+    sets = [sorted(float(x) for x in _PERCENT.findall(p)) for p in parts]
+    return len(sets) >= 2 and all(sets) and all(s == sets[0] for s in sets)
+
+
+# (what the question is about, what in the documents answers it)
+_STATED_TOPICS = (
+    ("form of contract", re.compile(r"form of contract|which (?:form of )?(?:contract|jct|nec)\b|contract (?:form|type)|"
+                                    r"conditions of contract|standard form", re.I),
+     re.compile(r"\b(?:JCT\s+(?:Minor Works|Intermediate|Design and Build|Standard Building|Measured Term|Repair and "
+                r"Maintenance)[^.\n]{0,60}|NEC\s?[34]\s+(?:Engineering|Term Service|Professional Service|Supply)[^.\n]{0,40}|"
+                r"FAC-?1[^.\n]{0,40}|TAC-?1[^.\n]{0,40}|PPC\s?2000[^.\n]{0,40})", re.I)),
+    ("payment terms", re.compile(r"payment (?:terms|period|schedule|cycle)|when (?:will|are|is) (?:we|the contractor|payments?|"
+                                 r"invoices?) (?:be )?paid|(?:monthly|interim) (?:payment|valuation)s?|frequency of payment", re.I),
+     re.compile(r"[^.\n]{0,80}(?:monthly in arrears|paid within \d+ days|within \d+ days of (?:receipt|the date) of (?:a |an )?"
+                r"(?:valid |undisputed )?invoice)[^.\n]{0,80}", re.I)),
+    ("business continuity plan", re.compile(r"business continuity", re.I),
+     re.compile(r"[^.\n]{0,80}business continuity plan[^.\n]{0,120}(?:within|no later than)\s+\w+\s+(?:\(\d+\)\s+)?(?:working |business )?"
+                r"days[^.\n]{0,40}", re.I)),
+    ("bond and guarantee", re.compile(r"\bbond\b|parent company guarantee|\bpcg\b", re.I),
+     re.compile(r"[^.\n]{0,80}(?:performance bond|parent company guarantee)[^.\n]{0,120}(?:\d+\s?%|£\s?\d|required|will be "
+                r"required|shall (?:provide|procure))[^.\n]{0,60}", re.I)),
+)
+
+
+def drop_stated_facts(questions: list[dict], documents: list[dict] | None, doc_text: str = "") -> tuple[list[dict], list[dict]]:
+    """(kept, dropped). A1: a question on what the documents already state is moved to "Already answered" with the
+    passage: a "please confirm our understanding that ..." whose quotation is in the documents and that names nothing
+    unclear, and questions on the form of contract, payment terms, the business continuity plan or a bond that the
+    documents state outright."""
+    texts = document_texts(documents)
+    raw = doc_text or " ".join(" ".join(str(c[2]) for c in (d.get("chunks") or []) if len(c) > 2)
+                               for d in documents or [] if isinstance(d, dict))
+    kept, dropped = [], []
+    for q in questions:
+        if q.get("origin") in ("contradiction", "pack_check"):
+            kept.append(q)
+            continue
+        ask = f"{q.get('question') or ''} {q.get('issue') or ''}"
+        unclear = bool(_UNCLEAR.search(ask))
+        quote = str(q.get("quote") or "")
+        if _CONFIRM_ONLY.search(ask) and not unclear and texts and quote and quote_found(quote, texts):
+            dropped.append({**q, "answered_in": "; ".join(_sources(q)) or "the tender documents",
+                            "answer": f"The documents state it: \"{' '.join(quote.split())[:240]}\". Ask only if the wording is unclear, and say what is unclear."})
+            continue
+        hit = None
+        if not unclear and raw:
+            for topic, asks, says in _STATED_TOPICS:
+                if asks.search(ask):
+                    m = says.search(raw)
+                    if m:
+                        hit = (topic, " ".join(m.group(0).split()).strip(" ,;:"))
+                    break
+        if hit:
+            dropped.append({**q, "answered_in": "; ".join(_sources(q)) or "the tender documents",
+                            "answer": f"The documents state the {hit[0]}: \"{hit[1][:240]}\"."})
+            continue
+        kept.append(q)
+    return kept, dropped
+
+
+_COST_ITEMS = (("utilities", re.compile(r"\butilit(?:y|ies)\b|\belectricity\b|\bgas (?:and|&) (?:electricity|water)\b|\bwater rates\b", re.I)),
+               ("cleaning", re.compile(r"\bcleaning\b", re.I)),
+               ("repairs", re.compile(r"\brepairs?\b|\brepairing\b", re.I)),
+               ("insurance", re.compile(r"\binsur(?:e|ance)\b", re.I)))
+_LANDLORD = re.compile(r"\b(?:landlord|lessor|the council|the school|the trust|the academy|the authority|the owner)\b", re.I)
+_TENANT = re.compile(r"\b(?:tenant|lessee|operator|occupier|the provider|the bidder|the successful (?:bidder|operator))\b", re.I)
+_DUTY = re.compile(r"\b(?:pay|pays|paid|payable|responsib\w*|bear|borne|meet|cover|liable|recharg\w*|at the cost of|at the expense of)\b", re.I)
+
+
+def _assignments(name: str, raw: str) -> dict[str, tuple[str, str]]:
+    out: dict[str, tuple[str, str]] = {}
+    for sentence in re.split(r"(?<=[.;])\s+|\n+", raw or ""):
+        if len(sentence) > 400 or not _DUTY.search(sentence):
+            continue
+        land, ten = bool(_LANDLORD.search(sentence)), bool(_TENANT.search(sentence))
+        if land == ten:
+            continue  # both or neither named: not a clear assignment
+        for item, rx in _COST_ITEMS:
+            if rx.search(sentence) and item not in out:
+                out[item] = ("landlord" if land else "tenant", " ".join(sentence.split())[:240])
+    return out
+
+
+def cost_conflicts(questions: list[dict], packs: list[str], documents: list[dict] | None) -> list[dict]:
+    """A5: on a lease pack, two documents that give the same running cost (utilities, cleaning, repairs, insurance) to
+    different parties (Mathewsgreen: Document 2 against Heads of Terms cl. 13) are a contradiction, raised every run."""
+    if not lease_only(packs) and "lease" not in (packs or []):
+        return []
+    by_doc = []
+    for d in documents or []:
+        if not isinstance(d, dict) or d.get("status") == "not_read":
+            continue
+        raw = " ".join(str(c[2]) for c in d.get("chunks") or [] if isinstance(c, (list, tuple)) and len(c) > 2)
+        if raw.strip():
+            by_doc.append((short_doc(str(d.get("name") or "")) or str(d.get("name") or ""), _assignments(d.get("name", ""), raw)))
+    asked = " ".join(f"{q.get('question') or ''} {q.get('issue') or ''}" for q in questions).lower()
+    out = []
+    for item, _rx in _COST_ITEMS:
+        seen = [(doc, a[item]) for doc, a in by_doc if item in a]
+        pair = next(((x, y) for i, x in enumerate(seen) for y in seen[i + 1:] if x[1][0] != y[1][0] and x[0] != y[0]), None)
+        if not pair:
+            continue
+        if item in asked and re.search(r"conflict|contradict|differ|agree|whereas|inconsisten", asked):
+            continue
+        (d1, (p1, s1)), (d2, (p2, s2)) = pair
+        same = next((o for o in out if o["_pair"] == (d1, d2, s1, s2)), None)
+        if same:  # the same two passages on several costs: one question ("utilities and cleaning")
+            same["_items"].append(item)
+            items = " and ".join([", ".join(same["_items"][:-1]), same["_items"][-1]] if len(same["_items"]) > 1 else same["_items"])
+            same["question"] = (f"{d1} says the {p1} pays for {items}, but {d2} says the {p2} does. Which applies, and "
+                                f"will the documents be corrected?")
+            same["why_it_matters"] = f"Who pays for {items} is a running cost the rent offer must allow for."
+            continue
+        out.append({"_pair": (d1, d2, s1, s2), "_items": [item], "from_code": True, "heading": "Quantities and pricing", "priority": "High", "origin": "contradiction",
+                    "question": f"{d1} says the {p1} pays for {item}, but {d2} says the {p2} does. Which applies, and "
+                                f"will the documents be corrected?",
+                    "why_it_matters": f"Who pays for {item} is a running cost the rent offer must allow for.",
+                    "quote": f"{s1} | {s2}", "source": [{"doc": d1}, {"doc": d2}]})
+    for o in out:
+        o.pop("_pair", None)
+        o.pop("_items", None)
+    return out

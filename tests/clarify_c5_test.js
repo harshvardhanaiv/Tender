@@ -38,8 +38,14 @@ const test = (n, f) => tests.push([n, f]);
 
 test("C5.1 the run button says what it costs, and the cheaper notice-only price", () => {
   const c = sandbox();
-  assert.equal(c.analyseRunLabel(), "🔍 Run Clarification Analysis (6 credits)");
+  assert.equal(c.analyseRunLabel(), "🔍 Run Clarification Analysis (6 credits; 3 if notice only)");
   assert.equal(c.analyseRunLabel(true), "🔄 Re-run Clarification Analysis (6 credits)");
+  // N8 (9 Dec evening): Thanet's result was read from the notice alone, so its Re-run says what it is charged: 3
+  c.state.lastAnalysis = { notice_only: true };
+  assert.equal(c.analyseRunLabel(true), "🔄 Re-run Clarification Analysis (3 credits)");
+  c.state.uploadedFiles = [{ filename: "ITT.pdf" }];
+  assert.equal(c.analyseRunLabel(true), "🔄 Re-run Clarification Analysis (6 credits)", "new files are read: full price");
+  c.state.lastAnalysis = null; c.state.uploadedFiles = [];
   assert.match(c.analyseCostTitle(), /^6 credits; 3 credits if only the notice can be read\. Not charged if the run fails/);
   c.state.creditCosts = {};
   assert.equal(c.analyseRunLabel(), "🔍 Run Clarification Analysis", "no number is made up before the costs arrive");

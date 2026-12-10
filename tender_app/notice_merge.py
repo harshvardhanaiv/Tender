@@ -100,7 +100,10 @@ _TITLE_REF = re.compile(r"^\s*(?:[A-Z]{1,6}[-_/ ]?\d[\w/-]*|\d{2,}[\w/-]*)\s*[-:
 
 
 def buyer_key(row: dict) -> str:
-    words = _norm(row.get("contracting_authority") or row.get("authority_name")).split()
+    """S4 (9 Dec evening): "Harrow Council" (ProContract) and "London Borough of Harrow" (Find a Tender) are one buyer:
+    the council words are left out ("London Borough of", "Council", "City", "County" ...)."""
+    from tender_app.county_match import buyer_key as _council_key
+    words = _council_key(row.get("contracting_authority") or row.get("authority_name")).split()
     return " ".join(w for w in words if w not in _BUYER_NOISE)
 
 

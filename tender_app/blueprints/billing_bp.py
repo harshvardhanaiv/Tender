@@ -53,6 +53,46 @@ def api_billing_status():
     return jsonify({"ok": True, **status, "ledger": ledger})
 
 
+_ITEM = [("refund", "Refund"), ("download", "Download"), ("summary", "Summary"), ("analyse", "Clarifications"), ("clarif", "Clarifications"),
+         ("proposal", "Bid response"), ("deep", "Deep analysis"), ("search", "Search"),
+         ("fit", "Fit check"), ("checkout", "Top-up"), ("pack", "Top-up"), ("topup", "Top-up"), ("top_up", "Top-up"),
+         ("purchase", "Top-up"), ("stripe", "Top-up"), ("subscription", "Monthly allowance"), ("plan", "Monthly allowance"),
+         ("monthly", "Monthly allowance"), ("signup", "Welcome credits"), ("welcome", "Welcome credits"), ("trial", "Welcome credits"),
+         ("expir", "Expired"), ("admin", "Adjustment"), ("grant", "Adjustment")]
+
+
+def ledger_item(reason: str, delta: int) -> str:
+    r = str(reason or "").lower()
+    for key, label in _ITEM:
+        if key in r:
+            if label == "Refund":
+                rest = ledger_item(r.replace("refund", ""), -1)
+                return f"Refund: {rest}" if rest not in ("Other", "Adjustment") else "Refund"
+            return label
+    return "Top-up" if delta > 0 and "stripe" in r else ("Other" if delta < 0 else "Adjustment")
+
+
+@billing_bp.get("/api/billing/history")
+def api_billing_history():
+    """N9 (9 Dec evening): each charge, refund and top-up with date, item, tender, credits and balance after."""
+    if not session.get("logged_in"):
+        return jsonify({"error": "Unauthorized"}), 401
+    username = session.get("username", "")
+    try:
+        limit = max(1, min(500, int(request.args.get("limit") or 200)))
+    except ValueError:
+        limit = 200
+    conn = _get_db()
+    try:
+        rows = get_ledger(conn, username, limit=limit)
+    finally:
+        conn.close()
+    for r in rows:
+        r["item"] = ledger_item(r.get("reason"), int(r.get("delta") or 0))
+        r["tender"] = r.get("ref_id") or ""
+    return jsonify({"ok": True, "history": rows})
+
+
 @billing_bp.post("/api/billing/checkout")
 @csrf_required
 @rate_limit(5, 60)

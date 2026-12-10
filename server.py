@@ -4115,7 +4115,12 @@ def _credit_back(username: str, amount: int, reason: str) -> bool:
     try:
         conn = get_db_connection()
         try:
-            refund_credits(conn, username, int(amount), f"refund_{reason}")
+            try:
+                from tender_app.metering import _ref as _charge_ref
+                _r = _charge_ref()
+            except Exception:  # noqa: BLE001 - outside a request
+                _r = ""
+            refund_credits(conn, username, int(amount), f"refund_{reason}", _r)
         finally:
             conn.close()
         return True
@@ -5822,6 +5827,13 @@ def create_app() -> Flask:
             found = infer_notice_location(r)
             if found:
                 r["location"], r["location_source"] = found
+        # S2 (9 Dec evening): 39 notices were hidden as "no location stated" in an Essex/Kent/Suffolk search. One still
+        # without a place takes the county its buyer's other notices give.
+        try:
+            from tender_app.county_match import fill_from_same_buyer
+            fill_from_same_buyer([r for r in rows if (r.get("source") or "").lower() in UK_IE_SOURCE_IDS], _county_places)
+        except Exception as _e:  # noqa: BLE001
+            print("[search] same-buyer location not filled:", _e)
 
         # S3: a notice with no value takes the one its description states, marked "from description"
         from tender_app.value_text import fill_value_from_description
@@ -7762,19 +7774,27 @@ Extract and return this JSON:
                     # upload prompt, never a question to the buyer.
                     _listed_missing = clarify_facts.missing_document_questions(pack_view.get("_documents"))
                     if _pack_uploads or pasted_text or source == "custom":
-                        pack_run.setdefault("missing_documents", []).extend(
-                            {"name": q.get("quote") or q.get("issue", ""), "cited_in": clarify_packs.short_cite(q)}
-                            for q in _listed_missing)
+                        # N6 (9 Dec evening): the warning before the run said 10 documents, the result "Partial: 11". The
+                        # list the warning showed is the list the result starts from; another one is added only when it
+                        # is not the same document named another way.
+                        from tender_app.doc_check import same_document as _same_doc
+                        _mdocs = pack_run.setdefault("missing_documents", [])
+                        for _pm in (body.get("precheck_missing") or [])[:60]:
+                            _nm = str((_pm or {}).get("name") if isinstance(_pm, dict) else _pm or "").strip()[:300]
+                            if _nm and not any(_same_doc(_nm, m.get("name", "")) for m in _mdocs):
+                                _mdocs.append({"name": _nm, "cited_in": str((_pm or {}).get("cited_in", "")) if isinstance(_pm, dict) else ""})
+                        _extra = [{"name": q.get("quote") or q.get("issue", ""), "cited_in": clarify_packs.short_cite(q)}
+                                  for q in _listed_missing]
                         # the pack's own document lists ("Enclosed within this Invitation are the following
                         # documents:"), read without AI: the same list the warning before the run showed
                         try:
                             from tender_app import doc_check as _dc
-                            _have_m = {str(m.get("name", "")).lower() for m in pack_run["missing_documents"]}
-                            pack_run["missing_documents"].extend(
-                                m for m in _dc.referenced_missing(pack_view.get("_documents"), _received)
-                                if m["name"].lower() not in _have_m)
+                            _extra += _dc.referenced_missing(pack_view.get("_documents"), _received)
                         except Exception as _e:
                             print("[analyse] document list not read:", _e)
+                        for _m in _extra:
+                            if _m.get("name") and not any(_same_doc(_m["name"], m.get("name", "")) for m in _mdocs):
+                                _mdocs.append(_m)
                     else:
                         deduped_q = _listed_missing + deduped_q
                     deduped_q, pre_dropped = clarify_packs.screen(
@@ -7802,13 +7822,22 @@ Extract and return this JSON:
                 deduped_q, _same_value = _acc.check_contradictions(deduped_q)
                 deduped_q, _notice_said = _acc.drop_notice_stated(deduped_q, fact_sheet or {}, notice_only)
                 deduped_q, _lease_generic = _acc.drop_generic_for_lease(deduped_q, packs, doc_text or "")
+                # 9 Dec evening (A1, A3, A5, E1): drafting slips are not contradictions; a question on what the documents
+                # state, or resting on a passage that is not in them, is not asked; lease cost duties that differ between
+                # documents are raised every run
+                deduped_q = _acc.tidy_contradictions(deduped_q)
+                deduped_q, _not_in_docs = _acc.check_citations(deduped_q, pack_view.get("_documents"))
+                deduped_q, _stated = _acc.drop_stated_facts(deduped_q, pack_view.get("_documents"), doc_text or "")
+                deduped_q += _acc.cost_conflicts(deduped_q, packs, pack_view.get("_documents"))
+                print(f"[clarify] accuracy (9 Dec pm): {len(_not_in_docs)} not in the documents, {len(_stated)} stated by them")
                 _n_merge = len(deduped_q)
                 deduped_q = _acc.merge_same_clause(deduped_q)
                 print(f"[clarify] accuracy: {len(_same_value)} same-value contradictions, {len(_notice_said)} stated by the notice, "
                       f"{len(_lease_generic)} generic on a lease, {_n_merge - len(deduped_q)} merged by clause")
                 answered_list = [a for a in (analysis.get("questions_to_avoid") or []) if isinstance(a, dict)]
                 analysis["questions_to_avoid"] = clarify_packs.tidy_answered(
-                    answered_list + already_asked + checked["answered"] + _route_same + _legal_min + _same_value + _notice_said,
+                    answered_list + already_asked + checked["answered"] + _route_same + _legal_min + _same_value + _notice_said
+                    + _not_in_docs + _stated,
                     [d.get("name", "") for d in (pack_view.get("documents") or []) if d.get("name")] or list(doc_names or []))
                 analysis["answered_check"] = {"checked": checked["checked"] + len(already_asked),
                                               "dropped": len(checked["answered"]) + len(already_asked),
@@ -8029,6 +8058,55 @@ Extract and return this JSON:
             return jsonify({"ok": False, "error": message, "hint": hint, "detail": str(exc)[:300],
                             "credits_used": 0}), status_for(exc)
 
+    # N2 (9 Dec evening): a clarification run takes minutes, longer than the gateway in front of the server waits for one
+    # request. The page got the gateway's error page, said "No credits were used", while the run went on and was charged
+    # (Manwood: 1,190 -> 1,184 -> 1,178). The run now goes in the background; the page asks for it until it is done.
+    _RUN_JOBS: dict = {}
+    _RUN_JOBS_LOCK = threading.Lock()
+
+    def _start_job(view, kind):
+        import uuid as _uuid
+        from flask import copy_current_request_context
+        request.get_json(silent=True)  # read the body now: the background run reads it from the cache
+        job_id = _uuid.uuid4().hex
+        user = session.get("username") or ""
+        with _RUN_JOBS_LOCK:
+            for k in [k for k, j in _RUN_JOBS.items() if time.time() - j["started"] > 6 * 3600]:
+                _RUN_JOBS.pop(k, None)
+            _RUN_JOBS[job_id] = {"user": user, "kind": kind, "started": time.time(), "done": False}
+
+        @copy_current_request_context
+        def run():
+            try:
+                rv = view()
+                resp = app.make_response(rv)
+                body = resp.get_json(silent=True)
+                status = resp.status_code
+            except Exception as exc:  # noqa: BLE001 - require_credits has refunded; the page is told plainly
+                print(f"[job] {kind} {job_id} failed: {type(exc).__name__}: {exc}")
+                body, status = {"ok": False, "error": "The analysis couldn't finish. No credits were used.", "credits_used": 0}, 500
+            with _RUN_JOBS_LOCK:
+                _RUN_JOBS[job_id].update(done=True, status=status, body=body, finished=time.time())
+
+        threading.Thread(target=run, name=f"job-{kind}", daemon=True).start()
+        return jsonify({"ok": True, "job_id": job_id}), 202
+
+    @app.post("/api/analyse-job")
+    def api_analyse_job():
+        if not session.get("username"):
+            return jsonify({"ok": False, "error": "Please sign in."}), 401
+        return _start_job(api_analyse, "analyse")
+
+    @app.get("/api/run-jobs/<job_id>")
+    def api_run_job(job_id):
+        with _RUN_JOBS_LOCK:
+            job = dict(_RUN_JOBS.get(job_id) or {})
+        if not job or job.get("user") != (session.get("username") or ""):
+            return jsonify({"ok": False, "error": "This run is no longer known. Look in History for its result."}), 404
+        if not job.get("done"):
+            return jsonify({"ok": True, "done": False, "seconds": int(time.time() - job["started"])})
+        return jsonify({"ok": True, "done": True, "status": job["status"], "result": job["body"]})
+
     @app.get("/api/clarification-answers")
     def api_clarification_answers():
         """B6 (9 Dec): the buyer's answers the Bid response will use, listed on the bid page before generating."""
@@ -8051,7 +8129,7 @@ Extract and return this JSON:
             conn = get_db_connection()
             try:
                 cur = conn.cursor()
-                cur.execute("SELECT analysis_json FROM analyses WHERE username = %s AND source = %s AND resource_id = %s "
+                cur.execute("SELECT analysis_json, company FROM analyses WHERE username = %s AND source = %s AND resource_id = %s "
                             "AND type = %s ORDER BY id DESC LIMIT 1", (username, source, resource_id, summary_type))
                 row = cur.fetchone()
                 cur.close()
@@ -8061,7 +8139,9 @@ Extract and return this JSON:
             print("Saved summary not read:", e)
             row = None
         if row:
-            return jsonify({"ok": True, "saved": True, "summary": json.loads(row[0]), "cached": True, "credits_used": 0})
+            # N3: the company the Summary was made for, so a company change names it
+            return jsonify({"ok": True, "saved": True, "summary": json.loads(row[0]), "company": row[1] or "",
+                            "cached": True, "credits_used": 0})
         return jsonify({"ok": True, "saved": False, "cost": CREDIT_COST_SUMMARY})
 
     @app.post("/api/summary")
@@ -9245,10 +9325,33 @@ Return ONLY this JSON structure:
         out["warning"] = warning(found_all, bid_company, (foreign or {}).get("own_contact"))
         return tuple(fixed)
 
+    def _clean_export_body(body):
+        """A Word/PDF download is built from the draft the page sends: it gets the same company check as a new draft
+        (9 Dec: a Colchester Word file for AIVHUB still carried older placeholders naming other companies)."""
+        from tender_app.company_guard import scrub
+        if not isinstance(body, dict):
+            return body
+        company = str(body.get("company_name") or body.get("bid_company") or body.get("company") or "").strip()
+        foreign = {}
+        try:
+            foreign = _other_companies(session.get("username") or "", body.get("profile_id"), company) or {}
+        except Exception as e:
+            print("Company check on download failed:", e)
+        keep = {k: body[k] for k in ("title", "authority", "company_name", "bid_company", "company", "profile_id") if k in body}
+        cleaned, found = scrub({k: v for k, v in body.items() if k not in keep}, foreign, company)
+        if found:
+            print(f"[company] download for profile={body.get('profile_id')} company={company!r}: replaced {len(found)} "
+                  f"item(s) of other companies")
+        cleaned.update(keep)
+        return cleaned
+
     def guard_saved_proposal(p, foreign, bid_company):
         """A stored draft checked the same way before it is shown or downloaded again."""
-        if not isinstance(p, dict) or not foreign:
+        if not isinstance(p, dict):
             return p
+        if not foreign:
+            from tender_app.company_guard import scrub as _tidy
+            return _tidy(p, {}, bid_company)[0]
         mix = {}
         p["checklist"], p["bid_response"], p["clarifications"] = _guard_company_parts(
             (p.get("checklist"), p.get("bid_response"), p.get("clarifications")), foreign, bid_company, mix)
@@ -10803,7 +10906,7 @@ Return ONLY valid JSON with no markdown fences:
         import zipfile
         from datetime import datetime
 
-        body = request.get_json(silent=True) or {}
+        body = _clean_export_body(request.get_json(silent=True) or {})
         title = body.get("title") or "Unknown Tender"
         authority = body.get("authority") or "Unknown Authority"
         covering_letter = body.get("covering_letter") or ""
@@ -11056,7 +11159,7 @@ Return ONLY valid JSON with no markdown fences:
         from tender_app.bid_writer import qa_gate as _qa_gate, SECTION_LABELS
         from tender_app.bid_release4 import rulings_list as _rl
         import html as _html
-        body = request.get_json(silent=True) or {}
+        body = _clean_export_body(request.get_json(silent=True) or {})
         title = str(body.get("title") or "Tender bid")
         authority = str(body.get("authority") or "")
         company_name = str(body.get("company_name") or "").strip() or "[NEEDS INPUT: legal company name]"
@@ -11156,7 +11259,7 @@ Return ONLY valid JSON with no markdown fences:
         from tender_app.submission_pack import build_technical_docx, build_commercial_xlsx, build_pack_zip
         from tender_app.bid_writer import SECTION_LABELS
         from tender_app.bid_release4 import rulings_list as _rl
-        body = request.get_json(silent=True) or {}
+        body = _clean_export_body(request.get_json(silent=True) or {})
         bid = body.get("bid_response") or {}
         title = str(body.get("title") or "Tender")
         company = str(body.get("company_name") or "").strip() or "[NEEDS INPUT: legal company name]"
@@ -11227,7 +11330,7 @@ Return ONLY valid JSON with no markdown fences:
         import re
         from datetime import datetime
 
-        body = request.get_json(silent=True) or {}
+        body = _clean_export_body(request.get_json(silent=True) or {})
         title = body.get("title") or "Unknown Tender"
         authority = body.get("authority") or "Unknown Authority"
         company_name = body.get("company_name") or "[NEEDS INPUT: legal company name]"

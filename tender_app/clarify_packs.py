@@ -641,6 +641,7 @@ def fact_conflict_questions(sheet: dict[str, Any]) -> list[dict]:
             "why_it_matters": "Missing the real deadline or address can disqualify the tender." if key != "value_ex_vat"
             else "The price is judged against the stated value.",
             "origin": "contradiction",
+            "from_facts": True,  # its quotes are the fact sheet's values, not passages (9 Dec evening citation check)
         })
     return out
 
@@ -1485,7 +1486,7 @@ _MUST_ASK: list[tuple] = [
      "Business rates can be the largest running cost after rent.", ""),
     (("lease",), r"lease|heads of terms|landlord|\brent\b",
      r"(?:has|have) (?:not )?(?:elected|opted) to tax|option to tax (?:has|has not|is|was)|rent is (?:not )?(?:subject to|exclusive of|inclusive of) vat",
-     r"option to tax|opted to tax|\bvat\b",
+     r"option to tax|opted to tax|elect(?:ed|ion)? to tax",
      "Quantities and pricing", "High",
      "Has the landlord opted to tax the property, so that VAT is charged on the rent and service charges?",
      "VAT on rent is a 20% cost for an operator that cannot recover it.", ""),
@@ -1495,11 +1496,16 @@ _MUST_ASK: list[tuple] = [
      "Which existing service and maintenance contracts (broadband, waste, cleaning, lift, alarms) pass to the operator, "
      "on what terms and end dates, and may the operator end or replace them?",
      "Contracts taken over fix costs and suppliers for their remaining term.", ""),
-    (("lease",), r"lease|heads of terms", r"", r"break (?:clause|option|right|date)|rent review|renew",
+    (("lease",), r"lease|heads of terms", r"", r"break (?:clause|option|right|date)",
      "Contract and risk", "High",
-     "What are the lease's break rights (for each party and on what notice), how and when is the rent reviewed, and does "
-     "the tenant have a right to renew?",
-     "Break, review and renewal terms decide how long the operator can rely on the premises and what the rent becomes.", ""),
+     "What are the lease's break rights for each party, and on what notice?",
+     "Break terms decide how long the operator can rely on the premises.", ""),
+    # 9 Dec evening (A7): Mathewsgreen asked about the break clause, which used to count as covering rent review and renewal
+    (("lease",), r"lease|heads of terms", r"", r"rent review|renew|1954|security of tenure|contracted out",
+     "Contract and risk", "High",
+     "How and when is the rent reviewed, and is the lease inside or contracted out of the Landlord and Tenant Act 1954 "
+     "(does the tenant have a right to renew at the end of the term)?",
+     "Rent review and renewal rights decide what the rent becomes and whether the operator can stay at the end of the term.", ""),
 ]
 
 

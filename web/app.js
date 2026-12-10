@@ -10859,8 +10859,13 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
     const keptNow = [], fresh = [];
     for (const r of shownRows) { const k = rowKey(r); (k && onScreen.has(k) ? keptNow : fresh).push(r); }
     keptNow.sort((a, b) => onScreen.get(rowKey(a)) - onScreen.get(rowKey(b)));
-    displayRows = keptNow;
-    state._pendingNew = fresh;
+    // N5 (9 Dec evening): "Boiler Replacement" notices sat behind "8 new results found · Show" for a "boiler replacement"
+    // search. A new row whose title has every word searched goes into the list at once, with the other title matches first.
+    const titleHit = fresh.filter((r) => titleMatchesSearch(r));
+    const held = fresh.filter((r) => !titleMatchesSearch(r));
+    const keptTitle = keptNow.filter((r) => titleMatchesSearch(r));
+    displayRows = titleHit.length ? keptTitle.concat(titleHit, keptNow.filter((r) => !titleMatchesSearch(r))) : keptNow;
+    state._pendingNew = held;
   }
   if (!holdForTerms && !(incomingPhase === "loading" && (incomingRows.length < _lastSettledRowCount || majorityStillPending))) {
     state.rows = displayRows;
@@ -12097,12 +12102,10 @@ async function openSummaryModal(row, isRefresh = false, opts = {}) {
       const res = await fetch(`/api/summary${langParam}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tender: activeRow, refresh: isRefresh, company: (
-          // N2/F4: the company this tender is bid as, the same on Summary, Clarifications and Bid response
-          ((state.companyProfiles || []).find(p => String(p.id) === String(rememberedBidProfile(rowKey(activeRow)))) || {}).name
-          || ($("companyName")?.value || "") || getActiveProfile()?.name || "").trim() }),
+        body: JSON.stringify({ tender: activeRow, refresh: isRefresh, company: summaryRunCompany(activeRow) }),
       });
       data = await res.json();
+      if (data && data.ok) data.company = summaryRunCompany(activeRow);
       if (!data.ok) throw new Error(data.error || "Failed to generate summary");
       refreshCredits();
     }
@@ -12110,6 +12113,7 @@ async function openSummaryModal(row, isRefresh = false, opts = {}) {
 
     $("modalBody").innerHTML = (data.note ? `<div class="notice notice--info" style="margin:0 0 10px;padding:8px 12px;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px">${esc(data.note)}</div>` : "")
       + renderSummary((window._lastSummaryData = data.summary), activeRow);
+    window._lastSummaryCompany = String(data.company || "").trim();
     // 8 Dec re-test T3: after a live run the Re-run button (with its cost) is offered, as on a Summary reopened from History.
     // A Summary with empty sections is re-run free.
     const reSum = $("btnReRunSummary");
@@ -12281,7 +12285,14 @@ async function confirmMissingDocuments(row, files) {
         { okText: "Run anyway", cancelText: "Upload them first", danger: false })
     : window.confirm(msg);
   if (!go) { const input = $("tenderFiles"); if (input) input.scrollIntoView({ block: "center" }); }
+  // N6: the dialog closes on "Run anyway" (it stayed up for the whole run), and the run starts from the same list
+  closeConfirmDialog();
+  if (go) state._precheckMissing = { key: rowKey(row), list: missing.map((d) => ({ name: d.name, cited_in: d.cited_in || "" })) };
   return !!go;
+}
+function closeConfirmDialog() {
+  const m = document.getElementById("customConfirmModal");
+  if (m) m.classList.add("hidden");
 }
 
 async function runAnalysis() {
@@ -12386,13 +12397,9 @@ async function executeAnalysisTask(task) {
   try {
     const langParam = state.lang ? `?lang=${state.lang}` : "";
     refreshCreditsSoon();
-    const res = await fetch(`/api/analyse${langParam}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tender: task.row, company: task.company, profile_id: tenderCompanyId(task.row) || "", files: task.files,
-        files_shown: task.files_shown || undefined, qa_text: task.qa_text }),
-    });
-    const data = await res.json();
+    const pre = state._precheckMissing && state._precheckMissing.key === rowKey(task.row) ? state._precheckMissing.list : undefined;
+    const { res, data } = await runAnalyseJob(langParam, { tender: task.row, company: task.company, profile_id: tenderCompanyId(task.row) || "", files: task.files,
+        files_shown: task.files_shown || undefined, qa_text: task.qa_text, precheck_missing: pre });
     try { refreshCredits(); } catch (_) { /* badge only */ }  // round 2: the badge showed 59 with 53 left after a re-run
     if (!data.ok) throw analyseError(data, res.status);
 
@@ -12431,11 +12438,11 @@ async function executeAnalysisTask(task) {
     task.errorKind = err.kind || "";
     updateTasksUI();
     if (_activeModalTaskId === task.id) {
-      $("modalBody").innerHTML = `
+      showAnalyseFailure(task, `
         <div style="background:#fef2f2;border:1px solid #fca5a5;padding:16px;border-radius:8px;margin-top:10px;">
           ${analyseErrorHtml(task)}
           <button id="btnRetryAnalysis" class="btn btn--primary" style="display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:6px 14px;">🔄 Retry Analysis</button>
-        </div>`;
+        </div>`);
       $("btnRetryAnalysis")?.addEventListener("click", () => {
         runAnalysis();
       });
@@ -12537,6 +12544,8 @@ function renderUploadedFiles() {
 const QA_LOG_FILENAME = "Clarification log pasted from the portal.txt";
 // savedRun: the documents come from a saved record, where every file is one the user uploaded
 function renderAnalysis(a, row, docCount = 0, docNames = [], savedRun = false) {
+  // N2: remembered with its tender, so a failed re-run can keep this result on screen
+  try { if (a && typeof a === "object" && row) { a._rowKey = rowKey(row); a._shown = { docCount, docNames }; } } catch (e) { /* label only */ }
   const modalTitle = $("modalTitle");
   if (modalTitle) {
     modalTitle.textContent = "Tender Clarification Analysis";
@@ -13359,11 +13368,13 @@ function analysisMadeForOther() {
 function markAnalysisCompany() {
   const body = $("modalBody");
   if (!body) return;
-  const other = analysisMadeForOther();
+  // N4 (9 Dec evening): only with clarification questions on screen, never on the Summary tab
+  const other = body.querySelector(_CLAR_EXPORT_SEL) ? analysisMadeForOther() : "";
   let note = $("clarCompanyStale");
   body.classList.toggle("analysis-other-company", !!other);
   if (!other) { note?.remove(); return; }
   const now = String($("companyName")?.value || "").trim();
+  const signed = new RegExp(String(other).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(String((state.lastAnalysis || {}).final_draft || ""));
   if (!note) {
     note = document.createElement("div");
     note.id = "clarCompanyStale";
@@ -13371,7 +13382,7 @@ function markAnalysisCompany() {
     note.setAttribute("role", "alert");
     body.prepend(note);
   }
-  note.textContent = `These questions were written for ${other}, not ${now}, and the email is signed for ${other}. To use them for ${now}, re-run the analysis with ${now} selected.`;
+  note.textContent = `These questions were written for ${other}, not ${now}${signed ? `, and the email names ${other}` : ""}. To use them for ${now}, re-run the analysis with ${now} selected.`;
 }
 const _CLAR_EXPORT_SEL = "#btnCopyQuestionnaire, #btnDownloadQuestionnaire, #btnCopyAssumptions, #btnClarMailto, #btnClarMarkSent, [data-clar-copy], [data-clar-mark-sent], [data-clar-copy-portal], a[href*='/clarification-log']";
 // M2 (9 Dec), softened 9 Dec re-test: copying was blocked outright (greyed buttons and an error) when the run was made
@@ -13624,12 +13635,35 @@ function showDeepResult(data, row, refresh, savedAt) {
 
 // The newest History record of one kind ("analysis", "summary", "deep", "proposal") for this tender, or null.
 // With a company, a record made for that company is preferred.
+// B4 (9 Dec evening): Manwood reopened from search showed only "Run"; its result was reachable only from History. A Find a
+// Tender notice is saved under its OCDS id or its notice number, and a merged row may come from another portal: every id
+// the row carries is tried, newest result first.
+function savedRecordIds(row) {
+  const out = [];
+  const add = (src, id) => { if (src && id && !out.some(([a, b]) => a === src && b === String(id))) out.push([src, String(id)]); };
+  add(row.source, row.resource_id);
+  add(row.source, row.ocid);
+  const m = String(row.detail_url || row.url || "").match(/(\d{6}-\d{4})/);
+  if (m) add(row.source, m[1]);
+  const m2 = String(row.resource_id || "").match(/(\d{6}-\d{4})/);
+  if (m2) add(row.source, m2[1]);
+  (row.linked_notices || []).forEach((l) => {
+    const k = String(l.tender_key || "");
+    const i = k.indexOf(":");
+    if (i > 0) add(k.slice(0, i), k.slice(i + 1));
+  });
+  return out;
+}
 async function savedRecordFor(row, type, company) {
   if (!row || !row.source || !row.resource_id) return null;
   try {
-    const q = `source=${encodeURIComponent(row.source)}&resource_id=${encodeURIComponent(row.resource_id)}&type=${encodeURIComponent(type)}`;
-    const list = await (await fetch(`/api/analyses/history?${q}`)).json();
-    const items = (list && list.ok && list.history) || [];
+    let items = [];
+    for (const [src, id] of savedRecordIds(row)) {
+      const q = `source=${encodeURIComponent(src)}&resource_id=${encodeURIComponent(id)}&type=${encodeURIComponent(type)}`;
+      const list = await (await fetch(`/api/analyses/history?${q}`)).json();
+      items = items.concat((list && list.ok && list.history) || []);
+    }
+    items.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));  // ids rise with time: newest first
     if (!items.length) return null;
     const want = String(company || "").trim().toLowerCase();
     const pick = (want && items.find((h) => String(h.company || "").trim().toLowerCase() === want)) || items[0];
@@ -16524,6 +16558,9 @@ async function _runBidAssistantInner(isRefresh = false) {
         if (!pre.noBid) openBidUploadStep();
         return;
       }
+      // N7 (9 Dec evening): "Generate anyway" on the do-not-bid advice is the answer; the server's own
+      // "Bid anyway? -> Draft anyway" is not asked a second time
+      if (pre.noBid) _bidNoBidConfirmed = rowKey(_bidRow);
       lsSet(packKey, Date.now());
     }
   }
@@ -16578,6 +16615,7 @@ async function _runBidAssistantInner(isRefresh = false) {
     past_bids_mode,
     profile_id: selectedProfileId,
     fit_check: _bidFitDecision,
+    confirm_draft: _bidNoBidConfirmed === rowKey(_bidRow),
     refresh: isRefresh,
     status: "running",
     stage: 1,
@@ -16963,7 +17001,7 @@ function viewTask(taskId) {
         btnRun.textContent = analyseRunLabel();
       }
       if (btnReRun) btnReRun.classList.add("hidden");
-      $("modalBody").innerHTML = `<div style="background:#fef2f2;border:1px solid #fca5a5;padding:16px;border-radius:8px;margin-top:10px;">${analyseErrorHtml(task)}</div>`;
+      showAnalyseFailure(task, `<div style="background:#fef2f2;border:1px solid #fca5a5;padding:16px;border-radius:8px;margin-top:10px;">${analyseErrorHtml(task)}</div>`);
     }
   }
 }
@@ -18166,8 +18204,14 @@ function tidyName(text) {
 }
 
 // Batch C5: the clarification run says what it costs, and a failed run says plainly that nothing was charged.
+// N8 (9 Dec evening): Thanet's Re-run said 6 credits and took 3, the price of a run on the notice alone. The button now
+// says what the run will be charged: a re-run of a notice-only result costs the notice price; a first run gives both.
 function analyseRunLabel(rerun) {
-  const cost = creditCostText("analyse");
+  const full = creditCostText("analyse"), notice = creditCostText("analyse_notice");
+  const last = state.lastAnalysis;
+  const noticeOnly = rerun && last && last.notice_only && !(state.uploadedFiles || []).length;
+  let cost = noticeOnly && notice ? notice : full;
+  if (!rerun && notice && notice !== full) cost = `${full}; ${notice.replace(/ credits?$/, "")} if notice only`;
   return (rerun ? "🔄 Re-run Clarification Analysis" : "🔍 Run Clarification Analysis") + (cost ? ` (${cost})` : "");
 }
 
@@ -18185,8 +18229,10 @@ function labelCostedButton(b) {
   const cost = creditCostText(COSTED_BUTTONS[b.id]);
   const text = b.textContent || "";
   if (!cost || /credit|\(free\)/.test(text) || /Generating|Checking|…|\.\.\./.test(text) || !text.trim()) return;
-  b.textContent = `${text.trim()} (${cost})`;
-  b.title = `Uses ${cost}. Not charged if the run fails, or when a saved result is shown again.`;
+  // N10 (9 Dec evening): each Word or PDF download of the bid costs extra; say so before generating, not only in the dialog
+  const dl = COSTED_BUTTONS[b.id] === "proposal" ? creditCostText("download").replace(/ credits?$/, "") : "";
+  b.textContent = `${text.trim()} (${cost}${dl ? ` + ${dl} per download` : ""})`;
+  b.title = `Uses ${cost}${dl ? `, and ${creditCostText("download")} for each Word or PDF download` : ""}. Not charged if the run fails, or when a saved result is shown again.`;
 }
 function watchCostedButtons() {
   Object.keys(COSTED_BUTTONS).forEach(id => {
@@ -19906,24 +19952,44 @@ $("bidCompanyProfileSelect")?.addEventListener("change", (e) => {
     updateBidStepSummary(2);
   }
 });
+let _bidNoBidConfirmed = "";
 // Re-test 9 Dec (new bug 1): on Summary / Clarifications the company changed at once, with the work on screen made for
 // the other one, and the tender's saved company changed with it. Now the same one question as on Bid response.
 function analyseWorkOnScreen() {
   const body = $("modalBody");
   if (!body) return false;
-  const summary = $("btnReRunSummary") && !$("btnReRunSummary").classList.contains("hidden");
+  const summary = ($("btnReRunSummary") && !$("btnReRunSummary").classList.contains("hidden")) || body.querySelector(".ws-overview");
   return Boolean(summary || body.querySelector(_CLAR_EXPORT_SEL));
+}
+// N3 (9 Dec evening): the company the output ON SCREEN was made for, from the output itself. The dialog used to name the
+// tender's last choice: after Solitaire -> Priority Plumbing -> back, it said the work "was made for Priority Plumbing".
+function outputOnScreenCompany() {
+  const body = $("modalBody");
+  if (!body) return "";
+  if (body.querySelector(_CLAR_EXPORT_SEL) && state.lastAnalysis && state.lastAnalysis._company) return String(state.lastAnalysis._company).trim();
+  if (body.querySelector(".ws-overview") && window._lastSummaryCompany) return String(window._lastSummaryCompany).trim();
+  return "";
+}
+function summaryRunCompany(row) {
+  // N2/F4: the company this tender is bid as, the same on Summary, Clarifications and Bid response
+  return (((state.companyProfiles || []).find(p => String(p.id) === String(rememberedBidProfile(rowKey(row)))) || {}).name
+    || ($("companyName")?.value || "") || getActiveProfile()?.name || "").trim();
 }
 function confirmedAnalyseCompanyChange(select, val) {
   if (!_analyseRow || !val || val === "__add_new__") return true;
   const key = rowKey(_analyseRow);
-  const prev = rememberedBidProfile(key);
-  if (!prev || prev === String(val) || !analyseWorkOnScreen()) return true;
-  if (select.dataset.confirmed === String(val)) { delete select.dataset.confirmed; return true; }
-  select.value = prev;
   const nameOf = (id) => (state.companyProfiles || []).find((p) => String(p.id) === String(id))?.name || "the other company";
-  window.showConfirm(`The work on screen was made for ${nameOf(prev)}. Change this tender to ${nameOf(val)}? `
-    + `What was made for ${nameOf(prev)} stays in History; run it again to get it for ${nameOf(val)}.`,
+  const shown = outputOnScreenCompany();
+  const shownId = shown ? String(((state.companyProfiles || []).find((p) => companyNameKey(p.name) === companyNameKey(shown)) || {}).id || "") : "";
+  const prev = rememberedBidProfile(key) || shownId;
+  // N4: the same question from every tab, whenever the output on screen is for another company than the one chosen
+  const differs = shown ? companyNameKey(shown) !== companyNameKey(nameOf(val)) : Boolean(prev && prev !== String(val));
+  if (!differs || !analyseWorkOnScreen()) return true;
+  if (select.dataset.confirmed === String(val)) { delete select.dataset.confirmed; return true; }
+  if (prev) select.value = prev;
+  const madeFor = shown || nameOf(prev);
+  window.showConfirm(`The work on screen was made for ${madeFor}. Change this tender to ${nameOf(val)}? `
+    + `What was made for ${madeFor} stays in History; run it again to get it for ${nameOf(val)}.`,
   "Change company", { okText: "Change company", cancelText: "Keep current company" }).then((ok) => {
     if (!ok || !_analyseRow || rowKey(_analyseRow) !== key) return;
     select.value = String(val);
@@ -20065,7 +20131,7 @@ async function refreshWillUse() {
     if (mode === "auto") {
       box.innerHTML = bids.length
         ? `<div class="bid-step-meta">Will use:</div>` + bids.map(b => `<div class="bid-libitem"><div class="t">${esc(b.title)}<span>${[b.buyer, b.sector, b.year].filter(Boolean).map(x => esc(String(x))).join(" · ")}${b.match != null ? `${b.buyer || b.sector || b.year ? " · " : ""}topic match ${esc(String(b.match))}%` : ""}${b.outcome === "lost" ? " · tone and layout only, no reusable text" : ""}</span></div>${_outcomeBadge(b.outcome)}</div>`).join("")
-        : `<div class="bid-step-meta">No past bids in your library yet, so the standard style is used. Choose "Upload a new winning bid".</div>`;
+        : `<div class="bid-step-meta">No past bids for this company yet, so the standard style is used. Choose "Upload a new winning bid".</div>`;
     }
     try { renderBidPreview(); } catch (e) { /* preview is optional */ }
   } catch (e) { box.innerHTML = ""; }
@@ -23028,6 +23094,7 @@ async function loadHistoryItem(id) {
       }
       $("analyseModal").classList.remove("hidden");
       $("modalBody").innerHTML = renderSummary((window._lastSummaryData = d.analysis_json), _analyseRow);
+      window._lastSummaryCompany = String(d.company || "").trim();
     } else if (d.type === "proposal") {
       _bidRow = { title: d.tender_title, source: d.source, resource_id: d.resource_id, company: d.company };
       const rkey = rowKey(_bidRow);
@@ -23237,12 +23304,7 @@ async function reRunAnalysis(row, company, files) {
   try {
     const langParam = state.lang ? `?lang=${state.lang}` : "";
     refreshCreditsSoon();
-    const res = await fetch(`/api/analyse${langParam}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tender: activeRow, company: company || "", profile_id: tenderCompanyId(activeRow) || "", files: files || [], refresh: true }),
-    });
-    const data = await res.json();
+    const { res, data } = await runAnalyseJob(langParam, { tender: activeRow, company: company || "", profile_id: tenderCompanyId(activeRow) || "", files: files || [], refresh: true });
     try { refreshCredits(); } catch (_) { /* badge only */ }  // round 2: the badge showed 59 with 53 left after a re-run
     if (!data.ok) throw analyseError(data, res.status);
 
@@ -23270,7 +23332,7 @@ async function reRunAnalysis(row, company, files) {
     task.errorKind = err.kind || "";
     updateTasksUI();
     if (_activeModalTaskId === task.id) {
-      $("modalBody").innerHTML = `<div style="background:#fef2f2;border:1px solid #fca5a5;padding:16px;border-radius:8px;margin-top:10px;">${analyseErrorHtml(task)}</div>`;
+      showAnalyseFailure(task, `<div style="background:#fef2f2;border:1px solid #fca5a5;padding:16px;border-radius:8px;margin-top:10px;">${analyseErrorHtml(task)}</div>`);
     }
   } finally {
     clearInterval(rotateInterval);
@@ -23563,8 +23625,10 @@ function abPopulateProfileSelect(selectedProfileId) {
   const defProfile = profiles.find(p => p.is_default) || profiles[0];
   // null keeps an existing shared answer shared: editing one used to move it to the company in use
   const targetId = selectedProfileId === null ? "" : selectedProfileId || abViewProfileId() || (defProfile ? defProfile.id : "");
-  sel.innerHTML = `<option value="">Shared by all companies (used in every company's bids)</option>` +
-    profiles.map(p => `<option value="${p.id}"${String(p.id) === String(targetId) ? " selected" : ""}>${esc(p.name)}${p.is_default ? " (Default)" : ""}</option>`).join("");
+  // M5 (9 Dec evening): a new answer belongs to the company being viewed; sharing it with every company is a choice
+  // made on purpose, listed last, never the first option.
+  sel.innerHTML = profiles.map(p => `<option value="${p.id}"${String(p.id) === String(targetId) ? " selected" : ""}>${esc(p.name)}${p.is_default ? " (Default)" : ""}</option>`).join("") +
+    `<option value=""${targetId === "" || !profiles.length ? " selected" : ""}>Shared by all companies (used in every company's bids)</option>`;
 }
 
 function abPopulateProfileFilterSelect() {
@@ -30100,6 +30164,11 @@ async function loadBidWinningBids(checkIds = null) {
   if (!container || !checklist) return;
 
   const profileId = $("bidCompanyProfileSelect")?.value || state.activeProfileId || (state.companyProfiles && state.companyProfiles[0] ? state.companyProfiles[0].id : null);
+  // M5: the "Let TenderFlow choose" line names whose past bids it picks from
+  try {
+    const co = (state.companyProfiles || []).find((p) => String(p.id) === String(profileId));
+    document.querySelectorAll("[data-bid-co]").forEach((el) => { el.textContent = co ? co.name : "this company"; });
+  } catch (e) { /* wording only */ }
   if (!profileId) {
     container.classList.add("hidden");
     state.bidWinningBidsLoaded = false;
@@ -32067,6 +32136,7 @@ function openPricingModal() {
 }
 
 async function renderPricingModalContent() {
+  loadCreditHistory();
   const planGrid = $("pricingModalPlanGrid");
   const packGrid = $("pricingModalPackGrid");
   const balAmt = $("pricingModalBalanceAmt");
@@ -33067,11 +33137,10 @@ window.updateBidStepSummary = function(stepNumber, summaryEl) {
       }
       const remaining = Math.max(0, totalCategories - filledCategories);
 
-      if (remaining > 0) {
-        link3.textContent = `${remaining} remaining to add`;
-      } else {
-        link3.textContent = "Review";
-      }
+      // M1 (9 Dec evening): an open step hides its summary line, so after coming back from the Answer Bank only
+      // "3 remaining to add" showed and the linked count looked lost. The count is part of the link too.
+      const linked = bidItemsReady ? `${count} answer${count === 1 ? "" : "s"} linked · ` : "";
+      link3.textContent = remaining > 0 ? `${linked}${remaining} remaining to add` : `${linked}Review`;
     }
   } else if (stepNumber === 4) {
     const text = document.getElementById('bidTenderText');
@@ -34154,4 +34223,90 @@ function keyPeopleCardHtml(kp, company) {
     ${rows.length ? `<ul style="margin:0;padding-left:4px;list-style:none;font-size:13px">${rows.join("")}</ul>` : ""}
     <button type="button" class="btn btn--small" style="margin-top:8px" onclick="openCpEditForCurrentBidProfile()">${people.length ? "Edit key people and CVs" : "Add key people and CVs"}</button>
   </div>`;
+}
+
+
+// N2 (9 Dec evening): a clarification run takes minutes. Sent as one request, the gateway in front of the server gave up
+// first: the page said "No credits were used" while the run went on and was charged. The run now goes in the background
+// and the page asks for it every few seconds. A lost connection while asking is retried; the run itself goes on.
+async function runAnalyseJob(langParam, payload) {
+  const start = await fetch(`/api/analyse-job${langParam || ""}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+  });
+  let first = null;
+  try { first = await start.json(); } catch (e) { first = null; }
+  if (!start.ok || !first || !first.job_id) {
+    return { res: start, data: first || { ok: false, error: "The analysis couldn't start. No credits were used.", credits_used: 0 } };
+  }
+  let misses = 0;
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 3000));
+    let job = null;
+    try {
+      const r = await fetch(`/api/run-jobs/${encodeURIComponent(first.job_id)}`, { cache: "no-store" });
+      job = await r.json();
+      if (r.status === 404) return { res: r, data: { ok: false, error: job.error || "This run is no longer known.", hint: "Look in History: a run that finished is there." } };
+    } catch (e) {
+      if (++misses > 40) return { res: { status: 0 }, data: { ok: false, error: "The connection to TenderFlow was lost.", hint: "The run goes on: its result will be in History." } };
+      continue;
+    }
+    misses = 0;
+    if (job && job.done) return { res: { status: job.status, ok: job.status < 400 }, data: job.result || { ok: false } };
+  }
+}
+
+// N2: after a failed run the last good result of the same tender stays on screen under the error, as in History
+function showAnalyseFailure(task, errorHtml) {
+  const prev = state.lastAnalysis;
+  let key = "";
+  try { key = task && task.row ? rowKey(task.row) : ""; } catch (e) { key = ""; }
+  if (prev && key && prev._rowKey === key) {
+    const shown = prev._shown || {};
+    $("modalBody").innerHTML = errorHtml.replace("</div>", `<p style="margin:8px 0 0;font-size:13px;color:#7f1d1d;">Your last result is kept below.</p></div>`)
+      + renderAnalysis(prev, task.row, shown.docCount || 0, shown.docNames || [], true);
+    try { wireQuestionnaireButtons(); } catch (e) { /* buttons wire on the next open */ }
+  } else {
+    $("modalBody").innerHTML = errorHtml;
+  }
+}
+
+// N9 (9 Dec evening): Billing & credits lists each charge, refund and top-up, so a charge can be checked
+async function loadCreditHistory() {
+  const box = $("pricingModalHistory");
+  if (!box) return;
+  try {
+    const r = await fetch("/api/billing/history?limit=200", { cache: "no-store" });
+    const d = await r.json();
+    const rows = (d && d.history) || [];
+    if (!rows.length) { box.innerHTML = `<p class="bl-sub">No charges or top-ups yet.</p>`; return; }
+    const when = (t) => { const x = new Date(String(t).replace(" ", "T") + (/[zZ+]/.test(String(t).slice(10)) ? "" : "Z")); return isNaN(x) ? esc(String(t)) : x.toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }); };
+    box.innerHTML = `<div style="max-height:320px;overflow:auto;border:1px solid var(--pg-line,#e5e7eb);border-radius:8px;">
+      <table class="bl-history__t" style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead><tr style="text-align:left;position:sticky;top:0;background:var(--pg-paper,#fff);">
+          <th style="padding:8px;">Date</th><th style="padding:8px;">Item</th><th style="padding:8px;">Tender</th>
+          <th style="padding:8px;text-align:right;">Credits</th><th style="padding:8px;text-align:right;">Balance after</th></tr></thead>
+        <tbody>${rows.map((x) => {
+          const n = Number(x.delta) || 0;
+          return `<tr style="border-top:1px solid var(--pg-line,#e5e7eb);">
+            <td style="padding:6px 8px;white-space:nowrap;">${when(x.created_at)}</td>
+            <td style="padding:6px 8px;">${esc(x.item || "")}</td>
+            <td style="padding:6px 8px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(x.tender || "")}">${esc(x.tender || "—")}</td>
+            <td style="padding:6px 8px;text-align:right;font-weight:600;color:${n < 0 ? "#b91c1c" : "#15803d"};">${n > 0 ? "+" : ""}${n.toLocaleString()}</td>
+            <td style="padding:6px 8px;text-align:right;">${(Number(x.balance_after) || 0).toLocaleString()}</td></tr>`;
+        }).join("")}</tbody></table></div>`;
+  } catch (e) {
+    box.innerHTML = `<p class="bl-sub">Credit history could not be loaded.</p>`;
+  }
+}
+
+// N5: a row whose title holds every word of the search (any comma term), e.g. "Boiler Replacement" for "boiler replacement"
+function titleMatchesSearch(row) {
+  const q = String(state.q || "").trim().toLowerCase();
+  if (!q || !row) return false;
+  const title = " " + String(row.title || "").toLowerCase().replace(/[^a-z0-9]+/g, " ") + " ";
+  const stop = new Set(["and", "or", "the", "of", "for", "to", "in", "a", "an", "&"]);
+  return q.split(",").some((term) => {
+    const words = term.replace(/["']/g, " ").split(/[^a-z0-9]+/).filter((w) => w && !stop.has(w));
+    return words.length > 0 && words.every((w) => title.includes(" " + w + " ") || title.includes(" " + w + "s ") || title.includes(" " + w.replace(/s$/, "") + " "));
+  });
 }

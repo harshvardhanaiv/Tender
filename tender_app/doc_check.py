@@ -134,3 +134,31 @@ def referenced_missing(documents: list[dict[str, Any]], file_names: list[str] | 
                 for n in names:
                     add(n.partition(", including ")[0], where)
     return list(found.values())
+
+
+_DOC_STOP = {"the", "a", "an", "of", "and", "to", "for", "in", "on", "document", "documents", "doc", "file", "copy",
+             "appendix", "annex", "schedule", "form", "pdf", "docx", "xlsx", "version", "v"}
+
+
+def _doc_words(name: str) -> set[str]:
+    import re as _re
+    return {w for w in _re.findall(r"[a-z0-9]+", str(name or "").lower()) if w not in _DOC_STOP}
+
+
+def same_document(a: str, b: str) -> bool:
+    """Two names for one document ("Appendix C Pricing Schedule" / "Pricing Schedule (Appendix C)") (N6, 9 Dec)."""
+    import re as _re
+    la, lb = str(a or "").strip().lower(), str(b or "").strip().lower()
+    if not la or not lb:
+        return False
+    if la == lb or (len(la) >= 6 and la in lb) or (len(lb) >= 6 and lb in la):
+        return True
+    # the same appendix / annex / schedule letter or number is the same document
+    ref = _re.compile(r"\b(appendix|annex|schedule|form|part|section|attachment)\s+([a-z]?-?\d+[a-z]?(?:[-.]\d+[a-z]?)*|[a-z](?:[-.]\d+[a-z]?)*)(?![\w-])")
+    ra, rb = set(ref.findall(la)), set(ref.findall(lb))
+    if ra and rb and ra & rb:
+        return True
+    wa, wb = _doc_words(la), _doc_words(lb)
+    if not wa or not wb:
+        return False
+    return len(wa & wb) / len(wa | wb) >= 0.6

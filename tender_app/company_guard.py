@@ -33,7 +33,38 @@ _NOT_A_NAME = {"key personnel", "project manager", "contracts manager", "managin
 # (not Lane, Hall, Park, Court, Bank, Way: surnames too)
 _ORG_LAST = {"house", "street", "road", "avenue", "office", "council", "county", "trust", "centre", "center",
              "group", "limited", "ltd", "services", "authority", "agency", "board", "square",
-             "standards", "insurance", "liability", "certificate", "registration", "number", "gold", "silver", "plus"}
+             "standards", "insurance", "liability", "certificate", "registration", "number", "gold", "silver", "plus",
+             # laws and public bodies (9 Dec: "Data Protection Act" was replaced in an AIVHUB draft as another company's person)
+             "act", "acts", "regulations", "regulation", "directive", "order", "rules", "code", "commission", "executive",
+             "department", "ministry", "tribunal", "institute", "association", "federation", "society", "scheme",
+             "framework", "policy", "procedure", "standard", "register", "bureau", "unit", "partnership", "university",
+             "college", "school", "academy", "hospital", "police", "service", "fund", "office", "england", "wales",
+             "scotland", "ireland", "britain", "kingdom", "gateway", "portal", "system", "systems"}
+# a word that is never part of a person's name ("Data Protection Act", "Health and Safety Executive", "Modern Slavery")
+_NOT_NAME_WORD = {"data", "protection", "freedom", "information", "health", "safety", "fire", "building", "environmental",
+                  "environment", "modern", "slavery", "equality", "bribery", "public", "contracts", "procurement",
+                  "social", "value", "general", "regulations", "national", "local", "government", "housing", "homes",
+                  "planning", "highways", "insurance", "employers", "employer", "professional", "indemnity", "quality",
+                  "management", "construction", "design", "consumer", "rights", "pensions", "working", "time",
+                  "minimum", "wage", "living", "climate", "carbon", "net", "zero", "cyber", "essentials", "gas", "safe",
+                  "water", "electricity", "energy", "crown", "commercial", "competition", "markets", "standards",
+                  "companies", "charity", "trading", "revenue", "customs", "inland", "registered", "head", "office",
+                  "county", "borough", "district", "city", "council", "parish", "town", "royal", "trust", "nhs",
+                  "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february",
+                  "march", "april", "june", "july", "august", "september", "october", "november", "december",
+                  "terms", "conditions", "schedule", "annex", "appendix", "section", "clause", "part", "lot", "form",
+                  "invitation", "tender", "specification", "contract", "agreement", "minor", "works", "jct", "nec"}
+
+
+def is_name(name: str) -> bool:
+    """A person's name, not a law, public body, place or common phrase."""
+    words = name.split()
+    if len(words) < 2 or name.lower() in _NOT_A_NAME:
+        return False
+    if _PERSON_CUE.fullmatch(words[-1] or "") or words[-1].lower() in _ORG_LAST:
+        return False
+    return not any(w.lower() in _NOT_NAME_WORD or w.lower() in ("the", "our", "and", "for", "with", "ltd", "limited", "group")
+                   for w in words)
 _WEBMAIL = {"gmail", "googlemail", "outlook", "hotmail", "live", "yahoo", "icloud", "me", "aol", "btinternet", "btopenworld",
             "sky", "virginmedia", "talktalk", "protonmail", "proton", "mail", "gmx", "zoho", "msn"}
 _GENERIC_WORD = {"the", "group", "limited", "ltd", "services", "solutions", "holdings", "company", "plumbing", "heating",
@@ -62,13 +93,8 @@ def _people_in(text: str) -> set[str]:
             continue
         for m in _PERSON.finditer(line):
             name = m.group(1).strip()
-            if name.lower() in _NOT_A_NAME or _PERSON_CUE.fullmatch(name.split()[-1] or ""):
-                continue
-            if any(w.lower() in ("the", "our", "and", "for", "with", "ltd", "limited", "group", "council") for w in name.split()):
-                continue
-            if name.split()[-1].lower() in _ORG_LAST:
-                continue
-            found.add(name)
+            if is_name(name):
+                found.add(name)
     return found
 
 
@@ -92,7 +118,7 @@ def identity(name: str, meta: Any, profile_text: str = "") -> dict:
         phones.update(re.sub(r"\D", "", p) for p in _PHONE.findall(v))
         if _PERSON_KEY.search(k) and not _NOT_PERSON_KEY.search(k):
             m = _PERSON.fullmatch(v.strip())
-            if m:
+            if m and is_name(m.group(1)):
                 people.add(m.group(1))
     text = "\n".join(blob)
     people |= _people_in(text)
@@ -182,7 +208,7 @@ def others(profiles: Iterable[tuple], chosen_id: Any) -> dict:
             out["own_contact"] = clash
             for c in clash:
                 out["emails"].setdefault(c["email"].lower(), c["belongs_to"])
-                if c["name"] and _PERSON.fullmatch(c["name"]):
+                if c["name"] and _PERSON.fullmatch(c["name"]) and is_name(c["name"]):
                     out["people"].setdefault(c["name"], c["belongs_to"])
     return out
 
@@ -216,9 +242,31 @@ def keep_shared(rows: list, foreign: dict, text_of) -> tuple[list, int]:
     return kept, dropped
 
 
+_OLD_TAG = re.compile(r"\[NEEDS INPUT: name of the (.{1,120}?) person \(this said ([^,\]]{1,120}), who is listed under [^\]]{1,200}?\)\]")
+_LISTED = re.compile(r"\s*\((?:this said [^()\]]{0,160}?, )?who is listed under [^()\]]{1,200}\)")
+
+
+def repair_tags(s: str) -> str:
+    """Placeholders written by older releases: "[NEEDS INPUT: name of the AIVHUB LTD person (this said Data Protection Act,
+    who is listed under Priority Plumbing Services Limited)]" named another company and replaced laws and bodies.
+    A law or body goes back to its own words; a person becomes a plain placeholder; a tag inside a tag is flattened."""
+    if not isinstance(s, str) or "[NEEDS INPUT" not in s:
+        return s
+    s = _OLD_TAG.sub(lambda m: m.group(2) if not is_name(m.group(2)) else f"[NEEDS INPUT: name of the {m.group(1)} person]", s)
+    s = _LISTED.sub("", s)
+    # "[NEEDS INPUT: [NEEDS INPUT: x] y]" -> "[NEEDS INPUT: x y]"
+    for _ in range(5):
+        new = re.sub(r"\[NEEDS INPUT:\s*([^\[\]]*)\[NEEDS INPUT:\s*([^\[\]]*)\]([^\[\]]*)\]",
+                     lambda m: "[NEEDS INPUT: " + re.sub(r"\s+", " ", f"{m.group(1)} {m.group(2)} {m.group(3)}").strip() + "]", s)
+        if new == s:
+            break
+        s = new
+    return s
+
+
 def scrub(obj: Any, foreign: dict, bid_company: str = "") -> tuple[Any, list[dict]]:
     """A finished draft with other companies' people, emails and phones replaced by [NEEDS INPUT] tags.
-    Company names are not rewritten (the sentence may be about them); each is reported so the user checks it."""
+    Company names are replaced too (9 Dec: no other company's name in any output) and reported in the warning."""
     found: dict[tuple, dict] = {}
     who = bid_company or "your company"
 
@@ -234,7 +282,10 @@ def scrub(obj: Any, foreign: dict, bid_company: str = "") -> tuple[Any, list[dic
                 s = _pattern(term, kind).sub(f"[NEEDS INPUT: {who} email address]", s)
             elif kind == "phones":
                 s = _pattern(term, kind).sub(f"[NEEDS INPUT: {who} phone number]", s)
-        return s
+            elif kind == "companies":
+                # 9 Dec: no other company's name in any output (it is reported in the warning instead)
+                s = _pattern(term, kind).sub(f"[NEEDS INPUT: check this part for {who}]", s)
+        return repair_tags(s)
 
     def walk(o: Any) -> Any:
         if isinstance(o, str):
@@ -246,7 +297,15 @@ def scrub(obj: Any, foreign: dict, bid_company: str = "") -> tuple[Any, list[dic
         return o
 
     if not foreign or not any(foreign.get(k) for k in ("people", "emails", "phones", "companies")):
-        return obj, []
+        def tidy(o: Any) -> Any:
+            if isinstance(o, str):
+                return repair_tags(o)
+            if isinstance(o, list):
+                return [tidy(x) for x in o]
+            if isinstance(o, dict):
+                return {k: tidy(v) for k, v in o.items()}
+            return o
+        return tidy(obj), []
     return walk(obj), list(found.values())
 
 
@@ -269,6 +328,6 @@ def warning(found: list[dict], bid_company: str, own_contact: list | None = None
     if any(f["kind"] in ("email", "phone") for f in found):
         parts.append("used another company's email or phone (now marked NEEDS INPUT)")
     if comps:
-        parts.append(f"mentions {', '.join(comps)}")
+        parts.append(f"mentioned {', '.join(comps)} (now marked NEEDS INPUT)")
     return (f"This draft is for {bid_company or 'the selected company'} but " + "; ".join(parts)
             + f". These belong to {', '.join(owners)}. Check these parts before you send it." + fix)

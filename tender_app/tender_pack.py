@@ -24,7 +24,7 @@ _OCID = re.compile(r"^ocds-[a-z0-9]+-[0-9a-f]+$", re.I)
 _NOTICE_ID = re.compile(r"^\d{6}-\d{4}$")
 
 MAX_FILE_BYTES = 40 * 1024 * 1024
-DOWNLOAD_MAX_SECONDS = 90   # all the downloads of one pack
+DOWNLOAD_MAX_SECONDS = 180  # all the downloads of one pack (B3: 12 attachments ran out of time at 90)
 MAX_ZIP_MEMBERS = 100
 MAX_ZIP_BYTES = 150 * 1024 * 1024
 OCR_MAX_PAGES = 40          # scanned pages read per document
@@ -656,7 +656,7 @@ def _download(session, url: str, deadline: float):
 
 def _is_fat_url(url: str) -> bool:
     p = urllib.parse.urlparse(url or "")
-    return p.scheme == "https" and (p.hostname or "").lower() == "www.find-tender.service.gov.uk"
+    return p.scheme == "https" and (p.hostname or "").lower() in ("www.find-tender.service.gov.uk", "find-tender.service.gov.uk")
 
 
 _CACHE: dict[str, tuple[float, dict]] = {}
@@ -704,8 +704,11 @@ def _collect(resource_id: str, key: str) -> dict[str, Any] | None:
         if not isinstance(d, dict):
             continue
         url = d.get("url") or ""
-        if (d.get("documentType") in _DOC_TYPES_SKIPPED or not _is_fat_url(url) or url in seen
-                or not re.search(r"/Notice/(?:Attachment|Document|Download)", url, re.I)):
+        # B3 (9 Dec evening): still 9 of 12 on Manwood. A file the buyer attached is read whatever type the buyer gave it
+        # (Annex D, G-01, I-01a/b and I-02 can be typed like the notice itself); only a link to the notice page is skipped.
+        is_file = bool(re.search(r"/Notice/(?:Attachment|Document|Download)", url, re.I))
+        if (not _is_fat_url(url) or url in seen or not is_file
+                or (d.get("documentType") in _DOC_TYPES_SKIPPED and not re.search(r"/Attachment/", url, re.I))):
             continue
         seen.add(url)
         wanted.append(d)
