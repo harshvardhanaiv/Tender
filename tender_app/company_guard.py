@@ -271,7 +271,11 @@ def scrub(obj: Any, foreign: dict, bid_company: str = "") -> tuple[Any, list[dic
     who = bid_company or "your company"
 
     def fix(s: str) -> str:
-        for kind, term, owner in mentions(s, foreign):
+        # 10 Dec: an older release's tag ("... who is listed under YOUR SPEC LTD") is tidied first; checked before
+        # that, it raised the red warning on a draft whose text no longer named the other company
+        s = repair_tags(s)
+        # the longest first: "YOUR SPEC LTD" before its short form "YOUR SPEC" (which left a stray "LTD")
+        for kind, term, owner in sorted(mentions(s, foreign), key=lambda m: -len(m[1])):
             found.setdefault((kind, term), {"kind": {"people": "person", "emails": "email", "phones": "phone"}.get(kind, "company"), "term": term, "belongs_to": owner})
             # inside an existing tag ("[NEEDS INPUT: job title of Caroline Corrigan]") the name becomes "the signatory",
             # not a tag inside a tag
@@ -321,6 +325,8 @@ def warning(found: list[dict], bid_company: str, own_contact: list | None = None
         return f"This draft is for {bid_company or 'the selected company'}." + fix
     people = [f["term"] for f in found if f["kind"] == "person"]
     comps = sorted({f["term"] for f in found if f["kind"] == "company"})
+    # "YOUR SPEC" is the short form of "YOUR SPEC LTD": the company is named once
+    comps = [c for c in comps if not any(c != o and c.lower() in o.lower() for o in comps)]
     owners = sorted({f["belongs_to"] for f in found})
     parts = []
     if people:
