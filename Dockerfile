@@ -1,4 +1,14 @@
-# Use an official Python runtime as a parent image
+# Stage 1: build the frontend (minified, content-hash versions, pre-compressed). Node is used only here;
+# the running image stays Python-only. If a script does not parse, the build (and so the deploy) stops here.
+FROM node:22-slim AS frontend
+WORKDIR /build/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/build.mjs ./
+COPY web /build/web
+RUN node build.mjs
+
+# Stage 2: the app. Use an official Python runtime as a parent image
 FROM python:3.10-slim
 
 # Set environment variables
@@ -31,6 +41,10 @@ RUN pip install --no-cache-dir --default-timeout=1000 -r requirements.txt
 
 # Copy the current directory contents into the container at /app
 COPY . /app/
+
+# The built frontend from stage 1, served instead of web/ (FRONTEND_DIST=0 in .env serves web/ again)
+COPY --from=frontend /build/web_dist /app/web_dist
+ENV FRONTEND_DIST=1
 
 # Expose the port the app runs on
 EXPOSE 8092

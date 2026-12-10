@@ -1,0 +1,11 @@
+{
+  "name": "tenderflow-frontend-build",
+  "private": true,
+  "description": "Builds web/ into web_dist/: minified files, content-hash versions, pre-compressed copies. Run: npm ci && npm run build",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

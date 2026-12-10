@@ -306,7 +306,7 @@
     };
     window.addEventListener("popstate", closeOnNewScreen);
     window.addEventListener("hashchange", closeOnNewScreen);
-    setInterval(closeOnNewScreen, 250);
+    setInterval(() => { if (!document.hidden) closeOnNewScreen(); }, 250);  // paused in a background tab
 
     // Preferences, profiles and pipeline portals load asynchronously after start-up
     setTimeout(refreshAll, 1500);

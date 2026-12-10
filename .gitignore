@@ -28,3 +28,7 @@ data/
 
 # Database backups (scripts/backup_db.sh): never commit
 backups/
+
+# Built frontend (frontend/build.mjs); made inside the Docker image, never committed
+web_dist/
+frontend/node_modules/

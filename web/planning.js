@@ -683,6 +683,11 @@
 
   function ensureMap() {
     if (mapState.leaflet) return true;
+    // the map library loads after the page: the map is drawn once it is in
+    if (typeof L === "undefined" && window.tfWhenLeaflet && window.tfWhenLeaflet(() => { if (view.mode === "map") setMode("map"); })) {
+      setMapStatus("Loading the map…");
+      return false;
+    }
     if (typeof L === "undefined") {
       setMapStatus("The map library failed to load. Check your connection and reload the page.");
       return false;
