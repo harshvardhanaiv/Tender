@@ -319,8 +319,10 @@ test("every picker outside the filter bar asks for makeDefault: false", () => {
       // the search bar's picker asks before clearing the search (client report, 5 Dec), then calls the handler
       'handleCompanyProfileSelectionChange(val);',
       'handleCompanyProfileSelectionChange(next);',
+      // 10 Dec live: "Set as default" on Company profiles changes the default and the company in use the same way
+      'handleCompanyProfileSelectionChange(String(id), { makeDefault: true, setAccountDefault: true, serverDone: true, quiet: true });',
     ].sort(),
-    "only the autoSelect helper and the two filter-bar pickers may change the account default; got:\n" + keepsDefault.map((c) => `  line ${c.n}: ${c.line}`).join("\n"),
+    "only the autoSelect helper, the two filter-bar pickers and Set as default may change the account default; got:\n" + keepsDefault.map((c) => `  line ${c.n}: ${c.line}`).join("\n"),
   );
   // Release 5 (QA new defect 5): the bid picker is for THIS bid and no longer routes through the shared handler.
   // Release 7 re-test: a filter on History only filters History and no longer calls the shared handler.
