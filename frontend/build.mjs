@@ -7,9 +7,13 @@
 // - .br and .gz copies are written next to each text file, so the server sends them as they are instead of
 //   compressing on every request.
 //
+// - The React + TypeScript part (frontend/src, Day 2) is bundled into react/: a small islands.js that every app page
+//   loads as a module, and chunks/ that are fetched only when a React screen first opens. The chunk names carry
+//   their hash, so they are cached for a year too.
+//
 // web/ stays the source: local development and the Node/Python tests read it directly.
 // Run: cd frontend && npm ci && npm run build
-import { transform } from "esbuild";
+import { build, transform } from "esbuild";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -62,6 +66,19 @@ async function main() {
     if (ext === ".js" || ext === ".css") versions.set("/" + rel.split(path.sep).join("/"), hash(data));
   }
 
+  // React + TypeScript part
+  const react = await build({
+    entryPoints: [path.join(here, "src", "islands.ts")],
+    outdir: path.join(OUT, "react"),
+    bundle: true, splitting: true, format: "esm", minify: true, target: "es2020", legalComments: "none", charset: "utf8",
+    entryNames: "[name]", chunkNames: "chunks/[name]-[hash]",
+    define: { "process.env.NODE_ENV": '"production"' },
+    metafile: true, logLevel: "error",
+  });
+  const reactSizes = {};
+  for (const [out, info] of Object.entries(react.metafile.outputs)) reactSizes[path.relative(OUT, out).split(path.sep).join("/")] = info.bytes;
+  versions.set("/react/islands.js", hash(await fs.readFile(path.join(OUT, "react", "islands.js"))));
+
   // Version every local script and stylesheet the pages load
   const pages = files.filter((f) => f.endsWith(".html"));
   let refs = 0;
@@ -69,6 +86,10 @@ async function main() {
     const dest = path.join(OUT, path.relative(SRC, page));
     const pageDir = "/" + path.relative(SRC, path.dirname(page)).split(path.sep).join("/");
     let html = await fs.readFile(dest, "utf8");
+    // the app page (index.html at the top) loads the React part after its own scripts
+    if (pageDir === "/" && path.basename(page) === "index.html" && html.includes("</body>")) {
+      html = html.replace("</body>", `  <script type="module" src="/react/islands.js"></script>\n</body>`);
+    }
     html = html.replace(/\b(src|href)="((?!https?:|\/\/|data:)[^"?#]+\.(?:js|css))(?:\?[^"#]*)?"/g, (m, attr, url) => {
       const abs = url.startsWith("/") ? url : path.posix.join(pageDir === "/" ? "/" : pageDir, url);
       const v = versions.get(path.posix.normalize(abs));
@@ -93,10 +114,11 @@ async function main() {
   }
 
   const kb = (n) => `${Math.round(n / 1024)} KB`;
-  const manifest = { built_at: new Date().toISOString(), files: files.length, versioned_refs: refs, js_css_before: before, js_css_after: after };
+  const manifest = { built_at: new Date().toISOString(), files: files.length, versioned_refs: refs, js_css_before: before, js_css_after: after, react: reactSizes };
   await fs.writeFile(path.join(OUT, ".build.json"), JSON.stringify(manifest, null, 1));
   console.log(`web_dist built in ${Date.now() - t0} ms: ${files.length} files, JS+CSS ${kb(before)} -> ${kb(after)}, `
-    + `${refs} versioned references, ${compressed} pre-compressed`);
+    + `${refs} versioned references, ${compressed} pre-compressed; React part: `
+    + Object.entries(reactSizes).map(([f, n]) => `${f} ${kb(n)}`).join(", "));
 }
 
 main().catch((err) => { console.error(err); process.exit(1); });

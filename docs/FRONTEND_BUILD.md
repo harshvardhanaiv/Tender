@@ -32,3 +32,41 @@ as before.
 Leaflet and its marker-cluster plugin (5 CDN files) no longer block the first paint. `window.tfLeaflet()` in
 `index.html` loads them after the page is up. A map opened earlier waits for them (`window.tfWhenLeaflet`) and is then
 drawn. If the CDN cannot be reached, the maps show the same "map library failed to load" message as before.
+
+# React + TypeScript (Day 2, 10 Dec 2026)
+
+New screens are written in React + TypeScript in `frontend/src/` and live inside the same page as the current app,
+one screen at a time. The build bundles them into `web_dist/react/`:
+
+- `react/islands.js` (1 KB): loaded by the app page as a module script after the current scripts. It holds the shared
+  company store and `window.TFReact`, the door through which the current app hands a part of the page to React.
+- `react/chunks/*.js`: React itself and the screens (60 KB brotli). Fetched only the first time a React screen opens,
+  so the first page load does not grow. Their names carry a hash, so they are cached for a year.
+
+`npm run build` type-checks first (`tsc`), so a type error stops the Docker build and the deploy, like a syntax error.
+
+## The company store
+
+`frontend/src/store/company.ts` (Zustand). The current app still owns the company choice: `web/app.js` publishes every
+change of `state.activeProfileId` / `state.companyProfiles` as a `tf:company` event (and in `window.tfCompany`), and the
+store follows it. React screens read it with `useCompany((s) => s.activeId)` and change it with
+`companyStore.getState().chooseCompany(id)`, which goes through the app's own handler. When the screens that set the
+company move to React, the store becomes the owner and the event goes the other way.
+
+## Screens in React
+
+| Screen | React file | Fallback |
+|---|---|---|
+| Billing & credits → Credit history | `src/screens/CreditHistory.tsx` | `loadCreditHistory()` in `app.js` draws the same list when React is not there (source pages, or the file did not load) |
+
+To move the next screen: write it under `src/screens/`, add a `mountX(el)` in `src/screens/mount.tsx` and in
+`window.TFReact` (`src/islands.ts`), and call it from the old code with the old code as fallback. Remove the fallback
+once the screen has run in production for a while.
+
+React screens show only in the built app (`FRONTEND_DIST=1`); `python server.py` without it serves the old versions.
+
+## Browser tests of the main flows
+
+`e2e/main-flows.test.mjs` (Playwright): the app opens without JavaScript errors, every sidebar page opens, Billing shows
+the credit history (drawn by React in the built app), changing the search company updates the page and the store,
+History opens, the buyer map draws. Run them against a local app before each deploy; see `e2e/README.md`.

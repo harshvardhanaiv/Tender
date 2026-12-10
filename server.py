@@ -4280,8 +4280,9 @@ def create_app() -> Flask:
             response.cache_control.public = True
         # Short cache for JS/CSS - allows normal refresh to be instant
         elif path.endswith((".js", ".css")):
-            if STATIC_BUILT and request.args.get("v"):
+            if STATIC_BUILT and (request.args.get("v") or path.startswith("/react/chunks/")):
                 # the built pages name each file with the hash of its content: a changed file gets a new URL
+                # (React chunks carry the hash in their file name)
                 response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
             else:
                 response.cache_control.max_age = 3600   # 1 hour
