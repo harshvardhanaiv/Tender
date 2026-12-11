@@ -100,6 +100,7 @@ company move to React, the store becomes the owner and the event goes the other 
 |---|---|---|
 | Billing & credits → Credit history | `src/screens/CreditHistory.tsx` | `loadCreditHistory()` in `app.js` draws the same list when React is not there (source pages, or the file did not load) |
 | Billing & credits (whole body: balance, allowance, plans, top-up packs, checkout, history), Phase 3 step 1, 11 Dec 2026 | `src/screens/Billing.tsx`, rules in `src/billing/plans.ts` | `renderPricingModalContent()` in `js/app/47-pricing-notifications.js`. The modal frame (header, Manage subscription, Close) stays in the old code, which reads the account (`refreshCredits()`) and hands it over with its own confirm/alert dialogs |
+| Connected apps (the whole Connections window body: Outreach steps, Email / Calls / Social tabs, email accounts, numbers, social accounts), Phase 3 step 2, 11 Dec 2026 | `src/screens/Connections.tsx` | `connectionsHtml()` in `web/connections.js`. The window frame, the state and every action stay in `connections.js`, which listens on the window for clicks, typing and submits by the same `data-cx` / `data-cxm` marks, and calls `TFReact.drawConnections()` from its `render()`. React draws exactly the old markup: `test/connections.test.tsx` renders every state that `tests/connections_test.js` draws, in every tab, and compares the two (attribute order and escaping aside). Boxes are not controlled by React; a form gets a new key when it is sent, so a sent password is wiped as before |
 
 To move the next screen: write it under `src/screens/`, add a `mountX(el)` in `src/screens/mount.tsx` and in
 `window.TFReact` (`src/islands.ts`), and call it from the old code with the old code as fallback. Remove the fallback
@@ -108,13 +109,14 @@ once the screen has run in production for a while.
 React screens show only in the built app (`FRONTEND_DIST=1`); `python server.py` without it serves the old versions.
 
 Unit tests for the React part are in `frontend/test/*.test.ts(x)`: rules are tested directly, screens with
-`renderToStaticMarkup`. Run `cd frontend && npm test` (CI runs it with the type check). A screen keeps the ids and
+`renderToStaticMarkup`. Where the old screen is an HTML-string view, `test/htmlsame.ts` compares the React markup with
+the old markup the way a browser reads it, so the move can be checked state by state. Run `cd frontend && npm test` (CI runs it with the type check). A screen keeps the ids and
 CSS classes of the version it replaces, so the page's CSS, translations (`data-i18n`) and the browser tests still apply.
 
 ### Phase 3 order (one section at a time)
 
 1. Billing & credits: **done**
-2. My Profile, Connected apps
+2. Connected apps: **done**; My Profile next
 3. Company profiles (incl. Key people): owns the company store
 4. History
 5. Answer Bank, Documents

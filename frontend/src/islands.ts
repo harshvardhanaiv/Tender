@@ -11,15 +11,33 @@ declare global {
       company: typeof companyStore;
       mountCreditHistory: (el: Element) => Promise<void>;
       mountBilling: (el: Element, host: BillingHost) => Promise<void>;
+      /** Synchronous: draws and returns true once the screens file is loaded; before that it starts loading it, returns
+       *  false (the caller draws its own HTML) and fires "tf:react-screens" on window when it is ready. */
+      drawConnections: (el: Element, model: unknown, view: string | null) => boolean;
     };
   }
 }
 
 connectLegacyCompany();
 
+type Screens = typeof import("./screens/mount");
+let screens: Screens | null = null;
+let loading: Promise<Screens> | null = null;
+const loadScreens = () =>
+  (loading ??= import("./screens/mount").then((m) => {
+    screens = m;
+    window.dispatchEvent(new Event("tf:react-screens"));
+    return m;
+  }));
+
 window.TFReact = {
   company: companyStore,
-  mountCreditHistory: async (el) => (await import("./screens/mount")).mountCreditHistory(el),
-  mountBilling: async (el, host) => (await import("./screens/mount")).mountBilling(el, host),
+  mountCreditHistory: async (el) => (await loadScreens()).mountCreditHistory(el),
+  mountBilling: async (el, host) => (await loadScreens()).mountBilling(el, host),
+  drawConnections: (el, model, view) => {
+    if (!screens) { loadScreens().catch(() => undefined); return false; }
+    screens.drawConnections(el, model, view);
+    return true;
+  },
 };
 window.dispatchEvent(new Event("tf:react-ready"));

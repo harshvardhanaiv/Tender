@@ -112,6 +112,24 @@ test("Billing & credits shows the credit history", async () => {
   await closeDialogs();
 });
 
+test("Connected apps opens, switches channel tabs and closes with Escape", async () => {
+  const from = errors.length;
+  await page.evaluate(() => document.getElementById("btnConnectionsNav").click());
+  await page.waitForSelector("#connectionsPanel .cx-hub", { timeout: 10000 });
+  if (await built()) {
+    await page.waitForFunction(() => document.getElementById("connectionsPanel").dataset.react === "connections", null, { timeout: 10000 });
+  }
+  for (const v of ["calls", "social", "email"]) {
+    await page.click(`#connectionsPanel .cx-tab[data-view="${v}"]`);
+    assert.equal(await page.getAttribute("#connectionsPanel .cx-tabpanel[data-pane]", "data-pane"), v);
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-view")), v, "the tab keeps the focus");
+  }
+  assert.match(await page.textContent("#connectionsPanel .cx-ocard"), /Outreach/);
+  await page.keyboard.press("Escape");
+  assert.ok(await page.evaluate(() => document.getElementById("connectionsModal").classList.contains("hidden")));
+  noNewErrors(from, "using Connected apps");
+});
+
 test("changing the search company updates the page and the shared store", async (t) => {
   const from = errors.length;
   await page.evaluate(() => document.getElementById("navSearch").click());
