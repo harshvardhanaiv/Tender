@@ -12,7 +12,7 @@ const fn = (name) => {
 };
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const build = (state) => new Function("state", "esc",
-  ["pipelineCompanyOptions", "pipelineNoCompanyItems", "pipelineNoCompanyBarHtml"].map(fn).join("\n") + "; return pipelineNoCompanyBarHtml;")(state, esc);
+  ["pipelineCompanyNames", "pipelineCompanyOptions", "pipelineCompanyOptionsView", "pipelineNoCompanyItems", "pipelineNoCompanyModel", "pipelineNoCompanyView", "pipelineNoCompanyBarHtml"].map(fn).join("\n") + "; return pipelineNoCompanyBarHtml;")(state, esc);
 
 const profiles = [{ id: 1, name: "AIVHUB LTD" }, { id: 2, name: "TVD Driveways Ltd" }];
 const state = {

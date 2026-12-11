@@ -39,7 +39,8 @@ test("the AI deep score is offered separately for a ★ chip", () => {
   vm.runInContext(cut("function fitBandFor(") + "\n" + cut("function pipelineItemDeep(") + "\nthis.d = pipelineItemDeep;", ctx);
   assert.deepEqual({ ...ctx.d({ tender_key: "k1" }) }, { score: 3, band: "weak" });
   assert.equal(ctx.d({ tender_key: "k2" }), null);
-  const board = cut("function renderPipelineBoard(");
+  // Phase 3: the board reads the state in pipelineBoardModel() and draws it in pipelineBoardHtml() (and in React)
+  const board = cut("function pipelineBoardModel(") + cut("function pipelineBoardHtml(");
   assert.ok(board.includes("pipelineItemDeep(item)") && board.includes("fit-badge-deep-pill"), "the board shows the deep score as its own chip");
 });
 
@@ -58,9 +59,9 @@ test("a tender that was never scored in this browser falls back to the stored sc
 });
 
 test("the board counts High fit from the live scores and the section states how many it shows", () => {
-  const board = cut("function renderPipelineBoard(");
+  const board = cut("function pipelineBoardModel(") + cut("function pipelineBoardHtml(");
   assert.ok(board.includes("pipelineItemFit(item)"), "items must be rescored from the cache");
-  assert.ok(/of \$\{highFit\.length\}/.test(board), "the list header must say N of the counted total");
+  assert.ok(board.includes("total: highFit.length") && /of \$\{p\.total\}/.test(board), "the list header must say N of the counted total");
   assert.ok(board.includes("dashToggleHighFit"), "a way to show every high-fit tender");
   assert.ok(cut("function wireDashboardActions(").includes("dashToggleHighFit"));
 });

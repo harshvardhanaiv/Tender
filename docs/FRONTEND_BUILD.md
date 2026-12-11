@@ -106,6 +106,7 @@ company move to React, the store becomes the owner and the event goes the other 
 | History list and Recently viewed, Phase 3 step 3 | `src/screens/History.tsx` | `historyListHtml()` / `recentViewsHtml()` in `js/app/38-history.js`, which loads and filters the runs and wires the row buttons after each draw (so React draws new rows every time, as `innerHTML` did) |
 | Team workspace: set-up steps, tabs, shared pipeline, comments, tasks, members (roles off), Phase 3 step 4 | `src/screens/Team.tsx` | `noTeamHtml()`, `inviteStepHtml()`, `tabsHtml()`, `pipelineHtml()`, `commentsHtml()`, `tasksHtml()`, `membersHtml()` in `web/team.js`, which loads the team and wires the drawn elements after each draw. The Roles / Activity screens (`team-roles.js`, roles switched on) and Integrations are still the old HTML |
 | Company Profiles window: the saved profiles list, Phase 3 step 5 | `src/screens/CompanyProfiles.tsx` | `cpProfilesListHtml()` in `js/app/35-company-profile-modal.js`; the profile form (4 steps), documents and brand kit are still the old HTML |
+| Pipeline board (alerts banner, tenders with no company, stats, deadlines / high-fit lists, stage columns and cards), Phase 3 step 6 | `src/screens/PipelineBoard.tsx` | `pipelineBoardHtml(m)` in `js/app/19-pipeline-dashboard.js`. `pipelineBoardModel()` reads the state (filters, pipeline, watchlist, deep alerts) into one plain model that both draw; the helpers it uses are split the same way (`deepAlertsBannerModel/View`, `deepAlertStripModel/View`, `deepProgressModel/View`, `pipelineNoCompanyModel/View`, `pipelineCompanySelectModel/View`). Drag and drop and the buttons are still wired by the old code after each draw. Saved grants keep their own board (`grants-board.js`) |
 
 To move the next screen: write it under `src/screens/`, add it to `DRAW` in `src/screens/mount.tsx`, and in the old
 code replace `el.innerHTML = xHtml(st)` with `if (!window.TFDraw || !window.TFDraw("name", el, st)) el.innerHTML = xHtml(st);`
@@ -132,7 +133,7 @@ CSS classes of the version it replaces, so the page's CSS, translations (`data-i
 3. Company profiles (Key people, saved profiles list: **done**; the profile form next): owns the company store
 4. History: **done**
 5. Answer Bank, Documents
-6. Pipeline, Team, Messages (Message center, Team workspace: **done**)
+6. Pipeline, Team, Messages: **done** (Team roles / Activity screens and Integrations still old)
 7. Buyer / Supplier intelligence, Planning leads, Funding, Growth Studio
 8. Tender search
 9. The tender workspace (Summary, Clarifications, Bid response, Deep analysis), last

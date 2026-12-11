@@ -103,27 +103,15 @@ function pipelineEntities(searchQuery, portalFilter) {
 // A watched buyer or supplier as a card in the Watching column, tagged with the section it was added from.
 function pipelineEntityCardHtml(w) {
   const isBuyer = w.kind === "buyer";
-  return `<div class="dash-card dash-card--entity" data-kind="${esc(w.kind)}" data-key="${esc(w.entity_key)}">
+  return `<div class="dash-card dash-card--entity" data-kind="${esc(w.kind)}" data-key="${esc(w.key)}">
     <div class="dash-card__top" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
       <span class="dash-card__kind dash-card__kind--${esc(w.kind)}">${isBuyer ? "🏛️ Buyer" : "🏢 Supplier"}</span>
-      <span class="dash-card__from" title="Where you added it">+ ${esc(w.added_from_label)}</span>
-      <button class="dash-card__remove dash-card__remove--top" data-unwatch="1" data-kind="${esc(w.kind)}" data-key="${esc(w.entity_key)}" aria-label="Remove ${esc(w.name)} from the watchlist" title="Remove from watchlist">×</button>
+      <span class="dash-card__from" title="Where you added it">+ ${esc(w.from)}</span>
+      <button class="dash-card__remove dash-card__remove--top" data-unwatch="1" data-kind="${esc(w.kind)}" data-key="${esc(w.key)}" aria-label="Remove ${esc(w.name)} from the watchlist" title="Remove from watchlist">×</button>
     </div>
-    <div class="dash-card__title">${esc(displayName(w.name))}</div>
-    <div class="dash-card__actions"><button type="button" class="btn btn--xs" data-open-watched="1" data-kind="${esc(w.kind)}" data-key="${esc(w.entity_key)}" data-name="${esc(w.name)}" title="Open ${isBuyer ? "Buyer" : "Supplier"} Intelligence">View</button></div>
+    <div class="dash-card__title">${esc(w.display)}</div>
+    <div class="dash-card__actions"><button type="button" class="btn btn--xs" data-open-watched="1" data-kind="${esc(w.kind)}" data-key="${esc(w.key)}" data-name="${esc(w.name)}" title="Open ${isBuyer ? "Buyer" : "Supplier"} Intelligence">View</button></div>
   </div>`;
-}
-
-// One accordion (one row) for every list above the board. The summary shows each part's count; the body lays the parts side by side.
-function pipelineAccordionHtml(parts) {
-  const shown = parts.filter((p) => p.count > 0);
-  if (!shown.length) return "";
-  const open = _pipelineAccOpen.all === true;
-  const summary = shown.map((p) => `<span class="dash-acc__part">${p.title} <span class="dash-acc__count">${p.count}</span></span>`).join("");
-  return `<div class="dash-section dash-acc-wrap"><details class="dash-acc" data-acc="all"${open ? " open" : ""}>
-    <summary class="dash-acc__head">${summary}</summary>
-    <div class="dash-acc__body dash-acc__cols">${shown.map((p) => `<div class="dash-acc__col"><div class="dash-acc__coltitle">${p.title}</div>${p.html}</div>`).join("")}</div>
-  </details></div>`;
 }
 
 // The number on each kind pill: everything tracked or watched of that kind, whatever the search or portal filter says.
@@ -157,6 +145,14 @@ function renderPipelineBoard() {
   populatePipelineCompanyFilter();
   updatePipelineKindCounts();
 
+  const m = pipelineBoardModel(Date.now());
+  if (!window.TFDraw || !window.TFDraw("pipelineBoard", body, m)) body.innerHTML = pipelineBoardHtml(m);
+  wireDashboardActions(body);
+}
+
+// Everything the board shows, read from the page's state (the filters, the pipeline, the watchlist, deep alerts);
+// pipelineBoardHtml(m) and frontend/src/screens/PipelineBoard.tsx draw it.
+function pipelineBoardModel(now) {
   const searchQuery = ($("pipelineSearchInput")?.value || "").toLowerCase().trim();
   const portalFilter = ($("pipelinePortalFilter")?.value || "").trim();
 
@@ -184,166 +180,179 @@ function renderPipelineBoard() {
       return title.includes(searchQuery) || key.includes(searchQuery) || auth.includes(searchQuery) || notes.includes(searchQuery);
     });
   }
-  const now = Date.now();
   const hasProfiles = state.companyProfiles && state.companyProfiles.length > 0;
-  // Fit scores need a company profile; the High fit tile and the empty pipeline offer to set one up
-  const profilePromptHtml = hasProfiles ? "" : `<button type="button" class="dash-profile-link" id="dashBtnCreateProfile">Set up a company profile to get fit scores</button>`;
+  const kind = _pipelineKind;
+  if (!items.length && !entities.length) return { empty: { kind, search: !!searchQuery, profilePrompt: !hasProfiles } };
 
-  if (!items.length && !entities.length) {
-    const emptyMessage = searchQuery || _pipelineKind !== "all"
+  const urgent = items
+    .map(i => ({ ...i, daysLeft: dashDaysLeft(i.submission_deadline, now) }))
+    .filter(i => i.daysLeft !== null && i.daysLeft >= 0 && i.daysLeft <= 14)
+    .sort((a, b) => a.daysLeft - b.daysLeft);
+  // a tender whose deadline has gone is not an opportunity any more, however well it fitted
+  const hasClosed = i => { const d = dashDaysLeft(i.submission_deadline, now); return d !== null && d < 0; };
+  const highFit = items
+    .filter(i => i.fit_score != null && i.fit_score >= 60 && !hasClosed(i))
+    .sort((a, b) => (b.fit_score || 0) - (a.fit_score || 0));
+  const entityOnly = kind === "buyer" || kind === "supplier";
+  const weekAgo = now - 7 * 864e5;
+  const ent = (w) => ({ kind: w.kind, key: w.entity_key, name: w.name, display: displayName(w.name), from: w.added_from_label });
+  const recentEntities = entities.slice().sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0)).slice(0, 5);
+  const stageText = (st) => STAGE_LABEL[st] || st;
+  const stats = entityOnly
+    ? { entity: { n: entities.length, week: entities.filter(w => Date.parse(w.created_at) >= weekAgo).length,
+        sources: new Set(entities.map(w => w.added_from_label)).size, notes: entities.filter(w => w.note).length } }
+    : { tracked: items.length, watched: kind === "all" ? entities.length : null, urgent7: urgent.filter(i => i.daysLeft <= 7).length,
+        bidding: items.filter(i => i.stage === "bidding").length, highFit: highFit.length };
+  const highFitShown = _pipelineShowAllHighFit ? highFit : highFit.slice(0, 5);
+  const parts = entityOnly
+    ? [{ id: "recent", title: "🕒 Recently watched", count: recentEntities.length, recent: recentEntities.map(ent) }]
+    : [
+      { id: "deadlines", title: "⏰ Upcoming deadlines", count: urgent.length,
+        urgent: urgent.slice(0, 5).map(i => ({ key: i.tender_key, title: i.title || i.tender_key, days: i.daysLeft, meta: `${stageText(i.stage)}${i.submission_deadline ? " · " + i.submission_deadline : ""}` })) },
+      { id: "highfit", title: "🎯 High-fit tracked tenders", count: highFit.length, total: highFit.length, showAll: _pipelineShowAllHighFit,
+        highFit: highFitShown.map(i => ({ key: i.tender_key, title: i.title || i.tender_key, score: i.fit_score, band: i.fit_band || "possible", meta: stageText(i.stage) })) },
+    ];
+  const companyShown = !($("pipelineCompanyFilter")?.hidden);
+  const card = (item, stage) => {
+    const key = item.tender_key;
+    const daysLeft = dashDaysLeft(item.submission_deadline, now);
+    const sourceLabel = SOURCES_LABEL[item.source] || item.source || "";
+    return {
+      key, stage, title: item.title || key, auth: item.contracting_authority || "", notes: item.notes || "",
+      nocompany: !!(state.companyProfiles || []).length && !String(item.company || "").trim(),
+      source: sourceLabel, company: item.company && companyShown ? item.company : "",
+      addedFrom: item.added_from && window.TFWatch ? window.TFWatch.sourceLabel(item.added_from) : "",
+      fit: item.fit_score != null ? { score: item.fit_score, band: item.fit_band || "weak" } : null,
+      ai: item.ai_score != null ? { score: item.ai_score, band: item.ai_band } : null,
+      days: daysLeft === null ? null : { left: daysLeft,
+        closed: daysLeft >= 0 ? "" : (() => { const d = parseDate(item.submission_deadline); return d ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : (item.submission_deadline || ""); })() },
+      prog: deepProgressModel(key), alerts: deepAlertStripModel(key), companySelect: pipelineCompanySelectModel(item.company),
+    };
+  };
+  const cols = PIPELINE_STAGES.filter((stage) => !entityOnly || stage === "watching").map((stage) => {
+    const stageItems = items.filter(i => i.stage === stage);
+    // closed tenders nobody bid for are folded away under the column; later stages keep them in place
+    const lapsed = stage === "watching" ? stageItems.filter(hasClosed) : [];
+    const liveItems = stageItems.filter(i => !lapsed.includes(i));
+    // the number counts tenders; watched buyers and suppliers are named beside it, not added into it
+    const watchedHere = stage === "watching" && entities.length;
+    return { stage, label: STAGE_LABEL[stage], color: STAGE_COLOR[stage],
+      count: entityOnly ? entities.length : `${liveItems.length}${watchedHere ? ` + ${entities.length} watched` : ""}`,
+      cards: liveItems.map(i => card(i, stage)), entities: stage === "watching" ? entities.map(ent) : [], lapsed: lapsed.map(i => card(i, stage)) };
+  });
+  return { kind, entityOnly, banner: entityOnly ? null : deepAlertsBannerModel(), noCompany: entityOnly ? null : pipelineNoCompanyModel(),
+    stats, profilePrompt: !hasProfiles, acc: { open: _pipelineAccOpen.all === true, parts: parts.filter(p => p.count > 0) },
+    watched: entities.length, cols };
+}
+
+// Pure view of the board (frontend/src/screens/PipelineBoard.tsx draws the same markup)
+function pipelineBoardHtml(m) {
+  const profilePromptHtml = `<button type="button" class="dash-profile-link" id="dashBtnCreateProfile">Set up a company profile to get fit scores</button>`;
+  if (m.empty) {
+    const e = m.empty;
+    return e.search || e.kind !== "all"
       ? `<div class="dashboard-empty">
           <div class="dashboard-empty__icon">🔍</div>
-          <div class="dashboard-empty__title">${_pipelineKind === "buyer" ? "No watched buyers" : _pipelineKind === "supplier" ? "No watched suppliers" : "No matching tenders found"}</div>
+          <div class="dashboard-empty__title">${e.kind === "buyer" ? "No watched buyers" : e.kind === "supplier" ? "No watched suppliers" : "No matching tenders found"}</div>
           <div class="dashboard-empty__msg">Try refining your search keyword.</div>
          </div>`
       : `<div class="dashboard-empty">
           <div class="dashboard-empty__icon">📋</div>
           <div class="dashboard-empty__title">No tenders tracked yet</div>
           <div class="dashboard-empty__msg">Search for tenders and use <strong>+ Track</strong> to build your pipeline.</div>
-          ${profilePromptHtml}
+          ${e.profilePrompt ? profilePromptHtml : ""}
          </div>`;
-
-    body.innerHTML = emptyMessage;
-    wireDashboardActions(body);
-    return;
   }
-
-  const urgent = items
-    .map(i => ({ ...i, daysLeft: dashDaysLeft(i.submission_deadline, now) }))
-    .filter(i => i.daysLeft !== null && i.daysLeft >= 0 && i.daysLeft <= 14)
-    .sort((a, b) => a.daysLeft - b.daysLeft);
-
-  // a tender whose deadline has gone is not an opportunity any more, however well it fitted
-  const hasClosed = i => { const d = dashDaysLeft(i.submission_deadline, now); return d !== null && d < 0; };
-  const highFit = items
-    .filter(i => i.fit_score != null && i.fit_score >= 60 && !hasClosed(i))
-    .sort((a, b) => (b.fit_score || 0) - (a.fit_score || 0));
-
-  const entityOnlyView = _pipelineKind === "buyer" || _pipelineKind === "supplier";
-  const weekAgo = now - 7 * 864e5;
-  const entityStatsHtml = `
+  const st = m.stats;
+  const statsHtml = m.entityOnly ? `
     <div class="dash-stats">
-      <div class="dash-stat"><span class="dash-stat__num">${entities.length}</span><span class="dash-stat__label">Watched ${_pipelineKind === "buyer" ? "buyers" : "suppliers"}</span></div>
-      <div class="dash-stat"><span class="dash-stat__num">${entities.filter(w => Date.parse(w.created_at) >= weekAgo).length}</span><span class="dash-stat__label">Added in 7 days</span></div>
-      <div class="dash-stat"><span class="dash-stat__num">${new Set(entities.map(w => w.added_from_label)).size}</span><span class="dash-stat__label">Sources</span></div>
-      <div class="dash-stat"><span class="dash-stat__num">${entities.filter(w => w.note).length}</span><span class="dash-stat__label">With notes</span></div>
-    </div>`;
-  const recentEntities = entities.slice().sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0)).slice(0, 5);
-  const entityListHtml = recentEntities.length ? `<div class="dash-list">${recentEntities.map(w => `
-      <button type="button" class="dash-list__item" data-open-watched="1" data-kind="${esc(w.kind)}" data-key="${esc(w.entity_key)}" data-name="${esc(w.name)}">
-        <span class="dash-list__info"><span class="dash-list__title">${esc(displayName(w.name))}</span><span class="dash-list__meta">+ ${esc(w.added_from_label)}</span></span>
-      </button>`).join("")}</div>` : "";
-  const statsHtml = entityOnlyView ? entityStatsHtml : `
+      <div class="dash-stat"><span class="dash-stat__num">${st.entity.n}</span><span class="dash-stat__label">Watched ${m.kind === "buyer" ? "buyers" : "suppliers"}</span></div>
+      <div class="dash-stat"><span class="dash-stat__num">${st.entity.week}</span><span class="dash-stat__label">Added in 7 days</span></div>
+      <div class="dash-stat"><span class="dash-stat__num">${st.entity.sources}</span><span class="dash-stat__label">Sources</span></div>
+      <div class="dash-stat"><span class="dash-stat__num">${st.entity.notes}</span><span class="dash-stat__label">With notes</span></div>
+    </div>` : `
     <div class="dash-stats">
-      <div class="dash-stat"><span class="dash-stat__num">${items.length}</span><span class="dash-stat__label">Tracked tenders</span></div>
-      ${_pipelineKind === "all" ? `<div class="dash-stat" title="Buyers and suppliers you watch; they sit in the Watching column with your tenders"><span class="dash-stat__num">${entities.length}</span><span class="dash-stat__label">Watched buyers &amp; suppliers</span></div>` : ""}
-      <div class="dash-stat dash-stat--urgent"><span class="dash-stat__num">${urgent.filter(i => i.daysLeft <= 7).length}</span><span class="dash-stat__label">Deadline ≤7 days</span></div>
-      <div class="dash-stat"><span class="dash-stat__num">${items.filter(i => i.stage === "bidding").length}</span><span class="dash-stat__label">Bidding</span></div>
-      <div class="dash-stat dash-stat--fit"><span class="dash-stat__num">${highFit.length}</span><span class="dash-stat__label">High fit (≥60)</span>${profilePromptHtml}</div>
+      <div class="dash-stat"><span class="dash-stat__num">${st.tracked}</span><span class="dash-stat__label">Tracked tenders</span></div>
+      ${st.watched != null ? `<div class="dash-stat" title="Buyers and suppliers you watch; they sit in the Watching column with your tenders"><span class="dash-stat__num">${st.watched}</span><span class="dash-stat__label">Watched buyers &amp; suppliers</span></div>` : ""}
+      <div class="dash-stat dash-stat--urgent"><span class="dash-stat__num">${st.urgent7}</span><span class="dash-stat__label">Deadline ≤7 days</span></div>
+      <div class="dash-stat"><span class="dash-stat__num">${st.bidding}</span><span class="dash-stat__label">Bidding</span></div>
+      <div class="dash-stat dash-stat--fit"><span class="dash-stat__num">${st.highFit}</span><span class="dash-stat__label">High fit (≥60)</span>${m.profilePrompt ? profilePromptHtml : ""}</div>
     </div>`;
-
-  const urgentHtml = urgent.length ? `
+  const partHtml = (p) => {
+    if (p.recent) return `<div class="dash-list">${p.recent.map(w => `
+      <button type="button" class="dash-list__item" data-open-watched="1" data-kind="${esc(w.kind)}" data-key="${esc(w.key)}" data-name="${esc(w.name)}">
+        <span class="dash-list__info"><span class="dash-list__title">${esc(w.display)}</span><span class="dash-list__meta">+ ${esc(w.from)}</span></span>
+      </button>`).join("")}</div>`;
+    if (p.urgent) return `
       <div class="dash-list">
-        ${urgent.slice(0, 5).map(item => `
-          <button type="button" class="dash-list__item" data-key="${esc(item.tender_key)}">
-            <span class="dash-list__days ${item.daysLeft <= 7 ? "dash-list__days--urgent" : ""}">${item.daysLeft}d</span>
+        ${p.urgent.map(item => `
+          <button type="button" class="dash-list__item" data-key="${esc(item.key)}">
+            <span class="dash-list__days ${item.days <= 7 ? "dash-list__days--urgent" : ""}">${item.days}d</span>
             <span class="dash-list__info">
-              <span class="dash-list__title">${esc(item.title || item.tender_key)}</span>
-              <span class="dash-list__meta">${STAGE_LABEL[item.stage] || item.stage}${item.submission_deadline ? " · " + esc(item.submission_deadline) : ""}</span>
+              <span class="dash-list__title">${esc(item.title)}</span>
+              <span class="dash-list__meta">${esc(item.meta)}</span>
             </span>
           </button>`).join("")}
-      </div>` : "";
-
-  const highFitShown = _pipelineShowAllHighFit ? highFit : highFit.slice(0, 5);
-  const highFitMore = highFit.length > 5
-    ? ` <button type="button" class="dash-profile-link" id="dashToggleHighFit">${_pipelineShowAllHighFit ? "Show top 5" : `Show all ${highFit.length}`}</button>`
-    : "";
-  const highFitHtml = highFit.length ? `
-      <div class="dash-acc__note">Showing ${highFitShown.length} of ${highFit.length}${highFitMore}</div>
+      </div>`;
+    const more = p.total > 5 ? ` <button type="button" class="dash-profile-link" id="dashToggleHighFit">${p.showAll ? "Show top 5" : `Show all ${p.total}`}</button>` : "";
+    return `
+      <div class="dash-acc__note">Showing ${p.highFit.length} of ${p.total}${more}</div>
       <div class="dash-list">
-        ${highFitShown.map(item => `
-          <button type="button" class="dash-list__item" data-key="${esc(item.tender_key)}">
-            <span class="fit-badge fit-badge--${item.fit_band || "possible"}">${item.fit_score}</span>
+        ${p.highFit.map(item => `
+          <button type="button" class="dash-list__item" data-key="${esc(item.key)}">
+            <span class="fit-badge fit-badge--${item.band}">${item.score}</span>
             <span class="dash-list__info">
-              <span class="dash-list__title">${esc(item.title || item.tender_key)}</span>
-              <span class="dash-list__meta">${STAGE_LABEL[item.stage] || item.stage}</span>
+              <span class="dash-list__title">${esc(item.title)}</span>
+              <span class="dash-list__meta">${esc(item.meta)}</span>
             </span>
           </button>`).join("")}
-      </div>` : "";
-  const accordionHtml = pipelineAccordionHtml(entityOnlyView
-    ? [{ id: "recent", title: "🕒 Recently watched", count: recentEntities.length, html: entityListHtml }]
-    : [
-      { id: "deadlines", title: "⏰ Upcoming deadlines", count: urgent.length, html: urgentHtml },
-      { id: "highfit", title: "🎯 High-fit tracked tenders", count: highFit.length, html: highFitHtml },
-    ]);
-
-  const colsHtml = PIPELINE_STAGES.map(stage => {
-    const stageItems = items.filter(i => i.stage === stage);
-    const cardHtml = item => {
-      const key = item.tender_key;
-      const daysLeft = dashDaysLeft(item.submission_deadline, now);
-      const daysHtml = daysLeft !== null
-        ? `<span class="dash-card__days ${daysLeft <= 7 ? "dash-card__days--urgent" : ""}">${daysLeft >= 0 ? daysLeft + "d left" : "Closed " + esc((() => { const d = parseDate(item.submission_deadline); return d ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : (item.submission_deadline || ""); })())}</span>`
-        : "";
-      const aiChip = item.ai_score != null
-        ? `<span class="fit-badge-deep-pill fit-badge-deep-pill--${item.ai_band}" title="AI deep score: ${item.ai_score}/100 (a separate measure from the Keyword Score)">★ ${item.ai_score}</span>`
-        : "";
-      const fitHtml = item.fit_score != null
-        ? `<span class="fit-badge fit-badge--${item.fit_band || "weak"}" title="Keyword Score: ${item.fit_score}/100">${item.fit_score}</span>${aiChip}`
-        : aiChip;
-      const sourceLabel = SOURCES_LABEL[item.source] || item.source || "";
-      const sourceBadge = sourceLabel
-        ? `<span class="dash-card__source" title="Portal: ${esc(sourceLabel)}" style="font-size:9.5px;font-weight:600;color:var(--muted);background:var(--surface-2,#f1f5f9);padding:1px 5px;border-radius:4px;border:1px solid var(--border,#e2e8f0);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px;">${esc(sourceLabel)}</span>`
-        : "";
-      const stageSelectOptions = PIPELINE_STAGES.map(s => `<option value="${s}" ${s === stage ? "selected" : ""}>${STAGE_LABEL[s]}</option>`).join("");
-      const addedFromBadge = item.added_from && window.TFWatch
-        ? `<span class="dash-card__from" title="Where you added this lead">+ ${esc(window.TFWatch.sourceLabel(item.added_from))}</span>` : "";
-      const companyBadge = item.company && !($("pipelineCompanyFilter")?.hidden)
-        ? `<span class="dash-card__company" title="Tracked for ${esc(item.company)}">${esc(item.company)}</span>` : "";
-      return `
-        <div class="dash-card${(state.companyProfiles || []).length && !String(item.company || "").trim() ? " dash-card--nocompany" : ""}" data-key="${esc(key)}" data-stage="${esc(stage)}" draggable="true">
-          <div class="dash-card__top" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">${sourceBadge}${companyBadge}${addedFromBadge}${fitHtml}${daysHtml}${deepProgressChip(key)}<button class="dash-card__remove dash-card__remove--top" data-key="${esc(key)}" title="Remove from pipeline" aria-label="Remove from pipeline">✕</button></div>
-          <div class="dash-card__title">${esc(item.title || key)}</div>
-          ${item.contracting_authority ? `<div class="dash-card__auth">${esc(item.contracting_authority)}</div>` : ""}
-          ${item.notes ? `<div class="dash-card__notes">${esc(item.notes)}</div>` : ""}
-          ${deepAlertStripHtml(key)}
+      </div>`;
+  };
+  const accordionHtml = m.acc.parts.length ? `<div class="dash-section dash-acc-wrap"><details class="dash-acc" data-acc="all"${m.acc.open ? " open" : ""}>
+    <summary class="dash-acc__head">${m.acc.parts.map((p) => `<span class="dash-acc__part">${p.title} <span class="dash-acc__count">${p.count}</span></span>`).join("")}</summary>
+    <div class="dash-acc__body dash-acc__cols">${m.acc.parts.map((p) => `<div class="dash-acc__col"><div class="dash-acc__coltitle">${p.title}</div>${partHtml(p)}</div>`).join("")}</div>
+  </details></div>` : "";
+  const cardHtml = c => {
+    const daysHtml = c.days ? `<span class="dash-card__days ${c.days.left <= 7 ? "dash-card__days--urgent" : ""}">${c.days.left >= 0 ? c.days.left + "d left" : "Closed " + esc(c.days.closed)}</span>` : "";
+    const aiChip = c.ai ? `<span class="fit-badge-deep-pill fit-badge-deep-pill--${c.ai.band}" title="AI deep score: ${c.ai.score}/100 (a separate measure from the Keyword Score)">★ ${c.ai.score}</span>` : "";
+    const fitHtml = c.fit ? `<span class="fit-badge fit-badge--${c.fit.band}" title="Keyword Score: ${c.fit.score}/100">${c.fit.score}</span>${aiChip}` : aiChip;
+    const sourceBadge = c.source
+      ? `<span class="dash-card__source" title="Portal: ${esc(c.source)}" style="font-size:9.5px;font-weight:600;color:var(--muted);background:var(--surface-2,#f1f5f9);padding:1px 5px;border-radius:4px;border:1px solid var(--border,#e2e8f0);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px;">${esc(c.source)}</span>` : "";
+    const stageSelectOptions = PIPELINE_STAGES.map(s => `<option value="${s}" ${s === c.stage ? "selected" : ""}>${STAGE_LABEL[s]}</option>`).join("");
+    const addedFromBadge = c.addedFrom ? `<span class="dash-card__from" title="Where you added this lead">+ ${esc(c.addedFrom)}</span>` : "";
+    const companyBadge = c.company ? `<span class="dash-card__company" title="Tracked for ${esc(c.company)}">${esc(c.company)}</span>` : "";
+    return `
+        <div class="dash-card${c.nocompany ? " dash-card--nocompany" : ""}" data-key="${esc(c.key)}" data-stage="${esc(c.stage)}" draggable="true">
+          <div class="dash-card__top" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">${sourceBadge}${companyBadge}${addedFromBadge}${fitHtml}${daysHtml}${deepProgressView(c.prog)}<button class="dash-card__remove dash-card__remove--top" data-key="${esc(c.key)}" title="Remove from pipeline" aria-label="Remove from pipeline">✕</button></div>
+          <div class="dash-card__title">${esc(c.title)}</div>
+          ${c.auth ? `<div class="dash-card__auth">${esc(c.auth)}</div>` : ""}
+          ${c.notes ? `<div class="dash-card__notes">${esc(c.notes)}</div>` : ""}
+          ${deepAlertStripView(c.alerts)}
           <div class="dash-card__actions">
-            <select class="dash-card__stage-select" data-key="${esc(key)}" title="Change stage" aria-label="Change stage">
+            <select class="dash-card__stage-select" data-key="${esc(c.key)}" title="Change stage" aria-label="Change stage">
               ${stageSelectOptions}
             </select>
-            ${pipelineCompanySelectHtml(key, item.company)}
-            <button class="btn btn--xs dash-card__view" data-key="${esc(key)}" title="Open tender">View</button>
+            ${pipelineCompanySelectView(c.key, c.companySelect)}
+            <button class="btn btn--xs dash-card__view" data-key="${esc(c.key)}" title="Open tender">View</button>
           </div>
         </div>`;
-    };
-    // closed tenders nobody bid for are folded away under the column; later stages keep them in place
-    const lapsed = stage === "watching" ? stageItems.filter(hasClosed) : [];
-    const liveItems = stageItems.filter(i => !lapsed.includes(i));
-    const cardsHtml = liveItems.map(cardHtml).join("");
-    const lapsedHtml = lapsed.length
-      ? `<details class="dash-col__lapsed"><summary>Deadline passed (${lapsed.length})</summary>${lapsed.map(cardHtml).join("")}</details>` : "";
-
-    const entityCards = stage === "watching" ? entities.map(pipelineEntityCardHtml).join("") : "";
-    // the number counts tenders; watched buyers and suppliers are named beside it, not added into it
-    const watchedHere = stage === "watching" && entities.length;
-    const onlyEntities = _pipelineKind === "buyer" || _pipelineKind === "supplier";
-    const count = onlyEntities ? entities.length : `${liveItems.length}${watchedHere ? ` + ${entities.length} watched` : ""}`;
+  };
+  const colsHtml = m.cols.map(col => {
+    const lapsedHtml = col.lapsed.length
+      ? `<details class="dash-col__lapsed"><summary>Deadline passed (${col.lapsed.length})</summary>${col.lapsed.map(cardHtml).join("")}</details>` : "";
+    const inner = col.cards.map(cardHtml).join("") + col.entities.map(pipelineEntityCardHtml).join("");
     return `
-      <div class="dash-col" data-stage="${esc(stage)}">
-        <div class="dash-col__head ${STAGE_COLOR[stage]}">
-          <span>${STAGE_LABEL[stage]}</span>
-          <span class="dash-col__count">${count}</span>
+      <div class="dash-col" data-stage="${esc(col.stage)}">
+        <div class="dash-col__head ${col.color}">
+          <span>${col.label}</span>
+          <span class="dash-col__count">${col.count}</span>
         </div>
-        <div class="dash-col__body">${(cardsHtml + entityCards) || `<div class="dash-col__empty">${lapsed.length ? "No open tenders" : "No tenders"}</div>`}${lapsedHtml}</div>
+        <div class="dash-col__body">${inner || `<div class="dash-col__empty">${col.lapsed.length ? "No open tenders" : "No tenders"}</div>`}${lapsedHtml}</div>
       </div>`;
-  }).filter((html, idx) => _pipelineKind === "buyer" || _pipelineKind === "supplier" ? PIPELINE_STAGES[idx] === "watching" : true).join("");
-
-  const entityOnly = _pipelineKind === "buyer" || _pipelineKind === "supplier";
-  body.innerHTML = (entityOnly ? "" : deepAlertsBannerHtml() + pipelineNoCompanyBarHtml()) + statsHtml + accordionHtml +
-    `<div class="dash-section"><div class="dash-section__title">Pipeline board${entities.length ? ` <span class="dash-acc__count" title="Watched buyers and suppliers are in the Watching column">${entities.length} watched</span>` : ""}</div></div>` +
-    `<div class="dash-kanban${entityOnly ? " dash-kanban--single" : ""}">${colsHtml}</div>`;
-
-  wireDashboardActions(body);
+  }).join("");
+  return (m.entityOnly ? "" : deepAlertsBannerView(m.banner) + pipelineNoCompanyView(m.noCompany)) + statsHtml + accordionHtml +
+    `<div class="dash-section"><div class="dash-section__title">Pipeline board${m.watched ? ` <span class="dash-acc__count" title="Watched buyers and suppliers are in the Watching column">${m.watched} watched</span>` : ""}</div></div>` +
+    `<div class="dash-kanban${m.entityOnly ? " dash-kanban--single" : ""}">${colsHtml}</div>`;
 }
 
 function wireDashboardActions(body) {
@@ -496,3 +505,8 @@ $("dashboardModal")?.addEventListener("click", (e) => {
   if (e.target === $("dashboardModal")) closeDashboard();
 });
 
+
+// React's file arrived while the Pipeline was open: draw the board again with React (it looks the same)
+window.addEventListener("tf:react-screens", () => {
+  if ($("dashboardModal") && !$("dashboardModal").classList.contains("hidden")) renderPipelineBoard();
+});

@@ -61,9 +61,13 @@ if (typeof window !== "undefined") {
 let _deepAlerts = [];
 let _deepProgress = {};
 
-function deepProgressChip(key) {
+function deepProgressChip(key) { return deepProgressView(deepProgressModel(key)); }
+function deepProgressModel(key) {
   const p = _deepProgress[deepAlertKey(key)];
-  if (!p || !p.total) return "";
+  return p && p.total ? { done: p.done, total: p.total } : null;
+}
+function deepProgressView(p) {
+  if (!p) return "";
   const full = p.done >= p.total;
   return `<span class="deep-prog-chip${full ? " deep-prog-chip--full" : ""}" title="Response steps ticked off in Deep analysis">✔ ${p.done}/${p.total}</span>`;
 }
@@ -92,12 +96,16 @@ async function loadDeepAlerts() {
 }
 
 // One tracked tender can carry many alerts (a date that moved five times). The card shows one line; a click opens the full list.
-function deepAlertStripHtml(key) {
+function deepAlertStripHtml(key) { return deepAlertStripView(deepAlertStripModel(key)); }
+// One line per kind of change, its latest message: a deadline moved twelve times is "changed 12 times", not twelve rows
+// (client re-test E6: "+11 more" on a card). The full history stays one click further in.
+function deepAlertStripModel(key) {
   const list = deepAlertsFor(key);
-  if (!list.length) return "";
-  // One line per kind of change, its latest message: a deadline moved twelve times is "changed 12 times", not twelve rows
-  // (client re-test E6: "+11 more" on a card). The full history stays one click further in.
-  const groups = groupDeepAlerts(list);
+  if (!list.length) return null;
+  return groupDeepAlerts(list).map((g) => ({ latest: { message: g.latest.message }, all: g.all.map((a) => ({ message: a.message })) }));
+}
+function deepAlertStripView(groups) {
+  if (!groups) return "";
   const top = groups[0];
   const times = (g) => (g.all.length > 1 ? ` <span class="deep-alert-strip__n">changed ${g.all.length} times</span>` : "");
   const others = groups.length > 1 ? ` <span class="deep-alert-strip__n">+${groups.length - 1} other change${groups.length === 2 ? "" : "s"}</span>` : "";
@@ -141,22 +149,31 @@ function groupDeepAlerts(list) {
   });
   return [...groups.values()].sort((x, y) => (Number(y.latest.id) || 0) - (Number(x.latest.id) || 0));
 }
-function deepAlertsBannerHtml() {
-  if (!_deepAlerts.length) return "";
+function deepAlertsBannerHtml() { return deepAlertsBannerView(deepAlertsBannerModel()); }
+function deepAlertsBannerModel() {
+  if (!_deepAlerts.length) return null;
   const groups = groupDeepAlerts(_deepAlerts);
   const rows = groups.slice(0, 8).map(g => {
     const a = g.latest;
     const rawTitle = state.pipeline[a.tender_key]?.title || Object.values(state.pipeline).find(p => deepAlertKey(p.tender_key) === deepAlertKey(a.tender_key))?.title || a.title || "";
-    const title = cleanAlertTitle(rawTitle, a.tender_key);
     const keyAttr = Object.values(state.pipeline).find(p => deepAlertKey(p.tender_key) === deepAlertKey(a.tender_key))?.tender_key || a.tender_key;
-    const history = g.all.length > 1
-      ? `<details style="font-size:11.5px;margin-top:2px"><summary style="cursor:pointer">Changed ${g.all.length} times: see every change</summary>${g.all.map(x => `<div>${esc(x.message)}</div>`).join("")}</details>` : "";
+    return { key: keyAttr, title: cleanAlertTitle(rawTitle, a.tender_key), message: a.message,
+      history: g.all.length > 1 ? g.all.map(x => x.message) : null, ids: g.ids.join(",") };
+  });
+  return { open: _deepAlertsOpen, count: groups.length, rows };
+}
+// Pure view (frontend/src/screens/PipelineBoard.tsx draws the same markup)
+function deepAlertsBannerView(b) {
+  if (!b) return "";
+  const rows = b.rows.map(r => {
+    const history = r.history
+      ? `<details style="font-size:11.5px;margin-top:2px"><summary style="cursor:pointer">Changed ${r.history.length} times: see every change</summary>${r.history.map(x => `<div>${esc(x)}</div>`).join("")}</details>` : "";
     return `<div style="display:flex;gap:8px;align-items:flex-start;margin-bottom:4px">
-      <span>⚠</span><div style="flex:1"><button type="button" class="dash-profile-link" data-deep-alert-open="${esc(keyAttr)}" style="font-weight:700">${esc(title)}</button>
-      <div style="font-size:12px">${esc(a.message)}</div>${history}</div>
-      ${g.ids.length ? `<button type="button" class="btn" style="font-size:11px;padding:1px 8px" data-deep-alert-dismiss="${g.ids.join(",")}">Dismiss</button>` : ""}</div>`;
+      <span>⚠</span><div style="flex:1"><button type="button" class="dash-profile-link" data-deep-alert-open="${esc(r.key)}" style="font-weight:700">${esc(r.title)}</button>
+      <div style="font-size:12px">${esc(r.message)}</div>${history}</div>
+      ${r.ids ? `<button type="button" class="btn" style="font-size:11px;padding:1px 8px" data-deep-alert-dismiss="${r.ids}">Dismiss</button>` : ""}</div>`;
   }).join("");
-  return `<details class="deep-alert-banner" id="deepAlertBanner"${_deepAlertsOpen ? " open" : ""}><summary style="font-weight:700;cursor:pointer">Must not miss: ${groups.length} alert${groups.length === 1 ? "" : "s"} on tenders you are tracking</summary><div style="margin-top:6px">${rows}</div></details>`;
+  return `<details class="deep-alert-banner" id="deepAlertBanner"${b.open ? " open" : ""}><summary style="font-weight:700;cursor:pointer">Must not miss: ${b.count} alert${b.count === 1 ? "" : "s"} on tenders you are tracking</summary><div style="margin-top:6px">${rows}</div></details>`;
 }
 // Collapsed on every visit, like the lists under it; it stays as the reader leaves it until the page is reloaded.
 let _deepAlertsOpen = false;

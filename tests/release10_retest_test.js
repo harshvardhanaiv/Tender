@@ -45,9 +45,9 @@ test("repeated deadline changes on one tender are one row with the latest messag
 });
 
 test("the banner counts rows, shows 'Changed N times' and dismisses a whole group", () => {
-  assert.ok(app.includes("Must not miss: ${groups.length} alert"), "the header counts groups, not every change");
-  assert.ok(app.includes("Changed ${g.all.length} times: see every change"));
-  assert.ok(app.includes('data-deep-alert-dismiss="${g.ids.join(",")}"') && app.includes("for (const id of ids) await fetch(\"/api/deep-alerts/dismiss\""));
+  assert.ok(app.includes("count: groups.length, rows") && app.includes("Must not miss: ${b.count} alert"), "the header counts groups, not every change");
+  assert.ok(app.includes("history: g.all.length > 1 ? g.all.map(x => x.message) : null") && app.includes("Changed ${r.history.length} times: see every change"));
+  assert.ok(app.includes('ids: g.ids.join(",")') && app.includes('data-deep-alert-dismiss="${r.ids}"') && app.includes("for (const id of ids) await fetch(\"/api/deep-alerts/dismiss\""));
 });
 
 test("the AIV dashboard menu entry is shown to every signed-in user (since f09bae9; it was admin-only)", () => {

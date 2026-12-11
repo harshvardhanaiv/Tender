@@ -233,17 +233,29 @@ function applyLinkFilters(f, exact, keepCounties) {
 
 // ── D2 (client re-test 4 Dec): the company a tracked tender is for can be set on its card, and on every card that has
 // none at once (cards tracked before the company was recorded showed as "No company set" for good).
-function pipelineCompanyOptions(selected) {
+function pipelineCompanyNames(selected) {
   const names = [...new Set((state.companyProfiles || []).map((p) => String(p.name || "").trim()).filter(Boolean))];
   const cur = String(selected || "").trim();
   if (cur && !names.includes(cur)) names.push(cur); // a company since renamed or removed still shows what the card says
-  return `<option value="">No company</option>` + names.map((n) => `<option value="${esc(n)}"${n === cur ? " selected" : ""}>${esc(n)}</option>`).join("");
+  return names;
+}
+function pipelineCompanyOptions(selected) { return pipelineCompanyOptionsView(pipelineCompanyNames(selected), selected); }
+function pipelineCompanyOptionsView(names, selected, none) {
+  const cur = String(selected || "").trim();
+  return `<option value="">${none || "No company"}</option>` + names.map((n) => `<option value="${esc(n)}"${n === cur ? " selected" : ""}>${esc(n)}</option>`).join("");
 }
 
-function pipelineCompanySelectHtml(key, company) {
-  if (!(state.companyProfiles || []).length) return "";
+function pipelineCompanySelectHtml(key, company) { return pipelineCompanySelectView(key, pipelineCompanySelectModel(company)); }
+function pipelineCompanySelectModel(company) {
+  if (!(state.companyProfiles || []).length) return null;
   const cur = String(company || "").trim();
-  return `<select class="dash-card__company-select${cur ? "" : " is-empty"}" data-key="${esc(key)}" title="${cur ? `Tracked for ${esc(cur)}. Change the company` : "Set the company this tender is tracked for"}" aria-label="Company">${pipelineCompanyOptions(cur)}</select>`;
+  return { cur, names: pipelineCompanyNames(cur) };
+}
+// Pure view (frontend/src/screens/PipelineBoard.tsx draws the same markup)
+function pipelineCompanySelectView(key, sel) {
+  if (!sel) return "";
+  const cur = sel.cur;
+  return `<select class="dash-card__company-select${cur ? "" : " is-empty"}" data-key="${esc(key)}" title="${cur ? `Tracked for ${esc(cur)}. Change the company` : "Set the company this tender is tracked for"}" aria-label="Company">${pipelineCompanyOptionsView(sel.names, cur)}</select>`;
 }
 
 // 10 Dec: the bar lists every tracked tender without a company. Each has a tick box and its own company menu, so a
@@ -254,16 +266,23 @@ function pipelineNoCompanyItems() {
     .map(([k, i]) => ({ key: i.tender_key || k, title: String(i.title || i.tender_key || k), buyer: String(i.contracting_authority || "") }));
 }
 
-function pipelineNoCompanyBarHtml() {
-  if (!(state.companyProfiles || []).length) return "";
+function pipelineNoCompanyBarHtml() { return pipelineNoCompanyView(pipelineNoCompanyModel()); }
+function pipelineNoCompanyModel() {
+  if (!(state.companyProfiles || []).length) return null;
   const items = pipelineNoCompanyItems();
+  if (!items.length) return null;
+  return { items, many: (state.companyProfiles || []).length > 1, names: pipelineCompanyNames("") };
+}
+// Pure view (frontend/src/screens/PipelineBoard.tsx draws the same markup)
+function pipelineNoCompanyView(nc) {
+  if (!nc) return "";
+  const items = nc.items;
   const without = items.length;
-  if (!without) return "";
-  const many = (state.companyProfiles || []).length > 1;
+  const many = nc.many;
   const rows = items.map((i) => `<li class="dash-nocompany__row">
       <label class="dash-nocompany__tick"><input type="checkbox" data-nocompany-tick value="${esc(i.key)}" checked aria-label="Tick ${esc(i.title)}" /></label>
       <button type="button" class="dash-nocompany__title" data-nocompany-goto="${esc(i.key)}" title="Show this tender's card">${esc(i.title)}${i.buyer ? ` <span class="dash-nocompany__buyer">· ${esc(i.buyer)}</span>` : ""}</button>
-      <select class="dash-nocompany__pick" data-nocompany-one="${esc(i.key)}" aria-label="Company for ${esc(i.title)}">${pipelineCompanyOptions("").replace(">No company<", ">Choose a company<")}</select>
+      <select class="dash-nocompany__pick" data-nocompany-one="${esc(i.key)}" aria-label="Company for ${esc(i.title)}">${pipelineCompanyOptionsView(nc.names, "", "Choose a company")}</select>
     </li>`).join("");
   return `<div class="dash-nocompany" role="note">
     <div class="dash-nocompany__head"><span>⚠ <strong>${without}</strong> tracked tender${without === 1 ? " has" : "s have"} no company set.</span>
@@ -271,7 +290,7 @@ function pipelineNoCompanyBarHtml() {
     <ul class="dash-nocompany__list">${rows}</ul>
     <div class="dash-nocompany__bulk">
       ${without > 1 ? `<label><input type="checkbox" data-nocompany-all checked /> All</label>` : ""}
-      <label><span>Set ticked (<span data-nocompany-count>${without}</span>) to</span> <select id="pipelineNoCompanyPick" class="tf-chip tf-chip--select">${pipelineCompanyOptions("").replace(">No company<", ">Choose a company<")}</select></label>
+      <label><span>Set ticked (<span data-nocompany-count>${without}</span>) to</span> <select id="pipelineNoCompanyPick" class="tf-chip tf-chip--select">${pipelineCompanyOptionsView(nc.names, "", "Choose a company")}</select></label>
       <button type="button" class="btn btn--small btn--secondary" data-set-no-company>Apply to ticked</button>
     </div></div>`;
 }
