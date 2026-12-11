@@ -96,3 +96,22 @@ export function CompanyProfiles({ profiles }: { profiles: Profile[] }) {
     </>
   );
 }
+
+// Profile form, step 1: the Companies House / CRO results under the company name. Same markup as cpChResultsHtml();
+// the old code wires each result by its position.
+type Company = { title?: string; company_number?: string; status_text?: string };
+export function CompanyLookupResults({ companies }: { companies: Company[] }) {
+  return (
+    <>
+      {companies.map((c, i) => (
+        <div key={i} className="ch-search-item" data-comp={JSON.stringify(c)}>
+          <div className="ch-item-header">
+            <span className="ch-item-title">{`🏢 ${str(c.title)}`}</span>
+            <span className="ch-item-badge">{`#${str(c.company_number)}`}</span>
+          </div>
+          {c.status_text ? <div className="ch-item-address">{str(c.status_text)}</div> : null}
+        </div>
+      ))}
+    </>
+  );
+}

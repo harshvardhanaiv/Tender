@@ -573,6 +573,19 @@ function cpProfilesListHtml(v) {
 
 }
 
+// The Companies House / CRO search results under the company name in step 1 of the profile form
+function cpChResultsHtml(v) {
+  return v.companies.map(c => `
+    <div class="ch-search-item" data-comp="${esc(JSON.stringify(c))}">
+      <div class="ch-item-header">
+        <span class="ch-item-title">🏢 ${esc(c.title)}</span>
+        <span class="ch-item-badge">#${esc(c.company_number)}</span>
+      </div>
+      ${c.status_text ? `<div class="ch-item-address">${esc(c.status_text)}</div>` : ""}
+    </div>
+  `).join("");
+}
+
 function renderCpProfilesList() {
   const container = $("cpProfilesList");
   if (!container) return;
@@ -721,7 +734,6 @@ async function setDefaultCompanyProfile(id) {
   const chResultsBox = $("cpChSearchResults");
   const inputEl = $("cpGenCompanyName");
 
-  const esc = s => String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
   const hideChDropdown = () => {
     if (chResultsBox) chResultsBox.classList.add("hidden");
@@ -830,27 +842,14 @@ async function setDefaultCompanyProfile(id) {
       const data = await res.json();
       if (data.ok && data.companies && data.companies.length > 0) {
         if (chResultsBox) {
-          chResultsBox.innerHTML = data.companies.map(c => `
-            <div class="ch-search-item" data-comp='${esc(JSON.stringify(c))}'>
-              <div class="ch-item-header">
-                <span class="ch-item-title">🏢 ${esc(c.title)}</span>
-                <span class="ch-item-badge">#${esc(c.company_number)}</span>
-              </div>
-              ${c.status_text ? `<div class="ch-item-address">${esc(c.status_text)}</div>` : ""}
-            </div>
-          `).join("");
+          const v = { companies: data.companies };
+          if (!window.TFDraw || !window.TFDraw("cpChResults", chResultsBox, v)) chResultsBox.innerHTML = cpChResultsHtml(v);
 
           chResultsBox.classList.remove("hidden");
 
-          chResultsBox.querySelectorAll(".ch-search-item").forEach(item => {
-            item.addEventListener("click", () => {
-              try {
-                const compData = JSON.parse(item.getAttribute("data-comp"));
-                selectChCompany(compData);
-              } catch (err) {
-                console.error("Error parsing comp data:", err);
-              }
-            });
+          // by position, not by reading data-comp back: a name with an apostrophe broke that attribute
+          chResultsBox.querySelectorAll(".ch-search-item").forEach((item, i) => {
+            item.addEventListener("click", () => selectChCompany(data.companies[i]));
           });
         }
       } else {
@@ -1421,34 +1420,6 @@ async function setDefaultCompanyProfile(id) {
     }
   });
 
-  // File upload drag & drop events setup
-  const zone = $("cpUploadZone");
-  if (zone) {
-    ["dragenter", "dragover"].forEach(eventName => {
-      zone.addEventListener(eventName, (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        zone.classList.add("cp-upload-zone--active");
-      }, false);
-    });
-
-    ["dragleave", "drop"].forEach(eventName => {
-      zone.addEventListener(eventName, (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        zone.classList.remove("cp-upload-zone--active");
-      }, false);
-    });
-
-    zone.addEventListener("drop", (e) => {
-      const dt = e.dataTransfer;
-      const files = dt.files;
-      if (files && files[0]) {
-        uploadProfileDocument(files[0]);
-      }
-    }, false);
-  }
-  cpBindUploadTriggers();
 })();
 
 async function cpSaveProfileAndNext() {
