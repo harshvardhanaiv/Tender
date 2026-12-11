@@ -20,6 +20,9 @@
     ["btnHistory", "historyModal", "closeHistoryModal"],
     ["btnProfile", "profileModal", "closeProfile"],
     ["navBilling", "pricingModal", "closePricingModal"],
+    // team.js makes these the first time they open (see tf:section-created below)
+    ["btnTeam", "teamModal", "closeTeamPage"],
+    ["btnIntegrations", "integrationsModal", "closeIntegrationsPage"],
   ];
 
   const byId = (id) => document.getElementById(id);
@@ -157,6 +160,8 @@
     SECTIONS.forEach(([, sectionId]) => watch(byId(sectionId)));
     // Connections builds its page the first time it is opened
     document.addEventListener("connections:created", () => { watch(byId("connectionsModal")); syncActive(); });
+    // Team and Integrations (team.js) are made the first time they open
+    document.addEventListener("tf:section-created", (e) => { watch(byId(e.detail && e.detail.id)); syncActive(); });
     syncActive();
   }
 

@@ -77,7 +77,7 @@ def test_page_fixes_from_the_retest():
     # Stop: portals not settled when Stop was pressed count as stopped at once
     assert "...loadingSources])]" in app
     # tab titles: Team / Integrations overlays count as open; the search page title follows the language
-    assert '".modal-overlay:not(.hidden), .tm-ov"' in app and "function searchPageTitle()" in app
+    assert '".modal-overlay:not(.hidden), .tm-ov:not(.hidden)"' in app and "function searchPageTitle()" in app
     # the poll follows the server's next limit
     assert "state.meta?.next_limit_in_sec" in app
     # a reopened run does not keep "Checking for tender documents" for good
