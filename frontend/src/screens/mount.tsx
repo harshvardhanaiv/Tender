@@ -14,6 +14,7 @@ import { MessageCenter } from "./MessageCenter";
 import { PipelineBoard } from "./PipelineBoard";
 import { ProfileCountries } from "./Profile";
 import { TeamComments, TeamInvite, TeamMembers, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
+import { TeamActivity, TeamRoleMembers, TeamRoles } from "./TeamRoles";
 
 const roots = new WeakMap<Element, Root>();
 const watched = new WeakMap<Element, MutationObserver>();
@@ -67,6 +68,9 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   teamComments: (p) => <TeamComments key={++fresh} {...p} />,
   teamTasks: (p) => <TeamTasks key={++fresh} {...p} />,
   teamMembers: (p) => <TeamMembers key={++fresh} {...p} />,
+  teamRoles: (p) => <TeamRoles key={++fresh} {...p} />,
+  teamRoleMembers: (p) => <TeamRoleMembers key={++fresh} {...p} />,
+  teamActivity: (p) => <TeamActivity key={++fresh} {...p} />,
 };
 
 /** Draw a screen from DRAW into el, at once; false if there is no such screen (the caller draws its own HTML) */
