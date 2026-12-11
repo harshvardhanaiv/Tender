@@ -187,21 +187,18 @@
     withRoles(function (d) { drawRoles(body, d); });
   }
 
+  // Draws with React when it is there (TFDraw), else with the HTML-string view of the same plain model.
+  function paint(el, name, v, html) { if (!window.TFDraw || !window.TFDraw(name, el, v)) el.innerHTML = html(v); }
+
   function drawRoles(body, d) {
     var roles = d.roles;
     if (!R.sel || !roles.some(function (r) { return r.id === R.sel; })) R.sel = (roles.filter(function (r) { return !r.locked; })[0] || roles[0] || {}).id;
     var role = roles.filter(function (r) { return r.id === R.sel; })[0];
     var canRoles = has("team.roles");
-    var list = roles.map(function (r) {
-      return '<button type="button" class="tr-role' + (r.id === R.sel ? " is-on" : "") + '" data-role="' + r.id + '"><span class="tr-role__t"><b>' + esc(r.name) + '</b>' +
-        '<small>' + (r.locked ? "All permissions" : r.permissions.length + " permission" + (r.permissions.length === 1 ? "" : "s")) + ' · ' + r.people + (r.people === 1 ? " person" : " people") + '</small></span>' +
-        (r.locked ? '<span class="tr-tag tr-tag--lock">Locked</span>' : r.hidden ? '<span class="tr-tag">Hidden</span>' : "") + '</button>';
-    }).join("");
-    var main = role ? roleMain(role, d, canRoles) : '<p class="tm-muted">No roles yet.</p>';
-    body.innerHTML = '<div class="tr-wrap"><div><div class="tr-list">' + list + '</div>' +
-      (canRoles ? '<button type="button" id="trNew" class="tm-btn tm-btn--p" style="width:100%;justify-content:center;margin-top:10px">+ New role</button>' : "") +
-      '<p class="tm-muted" style="margin:10px 2px 0">' + (canRoles ? "Tick what each role can do. People get their role's permissions; you can also change single permissions for one person in Members." : "Only people allowed to manage roles can change them.") + '</p></div>' +
-      '<div class="tr-main">' + main + '</div></div>';
+    if (role && R.tab === "perms" && (!R.draft || R.draft.role !== role.id)) R.draft = { role: role.id, perms: (role.locked ? d.catalogue.map(function (c) { return c.key; }) : role.permissions).slice() };
+    var team = TT().data() || {};
+    paint(body, "teamRoles", { roles: roles, sel: R.sel, tab: R.tab, canRoles: canRoles, canAssign: has("team.assign"), members: team.members || [], me: team.me,
+      myRoleId: d.my_role_id, isOwner: !!d.is_owner, catalogue: d.catalogue, groups: d.groups, perms: d.perms || [], draft: R.draft && role && R.draft.role === role.id ? R.draft.perms : [] }, rolesHtml);
     Array.prototype.forEach.call(body.querySelectorAll("[data-role]"), function (b) {
       b.addEventListener("click", function () { R.sel = Number(b.getAttribute("data-role")); R.draft = null; drawRoles(body, d); });
     });
@@ -209,28 +206,44 @@
     if (role) wireRoleMain(body, role, d, canRoles);
   }
 
-  function roleMain(role, d, canRoles) {
-    var mine = role.id === d.my_role_id && !d.is_owner;
+  // v: { roles, sel, tab, canRoles, canAssign, members, me, myRoleId, isOwner, catalogue, groups, perms (mine), draft (ticked keys) }
+  function rolesHtml(v) {
+    var roles = v.roles, canRoles = v.canRoles;
+    var role = roles.filter(function (r) { return r.id === v.sel; })[0];
+    var list = roles.map(function (r) {
+      return '<button type="button" class="tr-role' + (r.id === v.sel ? " is-on" : "") + '" data-role="' + r.id + '"><span class="tr-role__t"><b>' + esc(r.name) + '</b>' +
+        '<small>' + (r.locked ? "All permissions" : r.permissions.length + " permission" + (r.permissions.length === 1 ? "" : "s")) + ' · ' + r.people + (r.people === 1 ? " person" : " people") + '</small></span>' +
+        (r.locked ? '<span class="tr-tag tr-tag--lock">Locked</span>' : r.hidden ? '<span class="tr-tag">Hidden</span>' : "") + '</button>';
+    }).join("");
+    var main = role ? roleMain(role, v) : '<p class="tm-muted">No roles yet.</p>';
+    return '<div class="tr-wrap"><div><div class="tr-list">' + list + '</div>' +
+      (canRoles ? '<button type="button" id="trNew" class="tm-btn tm-btn--p" style="width:100%;justify-content:center;margin-top:10px">+ New role</button>' : "") +
+      '<p class="tm-muted" style="margin:10px 2px 0">' + (canRoles ? "Tick what each role can do. People get their role's permissions; you can also change single permissions for one person in Members." : "Only people allowed to manage roles can change them.") + '</p></div>' +
+      '<div class="tr-main">' + main + '</div></div>';
+  }
+
+  function roleMain(role, v) {
+    var canRoles = v.canRoles, mine = role.id === v.myRoleId && !v.isOwner;
     var head = '<div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap"><div style="flex:1;min-width:0"><h3>' + esc(role.name) + '</h3>' +
       '<div class="tr-desc">' + esc(role.description || (role.locked ? "Always has every permission." : "")) + '</div></div>' +
       (canRoles && !role.locked ? '<button type="button" class="tm-btn" id="trEdit">Rename</button>' +
         '<button type="button" class="tm-btn" id="trHide">' + (role.hidden ? "Show" : "Hide") + '</button>' +
         (!role.system_key ? '<button type="button" class="tm-btn" id="trDel" style="color:#b91c1c">Delete</button>' : "") : "") + '</div>';
-    var sub = '<div class="tr-sub"><button type="button" data-sub="people" class="' + (R.tab === "people" ? "is-on" : "") + '">People (' + role.people + ')</button>' +
-      '<button type="button" data-sub="perms" class="' + (R.tab === "perms" ? "is-on" : "") + '">Permissions (' + (role.locked ? "all" : role.permissions.length) + ')</button></div>';
-    var inner = R.tab === "perms" ? permsPane(role, d, canRoles && !role.locked && !mine, mine) : peoplePane(role, d);
+    var sub = '<div class="tr-sub"><button type="button" data-sub="people" class="' + (v.tab === "people" ? "is-on" : "") + '">People (' + role.people + ')</button>' +
+      '<button type="button" data-sub="perms" class="' + (v.tab === "perms" ? "is-on" : "") + '">Permissions (' + (role.locked ? "all" : role.permissions.length) + ')</button></div>';
+    var inner = v.tab === "perms" ? permsPane(role, v, canRoles && !role.locked && !mine, mine) : peoplePane(role, v);
     return head + sub + inner;
   }
 
-  function peoplePane(role, d) {
-    var team = TT().data(), canAssign = has("team.assign");
-    var people = (team.members || []).filter(function (m) { return m.role_id === role.id; });
-    var others = (team.members || []).filter(function (m) { return m.role_id !== role.id && m.system_key !== "owner" && m.username !== team.me; });
+  function peoplePane(role, v) {
+    var canAssign = v.canAssign;
+    var people = v.members.filter(function (m) { return m.role_id === role.id; });
+    var others = v.members.filter(function (m) { return m.role_id !== role.id && m.system_key !== "owner" && m.username !== v.me; });
     var rows = people.map(function (m) {
-      var self = m.username === team.me, locked = m.system_key === "owner";
+      var self = m.username === v.me, locked = m.system_key === "owner";
       return '<div class="tr-pp"><span class="tm-av" aria-hidden="true">' + esc(initials(m.username)) + '</span><div class="tm-mem__who"><b>' + esc(String(m.username).split("@")[0]) + (self ? ' <span style="font-weight:400">(You)</span>' : "") + '</b><span>' + esc(m.username) + '</span></div>' +
         (m.custom ? '<span class="tr-tag tr-tag--custom" title="Has their own permission changes">Custom</span>' : "") +
-        (canAssign && !self && !locked ? '<select class="tm-sel" data-move="' + esc(m.username) + '" aria-label="Move ' + esc(m.username) + ' to role"><option value="">Move to role…</option>' + roleOptions(d.roles, null).replace(new RegExp('<option value="' + role.id + '">[^<]*</option>'), "") + '</select>' : "") + '</div>';
+        (canAssign && !self && !locked ? '<select class="tm-sel" data-move="' + esc(m.username) + '" aria-label="Move ' + esc(m.username) + ' to role"><option value="">Move to role…</option>' + roleOptions(v.roles.filter(function (r) { return r.id !== role.id; }), null) + '</select>' : "") + '</div>';
     }).join("") || '<p class="tm-muted">Nobody has this role yet.</p>';
     var add = canAssign && !role.locked && others.length
       ? '<div class="tm-row" style="margin:14px 0 0"><select id="trAddWho" class="tm-sel" style="flex:1 1 240px"><option value="">Add people to this role…</option>' +
@@ -241,18 +254,16 @@
     return rows + add;
   }
 
-  function permsPane(role, d, editable, mine) {
-    var cur = role.locked ? d.catalogue.map(function (c) { return c.key; }) : role.permissions;
-    if (!R.draft || R.draft.role !== role.id) R.draft = { role: role.id, perms: cur.slice() };
-    var on = {}; R.draft.perms.forEach(function (k) { on[k] = 1; });
-    var mineSet = {}; (d.perms || []).forEach(function (k) { mineSet[k] = 1; });
-    var groups = d.groups.map(function (g) {
-      var items = d.catalogue.filter(function (c) { return c.group === g; });
+  function permsPane(role, v, editable, mine) {
+    var on = {}; v.draft.forEach(function (k) { on[k] = 1; });
+    var mineSet = {}; v.perms.forEach(function (k) { mineSet[k] = 1; });
+    var groups = v.groups.map(function (g) {
+      var items = v.catalogue.filter(function (c) { return c.group === g; });
       var all = items.every(function (c) { return on[c.key]; });
       return '<div class="tr-grp"><div class="tr-grp__h"><span>' + esc(g) + '</span>' +
         (editable ? '<label><input type="checkbox" data-grp="' + esc(g) + '"' + (all ? " checked" : "") + '> Select all</label>' : "") + '</div>' +
         items.map(function (c) {
-          var lock = !editable || (!d.is_owner && !mineSet[c.key] && !on[c.key]);
+          var lock = !editable || (!v.isOwner && !mineSet[c.key] && !on[c.key]);
           return '<label class="tr-perm"><input type="checkbox" data-perm="' + c.key + '"' + (on[c.key] ? " checked" : "") + (lock ? " disabled" : "") + '>' +
             '<span>' + esc(c.label) + '</span>' + (c.credits ? '<em class="tr-cr" style="font-style:normal">uses credits</em>' : "") + '</label>';
         }).join("") + '</div>';
@@ -404,12 +415,20 @@
   }
 
   function drawMembers(body, d, invites) {
-    var team = TT().data(), canAdd = has("team.members"), canAssign = has("team.assign");
-    var memberRole = (d.roles.filter(function (r) { return r.system_key === "member"; })[0] || {}).id;
-    var rows = (team.members || []).map(function (m) {
-      var self = m.username === team.me, owner = m.system_key === "owner";
+    var team = TT().data(), canAdd = has("team.members");
+    paint(body, "teamRoleMembers", { members: team.members || [], me: team.me, roles: d.roles, invites: invites, canAdd: canAdd, canAssign: has("team.assign"),
+      roleName: team.team.role_name || "", isOwner: !!team.team.is_owner }, membersRolesHtml);
+    wireMembers(body, team);
+  }
+
+  // v: { members, me, roles, invites, canAdd, canAssign, roleName (mine), isOwner }
+  function membersRolesHtml(v) {
+    var canAdd = v.canAdd, canAssign = v.canAssign, invites = v.invites;
+    var memberRole = (v.roles.filter(function (r) { return r.system_key === "member"; })[0] || {}).id;
+    var rows = v.members.map(function (m) {
+      var self = m.username === v.me, owner = m.system_key === "owner";
       var roleCell = canAssign && !self && !owner
-        ? '<select class="tm-sel" data-mrole="' + esc(m.username) + '" aria-label="Role for ' + esc(m.username) + '">' + roleOptions(d.roles, m.role_id) + '</select>'
+        ? '<select class="tm-sel" data-mrole="' + esc(m.username) + '" aria-label="Role for ' + esc(m.username) + '">' + roleOptions(v.roles, m.role_id) + '</select>'
         : '<span class="tm-badge" style="text-transform:none">' + esc(m.role_name) + '</span>';
       return '<div class="tm-mem tr-memx"><span class="tm-av" aria-hidden="true">' + esc(initials(m.username)) + '</span><div class="tm-mem__who"><b>' + esc(String(m.username).split("@")[0]) + (self ? ' <span style="display:inline;font-weight:400">(You)</span>' : "") + '</b>' +
         '<span>' + esc(m.username) + ' · ' + (m.credits_month || 0) + ' credits this month</span></div><div class="tr-mem-ctl">' +
@@ -421,7 +440,7 @@
       ? '<div class="tm-pane"><div class="tm-pane__h">Invite people</div>' +
         '<p class="tm-muted" style="margin:0">They get an email. Someone without a TenderFlow account can sign up with that email and join.</p>' +
         '<input id="mbEmail" class="tm-in" type="email" placeholder="name@company.com" autocomplete="off" aria-label="Their email" style="flex:none">' +
-        '<select id="mbRole" class="tm-sel" aria-label="Role">' + roleOptions(d.roles, memberRole) + '</select>' +
+        '<select id="mbRole" class="tm-sel" aria-label="Role">' + roleOptions(v.roles, memberRole) + '</select>' +
         '<button id="mbInvite" class="tm-btn tm-btn--p" type="button" style="justify-content:center">Send invitation</button><div id="tmErr" class="tm-err"></div>' +
         (invites.length ? '<div class="tm-pane__h" style="margin-top:6px">Waiting to join <span class="tm-pill">' + invites.length + '</span></div>' +
           invites.map(function (i) {
@@ -429,11 +448,14 @@
               '<button type="button" class="tm-btn" data-resend="' + i.id + '">Resend</button><button type="button" class="tm-btn" data-cancel="' + i.id + '">Cancel</button></div>';
           }).join("") : "") + '</div>'
       : '<div class="tm-pane"><div class="tm-pane__h">Invite people</div><p class="tm-muted" style="margin:0">Your role doesn\'t allow inviting people. Ask the team owner or an admin.</p></div>';
-    var right = '<div class="tm-pane"><div class="tm-pane__h">Team members <span class="tm-pill">' + (team.members || []).length + '</span></div>' +
+    var right = '<div class="tm-pane"><div class="tm-pane__h">Team members <span class="tm-pill">' + v.members.length + '</span></div>' +
       '<div class="tm-mems">' + rows + '</div>' +
-      '<div class="tm-info"><b>Your role: ' + esc(team.team.role_name || "") + '</b>Roles decide what each person can do; open Roles to change them. "Custom" means the person has their own changes on top of their role.</div>' +
-      (team.team.is_owner ? '<button id="mbDel" class="tm-btn" type="button" style="color:#b91c1c;align-self:flex-start">Delete this team</button>' : "") + '</div>';
-    body.innerHTML = '<div class="tm-two">' + left + right + '</div>';
+      '<div class="tm-info"><b>Your role: ' + esc(v.roleName) + '</b>Roles decide what each person can do; open Roles to change them. "Custom" means the person has their own changes on top of their role.</div>' +
+      (v.isOwner ? '<button id="mbDel" class="tm-btn" type="button" style="color:#b91c1c;align-self:flex-start">Delete this team</button>' : "") + '</div>';
+    return '<div class="tm-two">' + left + right + '</div>';
+  }
+
+  function wireMembers(body, team) {
     var reload = function () { TT().refresh().then(function () { renderMembers(body); }); };
     var err = function (t) { var e = body.querySelector("#tmErr"); if (e) e.textContent = t || ""; else if (t) TT().ask("Could not save", t); };
     var inv = body.querySelector("#mbInvite");
@@ -537,21 +559,27 @@
     var team = TT().data();
     api("/api/team/activity" + (R.actUser ? "?user=" + encodeURIComponent(R.actUser) : "")).then(function (d) {
       if (!d.ok) { body.innerHTML = '<p class="tm-err">' + esc(d.error || "The activity log could not be loaded.") + '</p>'; return; }
-      var rows = (d.activity || []).map(function (a) {
-        var self = /^(invite\.accepted|member\.left|team\.created|invite\.declined)$/.test(a.action);
-        return '<tr><td class="tm-muted" style="white-space:nowrap">' + esc(String(a.at).slice(0, 16).replace("T", " ")) + '</td><td><b>' + esc(a.actor) + '</b> ' + esc(ACTION[a.action] || a.action) +
-          (self ? "" : ' <b>' + esc(a.target) + '</b>') + (a.detail ? '<div class="tm-muted">' + esc(a.detail) + '</div>' : "") + '</td></tr>';
-      }).join("");
-      body.innerHTML = '<div class="tm-row"><select id="actWho" class="tm-sel"><option value="">Everyone</option>' + (team.members || []).map(function (m) {
-        return '<option value="' + esc(m.username) + '"' + (m.username === R.actUser ? " selected" : "") + '>' + esc(m.username) + '</option>';
-      }).join("") + '</select></div>' +
-        (rows ? '<table class="tm-tbl tr-act"><thead><tr><th>When (UTC)</th><th>What happened</th></tr></thead><tbody>' + rows + '</tbody></table>'
-          : '<div class="tm-empty"><b>Nothing yet</b>Changes to roles, permissions, people and invitations are listed here.</div>');
+      paint(body, "teamActivity", { members: team.members || [], actUser: R.actUser, activity: d.activity || [] }, activityHtml);
       body.querySelector("#actWho").addEventListener("change", function (e) { R.actUser = e.target.value; renderActivity(body); });
     });
   }
 
+  // v: { members, actUser (the person picked, "" for everyone), activity }
+  function activityHtml(v) {
+    var rows = v.activity.map(function (a) {
+      var self = /^(invite\.accepted|member\.left|team\.created|invite\.declined)$/.test(a.action);
+      return '<tr><td class="tm-muted" style="white-space:nowrap">' + esc(String(a.at).slice(0, 16).replace("T", " ")) + '</td><td><b>' + esc(a.actor) + '</b> ' + esc(ACTION[a.action] || a.action) +
+        (self ? "" : ' <b>' + esc(a.target) + '</b>') + (a.detail ? '<div class="tm-muted">' + esc(a.detail) + '</div>' : "") + '</td></tr>';
+    }).join("");
+    return '<div class="tm-row"><select id="actWho" class="tm-sel"><option value="">Everyone</option>' + v.members.map(function (m) {
+      return '<option value="' + esc(m.username) + '"' + (m.username === v.actUser ? " selected" : "") + '>' + esc(m.username) + '</option>';
+    }).join("") + '</select></div>' +
+      (rows ? '<table class="tm-tbl tr-act"><thead><tr><th>When (UTC)</th><th>What happened</th></tr></thead><tbody>' + rows + '</tbody></table>'
+        : '<div class="tm-empty"><b>Nothing yet</b>Changes to roles, permissions, people and invitations are listed here.</div>');
+  }
+
   window.TFTeamRoles = { renderRoles: renderRoles, renderMembers: renderMembers, renderActivity: renderActivity, openMemberPerms: openMemberPerms,
     invitesHtml: invitesHtml, wireInvites: wireInvites, refreshMine: loadMyPerms, addStyle: addStyle };
+  if (typeof module === "object" && module.exports) module.exports = { rolesHtml: rolesHtml, membersRolesHtml: membersRolesHtml, activityHtml: activityHtml };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startGating); else startGating();
 })();
