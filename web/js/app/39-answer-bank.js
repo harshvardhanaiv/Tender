@@ -200,42 +200,37 @@ function formatCatLabel(c) {
   return c ? String(c).trim() : "";
 }
 
+// Pure view of the category tabs (frontend/src/screens/AnswerBank.tsx draws the same markup).
+// v = { filter, total, cats: [{ cat, count }] }
+function abCatTabsHtml(v) {
+  let html = `
+    <button type="button" class="ab-tab${v.filter === "" ? " ab-tab--active" : " ab-tab--has-answers"}" data-cat="">
+      <span class="ab-tab__name">All</span>
+      <span class="ab-tab__badge">${v.total}</span>
+    </button>
+  `;
+  v.cats.forEach(({ cat, count }) => {
+    const isActive = v.filter === cat;
+    const idle = count > 0 ? " ab-tab--has-answers" : " ab-tab--empty";
+    html += `
+        <button type="button" class="ab-tab${isActive ? " ab-tab--active" : idle}" data-cat="${esc(cat)}">
+          <span class="ab-tab__name">${esc(formatCatLabel(cat))}</span>
+          <span class="ab-tab__badge">${count > 0 ? count : "＋"}</span>
+        </button>
+      `;
+  });
+  return html;
+}
+
 function abRenderCategoryFilters() {
   const wrap = $("abCatFilter");
   if (!wrap) return;
-  const cats = abGetAllCategories();
-  const totalCount = abState.items.length;
-
-  let html = `
-    <button type="button" class="ab-tab${abState.filter === "" ? " ab-tab--active" : " ab-tab--has-answers"}" data-cat="">
-      <span class="ab-tab__name">All</span>
-      <span class="ab-tab__badge">${totalCount}</span>
-    </button>
-  `;
-
-  cats.forEach(c => {
-    const count = abState.items.filter(i => i.category === c).length;
-    const label = formatCatLabel(c);
-    const isActive = abState.filter === c;
-
-    if (count > 0) {
-      html += `
-        <button type="button" class="ab-tab${isActive ? " ab-tab--active" : " ab-tab--has-answers"}" data-cat="${esc(c)}">
-          <span class="ab-tab__name">${esc(label)}</span>
-          <span class="ab-tab__badge">${count}</span>
-        </button>
-      `;
-    } else {
-      html += `
-        <button type="button" class="ab-tab${isActive ? " ab-tab--active" : " ab-tab--empty"}" data-cat="${esc(c)}">
-          <span class="ab-tab__name">${esc(label)}</span>
-          <span class="ab-tab__badge">＋</span>
-        </button>
-      `;
-    }
-  });
-
-  wrap.innerHTML = html;
+  const v = {
+    filter: abState.filter,
+    total: abState.items.length,
+    cats: abGetAllCategories().map(cat => ({ cat, count: abState.items.filter(i => i.category === cat).length })),
+  };
+  if (!window.TFDraw || !window.TFDraw("abTabs", wrap, v)) wrap.innerHTML = abCatTabsHtml(v);
 }
 
 function abPopulateCategorySelect(selectedCat) {
@@ -498,28 +493,46 @@ function abContextText() {
   return parts.join(" ");
 }
 
-function abChecklistHtml() {
+// The checklist as data: what abListHtml() draws and what its buttons need
+function abChecklistModel() {
   const A = window.AnswerBankAssist;
-  if (!A) return "";
+  if (!A) return null;
   const status = A.checklistStatus(abState.items, { context: abContextText(), now: Date.now(), documents: state.userDocuments || [] });
   const sum = A.summary(status);
+  return {
+    status,
+    sum: { covered: sum.covered, total: sum.total, attention: sum.attention, essentialMissing: sum.essentialMissing },
+    rows: status.map(e => {
+      const flag = e.flags.filter(f => f.code !== "thin" && f.code !== "stale")[0];
+      const fromDoc = String(e.matches[0] || "").startsWith("doc:");
+      return {
+        id: e.id, status: e.status, label: e.label, essential: e.level === "essential", sector: e.sector || "",
+        why: flag ? flag.detail : e.why,
+        action: e.status === "missing" ? "add" : fromDoc ? "docs" : "edit",
+        match: String(e.matches[0] ?? ""),
+      };
+    }),
+  };
+}
+
+function abChecklistHtml(c) {
+  if (!c) return "";
+  const sum = c.sum;
   const pct = Math.round((sum.covered / Math.max(1, sum.total)) * 100);
   const label = { covered: "In your bank", attention: "Needs attention", missing: "Missing" };
-  const rows = status.map(e => {
-    const flag = e.flags.filter(f => f.code !== "thin" && f.code !== "stale")[0];
-    const fromDoc = String(e.matches[0] || "").startsWith("doc:");
-    const action = e.status === "missing"
+  const rows = c.rows.map(e => {
+    const action = e.action === "add"
       ? `<button type="button" class="ab-attention__btn" data-ab-add="${esc(e.id)}">＋ Add</button>`
-      : fromDoc
+      : e.action === "docs"
         ? `<button type="button" class="ab-attention__btn" data-ab-docs="1">In Documents</button>`
-        : `<button type="button" class="ab-attention__btn" data-ab-edit="${e.matches[0]}">Open</button>`;
-    return `<div class="ab-check ab-check--${e.status}">
+        : `<button type="button" class="ab-attention__btn" data-ab-edit="${esc(e.match)}">Open</button>`;
+    return `<div class="ab-check ab-check--${esc(e.status)}">
       <span class="ab-check__dot" aria-hidden="true">${e.status === "covered" ? "✓" : e.status === "attention" ? "!" : "○"}</span>
       <div class="ab-check__main">
-        <div class="ab-check__label">${esc(e.label)} ${e.level === "essential" ? '<em class="ab-check__tag">asked in most tenders</em>' : ""}${e.sector ? `<em class="ab-check__tag">${esc(e.sector)}</em>` : ""}</div>
-        <div class="ab-check__why">${esc(flag ? flag.detail : e.why)}</div>
+        <div class="ab-check__label">${esc(e.label)} ${e.essential ? '<em class="ab-check__tag">asked in most tenders</em>' : ""}${e.sector ? `<em class="ab-check__tag">${esc(e.sector)}</em>` : ""}</div>
+        <div class="ab-check__why">${esc(e.why)}</div>
       </div>
-      <span class="ab-check__state">${esc(label[e.status])}</span>${action}
+      <span class="ab-check__state">${esc(label[e.status] || "")}</span>${action}
     </div>`;
   }).join("");
   return `<div class="ab-checklist">
@@ -528,11 +541,10 @@ function abChecklistHtml() {
     <p class="ab-checklist__note">Suggestions come from rules, not AI, and use only your own bank, profile and tracked tenders.</p></div>`;
 }
 
-function abWireChecklist(list) {
-  const A = window.AnswerBankAssist;
-  const status = A.checklistStatus(abState.items, { context: abContextText(), now: Date.now(), documents: state.userDocuments || [] });
+function abWireChecklist(list, c) {
+  if (!c) return;
   list.querySelectorAll("[data-ab-add]").forEach(btn => btn.addEventListener("click", () => {
-    const e = status.find(x => x.id === btn.dataset.abAdd);
+    const e = c.status.find(x => x.id === btn.dataset.abAdd);
     if (!e) return;
     abState.view = "list";
     abShowForm(null, e.category, e.label, "");
@@ -546,26 +558,93 @@ function abWireChecklist(list) {
   }));
 }
 
+const AB_FILE_NOTE = "Only the text of this file was read, to write this answer. The file is not kept and is not attached to bids: upload certificates and policies in Documents.";
+
+// Pure view of the Answer Bank list (frontend/src/screens/AnswerBank.tsx draws the same markup). v is one of
+//   { mode: "checklist", checklist }                 the usual-documents checklist (abChecklistModel())
+//   { mode: "empty", isEmpty, filter }                no answers at all, or none in this category / search
+//   { mode: "cards", flagged, attentionOnly, cards }  cards: [{ id, category, profileName (null = shared), flags, fileName, question, answer }]
+function abListHtml(v) {
+  if (v.mode === "checklist") return abChecklistHtml(v.checklist);
+  if (v.mode === "empty") {
+    const isEmpty = v.isEmpty;
+    return `
+      <div class="ab-empty">
+        <div class="ab-empty__icon">🗂</div>
+        <div class="ab-empty__title">${isEmpty ? "Your Answer Bank is empty" : `No answers in "${esc(v.filter)}"`}</div>
+        <div class="ab-empty__sub">${isEmpty
+        ? "Add pre-written answers to common tender questions. The AI will use them verbatim when drafting bid responses."
+        : "Try a different category or add an answer."}</div>
+        ${isEmpty ? `<button type="button" class="ab-btn ab-btn--primary" id="abEmptyNewBtn" style="background:#2563eb;color:#fff;border:none;border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;">＋ Add your first answer</button>` : ""}
+      </div>`;
+  }
+  const attentionStrip = v.flagged
+    ? `<div class="ab-attention"><span>⚠ ${v.flagged} ${v.flagged === 1 ? "answer needs" : "answers need"} attention (expired, unfinished, very short or out of date).</span> <button type="button" class="ab-attention__btn" id="abAttentionToggle">${v.attentionOnly ? "Show all" : "Show only these"}</button></div>`
+    : "";
+  return attentionStrip + v.cards.map(item => {
+    const id = esc(item.id);
+    const flagPills = item.flags.map(f => `<span class="ab-card__flag ab-card__flag--${esc(f.code)}" title="${esc(f.detail)}">⚠ ${esc(f.label)}</span>`).join("");
+    const scopeBadgeHtml = item.profileName != null
+      ? `<span class="ab-card__profile-pill">${esc(item.profileName)}</span>`
+      : `<span class="ab-card__shared-pill">Shared</span>`;
+    const fileBadgeHtml = item.fileName
+      ? `<span class="ab-card__file-pill" title="${AB_FILE_NOTE}">📄 Text from: ${esc(item.fileName)} · file not attached to bids</span>`
+      : "";
+    return `
+      <div class="ab-card" data-id="${id}">
+        <div class="ab-card__header-row" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+          <div class="ab-card__tags" style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+            <span class="ab-card__cat-pill">${esc(formatCatLabel(item.category))}</span>
+            ${scopeBadgeHtml}
+            ${flagPills}
+            ${fileBadgeHtml}
+          </div>
+          <div class="ab-card__actions" style="display: flex; gap: 8px; align-items: center;">
+            <button class="ab-card__action-btn ab-card__btn--edit" title="Edit" data-id="${id}">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11.333 2a1.886 1.886 0 0 1 2.667 2.667L4.833 13.833 1 15l1.167-3.833z"/></svg>
+            </button>
+            <button class="ab-card__action-btn ab-card__btn--del" title="Delete" data-id="${id}">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="2 4 14 4"/><path d="M12 4v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4"/><path d="M6 4V2h4v2"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="ab-card__title">${esc(item.question)}</div>
+        <div class="ab-card__answer-text" id="abAns_${id}">${esc(item.answer)}</div>
+        <button class="ab-card__expand-link" data-ansid="${id}">Show more</button>
+      </div>
+    `;
+  }).join("");
+}
+
+function abDrawList(list, v) {
+  if (!window.TFDraw || !window.TFDraw("abList", list, v)) list.innerHTML = abListHtml(v);
+}
+
 function renderAnswerBank() {
   abUpdateCountBadge();
   abRenderCategoryFilters();
-  
+
   const list = $("abList");
+  if (!list) return;
   const filter = abState.filter;
   const searchVal = ($("abSearchInput")?.value || "").trim().toLowerCase();
 
   let items = filter ? abState.items.filter(i => i.category === filter) : abState.items;
 
   if (abState.view === "checklist") {
-    list.innerHTML = abChecklistHtml();
-    abWireChecklist(list);
+    const checklist = abChecklistModel();
+    abDrawList(list, { mode: "checklist", checklist });
+    abWireChecklist(list, checklist);
     const footerCount0 = $("abFooterCount");
     if (footerCount0) footerCount0.textContent = `${abState.items.length} ${abState.items.length === 1 ? "entry" : "entries"}`;
     $("abChecklistBtn")?.classList.add("ab-add-btn--on");
     return;
   }
   $("abChecklistBtn")?.classList.remove("ab-add-btn--on");
-  const flagged = window.AnswerBankAssist ? abState.items.filter(i => window.AnswerBankAssist.attentionFlags(i, Date.now()).length) : [];
+  const A = window.AnswerBankAssist;
+  const now = Date.now();
+  const flagsOf = new Map(abState.items.map(i => [i, A ? A.attentionFlags(i, now) : []]));
+  const flagged = abState.items.filter(i => flagsOf.get(i).length);
   if (abState.attentionOnly) items = items.filter(i => flagged.includes(i));
 
   if (searchVal) {
@@ -583,68 +662,25 @@ function renderAnswerBank() {
   }
 
   if (items.length === 0) {
-    const isEmpty = abState.items.length === 0;
-    list.innerHTML = `
-      <div class="ab-empty">
-        <div class="ab-empty__icon">🗂</div>
-        <div class="ab-empty__title">${isEmpty ? "Your Answer Bank is empty" : `No answers in "${filter}"`}</div>
-        <div class="ab-empty__sub">${isEmpty
-        ? "Add pre-written answers to common tender questions. The AI will use them verbatim when drafting bid responses."
-        : "Try a different category or add an answer."}</div>
-        ${isEmpty ? `<button type="button" class="ab-btn ab-btn--primary" id="abEmptyNewBtn" style="background:#2563eb;color:#fff;border:none;border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;">＋ Add your first answer</button>` : ""}
-      </div>`;
+    abDrawList(list, { mode: "empty", isEmpty: abState.items.length === 0, filter });
     $("abEmptyNewBtn")?.addEventListener("click", () => abShowForm());
     return;
   }
 
   const profiles = state.companyProfiles || [];
-  const attentionStrip = flagged.length
-    ? `<div class="ab-attention"><span>⚠ ${flagged.length} ${flagged.length === 1 ? "answer needs" : "answers need"} attention (expired, unfinished, very short or out of date).</span> <button type="button" class="ab-attention__btn" id="abAttentionToggle">${abState.attentionOnly ? "Show all" : "Show only these"}</button></div>`
-    : "";
-  list.innerHTML = attentionStrip + items.map(item => {
-    const flagPills = window.AnswerBankAssist
-      ? window.AnswerBankAssist.attentionFlags(item, Date.now()).map(f => `<span class="ab-card__flag ab-card__flag--${esc(f.code)}" title="${esc(f.detail)}">⚠ ${esc(f.label)}</span>`).join("")
-      : "";
-    let scopeBadgeHtml = "";
+  const cards = items.map(item => {
+    let profileName = null;
     if (item.profile_id) {
       const p = profiles.find(prof => String(prof.id) === String(item.profile_id));
-      const pName = p ? p.name : `Profile #${item.profile_id}`;
-      scopeBadgeHtml = `<span class="ab-card__profile-pill">${esc(pName)}</span>`;
-    } else {
-      scopeBadgeHtml = `<span class="ab-card__shared-pill">Shared</span>`;
+      profileName = p ? String(p.name || "") : `Profile #${item.profile_id}`;
     }
-
-    let fileBadgeHtml = "";
-    if (item.file_name) {
-      fileBadgeHtml = `<span class="ab-card__file-pill" title="Only the text of this file was read, to write this answer. The file is not kept and is not attached to bids: upload certificates and policies in Documents.">📄 Text from: ${esc(item.file_name)} · file not attached to bids</span>`;
-    }
-
-    const catLabel = typeof formatCatLabel === "function" ? formatCatLabel(item.category) : item.category;
-
-    return `
-      <div class="ab-card" data-id="${item.id}">
-        <div class="ab-card__header-row" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-          <div class="ab-card__tags" style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-            <span class="ab-card__cat-pill">${esc(catLabel)}</span>
-            ${scopeBadgeHtml}
-            ${flagPills}
-            ${fileBadgeHtml}
-          </div>
-          <div class="ab-card__actions" style="display: flex; gap: 8px; align-items: center;">
-            <button class="ab-card__action-btn ab-card__btn--edit" title="Edit" data-id="${item.id}">
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11.333 2a1.886 1.886 0 0 1 2.667 2.667L4.833 13.833 1 15l1.167-3.833z"/></svg>
-            </button>
-            <button class="ab-card__action-btn ab-card__btn--del" title="Delete" data-id="${item.id}">
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="2 4 14 4"/><path d="M12 4v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4"/><path d="M6 4V2h4v2"/></svg>
-            </button>
-          </div>
-        </div>
-        <div class="ab-card__title">${esc(item.question)}</div>
-        <div class="ab-card__answer-text" id="abAns_${item.id}">${esc(item.answer)}</div>
-        <button class="ab-card__expand-link" data-ansid="${item.id}">Show more</button>
-      </div>
-    `;
-  }).join("");
+    return {
+      id: item.id, category: item.category, profileName, fileName: item.file_name || "",
+      question: item.question, answer: item.answer,
+      flags: (flagsOf.get(item) || []).map(f => ({ code: f.code, label: f.label, detail: f.detail })),
+    };
+  });
+  abDrawList(list, { mode: "cards", flagged: flagged.length, attentionOnly: Boolean(abState.attentionOnly), cards });
 
   $("abAttentionToggle")?.addEventListener("click", () => { abState.attentionOnly = !abState.attentionOnly; renderAnswerBank(); });
   // Edit buttons
@@ -974,3 +1010,8 @@ function initAnswerBank() {
   });
 }
 
+
+// React's file arrived while the Answer Bank was open: draw it again with React (it looks the same)
+window.addEventListener("tf:react-screens", () => {
+  if ($("abModal") && !$("abModal").classList.contains("hidden")) renderAnswerBank();
+});

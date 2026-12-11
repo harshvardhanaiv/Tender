@@ -2,6 +2,7 @@
 import type { ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
+import { AnswerBankList, AnswerBankTabs } from "./AnswerBank";
 import { Billing, type BillingHost } from "./Billing";
 import { CompanyProfiles } from "./CompanyProfiles";
 import { Connections } from "./Connections";
@@ -50,6 +51,8 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   recentViews: (p) => <RecentViews key={++fresh} {...p} />,
   pipelineBoard: (p) => <PipelineBoard key={++fresh} {...p} />,
   cpProfiles: (p) => <CompanyProfiles key={++fresh} {...p} />,
+  abTabs: (p) => <AnswerBankTabs key={++fresh} {...p} />,
+  abList: (p) => <AnswerBankList key={++fresh} {...p} />,
   teamStart: (p) => <TeamStart key={++fresh} {...p} />,
   teamInvite: (p) => <TeamInvite key={++fresh} {...p} />,
   teamTabs: (p) => <TeamTabs key={++fresh} {...p} />,
