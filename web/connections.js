@@ -1008,7 +1008,20 @@
     const panel = document.getElementById("connectionsPanel");
     if (!panel) return;
     const active = document.activeElement;
-    const keep = panel.contains(active) ? active.getAttribute("data-cx") || active.getAttribute("data-action") : null;
+    // Focus goes back to the same control after the redraw. Several controls share one data-cx mark (every channel tab
+    // is "row"), so the attributes that tell them apart are matched too; else a status answer arriving moves the focus
+    // from the Calls tab to the first tab, Email.
+    let keep = null;
+    if (panel.contains(active)) {
+      const mark = active.getAttribute("data-cx") ? "data-cx" : active.getAttribute("data-action") ? "data-action" : null;
+      if (mark) {
+        const q = (v) => String(v).replace(/["\\]/g, "\\$&");
+        keep = `[${mark}="${q(active.getAttribute(mark))}"]`;
+        for (const a of ["data-view", "data-mode", "data-id", "data-provider", "data-screen", "data-network", "data-tab", "data-path"]) {
+          if (active.hasAttribute(a)) keep += `[${a}="${q(active.getAttribute(a))}"]`;
+        }
+      }
+    }
     // The built app draws this body with React (frontend/src/screens/Connections.tsx, the same markup, so the listeners
     // above still work). Until React's file has loaded, and in the source pages, the HTML below draws it; once React has
     // the panel it keeps it, unless it fails (then this HTML takes over for good).
@@ -1020,7 +1033,7 @@
       if (box) box.value = value;
     }
     if (keep) {
-      const again = panel.querySelector(`[data-cx="${keep}"], [data-action="${keep}"]`);
+      const again = panel.querySelector(keep);
       if (again && !again.disabled) again.focus();
     }
   }

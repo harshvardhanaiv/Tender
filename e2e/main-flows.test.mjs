@@ -114,16 +114,24 @@ test("Billing & credits shows the credit history", async () => {
 
 test("Connected apps opens, switches channel tabs and closes with Escape", async () => {
   const from = errors.length;
+  // the status answer is held back a second, so it lands after the tab clicks: the redraw it brings must leave the
+  // focus on the tab last clicked (all tabs share data-cx="row"; the focus once jumped to the first one, Email)
+  const slow = async (r) => { await new Promise((s) => setTimeout(s, 1000)); await r.continue().catch(() => {}); };
+  await page.route("**/api/growth/outreach/status", slow);
   await page.evaluate(() => document.getElementById("btnConnectionsNav").click());
   await page.waitForSelector("#connectionsPanel .cx-hub", { timeout: 10000 });
   if (await built()) {
     await page.waitForFunction(() => document.getElementById("connectionsPanel").dataset.react === "connections", null, { timeout: 10000 });
   }
-  for (const v of ["calls", "social", "email"]) {
+  for (const v of ["calls", "social", "email", "calls"]) {
     await page.click(`#connectionsPanel .cx-tab[data-view="${v}"]`);
     assert.equal(await page.getAttribute("#connectionsPanel .cx-tabpanel[data-pane]", "data-pane"), v);
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-view")), v, "the tab keeps the focus");
   }
+  await page.waitForTimeout(1600);
+  await page.unroute("**/api/growth/outreach/status", slow);
+  assert.equal(await page.getAttribute("#connectionsPanel .cx-tabpanel[data-pane]", "data-pane"), "calls");
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-view")), "calls", "the tab keeps the focus after the status answer");
   assert.match(await page.textContent("#connectionsPanel .cx-ocard"), /Outreach/);
   await page.keyboard.press("Escape");
   assert.ok(await page.evaluate(() => document.getElementById("connectionsModal").classList.contains("hidden")));
