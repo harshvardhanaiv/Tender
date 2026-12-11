@@ -139,7 +139,7 @@
         return `<li class="bpt-item${it.done ? " is-done" : ""}${i.faded ? " is-faded" : ""}${isMine ? " is-mine" : ""}" data-id="${esc(i.id)}">
             <label class="bpt-check"><input type="checkbox" data-bpt-done="${esc(i.id)}" ${it.done ? "checked" : ""} ${opts.canTick ? "" : "disabled"} aria-label="Done" /></label>
             <div class="bpt-body">
-              <div class="bpt-text">${i.html}</div>
+              <div class="bpt-text">${i.html}</div>${typeof opts.extra === "function" ? (opts.extra(i, s.key) || "") : ""}
               <div class="bpt-meta">
                 ${it.done && it.by ? `<span>✓ ${esc(it.by)}${it.at ? " · " + esc(when(it.at)) : ""}</span>` : ""}
                 ${who ? `<span class="bpt-who">👤 ${esc(who.join(", "))}</span>` : ""}
@@ -249,6 +249,7 @@
   .bpt-dlg__box .bpt-opt{display:flex;gap:6px;align-items:flex-start;font-weight:400;margin-top:6px}
   .bpt-dels{display:grid;gap:6px;margin-top:8px}
   .bpt-del{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:6px 8px;border:1px solid var(--border,#e2e8f0);border-radius:8px;font-size:12.5px}
+  .bpt-ondocs{margin-top:4px;font-size:12.5px;color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:6px 8px}
   @media (max-width:640px){.bpt-sec__head{align-items:flex-start}.bpt-dlg__box{padding:14px}}
   `;
   function injectCss() {
@@ -259,7 +260,38 @@
     document.head.appendChild(s);
   }
 
-  const api = { esc, hash, planSections, sections, progress, render, injectCss, when };
+  // 11 Dec: "Gather the forms, certificates, insurance and references" read as if nothing had been uploaded, with the
+  // company's certificates and policies already on file. Under that step: what is on file, and what is out of date.
+  // docs: [{filename, expiry_date}]; deadline / today: Date or null. Returns "" when there is nothing to say.
+  const GATHER_STEP = /^gather the forms, certificates/i;
+  function dayOf(v) {
+    const m = String(v || "").match(/(\d{4})-(\d{2})-(\d{2})/);
+    return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+  }
+  function docsOnFileHtml(docs, company, deadline, today) {
+    const list = (Array.isArray(docs) ? docs : []).filter((d) => d && String(d.filename || "").trim());
+    const who = company ? ` for ${esc(company)}` : "";
+    if (!list.length) return `<div class="bpt-ondocs">No documents on file${who} yet: add certificates and policies in Company profiles → Documents, and they are reused in every bid.</div>`;
+    const t = today || new Date();
+    const day0 = new Date(t.getFullYear(), t.getMonth(), t.getDate());
+    const name = (f) => String(f).replace(/\.[A-Za-z0-9]{2,5}$/, "").replace(/_/g, " ");
+    const expired = [], beforeDeadline = [];
+    list.forEach((d) => {
+      const e = dayOf(d.expiry_date);
+      if (!e) return;
+      if (e < day0) expired.push(d);
+      else if (deadline && e < deadline) beforeDeadline.push(d);
+    });
+    const shown = list.slice(0, 8).map((d) => esc(name(d.filename))).join(", ") + (list.length > 8 ? `, and ${list.length - 8} more` : "");
+    const warn = [
+      expired.length ? `⚠ Out of date: ${expired.map((d) => `${esc(name(d.filename))} (expired ${esc(String(d.expiry_date).slice(0, 10))})`).join(", ")}.` : "",
+      beforeDeadline.length ? `⚠ Expires before the deadline: ${beforeDeadline.map((d) => `${esc(name(d.filename))} (${esc(String(d.expiry_date).slice(0, 10))})`).join(", ")}.` : "",
+    ].filter(Boolean).join(" ");
+    return `<div class="bpt-ondocs">✓ Already on file${who}: ${list.length} document${list.length === 1 ? "" : "s"} (${shown}).`
+      + ` ${warn || "None is out of date."} Only what the buyer asks for and is not on file still needs gathering.</div>`;
+  }
+
+  const api = { esc, hash, planSections, sections, progress, render, injectCss, when, GATHER_STEP, docsOnFileHtml };
   root.BidPlanTracker = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

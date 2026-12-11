@@ -16041,6 +16041,32 @@ async function initBidPlanTracker(plan, loaded, save) {
     } catch (e) { console.warn("bid plan not kept:", e); }
   }
 }
+// The bidding company's documents on file, for the note under "Gather the forms, certificates…" (11 Dec). Read once per
+// company; the plan is drawn again when they arrive. null = not known yet (no note).
+let _bptDocs = { pid: "", docs: null, busy: false };
+function bptCompanyDocsNote() {
+  const T = window.BidPlanTracker;
+  const pid = String($("bidCompanyProfileSelect")?.value || (typeof tenderCompanyId === "function" && _bidRow ? tenderCompanyId(_bidRow) : "") || state.activeProfileId || "");
+  if (!T || !T.docsOnFileHtml || !pid) return null;
+  if (_bptDocs.pid !== pid) _bptDocs = { pid, docs: null, busy: false };
+  if (_bptDocs.docs === null) {
+    if (!_bptDocs.busy) {
+      _bptDocs.busy = true;
+      fetch(`/api/company-profiles/${encodeURIComponent(pid)}/documents`).then(r => (r.ok ? r.json() : null)).then((d) => {
+        if (_bptDocs.pid !== pid) return;
+        _bptDocs.docs = d && d.ok && Array.isArray(d.documents) ? d.documents : [];
+        drawBidPlanTracker();
+      }).catch(() => { if (_bptDocs.pid === pid) _bptDocs.busy = false; });
+    }
+    return null;
+  }
+  const prof = (state.companyProfiles || []).find(p => String(p.id) === pid);
+  const dl = _bidRow && (_bidRow.newer_deadline_elsewhere?.date || _bidRow.submission_deadline);
+  const m = String(dl || "").match(/(\d{4})-(\d{2})-(\d{2})/);
+  return T.docsOnFileHtml(_bptDocs.docs, prof ? prof.name : "", m ? new Date(+m[1], +m[2] - 1, +m[3]) : null, new Date());
+}
+// A document added, re-dated or deleted in the bid page is read again for the note.
+function bptForgetCompanyDocs() { _bptDocs = { pid: "", docs: null, busy: false }; }
 function drawBidPlanTracker() {
   const T = window.BidPlanTracker;
   const host = $("bidPlanTrack"), top = $("bidPlanTrackTop");
@@ -16097,8 +16123,10 @@ function drawBidPlanTracker() {
       });
     });
   }
+  const _docsNote = bptCompanyDocsNote();
   T.render(host, {
     plan: _bpt.plan, state: _bpt.state, delegates: dels, canEdit: can, canTick: can, owner: can,
+    extra: (item, sec) => (sec === "steps" && _docsNote !== null && T.GATHER_STEP && T.GATHER_STEP.test(String(item.text || "")) ? _docsNote : ""),
     onItem: async (id, patch) => {
       try {
         const d = await _bptCall("POST", "/api/bid-plan/tracker/item", Object.assign({ tender_key: _bpt.key, id }, patch));
@@ -18113,8 +18141,11 @@ async function fetchBidCheck(row, profileId, text, opts) {
   if (!row || !profileId) return null;
   const body = String(text || "").slice(0, 12000);
   const key = bidCheckKey(row, profileId, text);
+  // 11 Dec ("always 38/100"): the server is always asked. It reuses its own answer only while the company's profile,
+  // Answer Bank and documents on file are unchanged, so a newly uploaded policy or certificate is counted. The copy kept
+  // here is only for when the server cannot answer.
   const saved = lsGet(key, null);
-  if (saved && saved.at && Date.now() - saved.at < 24 * 3600 * 1000 && saved.decision) return saved.decision;
+  const fallback = saved && saved.at && Date.now() - saved.at < 24 * 3600 * 1000 && saved.decision ? saved.decision : null;
   fetchBidCheck.lastError = "";
   const ctl = typeof AbortController === "function" ? new AbortController() : null;
   const timer = ctl ? setTimeout(() => ctl.abort(), (opts && opts.timeoutMs) || 25000) : null;
@@ -18128,14 +18159,19 @@ async function fetchBidCheck(row, profileId, text, opts) {
     const data = await res.json().catch(() => null);
     if (!res.ok) {
       fetchBidCheck.lastError = (data && data.error) || (res.status === 429 ? "Too many fit checks this hour. Try again later." : `The server answered ${res.status}.`);
-      return null;
+      return fallback;
     }
     if (data && !data.decision) fetchBidCheck.lastError = data.note || "The check gave no result.";
-    if (data && data.decision) { lsSet(key, { at: Date.now(), decision: data.decision }); setNoticeKind(row, data.decision.notice_kind); }
+    if (data && data.decision) {
+      lsSet(key, { at: Date.now(), decision: data.decision });
+      // the Summary shows the newest check too, not one from before the documents changed
+      if (body) lsSet(bidCheckKey(row, profileId, ""), { at: Date.now(), decision: data.decision });
+      setNoticeKind(row, data.decision.notice_kind);
+    }
     return (data && data.decision) || null;
   } catch (e) {
     fetchBidCheck.lastError = e && e.name === "AbortError" ? "The check took too long." : "The server could not be reached.";
-    return null;
+    return fallback;
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -30154,6 +30190,19 @@ function saveSelectedBidDocIds() {
 
 let _bidDocsChecklistReqId = 0;
 
+// The line under "Drop files or browse your documents" says how many documents the company has on file. It was fixed
+// text, "No documents on file for this profile yet.", even with the company's policies and certificates listed below it
+// (11 Dec).
+function bidCompanyDocsNoteText(n) {
+  return n > 0
+    ? `${n} document${n === 1 ? "" : "s"} on file for this company. Tick the ones to use below; they also count as evidence in the fit check.`
+    : "No documents on file for this company yet.";
+}
+function setBidCompanyDocsNote(n) {
+  const el = document.querySelector(".bid-dropzone--company .bid-dropzone__subtext");
+  if (el) el.textContent = bidCompanyDocsNoteText(n);
+}
+
 // The document ids to tick in the Bid Response Assistant: the remembered ones that still exist, else every document that is not past its
 // expiry date.
 function bidDocsToTick(docs, rememberedIds, today) {
@@ -30170,6 +30219,7 @@ function bidDocsToTick(docs, rememberedIds, today) {
 
 async function loadBidUserDocsChecklist(checkDocId = null, clearSelections = false) {
   const reqId = ++_bidDocsChecklistReqId;
+  if (typeof bptForgetCompanyDocs === "function" && _bptDocs.docs !== null) { bptForgetCompanyDocs(); if (typeof drawBidPlanTracker === "function") drawBidPlanTracker(); }
   const container = $("bidUserDocsChecklistContainer");
   const checklist = $("bidUserDocsChecklist");
   if (!container || !checklist) return;
@@ -30331,7 +30381,9 @@ async function loadBidUserDocsChecklist(checkDocId = null, clearSelections = fal
 
         checklist.appendChild(item);
       });
+      setBidCompanyDocsNote(uniqueDocs.length);
     } else {
+      setBidCompanyDocsNote(0);
       // Show empty state for selected profile
       container.classList.remove("hidden");
       checklist.innerHTML = `
@@ -30342,6 +30394,10 @@ async function loadBidUserDocsChecklist(checkDocId = null, clearSelections = fal
     }
   } catch (err) {
     console.error("Error loading user documents checklist:", err);
+    if (reqId === _bidDocsChecklistReqId) {
+      const note = document.querySelector(".bid-dropzone--company .bid-dropzone__subtext");
+      if (note) note.textContent = "The documents on file could not be listed just now.";
+    }
   } finally {
     if (reqId === _bidDocsChecklistReqId) {
       state.bidUserDocsLoaded = true;

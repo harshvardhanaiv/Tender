@@ -6187,9 +6187,13 @@ def create_app() -> Flask:
             return jsonify({"ok": False, "error": "unknown source"}), 404
         return jsonify(result)
 
-    def _load_bidder_context(username: str, profile_id) -> tuple[str, str]:
-        """Return (company name, profile + answer-bank text) for the selected company profile."""
+    def _load_bidder_context(username: str, profile_id, pieces: dict | None = None) -> tuple[str, str]:
+        """Return (company name, profile + answer-bank text) for the selected company profile.
+
+        pieces, when given, is filled with the parts kept apart ("profile", "answer_bank", "documents", "docs_key"), so
+        the fit check can give each its own room instead of one text cut at 6,000 characters."""
         name, parts = "", []
+        _pieces = pieces if pieces is not None else {}
         try:
             conn = get_db_connection()
             cur = conn.cursor()
@@ -6208,9 +6212,28 @@ def create_app() -> Flask:
                     parts.append(f"COMPANY DETAILS (JSON):\n{prow[3][:4000]}")
             cur.execute("SELECT category, question, answer FROM answer_bank WHERE username=%s "
                         "AND (profile_id=%s OR profile_id IS NULL) ORDER BY category, id LIMIT 60", (username, pid))
+            _profile_n = len(parts)
             ab = [f"[{r[0]}] Q: {r[1]}\nA: {r[2]}" for r in cur.fetchall()]
             if ab:
                 parts.append("APPROVED ANSWER BANK:\n" + "\n\n".join(ab)[:8000])
+                _pieces["answer_bank"] = "\n\n".join(ab)[:8000]
+            _pieces["profile"] = "\n\n".join(parts[:_profile_n])
+            # 11 Dec: the company's documents on file (policies, certificates, insurance) are evidence too: a Social Value
+            # policy uploaded to the company still got "No evidence for Social Value" and the same score every time.
+            if pid:
+                cur.execute("SELECT id, filename, file_path, file_size, issue_date, expiry_date, uploaded_at "
+                            "FROM company_profile_documents WHERE profile_id=%s AND username=%s ORDER BY id",
+                            (pid, username))
+                _docs = [{"id": r[0], "filename": r[1], "file_path": r[2], "file_size": r[3], "issue_date": r[4],
+                          "expiry_date": r[5], "uploaded_at": str(r[6] or "")} for r in cur.fetchall()]
+                if _docs:
+                    from tender_app import company_evidence as _ce
+                    from tender_app.doc_date_extractor import extract_text_from_file as _read_doc
+                    _block = _ce.documents_block(_docs, _read_doc)
+                    if _block:
+                        parts.append("COMPANY DOCUMENTS ON FILE:\n" + _block)
+                        _pieces["documents"] = _block
+                    _pieces["docs_key"] = _ce.fingerprint(_docs)
             cur.close()
             conn.close()
         except Exception as e:
@@ -6220,6 +6243,7 @@ def create_app() -> Flask:
             _ppl = _key_people_for(get_db_connection, username, pid, with_cv_text=False)
             if _ppl:
                 parts.append(_kp.block(_ppl)[:5000])
+                _pieces["profile"] = (_pieces.get("profile", "") + "\n\n" + _kp.block(_ppl)[:5000]).strip()
         from tender_app import bid_company as _bc
         _bc.log(f"bidder-context:{request.path}", username, profile_id, name, {"id": pid, "name": name} if name else None)
         return name, "\n\n".join(parts)
@@ -6240,12 +6264,16 @@ def create_app() -> Flask:
         profile_id = body.get("profile_id") or None
         # A custom tender (uploaded or pasted) has no notice: the client sends an excerpt of its text instead.
         own_text = str(body.get("text") or "").strip()[:12000]
+        # The company's evidence is read first: the saved answer is reused only while the profile, Answer Bank and
+        # documents on file are unchanged (11 Dec: "always 38/100" after uploading the Social Value policy).
+        _bp: dict = {}
+        company, bidder_text = _load_bidder_context(username, profile_id, _bp)
         key = (username, str(t.get("source") or ""), str(t.get("resource_id") or t.get("title") or "")[:200], str(profile_id),
-               hashlib.sha1(own_text.encode("utf-8", "ignore")).hexdigest() if own_text else "")
+               hashlib.sha1(own_text.encode("utf-8", "ignore")).hexdigest() if own_text else "",
+               hashlib.sha1(bidder_text.encode("utf-8", "ignore")).hexdigest(), _bp.get("docs_key", ""))
         hit = _BID_CHECK_CACHE.get(key)
         if hit and time.time() - hit[0] < 6 * 3600:
             return jsonify({"ok": True, "decision": hit[1], "basis": "notice", "cached": True})
-        company, bidder_text = _load_bidder_context(username, profile_id)
         if not bidder_text:
             return jsonify({"ok": False, "error": "Select a company profile first."}), 400
         # A stand-in or a one-line notice is not enough to judge fit: say so rather than advise "No-bid" on nothing
@@ -6282,8 +6310,17 @@ def create_app() -> Flask:
             return call_chat_api(system=system, user=user, max_tokens=max_tokens, temperature=0.2,
                                  response_format_json=True, provider=provider, api_key=api_key, model=model)
 
-        prompt = decision_prompt(notice, company=company or "the company", company_data=bidder_text[:9000],
-                                 company_context="", answer_bank="", warnings=[], closed=False)
+        prompt = decision_prompt(notice, company=company or "the company",
+                                 company_data=(_bp.get("profile") or bidder_text)[:9000],
+                                 company_context=_bp.get("documents", ""), answer_bank=_bp.get("answer_bank", ""),
+                                 warnings=[], closed=False)
+        if _bp.get("documents"):
+            prompt += ("\n\nCOMPANY DOCUMENTS above lists the policies, certificates and insurance the company has on file. "
+                       "A current policy on a criterion's subject (social value, sustainability or environment, quality, "
+                       "complaints, business continuity or contingency, health and safety) is at least \"partial\" evidence "
+                       "for that criterion, and a current certificate or insurance named there meets the matching "
+                       "pass/fail requirement (\"met\"). Name the document in \"evidence\". Do not say \"none found\" for "
+                       "a subject a listed document covers.")
         if own_text and len(own_text) >= 200:
             prompt += ("\n\nThe text above is taken from the buyer's own documents that the bidder attached (excerpts, not all of "
                        "them). Judge the fit on the specification and criteria it states; do not say the documents give no "
