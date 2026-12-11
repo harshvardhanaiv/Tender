@@ -9,6 +9,7 @@ import { CreditHistory } from "./CreditHistory";
 import { HistoryList, RecentViews } from "./History";
 import { KeyPeople } from "./KeyPeople";
 import { MessageCenter } from "./MessageCenter";
+import { PipelineBoard } from "./PipelineBoard";
 import { TeamComments, TeamInvite, TeamMembers, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
 
 const roots = new WeakMap<Element, Root>();
@@ -47,6 +48,7 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   // the old code adds its own listeners to these rows after each draw, so each draw makes new rows (as innerHTML did)
   historyList: (p) => <HistoryList key={++fresh} {...p} />,
   recentViews: (p) => <RecentViews key={++fresh} {...p} />,
+  pipelineBoard: (p) => <PipelineBoard key={++fresh} {...p} />,
   cpProfiles: (p) => <CompanyProfiles key={++fresh} {...p} />,
   teamStart: (p) => <TeamStart key={++fresh} {...p} />,
   teamInvite: (p) => <TeamInvite key={++fresh} {...p} />,

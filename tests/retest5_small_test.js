@@ -23,7 +23,7 @@ test("/api/health no longer lists portal ids and the page does not read them", (
 test("the Pipeline list panel and the alerts banner start collapsed on every visit", () => {
   const app = require("../frontend/joined-files.cjs").readJoined("app.js");
   assert.ok(app.includes("const _pipelineAccOpen = { all: false };"));
-  assert.ok(app.includes('<details class="deep-alert-banner" id="deepAlertBanner"${_deepAlertsOpen ? " open" : ""}>'));
+  assert.ok(app.includes('<details class="deep-alert-banner" id="deepAlertBanner"${b.open ? " open" : ""}>') && app.includes("return { open: _deepAlertsOpen,"));
   assert.ok(app.includes("let _deepAlertsOpen = false;"));
 });
 console.log(`\n${passed} of ${passed + failed} passed`);

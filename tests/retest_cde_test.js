@@ -39,5 +39,5 @@ assert.ok(fn("updateHistoryPillCounts").includes(".filter(historyCompanyMatches)
 assert.ok(app.includes("askBiddingCompany(row)") && fn("askBiddingCompany").includes("rememberedBidProfile(key)"), "asked once per tender");
 assert.ok(fn("setPipelineCompany").includes('fetch("/api/pipeline/company"'));
 assert.ok(app.includes("hidden by your filters") && app.includes("term-chip__hidden"));
-assert.ok(fn("deepAlertStripHtml").includes("groupDeepAlerts(list)") && fn("deepAlertStripHtml").includes("changed ${g.all.length} times"));
+assert.ok(fn("deepAlertStripModel").includes("groupDeepAlerts(list)") && fn("deepAlertStripView").includes("changed ${g.all.length} times"));
 console.log("retest_cde_test: passed");
