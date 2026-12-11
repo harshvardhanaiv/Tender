@@ -170,6 +170,16 @@
 
   function canEdit() { return T.data && T.data.team && T.data.team.role !== "viewer"; }
   function isAdmin() { return T.data && T.data.team && (T.data.team.role === "owner" || T.data.team.role === "admin"); }
+  function rolesOn() { return !!(T.data && T.data.roles_enabled && window.TFTeamRoles); }
+  // With team roles on, each button follows its own permission; otherwise the old fixed roles decide.
+  function can(perm) {
+    if (!rolesOn()) {
+      if (perm === "pipeline.remove_any") return isAdmin();
+      if (perm === "pipeline.view") return true;
+      return canEdit();
+    }
+    return (T.data.perms || []).indexOf(perm) >= 0;
+  }
 
   function openTeam() {
     open("Team workspace", "Share tenders, assign work, keep notes in one place");
@@ -180,6 +190,14 @@
     body.innerHTML = '<p class="tm-muted">Loading…</p>';
     api("/api/team").then(function (d) { T.data = d; render(); });
   }
+  // Reads the team again without drawing (the Roles screens redraw their own part).
+  function refresh() { return api("/api/team").then(function (d) { T.data = d; return d; }); }
+  window.TFTeam = {
+    api: api, esc: esc, ask: ask, load: load, refresh: refresh,
+    data: function () { return T.data; },
+    body: function () { return ov && ov.querySelector(".tm-body"); },
+    overlay: function () { return ov; }
+  };
 
   function render() {
     if (!ov) return;
@@ -187,7 +205,8 @@
     if (d._status && d._status >= 400 && !d.team && d.error) { tabs.hidden = true; body.innerHTML = '<p class="tm-err">' + esc(d.error) + '</p>'; return; }
     if (!d.team) {
       tabs.hidden = true;
-      body.innerHTML = stepsHtml(1) + '<div class="tm-split"><div class="tm-split__l">' +
+      var invites = (d.invites && d.invites.length && window.TFTeamRoles) ? window.TFTeamRoles.invitesHtml(d.invites) : "";
+      body.innerHTML = invites + stepsHtml(1) + '<div class="tm-split"><div class="tm-split__l">' +
         '<div class="tm-hero"><h3>Bid together, in one place</h3><p>Set up a team workspace in under a minute. Everyone sees the same tenders, who is doing what, and what has been said.</p></div>' +
         '<div class="tm-tiles">' +
         '<div class="tm-tile"><div class="tm-ico">&#9776;</div><div><b>Shared pipeline</b><span>One list of the tenders your team is tracking.</span></div></div>' +
@@ -205,10 +224,11 @@
         if (!name) { body.querySelector("#tmErr").textContent = "Give the team a name, or pick one above."; nameIn.focus(); return; }
         var btn = body.querySelector("#tmCreate"); btn.disabled = true; btn.textContent = "Creating…";
         api("/api/team", "POST", { name: name }).then(function (r) {
-          if (r.ok) { T.setup = true; T.added = []; load(); }
+          if (r.ok) { T.setup = true; T.added = []; if (window.TFTeamRoles) window.TFTeamRoles.refreshMine(); load(); }
           else { btn.disabled = false; btn.textContent = "Create team"; body.querySelector("#tmErr").textContent = r.error || "Could not create the team."; }
         });
       };
+      if (invites) window.TFTeamRoles.wireInvites(body);
       body.querySelector("#tmCreate").addEventListener("click", create);
       nameIn.addEventListener("keydown", function (e) { if (e.key === "Enter") create(); });
       setTimeout(function () { nameIn.focus(); }, 50);
@@ -216,14 +236,23 @@
     }
     if (T.setup) { renderInviteStep(body, tabs, d); return; }
     ov.querySelector(".tm-head h2").textContent = d.team.name;
-    ov.querySelector(".tm-head small").textContent = "Your role: " + d.team.role;
+    ov.querySelector(".tm-head small").textContent = "Your role: " + (d.team.role_name || d.team.role);
     tabs.hidden = false;
     var open_tasks = (d.tasks || []).filter(function (t) { return !t.done; }).length;
-    tabs.innerHTML = [["pipeline", "Shared pipeline (" + (d.items || []).length + ")"], ["tasks", "Tasks (" + open_tasks + " open)"], ["members", "Members (" + (d.members || []).length + ")"]].map(function (t) {
+    var tabList = [["pipeline", "Shared pipeline (" + (d.items || []).length + ")"], ["tasks", "Tasks (" + open_tasks + " open)"], ["members", "Members (" + (d.members || []).length + ")"]];
+    if (rolesOn()) {
+      tabList.push(["roles", "Roles"]);
+      if (can("team.activity")) tabList.push(["activity", "Activity"]);
+    }
+    if (!tabList.some(function (t) { return t[0] === T.tab; })) T.tab = "pipeline";
+    tabs.innerHTML = tabList.map(function (t) {
       return '<button type="button" class="tm-tab' + (T.tab === t[0] ? " is-on" : "") + '" data-tab="' + t[0] + '">' + esc(t[1]) + '</button>';
     }).join("");
     Array.prototype.forEach.call(tabs.querySelectorAll(".tm-tab"), function (b) { b.addEventListener("click", function () { T.tab = b.getAttribute("data-tab"); render(); }); });
-    if (T.tab === "tasks") renderTasks(body); else if (T.tab === "members") renderMembers(body); else renderPipeline(body);
+    if (rolesOn() && T.tab === "roles") window.TFTeamRoles.renderRoles(body);
+    else if (rolesOn() && T.tab === "activity") window.TFTeamRoles.renderActivity(body);
+    else if (rolesOn() && T.tab === "members") window.TFTeamRoles.renderMembers(body);
+    else if (T.tab === "tasks") renderTasks(body); else if (T.tab === "members") renderMembers(body); else renderPipeline(body);
   }
 
   function stepsHtml(n) {
@@ -280,7 +309,11 @@
 
   function renderPipeline(body) {
     var items = T.data.items || [], h = "";
-    if (canEdit()) {
+    if (rolesOn() && T.data.can_see_pipeline === false) {
+      body.innerHTML = '<div class="tm-empty"><b>The team pipeline is not shared with your role</b>Ask the team owner or an admin if you need to see it.</div>';
+      return;
+    }
+    if (can("pipeline.share")) {
       h += '<div class="tm-row"><select id="tmMine" class="tm-sel" style="flex:1 1 260px"><option value="">Share a tender from my pipeline…</option></select><button id="tmShare" class="tm-btn tm-btn--p" type="button">Share with team</button></div><div id="tmErr" class="tm-err"></div>';
     }
     if (!items.length) h += '<div class="tm-empty"><b>No tenders shared yet</b>Track a tender in your own Pipeline, then pick it in the box above and press &ldquo;Share with team&rdquo;. Your colleagues will see it here.</div>';
@@ -290,16 +323,16 @@
         var k = esc(it.tender_key);
         h += '<tr><td><b>' + esc(it.title || it.tender_key) + '</b><div class="tm-muted">' + esc(it.contracting_authority || "") + (it.source ? " · " + esc(it.source) : "") + ' · shared by ' + esc(it.added_by) + '</div></td>' +
           '<td>' + esc(it.submission_deadline || "—") + '</td>' +
-          '<td><select class="tm-sel" data-stage="' + k + '"' + (canEdit() ? "" : " disabled") + '>' + STAGES.map(function (s) { return '<option' + (s === it.stage ? " selected" : "") + '>' + s + '</option>'; }).join("") + '</select></td>' +
-          '<td><select class="tm-sel" data-assign="' + k + '"' + (canEdit() ? "" : " disabled") + '>' + memberOptions(it.assignee, true) + '</select></td>' +
+          '<td><select class="tm-sel" data-stage="' + k + '"' + (can("pipeline.update") ? "" : " disabled") + '>' + STAGES.map(function (s) { return '<option' + (s === it.stage ? " selected" : "") + '>' + s + '</option>'; }).join("") + '</select></td>' +
+          '<td><select class="tm-sel" data-assign="' + k + '"' + (can("pipeline.update") ? "" : " disabled") + '>' + memberOptions(it.assignee, true) + '</select></td>' +
           '<td style="white-space:nowrap"><button class="tm-btn" type="button" data-cm="' + k + '">Comments (' + (it.comment_count || 0) + ')</button>' +
-          ((isAdmin() || it.added_by === T.data.me) ? ' <button class="tm-btn" type="button" data-rm="' + k + '" title="Remove from team">✕</button>' : "") + '</td></tr>' +
+          ((can("pipeline.remove_any") || (it.added_by === T.data.me && can("pipeline.share"))) ? ' <button class="tm-btn" type="button" data-rm="' + k + '" title="Remove from team">✕</button>' : "") + '</td></tr>' +
           (T.openComments[it.tender_key] ? '<tr><td colspan="5"><div class="tm-cm" data-cmbox="' + k + '"><span class="tm-muted">Loading…</span></div></td></tr>' : "");
       });
       h += "</tbody></table>";
     }
     body.innerHTML = h;
-    if (canEdit()) fillMine(body);
+    if (can("pipeline.share")) fillMine(body);
     Array.prototype.forEach.call(body.querySelectorAll("[data-stage]"), function (s) { s.addEventListener("change", function () { patchItem(s.getAttribute("data-stage"), { stage: s.value }); }); });
     Array.prototype.forEach.call(body.querySelectorAll("[data-assign]"), function (s) { s.addEventListener("change", function () { patchItem(s.getAttribute("data-assign"), { assignee: s.value }); }); });
     Array.prototype.forEach.call(body.querySelectorAll("[data-rm]"), function (b) { b.addEventListener("click", function () { ask("Remove this tender?", "It is removed from the team pipeline for everyone. It stays in your own pipeline.", "Remove").then(function (ok) { if (ok) api("/api/team/items/" + encodeURIComponent(b.getAttribute("data-rm")), "DELETE").then(load); }); }); });
@@ -333,7 +366,7 @@
     var key = box.getAttribute("data-cmbox");
     api("/api/team/comments?tender_key=" + encodeURIComponent(key)).then(function (r) {
       var list = (r.comments || []).map(function (c) { return '<p><b>' + esc(c.username) + '</b> <span class="tm-muted">' + esc(String(c.created_at || "").slice(0, 16).replace("T", " ")) + '</span><br>' + esc(c.body) + '</p>'; }).join("") || '<p class="tm-muted">No comments yet.</p>';
-      box.innerHTML = list + (canEdit() ? '<div class="tm-row" style="margin:6px 0 0"><input class="tm-in" maxlength="1000" placeholder="Add a comment" data-cmin><button class="tm-btn tm-btn--p" type="button" data-cmgo>Post</button></div>' : "");
+      box.innerHTML = list + (can("pipeline.comment") ? '<div class="tm-row" style="margin:6px 0 0"><input class="tm-in" maxlength="1000" placeholder="Add a comment" data-cmin><button class="tm-btn tm-btn--p" type="button" data-cmgo>Post</button></div>' : "");
       var go = box.querySelector("[data-cmgo]");
       if (go) go.addEventListener("click", function () {
         var inp = box.querySelector("[data-cmin]"), v = inp.value.trim(); if (!v) return;
@@ -344,14 +377,14 @@
 
   function renderTasks(body) {
     var tasks = T.data.tasks || [], h = "";
-    if (canEdit()) {
+    if (can("tasks.manage")) {
       h += '<div class="tm-row tm-row--one"><input id="tkTitle" class="tm-in" maxlength="200" placeholder="New task, e.g. Draft the method statement"><select id="tkWho" class="tm-sel">' + memberOptions(T.data.me, true) + '</select><input id="tkDue" class="tm-in" type="date" style="flex:0 0 150px"><select id="tkFor" class="tm-sel"><option value="">No tender</option>' + (T.data.items || []).map(function (i) { return '<option value="' + esc(i.tender_key) + '">' + esc((i.title || i.tender_key).slice(0, 50)) + '</option>'; }).join("") + '</select><button id="tkAdd" class="tm-btn tm-btn--p" type="button">Add task</button></div><div id="tmErr" class="tm-err"></div>';
     }
     if (!tasks.length) h += '<div class="tm-empty"><b>No tasks yet</b>Type what needs doing above, choose who does it and a due date, then press &ldquo;Add task&rdquo;.</div>';
     else {
       h += '<table class="tm-tbl"><thead><tr><th></th><th>Task</th><th>Assigned to</th><th>Due</th><th></th></tr></thead><tbody>' + tasks.map(function (t) {
         var tender = (T.data.items || []).filter(function (i) { return i.tender_key === t.tender_key; })[0];
-        return '<tr><td><input type="checkbox" data-done="' + t.id + '"' + (t.done ? " checked" : "") + (canEdit() ? "" : " disabled") + ' aria-label="Done"></td><td' + (t.done ? ' style="text-decoration:line-through;color:#64748b"' : "") + '>' + esc(t.title) + (tender ? '<div class="tm-muted">' + esc(tender.title) + '</div>' : "") + '</td><td>' + esc(t.assignee || "—") + '</td><td>' + esc(t.due || "—") + '</td><td>' + (canEdit() ? '<button class="tm-btn" type="button" data-tkrm="' + t.id + '">✕</button>' : "") + '</td></tr>';
+        return '<tr><td><input type="checkbox" data-done="' + t.id + '"' + (t.done ? " checked" : "") + (can("tasks.manage") ? "" : " disabled") + ' aria-label="Done"></td><td' + (t.done ? ' style="text-decoration:line-through;color:#64748b"' : "") + '>' + esc(t.title) + (tender ? '<div class="tm-muted">' + esc(tender.title) + '</div>' : "") + '</td><td>' + esc(t.assignee || "—") + '</td><td>' + esc(t.due || "—") + '</td><td>' + (can("tasks.manage") ? '<button class="tm-btn" type="button" data-tkrm="' + t.id + '">✕</button>' : "") + '</td></tr>';
       }).join("") + "</tbody></table>";
     }
     body.innerHTML = h;

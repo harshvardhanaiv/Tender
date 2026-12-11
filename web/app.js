@@ -98,6 +98,20 @@ window.fetch = async function (...args) {
       showCreditsModal(data);
     } catch { /* ignore */ }
   }
+  // Team roles: an action the person's team role doesn't allow is refused by the server with a plain reason. Say it,
+  // whichever screen made the request (once per permission every few seconds, not once per retry).
+  if (response.status === 403 && typeof url === "string" && url.startsWith("/api/")) {
+    try {
+      const data = await response.clone().json();
+      if (data && data.permission && data.error) {
+        const now = Date.now(), seen = (window._tfRefused = window._tfRefused || {});
+        if (!seen[data.permission] || now - seen[data.permission] > 4000) {
+          seen[data.permission] = now;
+          if (typeof window.showToast === "function") window.showToast(data.error, "error");
+        }
+      }
+    } catch { /* not JSON */ }
+  }
   return response;
 };
 // Re-test 9 Dec: 1-3 × 403 on /api/user-prefs per fresh session. A page closed (or left) before its first write had
