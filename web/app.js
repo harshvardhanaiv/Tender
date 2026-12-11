@@ -234,7 +234,7 @@ function storageKey(key) {
 // lists, the browser's results cache, and any AI key typed into the settings).
 function clearUserBrowserData() {
   try {
-    ["ai_provider", "ai_api_key", "ai_model"].forEach((k) => localStorage.removeItem(k));
+    ["ai_provider", "ai_api_key", "ai_model", "tf_boot_accent"].forEach((k) => localStorage.removeItem(k));
     const prefix = storageKey("x").slice(0, -1); // tf_<user>_
     const doomed = [];
     for (let i = 0; i < localStorage.length; i++) {
@@ -24764,6 +24764,15 @@ function applyColorPreview(color) {
 
 const DEFAULT_ACCENT_COLOR = "#8E7CC3";
 
+// The colour last applied for the signed-in user, read by the small script in index.html's <head> so a reload
+// paints in that colour straight away instead of the stylesheet's gold until the account loads. "" = default.
+function rememberBootAccent(hex) {
+  try {
+    if (hex) localStorage.setItem("tf_boot_accent", hex);
+    else localStorage.removeItem("tf_boot_accent");
+  } catch (e) { /* storage blocked: the page just paints the default first */ }
+}
+
 function resetDefaultThemeColor() {
   savedProfileColor = DEFAULT_ACCENT_COLOR;
   selectedProfileColor = DEFAULT_ACCENT_COLOR;
@@ -24780,7 +24789,12 @@ function resetDefaultThemeColor() {
   root.style.removeProperty("--primary-bg");
   root.style.removeProperty("--row-hover");
   root.style.removeProperty("--accent-grad");
-  ["--pg-gold", "--pg-gold-soft", "--pg-gold-ink", "--pg-glow"].forEach(p => root.style.removeProperty(p));
+  // The new shell (pages.css) defaults to gold; the default colour is lavender, so set it here too
+  root.style.setProperty("--pg-gold", DEFAULT_ACCENT_COLOR);
+  root.style.setProperty("--pg-gold-soft", "rgba(142, 124, 195, 0.16)");
+  root.style.setProperty("--pg-gold-ink", "#FFFFFF");
+  root.style.setProperty("--pg-glow", "rgba(142, 124, 195, 0.28)");
+  rememberBootAccent("");
 
   const stop1 = document.getElementById("brandLogoStop1");
   const stop2 = document.getElementById("brandLogoStop2");
@@ -24807,6 +24821,7 @@ async function saveProfileColor({ quiet = false } = {}) {
   // Save per-user scoped key
   const scopedKey = storageKey("profile_color");
   localStorage.setItem(scopedKey, savedProfileColor);
+  rememberBootAccent(savedProfileColor);
   try {
     await fetch("/api/user-prefs", {
       method: "POST",
@@ -24830,6 +24845,7 @@ async function loadSavedProfileColor() {
 
   if (localColor && hexToRgb(localColor)) {
     savedProfileColor = localColor;
+    rememberBootAccent(savedProfileColor);
     applyColorPreview(savedProfileColor);
     applied = true;
   }
@@ -24841,6 +24857,7 @@ async function loadSavedProfileColor() {
       if (data?.prefs?.profile_color && hexToRgb(data.prefs.profile_color)) {
         savedProfileColor = data.prefs.profile_color;
         localStorage.setItem(scopedKey, savedProfileColor);
+        rememberBootAccent(savedProfileColor);
         applyColorPreview(savedProfileColor);
         applied = true;
       } else if (!data?.prefs?.profile_color && !localColor) {
