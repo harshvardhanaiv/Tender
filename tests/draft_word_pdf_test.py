@@ -121,10 +121,10 @@ ok(r.status_code == 200, "docx %s" % r.status_code)
 doc = zipfile.ZipFile(io.BytesIO(r.data)).read("word/document.xml").decode()
 ok("651 / 1,000 words" in doc, "word count in the Word draft")
 
-# Final export: no word counts (the buyer's file)
+# Final export: the counts stay (buyers often ask bidders to state them)
 r = client.post("/api/download-proposal", headers=H, json={**EXP, "final_export": True})
-if r.status_code == 200:
-    ok("/ 1,000 words" not in zipfile.ZipFile(io.BytesIO(r.data)).read("word/document.xml").decode(), "no count in a final export")
+ok(r.status_code == 200, "final export %s" % r.status_code)
+ok("651 / 1,000 words" in zipfile.ZipFile(io.BytesIO(r.data)).read("word/document.xml").decode(), "count in a final export")
 
 # Charges: a lone PDF is charged; Word then paired PDF is charged once; the pairing is used once only
 CHARGES.clear()

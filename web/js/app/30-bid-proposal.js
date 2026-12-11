@@ -51,7 +51,7 @@ function renderProposal(p, row) {
             <button id="btnDownloadProposalPdf" class="btn btn--small" type="button" title="PDF with a page count for each section">PDF only</button>
           </div>
         </details>
-        <button id="btnFinalExport" class="btn btn--small bid-dl-final" title="The file for the buyer: no writer's note, no word counts, no to-do appendices. Only available once every [NEEDS INPUT] and [CONFIRM] item is filled in.">Final export</button>
+        <button id="btnFinalExport" class="btn btn--small bid-dl-final" title="The file for the buyer: no writer's note, no to-do appendices (word counts stay). Only available once every [NEEDS INPUT] and [CONFIRM] item is filled in.">Final export</button>
       </div>
     </div>
   `;

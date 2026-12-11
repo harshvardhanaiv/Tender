@@ -11357,8 +11357,8 @@ Return ONLY valid JSON with no markdown fences:
                 "label": f"Question {num}", "page_limit": q.get("page_limit"),
                 "html": f"<h2>Question {e(str(num))}</h2><p class=\"q\">{e(str(q.get('question_text') or ''))}</p>"
                         + text_to_html(str(q.get("response") or ""))
-                        # The word count of each answer, in the working draft only.
-                        + ("" if final_export or not str(q.get("response") or "").strip()
+                        # The word count of each answer, in the draft and in the final export.
+                        + ("" if not str(q.get("response") or "").strip()
                            else f'<p class="wc">{e(_word_count_label(q))}</p>')})
         for key, label in SECTION_LABELS[1:]:
             obj = bid.get(key)
@@ -11881,8 +11881,8 @@ Return ONLY valid JSON with no markdown fences:
                 xml_content.append('    </w:p>')
 
                 add_paragraphs(response_text)
-                # The word count of each answer, in the working draft only (the buyer's file carries none).
-                if not final_export and str(response_text).strip():
+                # The word count of each answer, in the draft and in the final export (buyers often ask for it).
+                if str(response_text).strip():
                     from tender_app.bid_writer import word_count_label as _wcl
                     _over = "over the limit" in _wcl(q_item)
                     xml_content.append('    <w:p><w:pPr><w:jc w:val="right"/><w:spacing w:before="40" w:after="160"/></w:pPr>'
