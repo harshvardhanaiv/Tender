@@ -2,12 +2,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AnswerBankList, AnswerBankTabs } from "../src/screens/AnswerBank";
+import { AnswerBankFileBadges, AnswerBankList, AnswerBankTabs } from "../src/screens/AnswerBank";
 import { fromAppJs } from "./appjs";
 import { sameHtml } from "./htmlsame";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const AB = fromAppJs(["abCatTabsHtml", "abListHtml", "abChecklistHtml", "formatCatLabel"],
+const AB = fromAppJs(["abCatTabsHtml", "abListHtml", "abChecklistHtml", "formatCatLabel", "abFileBadgesHtml"],
   `const AB_FILE_NOTE = "Only the text of this file was read, to write this answer. The file is not kept and is not attached to bids: upload certificates and policies in Documents.";`);
 const evil = `<img src=x onerror=alert(1)> & "q"`;
 
@@ -56,4 +56,12 @@ test("nothing from the server is drawn as markup", () => {
     + renderToStaticMarkup(<AnswerBankList mode="checklist" checklist={checklist} />);
   assert.ok(!html.includes("<img"));
   assert.ok(!AB.abListHtml({ mode: "empty", isEmpty: false, filter: evil }).includes("<img"));
+});
+
+test("the attached documents in the add/edit form are drawn exactly as 39-answer-bank.js draws them", () => {
+  const views: any[] = [{ files: [] }, { files: [{ name: "Quality policy 2026.pdf" }] },
+    { files: [{ name: "a.docx" }, { name: evil }, { name: "" }] }];
+  for (const [i, v] of views.entries()) sameHtml(renderToStaticMarkup(<AnswerBankFileBadges {...v} />), AB.abFileBadgesHtml(v), `files ${i}`, { space: true });
+  assert.ok(!renderToStaticMarkup(<AnswerBankFileBadges files={[{ name: evil }]} />).includes("<img src=x"));
+  assert.ok(!AB.abFileBadgesHtml({ files: [{ name: evil }] }).includes("<img src=x"));
 });
