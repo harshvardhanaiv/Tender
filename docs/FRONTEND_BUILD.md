@@ -33,6 +33,26 @@ kept as numbered parts, one per feature, and joined back into the same single fi
 
 This step is for maintenance only and makes nothing faster. Phase 2 loads each section's parts when it is opened.
 
+## Start-up hot spots (Phase 2, 11 Dec 2026)
+
+Before moving code to load on demand, start-up was measured in Chrome with the CPU slowed 4x (about a mid-range
+laptop), on the production build. Compiling the whole of `app.js` costs only about 70-80 ms there, so loading the Bid
+writer on demand would save roughly 10-25 ms. Three hot spots cost far more and were fixed instead:
+
+| What | Cost before | Fix |
+|---|---|---|
+| `responsive-fixes.js` named unnamed controls with one `querySelector('label[for=..]')` per control (920 controls), and re-scanned the whole page 400 ms after every change | ~420 ms at start-up, ~100 ms again after each redraw | one set of labelled ids per pass; first pass when the browser is idle; afterwards only added content is looked at |
+| `renderRows()` read the list's `scrollTop` on every call, which makes the browser lay out the whole page there and then | ~100-180 ms (it runs several times before the first search) | a passive scroll listener records whether the list was scrolled; an unscrolled list skips the read |
+| `renderCountyFilterList()` read scroll positions while the sidebar was hidden | ~20 ms | only when the list is on screen |
+| 107 CSS rules ending in `:is(...)` (mostly `body.tf-shell :is(.a, .b, ...)` in `theme.css` and `pages.css`). Chrome files a rule under the last class/id/tag of its selector and only tries it on elements that have it; a rule ending in `:is()` has none, so it was tried on all ~1,900 elements at every style update | ~110 of the ~170 ms of selector matching; style time ~220 ms -> ~165 ms | written out as plain selector lists by `scripts/css_expand_is.py`, only where that is exactly the same rule (same specificity, no combinators); computed styles of 16,481 element states (main page, every dialog, light and dark) were compared before and after: no differences |
+
+Result: script time at start-up about 470 ms -> 240 ms; style time about 220 ms -> 165 ms; total CPU work about 1,540 ms -> 1,170 ms (medians, 4x slow-down).
+
+Unused CSS rules were not deleted: a rule keyed on a class no element has is never tried, so it costs bytes (a few KB compressed), not time.
+`tests/startup_layout_cost_test.js` and `tests/test_css_rightmost_is.py` guard these (`python scripts/css_expand_is.py --write` fixes a new `:is()` rule). To find the next one, profile a reload with the CPU slowed and look for
+`Layout` / `UpdateLayoutTree` events whose stack starts in our code ("forced layout"): reading `scrollTop`,
+`offsetWidth` or `getBoundingClientRect()` straight after changing the page is the usual cause.
+
 ## Commands
 
 ```bash

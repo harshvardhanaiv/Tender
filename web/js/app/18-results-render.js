@@ -3,7 +3,14 @@ function renderRows() {
   if (typeof syncSearchUrl === "function") syncSearchUrl();
   if (typeof distanceFilterOn === "function" && distanceFilterOn()) tenderLocator.want(state.rows); // answers redraw the list, which asks for the next batch
   const wrap = document.querySelector(".table-wrap");
-  const scrollTop = wrap ? wrap.scrollTop : 0;
+  // Reading scrollTop makes the browser lay out the whole page there and then (~100-180 ms at start-up on a
+  // mid-range laptop, and renderRows runs several times before the first search). The list's own scroll
+  // listener says whether there is anything to keep, so an unscrolled list never pays for the read.
+  if (wrap && !wrap._tfScrollWatch && wrap.addEventListener) {
+    wrap._tfScrollWatch = true;
+    wrap.addEventListener("scroll", () => { wrap._tfScrolled = wrap.scrollTop > 0; }, { passive: true });
+  }
+  const scrollTop = wrap && wrap._tfScrolled ? wrap.scrollTop : 0;
 
   const tableEl = document.querySelector(".table");
   const cardsWrap = $("resultsCards");
@@ -138,7 +145,7 @@ function renderRows() {
     }
   }
 
-  if (wrap) wrap.scrollTop = scrollTop;
+  if (wrap && scrollTop) wrap.scrollTop = scrollTop;
   updateSortHeader();
   updateViewToggle();
   updateDetailsWatchlistButton();

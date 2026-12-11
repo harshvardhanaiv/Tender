@@ -204,9 +204,9 @@
   body.tf-shell .search-progress-actions .btn-pause-search { font-size: 12px; }
   body.tf-shell .search-progress-info { font-size: 12px; }
   body.tf-shell .table .td--deadline-raw { font-size: 12px; }
-  body.tf-shell :is(.dash-section__title { font-size: 12px; }
-  body.tf-shell :is(.match-group-header-content { font-size: 12px; }
-  body.tf-shell :is(.table { font-size: 12px; }
+  body.tf-shell .dash-section__title { font-size: 12px; }
+  body.tf-shell .match-group-header-content { font-size: 12px; }
+  body.tf-shell .table { font-size: 12px; }
   .ab-card__cat-pill { font-size: 12px !important; }
   .ab-card__file-pill { font-size: 12px !important; }
   .ab-card__profile-pill { font-size: 12px !important; }
@@ -232,7 +232,7 @@
   body.tf-shell .supplier-kpi-card > div:nth-child(1) { font-size: 12px !important; }
   body.tf-shell .supplier-kpi-card > div:nth-child(3) { font-size: 12px !important; }
   body.tf-shell .table thead th { font-size: 12px !important; }
-  body.tf-shell :is(.badge { font-size: 12px !important; }
+  body.tf-shell .badge { font-size: 12px !important; }
   [style*="font-size:9px"] { font-size: 12px !important; }
   [style*="font-size:10px"] { font-size: 12px !important; }
   [style*="font-size:10.5px"] { font-size: 12px !important; }
