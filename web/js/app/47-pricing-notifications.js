@@ -35,7 +35,6 @@ function openPricingModal() {
 }
 
 async function renderPricingModalContent() {
-  loadCreditHistory();
   const planGrid = $("pricingModalPlanGrid");
   const packGrid = $("pricingModalPackGrid");
   const balAmt = $("pricingModalBalanceAmt");
@@ -53,13 +52,6 @@ async function renderPricingModalContent() {
   const isPro = currentPlan === "advance" || currentPlan === "teams";
   const isStandard = currentPlan === "standard" || currentPlan === "solo";
   const currentPlanLabel = isPro ? "Teams" : (isStandard ? "Solo" : "Free");
-  if (balAmt) balAmt.textContent = state.creditBalance != null ? state.creditBalance.toLocaleString() : "—";
-  if (planName) planName.textContent = currentPlanLabel;
-  if (planBadge) {
-    planBadge.textContent = currentPlanLabel;
-    planBadge.className = `plan-badge ${isPro ? "plan-badge--pro" : (isStandard ? "plan-badge--standard" : "plan-badge--free")}`;
-  }
-
   if (btnPortal) {
     if (currentPlan !== "free") {
       btnPortal.style.display = "inline-flex";
@@ -72,6 +64,35 @@ async function renderPricingModalContent() {
       btnPortal.style.display = "none";
       btnPortal.classList.add("hidden");
     }
+  }
+
+  // Phase 3: in the built app React draws the whole body (frontend/src/screens/Billing.tsx); the code below is the
+  // fallback for the source pages or when the React part did not load.
+  const body = $("pricingModal")?.querySelector(".bl-body");
+  if (body && window.TFReact && typeof window.TFReact.mountBilling === "function") {
+    try {
+      await window.TFReact.mountBilling(body, {
+        account: {
+          balance: state.creditBalance != null ? Number(state.creditBalance) : null,
+          plan: currentPlan,
+          pendingChange: state.pendingChange || null,
+          periodEnd: state.periodEnd || "",
+          proposalCost: Number(state.creditCosts && state.creditCosts.proposal) || 0,
+        },
+        confirm: (msg, title, opts) => window.showConfirm(msg, title, opts),
+        alert: (msg) => window.showAlert(msg),
+        go: (url) => { window.location.href = url; },
+      });
+      return;
+    } catch (e) { console.warn("Billing: React part did not load, using the built-in screen", e); }
+  }
+  if (!body || !body.querySelector("#pricingModalPlanGrid")) return;
+  loadCreditHistory();
+  if (balAmt) balAmt.textContent = state.creditBalance != null ? state.creditBalance.toLocaleString() : "—";
+  if (planName) planName.textContent = currentPlanLabel;
+  if (planBadge) {
+    planBadge.textContent = currentPlanLabel;
+    planBadge.className = `plan-badge ${isPro ? "plan-badge--pro" : (isStandard ? "plan-badge--standard" : "plan-badge--free")}`;
   }
 
   // Fetch billing catalog if not cached

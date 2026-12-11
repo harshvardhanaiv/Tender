@@ -49,7 +49,7 @@ after(async () => { await browser?.close(); });
 
 const built = () => page.evaluate(() => !!document.querySelector('script[src^="/react/islands.js"]'));
 const noNewErrors = (from, what) => assert.deepEqual(errors.slice(from), [], `JavaScript errors while ${what}`);
-const closeDialogs = () => page.evaluate(() => document.querySelectorAll(".modal-overlay:not(.hidden) [id^=btnClose], .modal-overlay:not(.hidden) [aria-label=Close]").forEach((x) => { try { x.click(); } catch (e) { /* already closed */ } }));
+const closeDialogs = () => page.evaluate(() => document.querySelectorAll(".modal-overlay:not(.hidden) [id^=btnClose], .modal-overlay:not(.hidden) [aria-label=Close], .tm-ov .tm-x").forEach((x) => { try { x.click(); } catch (e) { /* already closed */ } }));
 
 test("the app opens with no JavaScript errors", async () => {
   assert.ok(await page.locator("#navSearch").count(), "sidebar is drawn");
@@ -90,7 +90,19 @@ test("Billing & credits shows the credit history", async () => {
       return !!el.querySelector("[data-react=credit-history]") || Object.keys(el).some((k) => k.startsWith("__reactContainer"));
     });
     assert.ok(drawnByReact, "in the built app React draws the credit history");
+    // Phase 3: the whole Billing & credits body is React's
+    assert.ok(await page.evaluate(() => !!document.querySelector("#pricingModal [data-react=billing]")), "React draws Billing & credits");
   }
+  // plans and packs are drawn, and choosing a pack changes the Buy button (nothing is bought)
+  await page.waitForFunction(() => document.querySelectorAll("#pricingModalPlanGrid .bl-plan").length > 0
+    && document.querySelectorAll("#pricingModalPackGrid .bl-pack").length > 0, null, { timeout: 15000 });
+  const packs = page.locator("#pricingModalPackGrid .bl-pack");
+  await packs.first().click();
+  assert.match(await packs.first().getAttribute("class"), /is-on/, "the clicked pack is chosen");
+  const credits = (await packs.first().locator(".bl-pack__n").textContent()).trim();
+  assert.match(await page.locator("#btnBuySelectedPack").textContent(), new RegExp(`Buy ${credits} credits for £`));
+  assert.equal(await page.locator("#btnBuySelectedPack").isDisabled(), false);
+  assert.match(await page.locator("#pricingModalBalanceAmt").textContent(), /^[\d,]+$|^—$/);
   // opened a second time it loads again (after a top-up the list must be fresh)
   await closeDialogs();
   await page.evaluate(() => document.getElementById("navBilling").click());
