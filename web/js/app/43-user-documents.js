@@ -390,6 +390,11 @@ function filterAndRenderUserDocuments() {
 }
 
 // Chips with counts beside the Documents list; the (hidden) select stays the source of truth for the filter.
+// v = {chips:[{value, label, count, on}]}
+function docChipsHtml(v) {
+  return v.chips.map((c) => `<button type="button" class="pg-chip${c.on ? " is-on" : ""}" data-value="${esc(c.value)}">${esc(c.label)} <span>${c.count}</span></button>`).join("");
+}
+
 function renderDocFilterChips() {
   const box = $("userDocsChips");
   const sel = $("userDocsCompanyFilter");
@@ -398,18 +403,15 @@ function renderDocFilterChips() {
   const countFor = (v) => v === "all" ? all.length
     : v === "global" ? all.filter(d => d.type !== "profile").length
     : all.filter(d => d.type === "profile" && String(d.profile_id) === v).length;
-  box.textContent = "";
-  [...sel.options].forEach((o) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "pg-chip" + (sel.value === o.value ? " is-on" : "");
-    const label = o.value === "all" ? "All" : o.textContent.replace(/^[^\w]+/, "").replace(/\s*\(Default\)$/, "");
-    b.append(label + " ");
-    const n = document.createElement("span");
-    n.textContent = String(countFor(o.value));
-    b.appendChild(n);
-    b.addEventListener("click", () => { sel.value = o.value; sel.dispatchEvent(new Event("change", { bubbles: true })); });
-    box.appendChild(b);
+  const v = { chips: [...sel.options].map((o) => ({
+    value: o.value,
+    label: o.value === "all" ? "All" : o.textContent.replace(/^[^\w]+/, "").replace(/\s*\(Default\)$/, ""),
+    count: countFor(o.value),
+    on: sel.value === o.value,
+  })) };
+  if (!window.TFDraw || !window.TFDraw("docChips", box, v)) box.innerHTML = docChipsHtml(v);
+  box.querySelectorAll("button.pg-chip").forEach((b, i) => {
+    b.addEventListener("click", () => { sel.value = v.chips[i].value; sel.dispatchEvent(new Event("change", { bubbles: true })); });
   });
 }
 
@@ -477,79 +479,80 @@ function docExpiryInfo(doc) {
   return { cls: "valid", label: "Valid", note: `Valid to ${mon}`, pct: Math.min(100, Math.max(12, Math.round(days / 365 * 100))), title: `Valid until ${when}` };
 }
 
+const DOC_FILE_SVG = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>`;
+
+// The Documents list as HTML from a plain model (React draws the same, see frontend/src/screens/Documents.tsx).
+// v = {others} when there is nothing to list, else {rows:[{id, filename, url, desc, dup, badge, exp:{cls,pct,note,title,label}}]}
+function userDocsListHtml(v) {
+  if (!v.rows) {
+    const n = v.others;
+    return n
+      ? `<div class="profile-doc-empty">No documents for this company. ${n} other document${n === 1 ? "" : "s"} ${n === 1 ? "is" : "are"} under <strong>All Documents</strong>.</div>`
+      : `<div class="profile-doc-empty">No documents uploaded yet. Add files to help tailor bid proposals. Files attached to Answer Bank answers stay with those answers and are not listed here.</div>`;
+  }
+  return v.rows.map((r) => `<div class="profile-doc-row dc-row">
+      <div class="dc-icon" aria-hidden="true">${DOC_FILE_SVG}</div>
+      <div class="dc-main">
+        <a class="profile-doc-row__name" href="${esc(r.url)}" target="_blank" title="Click to download">${esc(r.filename)}</a>
+        <div class="dc-desc">${esc(r.desc)} ${r.dup ? '<span class="dc-dup" title="This file is already listed above. Delete one copy.">Duplicate</span>' : ""}</div>
+      </div>
+      <span class="dc-badge">${esc(r.badge)}</span>
+      <div class="dc-expiry doc-dates-prompt" title="${esc(r.exp.title)}">
+        <div class="dc-bar"><i class="dc-bar--${esc(r.exp.cls)}" style="width:${Number(r.exp.pct) || 0}%"></i></div>
+        <span>${esc(r.exp.note)}</span>
+      </div>
+      <span class="dc-status dc-status--${esc(r.exp.cls)}">${esc(r.exp.label)}</span>
+      <div class="dc-actions">
+        <button type="button" class="btn-doc-edit-dates" title="Set issue and expiry dates">Dates</button>
+        <button type="button" class="profile-doc-row__preview" title="Preview document">View</button>
+        <a href="${esc(r.url)}" target="_blank" title="Download document">Download</a>
+        <button type="button" class="profile-doc-row__delete dc-del" data-id="${esc(r.id)}" title="Delete document">Delete</button>
+      </div>
+    </div>`).join("");
+}
+
 function renderUserDocuments(docs) {
   const list = $("profileDocsList");
   if (!list) return;
   renderDocExpiryAlertsBanner(state.userDocuments || docs, "userDocsAlertBanner");
+  let v;
   if (docs.length === 0) {
-    const others = (state.userDocuments || []).length;
-    list.innerHTML = others
-      ? `<div class="profile-doc-empty">No documents for this company. ${others} other document${others === 1 ? "" : "s"} ${others === 1 ? "is" : "are"} under <strong>All Documents</strong>.</div>`
-      : `<div class="profile-doc-empty">No documents uploaded yet. Add files to help tailor bid proposals. Files attached to Answer Bank answers stay with those answers and are not listed here.</div>`;
-    return;
+    v = { others: (state.userDocuments || []).length };
+  } else {
+    const dupIds = duplicateDocIds(docs);
+    v = { rows: docs.map((doc) => {
+      const isGlobal = !(doc.type === "profile" && doc.company_name);
+      return {
+        id: String(doc.id),
+        filename: doc.filename || "",
+        url: doc.type === "profile"
+          ? `/api/company-profiles/${doc.profile_id}/documents/${doc.id}/download`
+          : `/api/user-documents/${doc.id}/download`,
+        // Validity: how long is left on the document, shown as a bar plus a status pill
+        exp: docExpiryInfo(doc),
+        dup: dupIds.has(String(doc.id)),
+        desc: (isGlobal ? "Applies to all profiles" : "") + (doc.file_size ? `${isGlobal ? " · " : ""}${cpFormatBytes(doc.file_size)}` : ""),
+        badge: isGlobal ? "Global" : (doc.company_name || ""),
+      };
+    }) };
   }
+  if (!window.TFDraw || !window.TFDraw("userDocs", list, v)) list.innerHTML = userDocsListHtml(v);
+  if (!v.rows) return;
 
-  list.innerHTML = "";
-  const dupIds = duplicateDocIds(docs);
-  docs.forEach(doc => {
-    const row = document.createElement("div");
-    row.className = "profile-doc-row";
-
-    const isGlobal = !(doc.type === "profile" && doc.company_name);
-    const downloadUrl = doc.type === 'profile'
-      ? `/api/company-profiles/${doc.profile_id}/documents/${doc.id}/download`
-      : `/api/user-documents/${doc.id}/download`;
-
-    // Validity: how long is left on the document, shown as a bar plus a status pill
-    const exp = docExpiryInfo(doc);
-    const dupBadge = dupIds.has(String(doc.id))
-      ? '<span class="dc-dup" title="This file is already listed above. Delete one copy.">Duplicate</span>' : "";
-    const desc = (isGlobal ? "Applies to all profiles" : "") + (doc.file_size ? `${isGlobal ? " · " : ""}${cpFormatBytes(doc.file_size)}` : "");
-
-    row.className = "profile-doc-row dc-row";
-    row.innerHTML = `
-      <div class="dc-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg></div>
-      <div class="dc-main">
-        <a class="profile-doc-row__name" href="${downloadUrl}" target="_blank" title="Click to download">${esc(doc.filename)}</a>
-        <div class="dc-desc">${esc(desc)} ${dupBadge}</div>
-      </div>
-      <span class="dc-badge">${esc(isGlobal ? "Global" : doc.company_name)}</span>
-      <div class="dc-expiry doc-dates-prompt" title="${esc(exp.title)}">
-        <div class="dc-bar"><i class="dc-bar--${exp.cls}" style="width:${exp.pct}%"></i></div>
-        <span>${esc(exp.note)}</span>
-      </div>
-      <span class="dc-status dc-status--${exp.cls}">${esc(exp.label)}</span>
-      <div class="dc-actions">
-        <button type="button" class="btn-doc-edit-dates" title="Set issue and expiry dates">Dates</button>
-        <button type="button" class="profile-doc-row__preview" title="Preview document">View</button>
-        <a href="${downloadUrl}" target="_blank" title="Download document">Download</a>
-        <button type="button" class="profile-doc-row__delete dc-del" data-id="${doc.id}" title="Delete document">Delete</button>
-      </div>
-    `;
-
-    row.querySelector(".btn-doc-edit-dates").addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      openDocDatesModal(doc, doc.type, doc.profile_id);
-    });
-
-    row.querySelector(".doc-dates-prompt")?.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      openDocDatesModal(doc, doc.type, doc.profile_id);
-    });
-
-    row.querySelector(".profile-doc-row__preview").addEventListener("click", (e) => {
+  list.querySelectorAll(".dc-row").forEach((row, i) => {
+    const doc = docs[i];
+    if (!doc) return;
+    const dates = (e) => { e.preventDefault(); e.stopPropagation(); openDocDatesModal(doc, doc.type, doc.profile_id); };
+    row.querySelector(".btn-doc-edit-dates")?.addEventListener("click", dates);
+    row.querySelector(".doc-dates-prompt")?.addEventListener("click", dates);
+    row.querySelector(".profile-doc-row__preview")?.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
       previewUserDocument(doc.id, doc.profile_id, doc.filename);
     });
-
-    row.querySelector(".profile-doc-row__delete").addEventListener("click", () => {
+    row.querySelector(".profile-doc-row__delete")?.addEventListener("click", () => {
       deleteUserDocument(doc.id, doc.filename, doc.type, doc.profile_id);
     });
-
-    list.appendChild(row);
   });
 }
 
@@ -685,3 +688,7 @@ function profileBindUploadTriggers() {
   }
 }
 
+// The React screens arrive after the first draw: draw the Documents list again with them if it is open.
+window.addEventListener("tf:react-screens", () => {
+  if (state.userDocuments && $("profileDocsList")?.offsetParent) filterAndRenderUserDocuments();
+});
