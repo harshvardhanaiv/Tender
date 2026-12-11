@@ -157,28 +157,24 @@ function getAvailableCountries() {
   return [...map.values()];
 }
 
+// The flag picture for a country: a file under /flags, or flagcdn for the rest; "" when there is no country code.
+function flagSrc(code, countryName) {
+  if (!code) return "";
+  const flagCode = String(code).toLowerCase();
+  if (countryName === "England") return "/flags/england.svg";
+  if (countryName === "Scotland") return "/flags/scotland.svg";
+  if (countryName === "Wales") return "/flags/wales.svg";
+  if (countryName === "Northern Ireland") return "/flags/uk.svg";
+  const files = { ie: "ireland", gb: "uk", fr: "france", de: "germany", us: "usa", ca: "canada", in: "india", au: "australia",
+    sg: "singapore", nz: "nz" };
+  return files[flagCode] ? `/flags/${files[flagCode]}.svg` : `https://flagcdn.com/w20/${flagCode}.png`;
+}
+
+const FLAG_IMG_STYLE = "vertical-align: middle; margin-right: 6px; border-radius: 2px; box-shadow: 0 0 1px rgba(0,0,0,0.3); display: inline-block; object-fit: cover;";
+
 function getFlagImgHtml(code, countryName) {
   if (!code) return "🌐";
-  let flagCode = code.toLowerCase();
-  let flagPath = "/flags/uk.svg";
-
-  if (countryName === "England") flagPath = "/flags/england.svg";
-  else if (countryName === "Scotland") flagPath = "/flags/scotland.svg";
-  else if (countryName === "Wales") flagPath = "/flags/wales.svg";
-  else if (countryName === "Northern Ireland") flagPath = "/flags/uk.svg";
-  else if (flagCode === "ie") flagPath = "/flags/ireland.svg";
-  else if (flagCode === "gb") flagPath = "/flags/uk.svg";
-  else if (flagCode === "fr") flagPath = "/flags/france.svg";
-  else if (flagCode === "de") flagPath = "/flags/germany.svg";
-  else if (flagCode === "us") flagPath = "/flags/usa.svg";
-  else if (flagCode === "ca") flagPath = "/flags/canada.svg";
-  else if (flagCode === "in") flagPath = "/flags/india.svg";
-  else if (flagCode === "au") flagPath = "/flags/australia.svg";
-  else if (flagCode === "sg") flagPath = "/flags/singapore.svg";
-  else if (flagCode === "nz") flagPath = "/flags/nz.svg";
-  else flagPath = `https://flagcdn.com/w20/${flagCode}.png`;
-  
-  return `<img src="${flagPath}" width="20" height="12" alt="${esc(countryName)}" style="vertical-align: middle; margin-right: 6px; border-radius: 2px; box-shadow: 0 0 1px rgba(0,0,0,0.3); display: inline-block; object-fit: cover;">`;
+  return `<img src="${esc(flagSrc(code, countryName))}" width="20" height="12" alt="${esc(countryName)}" style="${FLAG_IMG_STYLE}">`;
 }
 
 function getPortalFlagImgHtml(p) {
@@ -242,6 +238,30 @@ function renderCountryBadges() {
   }
 }
 
+// My Profile → Countries & portals: one grid of country cards. v = {cards: [{name, isDefault, on, portals, flag: {src, alt} | null}]}.
+// Drawn by React (ProfileCountries in frontend/src/screens/Profile.tsx) when it has loaded; this is the same markup.
+function profileCountryCardsHtml(v) {
+  return (v.cards || []).map(c => `
+      <div class="profile-country-card ${c.on ? "active" : ""}" data-country="${esc(c.name)}">
+        <div class="profile-country-card__left">
+          <div class="profile-country-card__flag">${c.flag ? `<img src="${esc(c.flag.src)}" width="20" height="12" alt="${esc(c.flag.alt)}" style="${FLAG_IMG_STYLE}">` : "🌐"}</div>
+          <div class="profile-country-card__info">
+            <div class="profile-country-card__name-row">
+              <span class="profile-country-card__name">${esc(c.name)}</span>
+              ${c.isDefault ? `<span class="profile-country-card__tag">Default</span>` : `<span class="profile-country-card__tag profile-country-card__tag--beta">Beta</span>`}
+            </div>
+            <span class="profile-country-card__portals" title="${esc(c.portals)}">${esc(c.portals)}</span>
+          </div>
+        </div>
+        <div class="profile-country-card__toggle">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+        </div>
+      </div>
+    `).join("");
+}
+
 function renderProfileCountries() {
   const defaultContainer = $("profileDefaultCountriesList");
   const intlContainer = $("profileInternationalCountriesList");
@@ -258,46 +278,29 @@ function renderProfileCountries() {
 
   const available = getAvailableCountries();
   const defaultNames = DEFAULT_MANAGED_COUNTRIES;
-  const defaultList = available.filter(c => defaultNames.includes(c.name));
-  const intlList = available.filter(c => !defaultNames.includes(c.name));
 
-  const makeCardHtml = (c, isDefault) => {
-    const isSelected = _profileSelectedCountries.has(c.name);
-    const flagHtml = getFlagImgHtml(c.code, c.name);
-    const portals = PORTALS.filter(p => p.country === c.name);
-    let portalText = "";
+  const card = (c, isDefault) => {
+    let portals;
     if (c.name === "United Kingdom") {
-      portalText = "5 portals available · Find a Tender, Contracts Finder, PCS, Sell2Wales, eTenders NI";
+      portals = "5 portals available · Find a Tender, Contracts Finder, PCS, Sell2Wales, eTenders NI";
     } else if (c.name === "Ireland") {
-      portalText = "1 portal available · Ireland eTenders (Gov.ie)";
+      portals = "1 portal available · Ireland eTenders (Gov.ie)";
     } else {
-      const pLabels = portals.map(p => p.label.split("(")[0].trim()).join(", ");
-      portalText = `${c.portalCount} portal${c.portalCount > 1 ? "s" : ""} · ${pLabels}`;
+      const pLabels = PORTALS.filter(p => p.country === c.name).map(p => p.label.split("(")[0].trim()).join(", ");
+      portals = `${c.portalCount} portal${c.portalCount > 1 ? "s" : ""} · ${pLabels}`;
     }
-
-    return `
-      <div class="profile-country-card ${isSelected ? "active" : ""}" onclick="toggleProfileCountry('${esc(c.name)}')">
-        <div class="profile-country-card__left">
-          <div class="profile-country-card__flag">${flagHtml}</div>
-          <div class="profile-country-card__info">
-            <div class="profile-country-card__name-row">
-              <span class="profile-country-card__name">${esc(c.name)}</span>
-              ${isDefault ? `<span class="profile-country-card__tag">Default</span>` : `<span class="profile-country-card__tag profile-country-card__tag--beta">Beta</span>`}
-            </div>
-            <span class="profile-country-card__portals" title="${esc(portalText)}">${esc(portalText)}</span>
-          </div>
-        </div>
-        <div class="profile-country-card__toggle">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="20 6 9 17 4 12"></polyline>
-          </svg>
-        </div>
-      </div>
-    `;
+    return { name: c.name, isDefault, on: _profileSelectedCountries.has(c.name), portals,
+      flag: c.code ? { src: flagSrc(c.code, c.name), alt: c.name } : null };
   };
-
-  defaultContainer.innerHTML = defaultList.map(c => makeCardHtml(c, true)).join("");
-  intlContainer.innerHTML = intlList.map(c => makeCardHtml(c, false)).join("");
+  const draw = (el, v) => {
+    if (!window.TFDraw || !window.TFDraw("profileCountries", el, v)) el.innerHTML = profileCountryCardsHtml(v);
+    el.querySelectorAll(".profile-country-card").forEach((node, i) => {
+      const name = v.cards[i] && v.cards[i].name;
+      if (name) node.addEventListener("click", () => window.toggleProfileCountry(name));
+    });
+  };
+  draw(defaultContainer, { cards: available.filter(c => defaultNames.includes(c.name)).map(c => card(c, true)) });
+  draw(intlContainer, { cards: available.filter(c => !defaultNames.includes(c.name)).map(c => card(c, false)) });
 
   if (countBadge) {
     countBadge.textContent = `${_profileSelectedCountries.size} active`;
@@ -689,3 +692,8 @@ function initPortalPicker() {
   });
 }
 
+
+// The React screens arrive after the first draw: draw the country cards again with them if My Profile is open.
+window.addEventListener("tf:react-screens", () => {
+  if ($("profileModal") && !$("profileModal").classList.contains("hidden")) renderProfileCountries();
+});

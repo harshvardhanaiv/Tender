@@ -12,6 +12,7 @@ import { HistoryList, RecentViews } from "./History";
 import { KeyPeople } from "./KeyPeople";
 import { MessageCenter } from "./MessageCenter";
 import { PipelineBoard } from "./PipelineBoard";
+import { ProfileCountries } from "./Profile";
 import { TeamComments, TeamInvite, TeamMembers, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
 
 const roots = new WeakMap<Element, Root>();
@@ -56,6 +57,7 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   abList: (p) => <AnswerBankList key={++fresh} {...p} />,
   docChips: (p) => <DocChips key={++fresh} {...p} />,
   userDocs: (p) => <UserDocs key={++fresh} {...p} />,
+  profileCountries: (p) => <ProfileCountries key={++fresh} {...p} />,
   teamStart: (p) => <TeamStart key={++fresh} {...p} />,
   teamInvite: (p) => <TeamInvite key={++fresh} {...p} />,
   teamTabs: (p) => <TeamTabs key={++fresh} {...p} />,

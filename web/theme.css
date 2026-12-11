@@ -278,12 +278,15 @@ body.tf-rail-collapsed .tf-nav__pin { display: none; }
   border-radius: 3px;
 }
 .tf-main { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+/* the low-credit banner is fixed to the bottom of the window: while it shows, the pages and the main view end above it
+   (--tf-bottom-banner is its height, set in js/app/04-account-credits.js) so their Save bars and last rows stay clickable */
+body.tf-shell .tf-main { padding-bottom: var(--tf-bottom-banner, 0px); }
 .tf-main > .app-layout { flex: 1 1 0; min-height: 0; }
 
 /* ── Sections shown as pages beside the sidebar ───────────────────────── */
 body.tf-shell :is(#dashboardModal, #abModal, #supplierIntelligenceModal, #buyerIntelligenceModal, #cpModal,
   #userDocumentsModal, #historyModal, #profileModal, #pricingModal, #planningLeadsModal, #growthStudioModal, #fundingModal, #aivDashboardModal).modal-overlay {
-  inset: calc(var(--tf-head) + 3px) 0 0 var(--tf-rail) !important;
+  inset: calc(var(--tf-head) + 3px) 0 var(--tf-bottom-banner, 0px) var(--tf-rail) !important;
   z-index: 150 !important;
   padding: 0 !important;
   background: var(--paper) !important;
