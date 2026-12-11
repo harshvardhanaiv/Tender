@@ -45,3 +45,33 @@ cd e2e && npm test
 Settings: `BASE_URL` (default `http://localhost:8092`); `LEAFLET_DIR` serves the map library from a local folder for a
 machine without internet. The company test needs a test user with at least two company profiles and is skipped
 otherwise. Running the same tests without `FRONTEND_DIST=1` checks the source pages and the fallbacks.
+
+## With Docker (`docker compose up`)
+
+The app runs in Docker; the tests run on your computer (Node 18+), against `http://127.0.0.1:8092`.
+
+1. In your local `.env` (never `.env.production`), add:
+
+```
+ENABLE_AUTH_BYPASS=1
+FRONTEND_DIST=1
+```
+
+2. Build the frontend on your computer. `docker-compose.yml` mounts the project folder over `/app`, which hides the
+   copy built inside the image, so the app serves whatever `web_dist/` is in your folder:
+
+```bash
+cd frontend && npm ci && npm run build
+```
+
+3. Restart the app so it reads `.env` again (`restart` does not re-read it):
+
+```bash
+docker compose up -d --build
+```
+
+4. Check the test sign-in is on: http://127.0.0.1:8092/api/auth/bypass should sign you in, not give "Not Found".
+5. Run the tests: `cd e2e && npm test`.
+
+Afterwards remove the two lines from `.env` and run `docker compose up -d` again. Rebuild the frontend (step 2) after
+every pull, or the tests check an older build. Leaving `FRONTEND_DIST=1` out tests the source pages instead.
