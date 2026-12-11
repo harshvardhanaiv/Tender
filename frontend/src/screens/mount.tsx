@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { AnswerBankFileBadges, AnswerBankList, AnswerBankTabs } from "./AnswerBank";
 import { Billing, type BillingHost } from "./Billing";
-import { CompanyProfiles } from "./CompanyProfiles";
+import { CompanyLookupResults, CompanyProfiles } from "./CompanyProfiles";
 import { Connections } from "./Connections";
 import { CreditHistory } from "./CreditHistory";
 import { DocChips, UserDocs } from "./Documents";
@@ -53,6 +53,7 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   recentViews: (p) => <RecentViews key={++fresh} {...p} />,
   pipelineBoard: (p) => <PipelineBoard key={++fresh} {...p} />,
   cpProfiles: (p) => <CompanyProfiles key={++fresh} {...p} />,
+  cpChResults: (p) => <CompanyLookupResults key={++fresh} {...p} />,
   abTabs: (p) => <AnswerBankTabs key={++fresh} {...p} />,
   abList: (p) => <AnswerBankList key={++fresh} {...p} />,
   abFileBadges: (p) => <AnswerBankFileBadges key={++fresh} {...p} />,

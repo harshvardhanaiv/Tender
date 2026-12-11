@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CompanyProfiles } from "../src/screens/CompanyProfiles";
+import { CompanyLookupResults, CompanyProfiles } from "../src/screens/CompanyProfiles";
 import { fromAppJs } from "./appjs";
 import { sameHtml } from "./htmlsame";
 
@@ -27,4 +27,21 @@ test("the profiles list is drawn exactly as 35-company-profile-modal.js draws it
 
 test("nothing from the server is drawn as markup", () => {
   assert.ok(!renderToStaticMarkup(<CompanyProfiles profiles={profiles} />).includes("<img"));
+});
+
+const FORM = fromAppJs(["cpChResultsHtml"]);
+
+test("the company search results in step 1 are drawn exactly as 35-company-profile-modal.js draws them", () => {
+  const companies: any[] = [
+    { title: "ACME LTD", company_number: "01234567", status_text: "Active" },
+    { title: "O'Brien & Sons Limited", company_number: "NI000123" },
+    { title: evil, company_number: evil, status_text: evil, extra: { nested: "x" } },
+    {},
+  ];
+  for (const list of [companies, companies.slice(0, 1), []]) {
+    const v = { companies: list };
+    sameHtml(renderToStaticMarkup(<CompanyLookupResults {...v} />), FORM.cpChResultsHtml(v), `${list.length} companies`, { space: true });
+  }
+  const html = renderToStaticMarkup(<CompanyLookupResults companies={companies} />);
+  assert.ok(!html.includes("<img"));
 });
