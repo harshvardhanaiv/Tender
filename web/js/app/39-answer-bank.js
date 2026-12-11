@@ -155,24 +155,34 @@ function abSwitchToTemplateMode() {
   sel.focus();
 }
 
+// The attached documents under the upload zone. v = {files: [{name}]}. A plain function of its model, so the React
+// version (src/screens/AnswerBank.tsx) can be checked against it; abRenderFileBadges() wires the ✕ buttons by index.
+function abFileBadgesHtml(v) {
+  return (v.files || []).map(f => `
+    <div class="ab-file-badge-item" style="display: flex; align-items: center; justify-content: space-between; background: #eff6ff; border: 1px solid #bfdbfe; padding: 6px 10px; border-radius: 8px;">
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: #1d4ed8; min-width: 0; overflow: hidden;">
+        <span style="font-size: 14px;">📄</span>
+        <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${esc(f.name)}">${esc(f.name)}</span>
+      </div>
+      <button type="button" class="ab-file-badge-item__remove" style="background: none; border: none; color: #ef4444; cursor: pointer; font-size: 14px; font-weight: bold; padding: 0 4px; margin-left: 8px;" title="Remove file attachment">✕</button>
+    </div>
+  `).join("");
+}
+
 function abRenderFileBadges() {
   const badgeWrap = $("abFileBadgeWrap");
   if (!badgeWrap) return;
   if (!abState.currentFiles || abState.currentFiles.length === 0) {
     badgeWrap.style.display = "none";
-    badgeWrap.innerHTML = "";
+    if (!window.TFDraw || !window.TFDraw("abFileBadges", badgeWrap, { files: [] })) badgeWrap.innerHTML = "";
     return;
   }
   badgeWrap.style.display = "flex";
-  badgeWrap.innerHTML = abState.currentFiles.map((fileObj, idx) => `
-    <div class="ab-file-badge-item" style="display: flex; align-items: center; justify-content: space-between; background: #eff6ff; border: 1px solid #bfdbfe; padding: 6px 10px; border-radius: 8px;">
-      <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: #1d4ed8; min-width: 0; overflow: hidden;">
-        <span style="font-size: 14px;">📄</span>
-        <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${esc(fileObj.file_name)}">${esc(fileObj.file_name)}</span>
-      </div>
-      <button type="button" onclick="abRemoveFile(${idx})" style="background: none; border: none; color: #ef4444; cursor: pointer; font-size: 14px; font-weight: bold; padding: 0 4px; margin-left: 8px;" title="Remove file attachment">✕</button>
-    </div>
-  `).join("");
+  const v = { files: abState.currentFiles.map(f => ({ name: String(f.file_name || "") })) };
+  if (!window.TFDraw || !window.TFDraw("abFileBadges", badgeWrap, v)) badgeWrap.innerHTML = abFileBadgesHtml(v);
+  badgeWrap.querySelectorAll(".ab-file-badge-item__remove").forEach((btn, idx) => {
+    btn.addEventListener("click", () => window.abRemoveFile(idx));
+  });
 }
 
 window.abRemoveFile = function(index) {
@@ -1014,4 +1024,5 @@ function initAnswerBank() {
 // React's file arrived while the Answer Bank was open: draw it again with React (it looks the same)
 window.addEventListener("tf:react-screens", () => {
   if ($("abModal") && !$("abModal").classList.contains("hidden")) renderAnswerBank();
+  if ($("abEditorModal") && !$("abEditorModal").classList.contains("hidden")) abRenderFileBadges();
 });

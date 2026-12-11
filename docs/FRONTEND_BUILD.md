@@ -109,6 +109,7 @@ company move to React, the store becomes the owner and the event goes the other 
 | Answer Bank: category tabs and the list (answer cards, needs-attention strip, empty state, document checklist), Phase 3 step 7 | `src/screens/AnswerBank.tsx` | `abCatTabsHtml()` / `abListHtml()` in `js/app/39-answer-bank.js`, which loads the answers, filters them, builds the checklist model and wires the buttons after each draw. The add/edit form is still the old HTML |
 | Documents page: filter chips and the documents list (validity bar, status pill, actions, empty states), Phase 3 step 8 | `src/screens/Documents.tsx` | `docChipsHtml()` / `userDocsListHtml()` in `js/app/43-user-documents.js`, which loads the documents, filters them by company and wires Dates, View, Delete and the chips after each draw. Uploading and the preview/dates windows are still the old HTML |
 | My Profile: the country cards under Countries & portals, Phase 3 step 9 | `src/screens/Profile.tsx` | `profileCountryCardsHtml()` in `js/app/08-portals-countries.js`, which works out the cards and wires their clicks after each draw. The rest of My Profile (account, colour, AI and email settings) is fixed HTML in `index.html` filled in by the old code |
+| Answer Bank add/edit form: the attached documents under the upload zone, Phase 3 step 10 | `src/screens/AnswerBank.tsx` (`AnswerBankFileBadges`) | `abFileBadgesHtml()` in `js/app/39-answer-bank.js`; `abRenderFileBadges()` wires each ✕ by its place in the list. The rest of the form is fixed HTML in `index.html`; its three drop-down lists (category, company, question template) stay plain `<option>` lists filled by the old code, because other code sets and reads their values directly |
 | Pipeline board (alerts banner, tenders with no company, stats, deadlines / high-fit lists, stage columns and cards), Phase 3 step 6 | `src/screens/PipelineBoard.tsx` | `pipelineBoardHtml(m)` in `js/app/19-pipeline-dashboard.js`. `pipelineBoardModel()` reads the state (filters, pipeline, watchlist, deep alerts) into one plain model that both draw; the helpers it uses are split the same way (`deepAlertsBannerModel/View`, `deepAlertStripModel/View`, `deepProgressModel/View`, `pipelineNoCompanyModel/View`, `pipelineCompanySelectModel/View`). Drag and drop and the buttons are still wired by the old code after each draw. Saved grants keep their own board (`grants-board.js`) |
 
 To move the next screen: write it under `src/screens/`, add it to `DRAW` in `src/screens/mount.tsx`, and in the old
@@ -135,7 +136,7 @@ CSS classes of the version it replaces, so the page's CSS, translations (`data-i
 2. Connected apps: **done**; My Profile (country cards: **done**; the rest is fixed HTML)
 3. Company profiles (Key people, saved profiles list: **done**; the profile form next): owns the company store
 4. History: **done**
-5. Answer Bank (list and tabs: **done**; the form next), Documents (chips and list: **done**)
+5. Answer Bank (list, tabs and the form's attached documents: **done**; the rest of the form is fixed HTML), Documents (chips and list: **done**)
 6. Pipeline, Team, Messages: **done** (Team roles / Activity screens and Integrations still old)
 7. Buyer / Supplier intelligence, Planning leads, Funding, Growth Studio
 8. Tender search

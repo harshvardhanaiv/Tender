@@ -117,3 +117,29 @@ export function AnswerBankList(v: List) {
     </>
   );
 }
+
+// The add/edit form: the documents attached under the upload zone. Draws exactly the markup of abFileBadgesHtml();
+// abRenderFileBadges() wires each ✕ by its place in the list.
+const BADGE = { display: "flex", alignItems: "center", justifyContent: "space-between", background: "#eff6ff",
+  border: "1px solid #bfdbfe", padding: "6px 10px", borderRadius: "8px" } as const;
+const BADGE_L = { display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", fontWeight: 600, color: "#1d4ed8",
+  minWidth: 0, overflow: "hidden" } as const;
+const BADGE_N = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } as const;
+const BADGE_X = { background: "none", border: "none", color: "#ef4444", cursor: "pointer", fontSize: "14px",
+  fontWeight: "bold", padding: "0 4px", marginLeft: "8px" } as const;
+
+export function AnswerBankFileBadges({ files }: { files: { name: string }[] }) {
+  return (
+    <>
+      {(files || []).map((f, i) => (
+        <div key={i} className="ab-file-badge-item" style={BADGE}>
+          <div style={BADGE_L}>
+            <span style={{ fontSize: "14px" }}>📄</span>
+            <span style={BADGE_N} title={str(f.name)}>{str(f.name)}</span>
+          </div>
+          <button type="button" className="ab-file-badge-item__remove" style={BADGE_X} title="Remove file attachment">✕</button>
+        </div>
+      ))}
+    </>
+  );
+}
