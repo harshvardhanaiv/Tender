@@ -112,6 +112,16 @@
       "@media(max-width:820px){.tm-split{grid-template-columns:1fr;gap:16px}}" +
       ".tm-row--one{flex-wrap:nowrap}.tm-row--one .tm-in{flex:2 1 150px}.tm-row--one .tm-sel{flex:1 1 110px;width:auto}.tm-row--one .tm-btn{flex:none;white-space:nowrap}" +
       "@media(max-width:820px){.tm-row--one{flex-wrap:wrap}}" +
+      // as a page beside the sidebar (shell layout): fills the page area like History or Billing
+      "body.tf-shell .tm-ov.tm-page{inset:calc(var(--tf-head) + 3px) 0 0 var(--tf-rail);z-index:150;padding:0;background:var(--paper,#f8fafc);display:block;overflow:hidden}" +
+      "body.tf-shell .tm-ov.tm-page.hidden{display:none}" +
+      "body.tf-shell .tm-page .tm-box{width:100%;max-width:none;height:100%;max-height:none;min-height:0;border-radius:0;box-shadow:none;background:var(--paper,#f8fafc)}" +
+      "body.tf-shell .tm-page .tm-head{background:var(--panel,#fff)}" +
+      "body.tf-shell .tm-page .tm-tabs{background:var(--panel,#fff)}" +
+      "body.tf-shell .tm-page .tm-body{flex:1 1 auto;min-height:0;margin:12px 20px 16px;border:1px solid var(--line,#e2e8f0);border-radius:12px;background:var(--panel,#fff)}" +
+      "body.tf-shell .tm-page .tm-x,body.tf-shell .tm-page [data-close]{display:none}" +
+      "body.tf-shell .tm-page .tm-foot{background:var(--panel,#fff)}" +
+      "@media(max-width:819px){body.tf-shell .tm-ov.tm-page{left:0}body.tf-shell .tm-page .tm-body{margin:8px}}" +
       "@media(max-width:640px){.tm-body{padding:18px 16px}.tm-head{padding:16px}.tm-hero h3{font-size:21px}}";
     document.head.appendChild(s);
   }
@@ -119,8 +129,28 @@
   var ov = null;
   // The tab title follows the panel (UI test 9 Dec: Team kept "Pipeline · TenderFlow", Integrations "Tender search")
   var prevTitle = null;
+  // In the app's shell (sidebar layout) Team and Integrations open as pages beside the sidebar, like History or
+  // Billing: each has its own lasting element (#teamModal, #integrationsModal) that shell.js closes when another
+  // sidebar page opens. Elsewhere (no sidebar) they stay a window over the page.
+  function shellMode() { return !!(document.body && document.body.classList.contains("tf-shell")); }
+  function pageHost(title) {
+    var id = title === "Integrations" ? "integrationsModal" : "teamModal";
+    var el = document.getElementById(id);
+    if (!el) {
+      el = document.createElement("div");
+      el.id = id;
+      el.className = "tm-ov tm-page hidden";
+      document.body.appendChild(el);
+      document.dispatchEvent(new CustomEvent("tf:section-created", { detail: { id: id } }));
+    }
+    return el;
+  }
   function close() {
-    if (ov) { ov.remove(); ov = null; }
+    if (ov) {
+      if (ov.classList.contains("tm-page")) { ov.classList.add("hidden"); ov.innerHTML = ""; }
+      else ov.remove();
+      ov = null;
+    }
     document.removeEventListener("keydown", onKey);
     if (prevTitle !== null) {
       // The page behind may have closed meanwhile (Escape closes both): then the search page's title, not a stale one
@@ -135,13 +165,15 @@
     prevTitle = document.title;
     var en = (title === "Team workspace" ? "Team" : title) + " · TenderFlow";
     document.title = typeof window.localTitle === "function" ? window.localTitle(en, title === "Integrations" ? "nav_integrations" : "nav_team") : en;
-    ov = document.createElement("div"); ov.className = "tm-ov";
-    ov.innerHTML = '<div class="tm-box" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><div class="tm-head"><span class="tm-hicon">' + ICON.users + '</span><div class="tm-htext"><h2>' + esc(title) + '</h2><small>' + esc(sub || "") + '</small></div><button class="tm-x" type="button" aria-label="Close">×</button></div><div class="tm-tabs" hidden></div><div class="tm-body"></div><div class="tm-foot"><span class="tm-muted">Changes are saved as you make them.</span><button class="tm-btn" type="button" data-close>Close</button></div></div>';
+    if (shellMode()) ov = pageHost(title);
+    else { ov = document.createElement("div"); ov.className = "tm-ov"; }
+    var page = ov.classList.contains("tm-page");
+    ov.innerHTML = '<div class="tm-box"' + (page ? ' role="region"' : ' role="dialog" aria-modal="true"') + ' aria-label="'  + esc(title) + '"><div class="tm-head"><span class="tm-hicon">' + (title === "Integrations" ? ICON.calAdd : ICON.users) + '</span><div class="tm-htext"><h2>' + esc(title) + '</h2><small>' + esc(sub || "") + '</small></div><button class="tm-x" type="button" aria-label="Close">×</button></div><div class="tm-tabs" hidden></div><div class="tm-body"></div><div class="tm-foot"><span class="tm-muted">Changes are saved as you make them.</span><button class="tm-btn" type="button" data-close>Close</button></div></div>';
     ov.addEventListener("mousedown", function (e) { if (e.target === ov) close(); });
     ov.querySelector(".tm-x").addEventListener("click", close);
     ov.querySelector("[data-close]").addEventListener("click", close);
     document.addEventListener("keydown", onKey);
-    document.body.appendChild(ov);
+    if (page) ov.classList.remove("hidden"); else document.body.appendChild(ov);
     return ov;
   }
 
@@ -561,6 +593,9 @@
     var t = document.getElementById("btnTeam"), i = document.getElementById("btnIntegrations");
     if (t) t.addEventListener("click", openTeam);
     if (i) i.addEventListener("click", openIntegrations);
+    // shell.js closes these pages when another sidebar page opens
+    window.closeTeamPage = function () { if (ov && ov.id === "teamModal") close(); };
+    window.closeIntegrationsPage = function () { if (ov && ov.id === "integrationsModal") close(); };
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire); else wire();
 })(typeof window !== "undefined" ? window : globalThis);

@@ -723,7 +723,7 @@ const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|do
     function anyOpen() {
       // Team and Integrations (team.js) are ".tm-ov" overlays with their own title (re-test 9 Dec: closing the page
       // left behind reset their title to "Tender search")
-      return Boolean(document.querySelector(".modal-overlay:not(.hidden), .tm-ov"))
+      return Boolean(document.querySelector(".modal-overlay:not(.hidden), .tm-ov:not(.hidden)"))
         || SECTION_ROUTES.some((x) => { const m = document.getElementById(x.modal); return m && !m.classList.contains("hidden"); });
     }
     function settle() {
