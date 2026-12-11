@@ -4199,6 +4199,21 @@ def create_app() -> Flask:
         SEND_FILE_MAX_AGE_DEFAULT=3600,
     )
 
+    # app.js and styles.css are kept as numbered parts (web/js/app/, web/css/styles/; see web/joined-files.json).
+    # The production build joins them into web_dist/; in development they are joined here on each request.
+    if not STATIC_BUILT:
+        from tender_app import joined_files as _joined_files
+
+        def _serve_joined(name):
+            def view():
+                mimetype = "text/css" if name.endswith(".css") else "text/javascript"
+                return Response(_joined_files.joined_text(name), mimetype=mimetype)
+            return view
+
+        for _joined_name in _joined_files.joined_map():
+            app.add_url_rule("/" + _joined_name, endpoint="joined_" + _joined_name.replace(".", "_"),
+                             view_func=_serve_joined(_joined_name))
+
     # Add cache headers for static files so normal refreshes are instant.
     # Hard refresh (Ctrl+F5) intentionally bypasses this — that's expected browser behaviour.
     @app.after_request

@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from tender_app.joined_files import joined_text  # noqa: E402  (app.js is kept as parts in web/js/app/)
 from etenders_scraper.sources.registry import SOURCES, UK_IE_SOURCE_IDS  # noqa: E402
 
 
@@ -28,7 +29,7 @@ def _client_filter_ids() -> set[str]:
 
 
 def _region_portal_ids() -> dict[str, set[str]]:
-    text = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    text = joined_text("app.js")
     m = re.search(r"const REGION_PORTAL_IDS = \{(.*?)\};", text, re.S)
     assert m, "web/app.js no longer defines REGION_PORTAL_IDS"
     out = {}

@@ -11,6 +11,7 @@ os.environ.setdefault("ENABLE_SCHEDULERS", "0")
 os.environ.setdefault("ENABLE_EMAIL_SCHEDULER", "0")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from tender_app.joined_files import joined_text  # noqa: E402  (app.js is kept as parts in web/js/app/)
 
 import server  # noqa: E402
 from tender_app.db import get_db_connection  # noqa: E402
@@ -56,7 +57,7 @@ def test_history_lists_how_many_documents_a_run_read():
 
 
 def test_a_run_opened_from_history_shows_its_documents():
-    src = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    src = joined_text("app.js")
     start = src.index("async function loadHistoryItem(id)")
     branch = src[start:src.index('} else if (d.type === "deep")', start)]
     for call in ("loadAnalyseKept(_analyseRow)", "showAnalyseDocStatus(_analyseRow)", "state.uploadedFiles = []"):

@@ -1,0 +1,286 @@
+/* ── SUPPLIER INTELLIGENCE FEATURE STYLES ── */
+.supplier-item-card {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #e2e8f0);
+  background: var(--surface, #ffffff);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  margin-bottom: 5px;
+}
+.supplier-item-card:hover {
+  border-color: var(--primary, #2563eb);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.1);
+  transform: translateY(-1px);
+}
+.supplier-item-card.active {
+  border-color: var(--primary, #2563eb);
+  background: var(--primary-bg, #eff6ff);
+  box-shadow: 0 0 0 2px var(--primary-light, #bfdbfe);
+}
+
+/* The fast/approximate supplier search result is still being refined against buyer & tender
+   matches (see renderSupplierListData) -- rows can be replaced outright, so dim them and block
+   clicks rather than let one resolve against whatever ends up in that spot once it lands. */
+.supplier-list--refining .supplier-item-card {
+  pointer-events: none;
+  opacity: 0.55;
+}
+
+.supplier-kpi-card {
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 10px;
+  padding: 16px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.03);
+  position: relative;
+  overflow: hidden;
+}
+.supplier-kpi-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--primary, #2563eb);
+}
+.supplier-kpi-card--accent::before {
+  background: linear-gradient(90deg, #10b981, #059669);
+}
+.supplier-kpi-card--warning::before {
+  background: linear-gradient(90deg, #f59e0b, #d97706);
+}
+
+.badge-sme {
+  background: #dcfce7;
+  color: #166534;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.badge-vcse {
+  background: #f3e8ff;
+  color: #6b21a8;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.badge-non-sme {
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 12px;
+}
+.badge-proc-open {
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid #bfdbfe;
+}
+.badge-proc-direct {
+  background: #fffbeb;
+  color: #b45309;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid #fde68a;
+}
+
+.btn-pause-search:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+  background: var(--surface-2, #f1f5f9) !important;
+  color: var(--muted, #94a3b8) !important;
+  border-color: var(--border, #cbd5e1) !important;
+  box-shadow: none !important;
+}
+
+.btn-resume-search {
+  color: #2563eb;
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
+.btn-resume-search:hover:not(:disabled) {
+  background: #2563eb !important;
+  color: #ffffff !important;
+  border-color: #2563eb !important;
+}
+
+.btn-stop-search {
+  color: #dc2626;
+  border-color: #fca5a5;
+  background: #fff5f5;
+}
+
+.btn-stop-search:hover:not(:disabled) {
+  background: #dc2626 !important;
+  color: #ffffff !important;
+  border-color: #dc2626 !important;
+}
+
+/* ── Pagination Bar ────────────────────────────────────────── */
+.pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  gap: 12px;
+  padding: 10px 18px;
+  background: var(--surface-1, #ffffff);
+  border-top: 1px solid var(--border, #e2e8f0);
+  border-radius: 0 0 10px 10px;
+  font-size: 13px;
+  color: var(--muted, #64748b);
+}
+
+.pg-info {
+  font-size: 13.5px;
+  color: var(--text-secondary, #475569);
+}
+
+.pg-info strong {
+  color: var(--text-primary, #0f172a);
+  font-weight: 600;
+}
+
+.pg-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.pg-size-wrap, .pg-jump-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pg-label {
+  font-size: 12.5px;
+  color: var(--muted, #64748b);
+}
+
+.pg-select {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #cbd5e1);
+  background: var(--surface-1, #ffffff);
+  color: var(--text-primary, #0f172a);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+  transition: all 0.15s ease;
+}
+
+.pg-select:focus, .pg-select:hover {
+  border-color: var(--primary, #ec4899);
+}
+
+.pg-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pg-nav-btn {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #e2e8f0);
+  background: var(--surface-1, #ffffff);
+  color: var(--text-secondary, #475569);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.pg-nav-btn:hover:not(:disabled) {
+  background: var(--surface-2, #f1f5f9);
+  color: var(--primary, #ec4899);
+  border-color: var(--primary, #ec4899);
+}
+
+.pg-nav-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pg-numbers {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.pg-btn {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary, #475569);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pg-btn:hover:not(.pg-btn--active) {
+  background: var(--surface-2, #f1f5f9);
+  color: var(--primary, #ec4899);
+}
+
+.pg-btn--active {
+  background: var(--primary, #ec4899) !important;
+  color: #ffffff !important;
+  font-weight: 600;
+  box-shadow: 0 2px 6px rgba(236, 72, 153, 0.35);
+}
+
+.pg-dots {
+  padding: 0 4px;
+  color: var(--muted, #94a3b8);
+  font-weight: 600;
+}
+
+.pg-jump-input {
+  width: 50px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #cbd5e1);
+  background: var(--surface-1, #ffffff);
+  color: var(--text-primary, #0f172a);
+  font-size: 13px;
+  text-align: center;
+  font-weight: 500;
+  outline: none;
+}
+
+.pg-jump-input:focus {
+  border-color: var(--primary, #ec4899);
+}
+
+/* ─────────────────────────────────────────────────────────────────────────── */

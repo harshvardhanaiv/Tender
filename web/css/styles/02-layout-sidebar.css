@@ -1,0 +1,908 @@
+/* ── APP LAYOUT (Sidebar + Main) ──────────────────────────────────────────── */
+.app-layout {
+  display: flex;
+  align-items: stretch;
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+  overflow: hidden;
+  gap: 0;
+}
+
+/* ── FILTER SIDEBAR ───────────────────────────────────────────────────────── */
+:root {
+  --sidebar-w: 280px;
+  --sidebar-collapsed-w: 0px;
+}
+
+.filter-sidebar {
+  position: relative;
+  width: var(--sidebar-w);
+  min-width: var(--sidebar-w);
+  max-width: var(--sidebar-w);
+  background: var(--card);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  transition: width 0.25s cubic-bezier(0.4, 0, 0.2, 1),
+              min-width 0.25s cubic-bezier(0.4, 0, 0.2, 1),
+              max-width 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  flex-shrink: 0;
+  z-index: 10;
+}
+
+.filter-sidebar.sidebar--collapsed {
+  width: 0;
+  min-width: 0;
+  max-width: 0;
+  border-right: none;
+  overflow: visible !important;
+}
+
+/* Focus mode specific hiding */
+.filter-sidebar.focus-mode-hidden {
+  width: 0;
+  min-width: 0;
+  max-width: 0;
+  border-right: none;
+  overflow: visible !important;
+}
+
+.filter-sidebar.focus-mode-hidden .filter-sidebar__header,
+.filter-sidebar.focus-mode-hidden .filter-sidebar__body,
+.filter-sidebar.focus-mode-hidden .filter-sidebar__footer {
+  display: none !important;
+}
+
+.filter-sidebar__footer {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 10px 14px 12px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 20;
+  transition: opacity 0.2s;
+}
+
+.filter-sidebar__footer-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+}
+
+.sidebar-top-search-btn {
+  height: 28px !important;
+  padding: 0 10px !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  border-radius: 6px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+}
+
+.filter-sidebar.sidebar--collapsed .filter-sidebar__footer {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* By default, hide search row on main content topbar */
+.main-search-row {
+  display: none !important;
+}
+
+.filter-sidebar__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px 10px 14px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.filter-sidebar.sidebar--collapsed .filter-sidebar__header {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.filter-sidebar__title {
+  font-family: var(--font-display), sans-serif;
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+}
+
+.filter-sidebar__reset {
+  background: none;
+  border: none;
+  color: var(--primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+  transition: background 0.15s;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.filter-sidebar__reset:hover {
+  background: var(--primary-bg);
+}
+
+/* ── Focus Mode Header Actions & Toggle Button ────────────────────────────── */
+.filter-sidebar__header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.filter-sidebar__focus-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 3px 8px;
+  border-radius: 6px;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.filter-sidebar__focus-btn:hover {
+  background: var(--primary-bg);
+}
+
+.filter-sidebar__focus-btn.active,
+.filter-sidebar__focus-btn[aria-pressed="true"] {
+  background: rgba(37, 99, 235, 0.12);
+  border-color: rgba(37, 99, 235, 0.3);
+  color: var(--primary-2);
+  font-weight: 700;
+  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.08);
+}
+
+[data-theme="dark"] .filter-sidebar__focus-btn.active {
+  background: rgba(59, 130, 246, 0.2);
+  border-color: rgba(59, 130, 246, 0.4);
+  color: #60a5fa;
+}
+
+/* ── Horizontal Focus Pill Bar (Option A Pattern) ────────────────────────── */
+.focus-pill-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 14px;
+  margin-bottom: 14px;
+  box-shadow: var(--shadow-sm);
+  position: relative;
+  z-index: 100;
+}
+
+.focus-pill-bar.hidden {
+  display: none !important;
+}
+
+.focus-pill-bar__scroll {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.focus-pill-wrapper {
+  position: relative;
+}
+
+.focus-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.focus-pill-btn:hover {
+  background: var(--surface-3);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.focus-pill-btn.active,
+.focus-pill-btn[aria-expanded="true"] {
+  background: rgba(37, 99, 235, 0.1);
+  border-color: var(--primary);
+  color: var(--primary-2);
+  font-weight: 600;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+}
+
+[data-theme="dark"] .focus-pill-btn.active {
+  background: rgba(59, 130, 246, 0.2);
+  border-color: #60a5fa;
+  color: #60a5fa;
+}
+
+.focus-pill-btn .pill-chevron {
+  transition: transform 0.2s ease;
+}
+
+.focus-pill-btn[aria-expanded="true"] .pill-chevron {
+  transform: rotate(180deg);
+}
+
+/* Floating Popovers */
+.focus-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 320px;
+  max-width: 90vw;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  box-shadow: 0 12px 28px -4px rgba(0, 0, 0, 0.18), 0 4px 12px -2px rgba(0, 0, 0, 0.12);
+  z-index: 1000;
+  max-height: 480px;
+  overflow-y: auto;
+  animation: popoverFadeIn 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.focus-popover.hidden {
+  display: none !important;
+}
+
+@keyframes popoverFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.focus-popover .filter-sidebar__section {
+  padding-bottom: 0;
+  border-bottom: none;
+  margin-bottom: 0;
+}
+
+.focus-pill-bar__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.filter-sidebar__body {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px 14px 75px 14px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(15,23,42,0.15) transparent;
+  transition: opacity 0.2s;
+}
+.filter-sidebar.sidebar--collapsed .filter-sidebar__body {
+  opacity: 0;
+  pointer-events: none;
+}
+.filter-sidebar__body::-webkit-scrollbar {
+  width: 6px;
+}
+.filter-sidebar__body::-webkit-scrollbar-track {
+  background: transparent;
+}
+.filter-sidebar__body::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.12);
+  border-radius: 99px;
+  transition: background 0.15s ease;
+}
+.filter-sidebar__body:hover::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.25);
+}
+[data-theme="dark"] .filter-sidebar__body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.1);
+}
+[data-theme="dark"] .filter-sidebar__body:hover::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.filter-sidebar__section {
+  padding: 14px 14px 0 14px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 14px;
+}
+.filter-sidebar__section:last-child {
+  border-bottom: none;
+}
+
+.filter-sidebar__section-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: var(--muted);
+  margin-bottom: 8px;
+  text-transform: uppercase;
+}
+
+/* Sidebar: search input */
+.sidebar-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  height: 36px;
+  overflow: hidden;
+  min-width: 100%;
+}
+.q-hover-tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  max-width: 280px;
+  background: var(--popover-bg, #1e293b);
+  color: #ffffff;
+  padding: 5px 9px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: normal;
+  word-break: break-word;
+  z-index: 10000;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.22);
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+  line-height: 1.35;
+}
+.q-hover-tooltip.hidden {
+  display: none;
+}
+[data-theme="dark"] .q-hover-tooltip {
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+.sidebar-search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--muted);
+  flex-shrink: 0;
+  z-index: 1;
+}
+.sidebar-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 9px 8px 9px 32px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(37, 99, 235, 0.35);
+  border-right: none;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+  font-family: var(--font-sans);
+  outline: none;
+  resize: none; /* Prevent any resize behavior */
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.04), inset 0 1px 2px rgba(0, 0, 0, 0.05);
+  transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
+}
+.sidebar-search-input:focus {
+  border-color: var(--primary, #2563eb);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18), inset 0 1px 2px rgba(0, 0, 0, 0.05);
+  background: var(--card);
+  z-index: 1;
+}
+[data-theme="dark"] .sidebar-search-input {
+  background: var(--surface-3);
+}
+.sidebar-search-input.input--invalid {
+  border-color: #ef4444 !important;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.25) !important;
+  background: rgba(239, 68, 68, 0.05) !important;
+}
+
+.search-scope-divider {
+  width: 0.5px;
+  height: 20px;
+  background: var(--border, #cbd5e1);
+  align-self: center;
+  flex-shrink: 0;
+}
+
+.search-scope-segment {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  min-width: fit-content;
+  height: 100%;
+  border: 1.5px solid rgba(37, 99, 235, 0.35);
+  border-left: none;
+  border-top-right-radius: 10px;
+  border-bottom-right-radius: 10px;
+  background: var(--surface-2);
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.search-scope-segment:hover {
+  background: var(--surface-3);
+}
+
+.search-scope-text {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100px;
+}
+
+.search-scope-chevron {
+  color: var(--muted);
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.keyword-scope-select-hidden {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  width: 0;
+  height: 0;
+}
+
+/* Scope hint bar — appears below search box when a non-default scope is active */
+.scope-hint-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 4px 8px;
+  background: var(--surface-2, #f1f5f9);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--muted, #64748b);
+  line-height: 1.4;
+}
+
+.scope-hint-bar.hidden {
+  display: none;
+}
+
+.scope-hint-bar svg {
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
+/* When search input is focused, highlight the whole control */
+.sidebar-search-wrap:focus-within .sidebar-search-input,
+.sidebar-search-wrap:focus-within .search-scope-segment {
+  border-color: var(--primary, #2563eb);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+}
+
+.sidebar-search-wrap:focus-within .search-scope-segment {
+  background: var(--card);
+}
+
+[data-theme="dark"] .search-scope-segment {
+  background: var(--surface-3);
+}
+
+[data-theme="dark"] .sidebar-search-wrap:focus-within .search-scope-segment {
+  background: var(--surface-3);
+}
+
+/* Search button embedded at the end of the keyword box (tf-keyword only -- the plain sidebar
+   search box reuses .search-scope-segment too, and keeps its own right-side rounding). */
+.tf-keyword .search-scope-segment {
+  border-right: none;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.tf-keyword-search-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 14px;
+  height: 100%;
+  flex-shrink: 0;
+  white-space: nowrap;
+  margin-left: -1px;
+  border: 1.5px solid transparent;
+  border-top-right-radius: 10px;
+  border-bottom-right-radius: 10px;
+  background: var(--accent-grad);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tf-keyword-search-btn svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.tf-keyword-search-btn span {
+  line-height: 1;
+}
+
+.tf-keyword-search-btn:hover {
+  filter: brightness(1.08);
+}
+
+.tf-keyword-search-btn:active {
+  filter: brightness(0.96);
+}
+
+/* Mobile responsive: hide text, show icon only on very narrow screens */
+@media (max-width: 280px) {
+  .search-scope-text {
+    display: none;
+  }
+  .search-scope-segment {
+    padding: 0 8px;
+  }
+  .search-scope-segment::before {
+    content: "⚙";
+    font-size: 14px;
+  }
+}
+
+/* Search scope dropdown menu */
+.search-scope-dropdown {
+  position: absolute;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  z-index: 9999;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.search-scope-dropdown.show {
+  opacity: 1;
+  pointer-events: all;
+  transform: translateY(0);
+}
+
+.search-scope-dropdown-item {
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  transition: background-color 0.1s ease;
+  user-select: none;
+}
+
+.search-scope-dropdown-item:hover {
+  background: var(--surface-2);
+}
+
+.search-scope-dropdown-item.active {
+  background: var(--surface-2);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+[data-theme="dark"] .search-scope-dropdown {
+  background: var(--surface-3);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+
+[data-theme="dark"] .search-scope-dropdown-item:hover {
+  background: var(--surface-2);
+}
+
+[data-theme="dark"] .search-scope-dropdown-item.active {
+  background: var(--surface-2);
+}
+
+
+
+/* Sidebar: portal picker button */
+.sidebar-portal-btn {
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  font-family: var(--font-sans);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.sidebar-portal-btn:hover {
+  border-color: var(--primary);
+}
+[data-theme="dark"] .sidebar-portal-btn {
+  background: var(--surface-3);
+}
+
+/* Sidebar: selects */
+.sidebar-select {
+  width: 100%;
+  height: 32px;
+  padding: 4px 28px 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: var(--font-sans);
+  outline: none;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%2394a3b8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+.sidebar-select:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-bg);
+}
+[data-theme="dark"] .sidebar-select {
+  background-color: var(--surface-3);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%2364748b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+/* Sidebar: add profile btn */
+.sidebar-add-profile-btn {
+  margin-top: 8px;
+  width: 100%;
+  justify-content: center;
+  border: 1px dashed #cbd5e1 !important;
+  background: #ffffff !important;
+  color: #64748b !important;
+  font-weight: 500 !important;
+  font-size: 13px !important;
+  box-shadow: none !important;
+  border-radius: 8px !important;
+  padding: 8px 12px !important;
+}
+.sidebar-add-profile-btn:hover {
+  background: #f8fafc !important;
+  border-color: #94a3b8 !important;
+  color: #334155 !important;
+}
+
+/* Sidebar: hint text */
+.sidebar-hint {
+  font-size: 11.5px;
+  line-height: 1.5;
+  margin-top: 6px;
+}
+
+/* Sidebar: fit controls */
+.filter-sidebar__fit-controls {
+  margin-top: 10px;
+}
+.filter-sidebar__fit-controls .pills-container {
+  margin-bottom: 8px;
+}
+
+/* Sidebar: sort btn */
+.sidebar-sort-btn {
+  width: 100%;
+  justify-content: center;
+  height: 26px !important;
+  font-size: 11.5px !important;
+  padding: 0 10px !important;
+  border-radius: 6px !important;
+}
+
+/* Sidebar: clear link button */
+.btn-clear-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--primary);
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+.btn-clear-link:disabled {
+  opacity: 0.35;
+  cursor: default;
+  color: var(--muted);
+}
+.btn-clear-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+/* Sidebar: value inputs */
+.sidebar-value-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sidebar-value-input {
+  flex: 1;
+  padding: 8px 8px;
+  border-radius: 8px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+  font-family: var(--font-sans);
+  outline: none;
+  width: 0;
+  min-width: 0;
+  transition: border-color 0.15s;
+}
+.sidebar-value-input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-bg);
+}
+[data-theme="dark"] .sidebar-value-input {
+  background: var(--surface-3);
+}
+
+.sidebar-value-select {
+  flex: 1;
+  padding: 8px 6px;
+  border-radius: 8px;
+  border: 1.5px solid var(--border);
+  background-color: #ffffff;
+  color: var(--text);
+  font-size: 12.5px;
+  font-family: var(--font-sans);
+  outline: none;
+  width: 0;
+  min-width: 0;
+  cursor: pointer;
+  transition: border-color 0.15s;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%2394a3b8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  padding-right: 22px;
+}
+.sidebar-value-select:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-bg);
+}
+[data-theme="dark"] .sidebar-value-select {
+  background-color: var(--surface-2);
+  color: var(--text);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%2364748b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.sidebar-value-sep {
+  color: var(--muted);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+/* Sidebar: save search button */
+.sidebar-save-btn {
+  justify-content: center;
+  margin-bottom: 0 !important;
+  background: #0f172a !important;
+  color: #ffffff !important;
+  border: none !important;
+  font-weight: 600 !important;
+  border-radius: 6px !important;
+  padding: 0 8px !important;
+  font-size: 12.5px !important;
+  height: 34px !important;
+  transition: background 0.15s ease-in-out !important;
+  white-space: nowrap !important;
+}
+.sidebar-save-btn:hover {
+  background: #1e293b !important;
+}
+
+/* Sidebar: collapse toggle button (tab on boundary between sidebar & main content) */
+.filter-sidebar__collapse-btn {
+  position: fixed !important;
+  top: 50% !important;
+  left: 280px !important;
+  transform: translateY(-50%) !important;
+  width: 24px !important;
+  height: 56px !important;
+  background: var(--primary, #2563eb) !important;
+  color: #ffffff !important;
+  border: 1.5px solid var(--primary-hover, #1d4ed8) !important;
+  border-left: none !important;
+  border-radius: 0 10px 10px 0 !important;
+  box-shadow: 4px 0 14px var(--user-accent-glow, rgba(37, 99, 235, 0.4)) !important;
+  z-index: 1050 !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  pointer-events: auto !important;
+  cursor: pointer !important;
+  padding: 0 !important;
+  transition: left 0.25s cubic-bezier(0.4, 0, 0.2, 1), background 0.15s, width 0.15s !important;
+}
+
+.filter-sidebar__collapse-btn:hover {
+  background: var(--primary-hover, #1d4ed8) !important;
+  width: 26px !important;
+}
+
+/* When sidebar is collapsed or focus mode active, move button to screen left edge (left: 0) */
+.filter-sidebar.sidebar--collapsed ~ .filter-sidebar__collapse-btn,
+.filter-sidebar.focus-mode-hidden ~ .filter-sidebar__collapse-btn,
+body.focus-mode-active .filter-sidebar__collapse-btn {
+  left: 0 !important;
+}
+
+.sidebar-collapse-icon {
+  stroke: #ffffff !important;
+  stroke-width: 2.8px !important;
+  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.filter-sidebar.sidebar--collapsed ~ .filter-sidebar__collapse-btn .sidebar-collapse-icon,
+.filter-sidebar.focus-mode-hidden ~ .filter-sidebar__collapse-btn .sidebar-collapse-icon,
+body.focus-mode-active .filter-sidebar__collapse-btn .sidebar-collapse-icon {
+  transform: rotate(180deg) !important;
+}
+[data-theme="dark"] .filter-sidebar__collapse-btn {
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+

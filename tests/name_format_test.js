@@ -61,7 +61,7 @@ test("the pages load the formatter and the workspace and buyer cards use it", ()
   assert.ok(web("buyer-workspace.html").indexOf("/name-format.js") < web("buyer-workspace.html").indexOf("/buyer-workspace.js"));
   assert.ok(web("index.html").includes("/name-format.js"));
   assert.ok(/NameFormat\.display/.test(web("buyer-workspace.js")), "the workspace formats names");
-  assert.ok(/NameFormat\.display/.test(web("app.js")), "Buyer Intelligence formats names");
+  assert.ok(/NameFormat\.display/.test(require("../frontend/joined-files.cjs").readJoined("app.js")), "Buyer Intelligence formats names");
 });
 
 (async () => {

@@ -1,0 +1,341 @@
+function formatDocDateTime(dtStr) {
+  if (!dtStr || dtStr === "None" || dtStr === "Just now") return dtStr || "";
+  try {
+    const parts = dtStr.split(".");
+    const main = parts[0]; // "YYYY-MM-DD HH:MM:SS"
+    const timeParts = main.split(":");
+    if (timeParts.length >= 2) {
+      return timeParts[0] + ":" + timeParts[1]; // "YYYY-MM-DD HH:MM"
+    }
+    return main;
+  } catch (e) {
+    return dtStr;
+  }
+}
+
+async function deleteBidUserDocument(docId, filename, profileId = null) {
+  if (!await showConfirm(`Are you sure you want to permanently delete the document "${filename}"?`)) return;
+  try {
+    const url = profileId
+      ? `/api/company-profiles/${profileId}/documents/${docId}`
+      : `/api/user-documents/${docId}`;
+
+    const res = await fetch(url, {
+      method: "DELETE"
+    });
+    if (!res.ok) throw new Error("Delete failed");
+    const data = await res.json();
+    if (data.ok) {
+      await loadBidUserDocsChecklist();
+    } else {
+      await showAlert("Delete failed: " + data.error);
+    }
+  } catch (err) {
+    await showAlert("Error deleting document: " + err.message);
+  }
+}
+
+async function uploadCompanyDocToMyDocs(file, refreshChecklist = true) {
+  const profileId = $("bidCompanyProfileSelect")?.value || state.activeProfileId;
+  if (!profileId) {
+    await showAlert("Please select a Bidding Company Profile first.");
+    return null;
+  }
+
+  if (file.size > 500 * 1024 * 1024) {
+    await showAlert("File exceeds the 500MB size limit.");
+    return null;
+  }
+
+  const listContainer = $("bidCompanyFileList");
+  if (listContainer) {
+    listContainer.innerHTML = `<div class="file-chip" style="background:#f1f5f9; color:#475569;"><span class="fit-card__spinner" style="width:10px; height:10px; border-width:1.5px; margin-right:6px; display:inline-block; vertical-align:middle;"></span>Uploading ${esc(file.name)}…</div>`;
+  }
+
+  const formData = new FormData();
+  formData.append("file", file);
+
+  try {
+    const res = await fetch(`/api/company-profiles/${profileId}/documents`, {
+      method: "POST",
+      body: formData
+    });
+    if (!res.ok) {
+      const d = await res.json();
+      throw new Error(d.error || "Upload failed");
+    }
+    const data = await res.json();
+    if (data.ok && data.document) {
+      if (refreshChecklist) {
+        await loadBidUserDocsChecklist(data.document.id);
+      }
+      return data.document;
+    } else {
+      await showAlert("Upload failed: " + data.error);
+      return null;
+    }
+  } catch (err) {
+    await showAlert("Upload error: " + err.message);
+    return null;
+  } finally {
+    if (listContainer) {
+      listContainer.innerHTML = "";
+    }
+  }
+}
+
+async function handleBidCompanyDocUpload(e) {
+  if (e.target._isUploading) return;
+  const files = e.target.files;
+  if (!files || !files.length) return;
+
+  e.target._isUploading = true;
+  const uploadedIds = [];
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const doc = await uploadCompanyDocToMyDocs(files[i], false);
+      if (doc && doc.id) {
+        uploadedIds.push(doc.id);
+      }
+    }
+    await loadBidUserDocsChecklist(uploadedIds);
+  } finally {
+    e.target.value = "";
+    e.target._isUploading = false;
+  }
+}
+
+function saveSelectedBidDocIds() {
+  const profileId = $("bidCompanyProfileSelect")?.value || state.activeProfileId;
+  if (!profileId) return;
+  const checkboxes = document.querySelectorAll(".bid-user-doc-checkbox");
+  if (checkboxes.length === 0) return; // Do not overwrite with empty list if checkboxes are not rendered
+
+  const selected = [];
+  checkboxes.forEach(cb => {
+    if (cb.checked) selected.push(String(cb.dataset.id));
+  });
+  const key = `bid_doc_ids_${profileId}`;
+  lsSet(key, selected);
+  savePrefsToServer({ [key]: JSON.stringify(selected) }, true);
+}
+
+let _bidDocsChecklistReqId = 0;
+
+// The line under "Drop files or browse your documents" says how many documents the company has on file. It was fixed
+// text, "No documents on file for this profile yet.", even with the company's policies and certificates listed below it
+// (11 Dec).
+function bidCompanyDocsNoteText(n) {
+  return n > 0
+    ? `${n} document${n === 1 ? "" : "s"} on file for this company. Tick the ones to use below; they also count as evidence in the fit check.`
+    : "No documents on file for this company yet.";
+}
+function setBidCompanyDocsNote(n) {
+  const el = document.querySelector(".bid-dropzone--company .bid-dropzone__subtext");
+  if (el) el.textContent = bidCompanyDocsNoteText(n);
+}
+
+// The document ids to tick in the Bid Response Assistant: the remembered ones that still exist, else every document that is not past its
+// expiry date.
+function bidDocsToTick(docs, rememberedIds, today) {
+  const exists = new Set(docs.map(d => String(d.id)));
+  const kept = new Set([...rememberedIds].map(String).filter(id => exists.has(id)));
+  if (kept.size > 0) return kept;
+  const day = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  return new Set(docs.filter(d => {
+    if (!d.expiry_date) return true;
+    const exp = new Date(String(d.expiry_date).slice(0, 10) + "T00:00:00");
+    return isNaN(exp) || exp >= day;
+  }).map(d => String(d.id)));
+}
+
+async function loadBidUserDocsChecklist(checkDocId = null, clearSelections = false) {
+  const reqId = ++_bidDocsChecklistReqId;
+  if (typeof bptForgetCompanyDocs === "function" && _bptDocs.docs !== null) { bptForgetCompanyDocs(); if (typeof drawBidPlanTracker === "function") drawBidPlanTracker(); }
+  const container = $("bidUserDocsChecklistContainer");
+  const checklist = $("bidUserDocsChecklist");
+  if (!container || !checklist) return;
+
+  const profileId = $("bidCompanyProfileSelect")?.value || state.activeProfileId || (state.companyProfiles && state.companyProfiles[0] ? state.companyProfiles[0].id : null);
+  if (!profileId) {
+    container.classList.remove("hidden");
+    checklist.innerHTML = `
+      <div style="color:var(--muted); font-size:12.5px; padding:12px; text-align:center; border: 1px dashed var(--border); border-radius: 8px; background: var(--surface-2);">
+        ⚠️ Please select a Bidding Company Profile above to view, preview, or upload company-specific documents.
+      </div>
+    `;
+    return;
+  }
+
+  container.classList.add("hidden");
+
+  // Track existing checkbox states scoped by profileId
+  // Try to load from server-persisted preferences first, then fall back to localStorage
+  const savedKey = `bid_doc_ids_${profileId}`;
+  let savedDocIds = null;
+  const checkedIds = new Set();
+
+  if (!clearSelections) {
+    // Check if persisted preferences exist (from server via savePrefsToServer)
+    const serverPrefs = state.userPrefs && state.userPrefs[savedKey];
+    if (serverPrefs) {
+      try {
+        savedDocIds = typeof serverPrefs === 'string' ? JSON.parse(serverPrefs) : serverPrefs;
+      } catch (e) {
+        console.warn("Failed to parse server preferences:", e);
+      }
+    }
+    
+    // Fall back to localStorage if no server preferences or if empty/invalid
+    const localSaved = lsGet(savedKey, null);
+    if ((!savedDocIds || !Array.isArray(savedDocIds)) && localSaved && Array.isArray(localSaved)) {
+      savedDocIds = localSaved;
+    }
+  }
+
+  const hasSavedState = Array.isArray(savedDocIds);
+  if (hasSavedState && savedDocIds.length > 0) {
+    savedDocIds.forEach(id => checkedIds.add(String(id)));
+  }
+  if (Array.isArray(checkDocId)) {
+    checkDocId.forEach(id => checkedIds.add(String(id)));
+  } else if (checkDocId instanceof Set) {
+    checkDocId.forEach(id => checkedIds.add(String(id)));
+  } else if (checkDocId) {
+    checkedIds.add(String(checkDocId));
+  }
+
+  try {
+    const res = await fetch(`/api/company-profiles/${profileId}/documents`);
+    if (reqId !== _bidDocsChecklistReqId) return; // Superceded by a newer request
+    if (!res.ok) throw new Error("Failed to load documents");
+    const data = await res.json();
+    if (reqId !== _bidDocsChecklistReqId) return; // Superceded by a newer request
+
+    checklist.innerHTML = "";
+
+    if (data.ok && data.documents && data.documents.length > 0) {
+      container.classList.remove("hidden");
+
+      // Deduplicate documents by ID first (prevents database duplicates), then by filename + file_size
+      const uniqueDocs = [];
+      const seenIds = new Set();
+      const seenKeys = new Set();
+
+      data.documents.forEach(d => {
+        const idKey = String(d.id);
+        const nameKey = `${d.filename}_${d.file_size}`;
+        if (!seenIds.has(idKey) && !seenKeys.has(nameKey)) {
+          seenIds.add(idKey);
+          seenKeys.add(nameKey);
+          uniqueDocs.push(d);
+        }
+      });
+
+      // Nothing remembered for this profile (or only documents that have since been deleted): tick its current certificates, so the
+      // step does not say "0 documents attached" with four on file (re-test 3 DC3). A cleared selection stays cleared.
+      if (!clearSelections) {
+        const ticked = bidDocsToTick(uniqueDocs, checkedIds, new Date());
+        checkedIds.clear();
+        ticked.forEach(id => checkedIds.add(id));
+      }
+
+      uniqueDocs.forEach((doc, idx) => {
+        const isChecked = checkedIds.has(String(doc.id)) ? "checked" : "";
+        const item = document.createElement("div");
+        item.className = "bid-user-doc-item";
+
+        const docNum = idx + 1;
+        const metaParts = [];
+        if (doc.uploaded_at) {
+          metaParts.push(`Uploaded: ${formatDocDateTime(doc.uploaded_at)}`);
+        }
+        if (doc.issue_date) {
+          metaParts.push(`📅 Issued: ${formatDocDate(doc.issue_date)}`);
+        }
+        if (doc.expiry_date) {
+          metaParts.push(`⏳ Expires: ${formatDocDate(doc.expiry_date)}`);
+        }
+
+        const metaTextHtml = metaParts.length > 0
+          ? `<span class="bid-user-doc-meta-text">${metaParts.join('<span class="meta-dot"> • </span>')}</span>`
+          : '';
+        const expiryBadge = getExpiryBadgeHtml(doc.expiry_date);
+
+        item.innerHTML = `
+          <div class="bid-user-doc-main">
+            <div class="bid-user-doc-header">
+              <input type="checkbox" id="user-doc-${doc.id}" class="bid-user-doc-checkbox" data-id="${doc.id}" data-filename="${esc(doc.filename)}" ${isChecked} />
+              <label for="user-doc-${doc.id}" class="bid-user-doc-title-group" title="${esc(doc.filename)}">
+                <span class="bid-user-doc-icon">📄</span>
+                <span class="bid-user-doc-number">${docNum}.</span>
+                <span class="bid-user-doc-filename">${esc(doc.filename)}</span>
+                <span class="bid-user-doc-size">(${cpFormatBytes(doc.file_size)})</span>
+              </label>
+              <div class="bid-user-doc-actions">
+                <button type="button" class="btn-doc-action btn-doc-icon-btn btn-doc-dates" data-id="${doc.id}" title="Set Issue & Expiry Dates">📅</button>
+                <button type="button" class="btn-doc-action btn-doc-icon-btn btn-doc-preview" data-id="${doc.id}" title="Preview Document">👁️</button>
+                <a href="/api/company-profiles/${profileId}/documents/${doc.id}/download" target="_blank" class="btn-doc-action btn-doc-icon-btn btn-doc-download" title="Download Document">⬇️</a>
+                <button type="button" class="btn-doc-action btn-doc-icon-btn btn-doc-delete" data-id="${doc.id}" data-filename="${esc(doc.filename)}" title="Delete Document">🗑️</button>
+              </div>
+            </div>
+
+            <div class="bid-user-doc-subrow">
+              ${metaTextHtml}
+              ${expiryBadge ? `<span class="bid-user-doc-badge-wrap">${expiryBadge}</span>` : ''}
+            </div>
+          </div>
+        `;
+
+        item.querySelector(".btn-doc-dates").addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openDocDatesModal(doc, 'profile', profileId);
+        });
+
+        item.querySelector(".bid-user-doc-checkbox").addEventListener("change", () => {
+          saveSelectedBidDocIds();
+          updateBidStepSummary(2);
+          saveBidStepCheckStates();
+        });
+
+        item.querySelector(".btn-doc-preview").addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          previewUserDocument(doc.id, profileId, doc.filename);
+        });
+
+        item.querySelector(".btn-doc-delete").addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          deleteBidUserDocument(doc.id, doc.filename, profileId);
+        });
+
+        checklist.appendChild(item);
+      });
+      setBidCompanyDocsNote(uniqueDocs.length);
+    } else {
+      setBidCompanyDocsNote(0);
+      // Show empty state for selected profile
+      container.classList.remove("hidden");
+      checklist.innerHTML = `
+        <div style="color:var(--muted); font-size:12px; padding:12px; text-align:center; border: 1px dashed var(--border); border-radius: 8px;">
+          No documents found for this profile. Click "＋ Add Document" to upload files.
+        </div>
+      `;
+    }
+  } catch (err) {
+    console.error("Error loading user documents checklist:", err);
+    if (reqId === _bidDocsChecklistReqId) {
+      const note = document.querySelector(".bid-dropzone--company .bid-dropzone__subtext");
+      if (note) note.textContent = "The documents on file could not be listed just now.";
+    }
+  } finally {
+    if (reqId === _bidDocsChecklistReqId) {
+      state.bidUserDocsLoaded = true;
+      saveSelectedBidDocIds();
+      updateBidStepSummary(2);
+    }
+  }
+}
+

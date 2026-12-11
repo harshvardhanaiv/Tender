@@ -19,6 +19,9 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
+import { createRequire } from "node:module";
+
+const { joinedMap, readJoined } = createRequire(import.meta.url)("./joined-files.cjs");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(process.env.WEB_SRC || path.join(here, "..", "web"));
@@ -40,7 +43,15 @@ const hash = (buf) => createHash("sha256").update(buf).digest("hex").slice(0, 10
 async function main() {
   const t0 = Date.now();
   await fs.rm(OUT, { recursive: true, force: true });
-  const files = await walk(SRC);
+  // app.js and styles.css are kept as numbered parts (web/joined-files.json): the parts are joined into one file
+  // here, and the part folders and the list itself are not copied.
+  const joined = joinedMap(SRC);
+  const partDirs = Object.values(joined).map((d) => path.join(SRC, d) + path.sep);
+  const isPart = (f) => partDirs.some((d) => f.startsWith(d)) || path.relative(SRC, f) === "joined-files.json";
+  const files = [
+    ...(await walk(SRC)).filter((f) => !isPart(f)),
+    ...Object.keys(joined).map((name) => path.join(SRC, name)),
+  ];
   let before = 0, after = 0;
   const versions = new Map(); // "/app.js" -> hash
 
@@ -49,7 +60,7 @@ async function main() {
     const dest = path.join(OUT, rel);
     await fs.mkdir(path.dirname(dest), { recursive: true });
     const ext = path.extname(file).toLowerCase();
-    let data = await fs.readFile(file);
+    let data = joined[rel.split(path.sep).join("/")] ? Buffer.from(readJoined(rel, SRC), "utf8") : await fs.readFile(file);
     if ((ext === ".js" || ext === ".css") && !file.endsWith(".min.js") && !file.endsWith(".min.css")) {
       before += data.length;
       try {

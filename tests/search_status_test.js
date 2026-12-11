@@ -313,14 +313,14 @@ test("supplyChainLabel marks a contractor advertising a sub-contract, and never 
 
 test("both result renderers use the label instead of a Buyer intel link", () => {
   const fs = require("node:fs");
-  const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+  const app = require("../frontend/joined-files.cjs").readJoined("app.js");
   assert.ok((app.match(/SearchStatus\.supplyChainLabel/g) || []).length >= 2, "the table row and the card must both check the label");
   assert.ok(app.includes("btn-intel-badge--private"), "the private-opportunity badge is rendered");
 });
 
 test("the results header shows the count only: no 'Sample only' or 'How this adds up' line, the chip box hides when empty", () => {
   const fs = require("node:fs");
-  const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+  const app = require("../frontend/joined-files.cjs").readJoined("app.js");
   assert.ok(!app.includes("How this adds up"), "the reconciliation line is back on the page");
   assert.ok(!app.includes("headline.note"), "the sample note is back on the page");
   assert.ok(app.includes('wrap.classList.toggle("hidden", !chips)'), "the portal summary box must hide when it has no chips");
@@ -329,7 +329,7 @@ test("the results header shows the count only: no 'Sample only' or 'How this add
 
 test("the page header no longer builds its own 'sample' text from the row counts", () => {
   const fs = require("node:fs");
-  const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+  const app = require("../frontend/joined-files.cjs").readJoined("app.js");
   assert.ok(!app.includes("Showing sample of"), "app.js must not decide 'sample' from filtered vs loaded rows");
   assert.ok(app.includes("SearchStatus.resultsHeadline"), "the header must use SearchStatus.resultsHeadline");
 });

@@ -18,10 +18,10 @@ test("/api/health no longer lists portal ids and the page does not read them", (
   const i = server.indexOf("def api_health()");
   assert.ok(i > 0 && !server.slice(i, i + 700).includes("list(SOURCES.keys())"));
   assert.ok(server.slice(i, i + 700).includes('"sourceCount"'));
-  assert.ok(!/data\.sources/.test(read("web", "app.js").slice(read("web", "app.js").indexOf("async function checkServerHealth()"), read("web", "app.js").indexOf("checkServerHealth();"))));
+  assert.ok(!/data\.sources/.test(require("../frontend/joined-files.cjs").readJoined("app.js").slice(require("../frontend/joined-files.cjs").readJoined("app.js").indexOf("async function checkServerHealth()"), require("../frontend/joined-files.cjs").readJoined("app.js").indexOf("checkServerHealth();"))));
 });
 test("the Pipeline list panel and the alerts banner start collapsed on every visit", () => {
-  const app = read("web", "app.js");
+  const app = require("../frontend/joined-files.cjs").readJoined("app.js");
   assert.ok(app.includes("const _pipelineAccOpen = { all: false };"));
   assert.ok(app.includes('<details class="deep-alert-banner" id="deepAlertBanner"${_deepAlertsOpen ? " open" : ""}>'));
   assert.ok(app.includes("let _deepAlertsOpen = false;"));

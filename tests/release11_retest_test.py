@@ -5,6 +5,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+from tender_app.joined_files import joined_text  # noqa: E402  (app.js is kept as parts in web/js/app/)
 os.environ.setdefault("ENABLE_SCHEDULERS", "0")
 os.environ.setdefault("ENABLE_EMAIL_SCHEDULER", "0")
 
@@ -69,7 +70,7 @@ bid = {"itt_question_responses": [{"question_number": "1", "response": "Fees. " 
 ok(any(i["check"] == "prices_missing" for i in bw.qa_gate(bid)["issues"]), "empty rate / fee lines raise the prices warning")
 
 # 5. The answer plan says when no numbered questions were found.
-app = open(os.path.join(ROOT, "web", "app.js"), encoding="utf-8").read()
+app = joined_text("app.js")
 ok("We found no numbered questions - check the documents." in app, "the plan warns before credits are spent")
 
 # 6. More "N years" phrasings are tagged; a reworded repeat is dropped; links and prices are real.

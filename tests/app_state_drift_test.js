@@ -19,7 +19,7 @@ const vm = require("node:vm");
 
 const WEB = path.join(__dirname, "..", "web");
 const read = (name) => fs.readFileSync(path.join(WEB, name), "utf8").replace(/\r\n/g, "\n");
-const appSource = read("app.js");
+const appSource = require("../frontend/joined-files.cjs").readJoined("app.js");
 const appLines = appSource.split("\n");
 
 const tests = [];

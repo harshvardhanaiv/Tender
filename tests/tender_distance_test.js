@@ -6,7 +6,7 @@ const path = require("path");
 const D = require("../web/tender-distance.js");
 const S = require("../web/search-cache.js");
 const read = (f) => fs.readFileSync(path.join(__dirname, "..", "web", f), "utf8").replace(/\r\n/g, "\n");
-const app = read("app.js");
+const app = require("../frontend/joined-files.cjs").readJoined("app.js");
 
 const maldon = { lat: 51.7312, lon: 0.6773 };
 

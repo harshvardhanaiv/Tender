@@ -5,7 +5,7 @@ const assert = require("node:assert");
 const fs = require("fs");
 const path = require("path");
 const S = require("../web/search-cache.js");
-const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8").replace(/\r\n/g, "\n");
+const app = require("../frontend/joined-files.cjs").readJoined("app.js").replace(/\r\n/g, "\n");
 const cut = (name) => {
   const m = app.match(new RegExp("\\n(?:async )?function " + name + "\\([^]*?\\n}\\n"));
   assert.ok(m, `${name} not found`);
@@ -88,7 +88,7 @@ test("the Answer Bank opened from a bid shows the bidding company", () => {
 });
 
 test("a value range keeps notices with no stated value unless the box is unticked, and labels them", () => {
-  const app = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "app.js"), "utf8");
+  const app = require("../frontend/joined-files.cjs").readJoined("app.js");
   assert.match(app, /valueIncludeUnstated: true/, "ticked to begin with");
   assert.match(app, /if \(n === -1\) return state\.valueIncludeUnstated !== false;/);
   assert.match(app, /bits\.push\(valueUnstatedBadgeHtml\(\)\)/);

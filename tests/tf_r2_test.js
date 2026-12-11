@@ -9,7 +9,7 @@ const assert = require("node:assert");
 const fs = require("fs");
 const path = require("path");
 const S = require("../web/search-status.js");
-const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8").replace(/\r\n/g, "\n");
+const app = require("../frontend/joined-files.cjs").readJoined("app.js").replace(/\r\n/g, "\n");
 const cut = (name) => {
   const m = app.match(new RegExp("\\n(?:async )?function " + name + "\\([^]*?\\n}\\n"));
   assert.ok(m, `${name} not found`);

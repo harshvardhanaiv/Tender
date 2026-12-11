@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const appSrc = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8").replace(/\r\n/g, "\n");
+const appSrc = require("../frontend/joined-files.cjs").readJoined("app.js").replace(/\r\n/g, "\n");
 const lines = appSrc.split("\n");
 function cut(first) {
   const start = lines.findIndex((l) => l.startsWith(first));

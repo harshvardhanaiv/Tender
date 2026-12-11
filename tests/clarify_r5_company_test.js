@@ -1,7 +1,7 @@
 // N2/F4: a company chosen for a tender reads back as that company straight away (no reload needed).
 // Run: node tests/clarify_r5_company_test.js
 const fs = require("fs"), vm = require("vm"), path = require("path");
-const src = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+const src = require("../frontend/joined-files.cjs").readJoined("app.js");
 const grab = (name) => { const i = src.indexOf(`function ${name}(`); let d = 0, j = src.indexOf("{", i);
   for (let k = j; k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return src.slice(i, k + 1); } };
 const store = {}; const saved = [];

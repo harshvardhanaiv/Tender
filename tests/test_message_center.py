@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from tender_app.joined_files import joined_text  # noqa: E402  (app.js is kept as parts in web/js/app/)
 os.environ["ENABLE_EMAIL_SCHEDULER"] = "0"
 os.environ["ENABLE_SCHEDULERS"] = "0"
 os.environ["EMAIL_DRY_RUN"] = "1"
@@ -68,7 +69,7 @@ def test_page_wiring():
     i_custom, i_mc, i_cred = html.index('id="btnUploadCustomTender"'), html.index('id="btnMessageCenter"'), html.index('id="btnCredits"')
     assert i_custom < i_mc < i_cred, "Message center sits between Bid on custom tender and Credits"
     assert 'id="messageCenterPanel"' in html and "/message-center.js" in html and "/scoring-view.js" in html
-    app = read("web/app.js")
+    app = joined_text("app.js")
     assert "TFMessageCenter.open" in app and "bidplan:" in app
     assert "summaryScoringHtml(s, row)" in app and "ScoringView.section" in app
     assert "html: pre.html" in app and "options.html" in app

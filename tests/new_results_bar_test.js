@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const src = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8").replace(/\r\n/g, "\n");
+const src = require("../frontend/joined-files.cjs").readJoined("app.js").replace(/\r\n/g, "\n");
 const tests = [];
 const test = (n, f) => tests.push([n, f]);
 

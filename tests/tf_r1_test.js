@@ -9,7 +9,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const WEB = path.join(__dirname, "..", "web");
 const read = (n) => fs.readFileSync(path.join(WEB, n), "utf8").replace(/\r\n/g, "\n");
-const lines = read("app.js").split("\n");
+const lines = require("../frontend/joined-files.cjs").readJoined("app.js").split("\n");
 function cutFunction(name) {
   const start = lines.findIndex((l) => new RegExp(`^function ${name}\\(`).test(l));
   assert.ok(start >= 0, `app.js has no function ${name}()`);

@@ -6,6 +6,7 @@ import threading
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+from tender_app.joined_files import joined_text  # noqa: E402  (app.js is kept as parts in web/js/app/)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
 
@@ -57,7 +58,7 @@ def test_supplier_name_rule_sent_through_execute_has_no_question_mark():
 
 
 def test_page_titles_and_resume():
-    app = read("web/app.js")
+    app = joined_text("app.js")
     assert '"Saved searches · TenderFlow", modal: "savedSearchesModal"' in app
     assert "const late = SECTION_ROUTES.filter" in app
     assert 'state.searchPhase === "stopped" ? resumeSearch() : resumeSearchUI()' in app
@@ -99,7 +100,7 @@ def test_search_saves_and_translates_off_the_request():
 
 
 def test_page_fixes_for_credits_csrf_language_and_phone():
-    app = read("web/app.js")
+    app = joined_text("app.js")
     assert app.count("refreshCreditsSoon();") >= 3
     assert "if (!_csrfFresh) await _loadCsrf();" in app
     assert "loadingSources.every((id) => uncapped.has(id))" in app

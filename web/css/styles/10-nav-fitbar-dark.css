@@ -1,0 +1,763 @@
+/* topbar nav group */
+.topbar__nav { display: flex; align-items: center; gap: 8px; }
+.btn--dashboard {
+  border-color: rgba(99, 102, 241, 0.25);
+  color: #4f46e5;
+  background: rgba(99, 102, 241, 0.05);
+}
+.btn--dashboard:hover:not(:disabled) {
+  background: rgba(99, 102, 241, 0.12);
+  border-color: rgba(99, 102, 241, 0.55);
+}
+.btn--answer-bank {
+  border-color: rgba(20, 184, 166, 0.25);
+  color: #0d9488;
+  background: rgba(20, 184, 166, 0.05);
+}
+.btn--answer-bank:hover:not(:disabled) {
+  background: rgba(20, 184, 166, 0.12);
+  border-color: rgba(20, 184, 166, 0.55);
+}
+.btn--profile {
+  border-color: rgba(100, 116, 139, 0.25);
+  color: #475569;
+  background: rgba(100, 116, 139, 0.05);
+}
+.btn--profile:hover:not(:disabled) {
+  background: rgba(100, 116, 139, 0.12);
+  border-color: rgba(100, 116, 139, 0.55);
+}
+.btn--theme {
+  border-color: var(--border);
+  color: var(--muted);
+  background: var(--surface-2);
+  min-width: 36px;
+}
+[data-theme="dark"] .btn--dashboard {
+  border-color: rgba(129, 140, 248, 0.35);
+  color: #a5b4fc;
+  background: rgba(129, 140, 248, 0.1);
+}
+[data-theme="dark"] .btn--dashboard:hover:not(:disabled) {
+  background: rgba(129, 140, 248, 0.2);
+}
+[data-theme="dark"] .btn--answer-bank {
+  border-color: rgba(45, 212, 191, 0.35);
+  color: #2dd4bf;
+  background: rgba(45, 212, 191, 0.1);
+}
+[data-theme="dark"] .btn--answer-bank:hover:not(:disabled) {
+  background: rgba(45, 212, 191, 0.2);
+}
+[data-theme="dark"] .btn--profile {
+  border-color: rgba(148, 163, 184, 0.35);
+  color: #94a3b8;
+  background: rgba(148, 163, 184, 0.1);
+}
+[data-theme="dark"] .btn--profile:hover:not(:disabled) {
+  background: rgba(148, 163, 184, 0.2);
+}
+
+/* ── Bid modal layout ───────────────────────────────────────────────────── */
+.modal--bid {
+  max-width: 900px;
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+}
+
+.modal--bid .modal__header {
+  padding: 20px 24px;
+  background: linear-gradient(135deg, #1e3a8a 0%, #3b82f6 100%);
+  color: #ffffff;
+  border-bottom: none;
+}
+
+.modal--bid .modal__title {
+  color: #ffffff;
+  font-family: 'Outfit', sans-serif;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.modal--bid #btnCloseBidModal,
+.bid-modal-header__close {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 32px !important;
+  height: 32px !important;
+  border-radius: 8px !important;
+  background: var(--surface-2, #f1f5f9) !important;
+  border: 1px solid var(--border, #cbd5e1) !important;
+  color: var(--text, #334155) !important;
+  font-size: 16px !important;
+  font-weight: 700 !important;
+  cursor: pointer !important;
+  transition: all 0.2s ease !important;
+  margin-left: auto !important;
+  flex-shrink: 0 !important;
+}
+
+.modal--bid #btnCloseBidModal:hover,
+.bid-modal-header__close:hover {
+  background: #fee2e2 !important;
+  color: #dc2626 !important;
+  border-color: #fca5a5 !important;
+  transform: scale(1.08) !important;
+}
+
+.bid-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  background: var(--surface-2, #f8fafc);
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  margin: 20px 24px 12px 24px;
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+}
+
+.bid-setup__row {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  align-items: center;
+  width: 100%;
+}
+
+.bid-setup__row--between {
+  justify-content: space-between;
+}
+
+.bid-setup__field {
+  flex: 1;
+  min-width: 250px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.bid-setup__label {
+  margin-bottom: 0;
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--muted, #64748b);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.input--field {
+  height: 42px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1.5px solid #cbd5e1;
+  font-size: 14px;
+  background: #ffffff;
+  color: #0f172a;
+  transition: all 0.2s ease-in-out;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.input--field:focus {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
+  outline: none;
+}
+
+.btn--manage-profiles {
+  height: 42px;
+  border-radius: 10px;
+  font-weight: 600;
+  font-size: 13px;
+  padding: 0 16px;
+  border: 1.5px solid rgba(59, 130, 246, 0.3);
+  color: #2563eb;
+  background: rgba(59, 130, 246, 0.05);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: all 0.2s ease-in-out;
+  align-self: flex-end;
+  margin-bottom: 0;
+}
+
+/* Compact fitbar variant */
+.btn--xs.btn--manage-profiles {
+  height: 28px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 10px;
+  border-radius: 7px;
+  gap: 4px;
+  align-self: center;
+  white-space: nowrap;
+}
+
+.btn--manage-profiles:hover {
+  background: rgba(59, 130, 246, 0.1);
+  border-color: #2563eb;
+  transform: translateY(-1px);
+}
+
+.btn--manage-profiles:active {
+  transform: translateY(1px);
+}
+
+.bid-uploads {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 12px 24px;
+}
+
+.bid-uploads__split-row {
+  display: flex;
+  flex-direction: row;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  overflow: hidden;
+  min-height: 180px;
+  box-sizing: border-box;
+}
+
+[data-theme="dark"] .bid-uploads__split-row {
+  border-color: #334155;
+  background: #1e293b;
+}
+
+.bid-uploads__split-col {
+  flex: 1;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+
+.bid-uploads__split-col--text {
+  justify-content: flex-start;
+}
+
+.bid-uploads__col-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 8px;
+}
+
+[data-theme="dark"] .bid-uploads__col-label {
+  color: #64748b;
+}
+
+.bid-uploads__textarea {
+  width: 100%;
+  flex: 1;
+  border: none;
+  background: transparent;
+  resize: none;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #334155;
+  font-family: inherit;
+  outline: none;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+[data-theme="dark"] .bid-uploads__textarea {
+  color: #cbd5e1;
+}
+
+.bid-uploads__textarea::placeholder {
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .bid-uploads__textarea::placeholder {
+  color: #475569;
+}
+
+.bid-uploads__divider {
+  width: 1px;
+  background-color: #cbd5e1;
+  align-self: stretch;
+}
+
+[data-theme="dark"] .bid-uploads__divider {
+  background-color: #334155;
+}
+
+.bid-uploads__split-col--file {
+  padding: 0;
+}
+
+.bid-uploads__upload-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  padding: 16px;
+  box-sizing: border-box;
+  transition: background-color 0.2s ease, transform 0.1s ease;
+}
+
+.bid-uploads__upload-label:hover {
+  background-color: #fafbff;
+}
+
+[data-theme="dark"] .bid-uploads__upload-label:hover {
+  background-color: #1e293b;
+}
+
+.bid-uploads__upload-label.drag-over {
+  background-color: #f5f3ff !important;
+}
+
+[data-theme="dark"] .bid-uploads__upload-label.drag-over {
+  background-color: #2e1065 !important;
+}
+
+.bid-uploads__file-icon {
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bid-uploads__file-icon svg path {
+  stroke: #818cf8;
+  transition: stroke 0.2s ease;
+}
+
+.bid-uploads__upload-label:hover .bid-uploads__file-icon svg path {
+  stroke: #4f46e5;
+}
+
+.bid-uploads__upload-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #4f46e5;
+  margin-bottom: 4px;
+}
+
+.bid-uploads__upload-subtitle {
+  font-size: 12px;
+  font-weight: 500;
+  color: #64748b;
+  margin-bottom: 2px;
+}
+
+.bid-uploads__upload-formats {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-bottom: 12px;
+}
+
+.bid-uploads__browse-btn {
+  display: inline-block;
+  padding: 6px 20px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #6366f1;
+  background: #ffffff;
+  border: 1.5px dashed #818cf8;
+  border-radius: 20px;
+  transition: all 0.2s ease;
+}
+
+[data-theme="dark"] .bid-uploads__browse-btn {
+  background: #0f172a;
+  border-color: #4f46e5;
+  color: #818cf8;
+}
+
+.bid-uploads__upload-label:hover .bid-uploads__browse-btn {
+  background: #6366f1;
+  color: #ffffff;
+  border-style: solid;
+}
+
+/* Profile actions row (info ⓘ + Add Profile button) */
+.bid-setup__profile-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  align-self: flex-end;
+}
+
+/* Info circle button */
+.btn-info-circle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(100, 116, 139, 0.35);
+  background: rgba(100, 116, 139, 0.06);
+  color: #64748b;
+  cursor: pointer;
+  transition: all 0.2s;
+  padding: 0;
+  position: relative;
+}
+
+.btn-info-circle:hover {
+  background: rgba(59, 130, 246, 0.1);
+  border-color: #3b82f6;
+  color: #2563eb;
+  transform: scale(1.1);
+}
+
+/* Info tooltip */
+.bid-setup__info-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.btn-info-tooltip {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + 10px);
+  right: 0;
+  width: 240px;
+  background: #1e293b;
+  color: #f1f5f9;
+  font-size: 12px;
+  line-height: 1.55;
+  padding: 10px 13px;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+  z-index: 200;
+  pointer-events: none;
+}
+
+.btn-info-tooltip::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  right: 10px;
+  border: 6px solid transparent;
+  border-top-color: #1e293b;
+}
+
+.bid-setup__info-wrap:hover .btn-info-tooltip,
+.btn-info-circle:focus + .btn-info-tooltip {
+  display: block;
+}
+
+/* CV / case study upload inside profile card */
+.bid-setup__cv-upload {
+  border-top: 1px dashed rgba(99, 102, 241, 0.25);
+  padding-top: 14px;
+  margin-top: 2px;
+}
+
+.upload-label--inline {
+  min-height: 72px;
+  flex-direction: row;
+  text-align: left;
+  padding: 14px 18px;
+  gap: 14px;
+  border-radius: 10px;
+}
+
+.upload-label--inline .upload-icon--sm {
+  font-size: 22px;
+  margin-bottom: 0;
+  flex-shrink: 0;
+}
+
+[data-theme="dark"] .bid-setup__cv-upload {
+  border-top-color: rgba(99, 102, 241, 0.18);
+}
+
+[data-theme="dark"] .btn-info-circle {
+  border-color: rgba(148, 163, 184, 0.35);
+  background: rgba(148, 163, 184, 0.08);
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .btn-info-circle:hover {
+  background: rgba(96, 165, 250, 0.15);
+  border-color: #60a5fa;
+  color: #60a5fa;
+}
+
+
+.upload-label--compact {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px 20px;
+  border: 2px dashed rgba(13, 148, 136, 0.25);
+  background: rgba(13, 148, 136, 0.02);
+  color: #0f766e;
+  border-radius: 14px;
+  cursor: pointer;
+  transition: all 0.2s ease-in-out;
+  min-height: 120px;
+  box-sizing: border-box;
+}
+
+.upload-label--compact:hover {
+  border-color: #0d9488;
+  background: rgba(13, 148, 136, 0.06);
+  transform: translateY(-2px);
+  box-shadow: 0 10px 15px -3px rgba(13, 148, 136, 0.05);
+}
+
+.upload-label--company {
+  border-color: rgba(99, 102, 241, 0.25);
+  background: rgba(99, 102, 241, 0.02);
+  color: #4f46e5;
+}
+
+.upload-label--company:hover {
+  border-color: #6366f1;
+  background: rgba(99, 102, 241, 0.06);
+  box-shadow: 0 10px 15px -3px rgba(99, 102, 241, 0.05);
+}
+
+.upload-icon--sm {
+  font-size: 28px;
+  margin-bottom: 8px;
+  display: inline-block;
+  transition: transform 0.2s ease;
+}
+
+.upload-label--compact:hover .upload-icon--sm {
+  transform: scale(1.15) translateY(-2px);
+}
+
+.upload-label__text {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.upload-label__text strong {
+  font-weight: 700;
+}
+
+.bid-actions-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 12px 0 0 0;
+  padding: 18px 24px;
+  background: #ffffff;
+  border-top: 1px solid var(--border);
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.bid-actions-row__left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.bid-actions-row__hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted, #64748b);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bid-actions-row__hint::before {
+  content: "ℹ️";
+  font-size: 14px;
+}
+
+.btn--answer-bank-inline {
+  height: 38px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 8px;
+  border: 1.5px solid rgba(13, 148, 136, 0.3);
+  color: #0d9488;
+  background: rgba(13, 148, 136, 0.05);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  padding: 0 14px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn--answer-bank-inline:hover {
+  background: rgba(13, 148, 136, 0.1);
+  border-color: #0d9488;
+  transform: translateY(-1px);
+}
+
+.ab-count-badge {
+  display: none;
+  background: #0d9488;
+  color: #ffffff;
+  border-radius: 99px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.ab-count-badge--visible {
+  display: inline-block;
+}
+
+.btn--run-bid {
+  width: auto;
+  padding: 10px 24px;
+  font-weight: 700;
+  font-size: 14px;
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  color: #ffffff;
+  border: none;
+  border-radius: 10px;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.3);
+  cursor: pointer;
+  transition: all 0.2s ease-in-out;
+}
+
+.btn--run-bid:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 20px rgba(37, 99, 235, 0.45);
+  filter: brightness(1.05);
+}
+
+.btn--run-bid:active {
+  transform: translateY(1px);
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3);
+}
+
+.modal--bid .modal-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 24px;
+  border: 1.5px dashed var(--border);
+  border-radius: 14px;
+  margin: 12px 24px 24px 24px;
+  background: var(--surface-2, #f8fafc);
+  color: var(--muted, #64748b);
+  font-size: 13px;
+  text-align: center;
+  gap: 10px;
+}
+
+.modal--bid .modal-placeholder::before {
+  content: "📝";
+  font-size: 32px;
+  margin-bottom: 4px;
+  opacity: 0.8;
+}
+
+.modal--bid .file-chip {
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  transition: all 0.2s;
+}
+
+.modal--bid .file-chip:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+/* Dark mode enhancements */
+[data-theme="dark"] .modal--bid .modal__header {
+  background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="dark"] .bid-setup {
+  background: #1e293b;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="dark"] .input--field {
+  background: #0f172a;
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #f1f5f9;
+}
+
+[data-theme="dark"] .input--field:focus {
+  border-color: #3b82f6;
+}
+
+[data-theme="dark"] .btn--manage-profiles {
+  background: rgba(59, 130, 246, 0.1);
+  border-color: rgba(59, 130, 246, 0.4);
+  color: #60a5fa;
+}
+
+[data-theme="dark"] .btn--manage-profiles:hover {
+  background: rgba(59, 130, 246, 0.2);
+  border-color: #60a5fa;
+}
+
+[data-theme="dark"] .upload-label--compact {
+  background: rgba(15, 23, 42, 0.3);
+  border-color: rgba(13, 148, 136, 0.3);
+  color: #2dd4bf;
+}
+
+[data-theme="dark"] .upload-label--compact:hover {
+  background: rgba(13, 148, 136, 0.08);
+  border-color: #2dd4bf;
+}
+
+[data-theme="dark"] .upload-label--company {
+  border-color: rgba(99, 102, 241, 0.3);
+  background: rgba(15, 23, 42, 0.3);
+  color: #818cf8;
+}
+
+[data-theme="dark"] .upload-label--company:hover {
+  background: rgba(99, 102, 241, 0.08);
+  border-color: #818cf8;
+}
+
+[data-theme="dark"] .bid-actions-row {
+  background: #1e293b;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="dark"] .modal--bid .file-chip {
+  background: #334155;
+  color: #f1f5f9;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+[data-theme="dark"] .modal--bid .file-chip:hover {
+  background: #475569;
+}
+

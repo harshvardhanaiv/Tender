@@ -1,0 +1,1271 @@
+// ── Bid Application Response Assistant ─────────────────────────────────────
+
+let _bidRow = null;
+let _lastProposal = null;
+let _bidFitDecision = null; // the fit check shown in the pre-generation box: the draft reuses it so there is one score
+
+function openBidModal(row) {
+  const rkey = rowKey(row);
+  const existing = state.tasks.find(t => t.id === "proposal-" + rkey);
+  if (existing) {
+    viewTask(existing.id);
+    return;
+  }
+  _bidRow = row;
+  _lastProposal = null;
+  loadTenderWork(row);
+  // (the company chosen for this tender before is restored below)
+  // Opening another tender must not show the last tender's Answer plan, learned style or Bid plan questions.
+  _lastStyleData = null;
+  _willUseData = null;
+  _lastBidPlanQuestions = [];
+  _methodologyData = null;
+  _activeMethodologyStyle = null;
+  _activeVisualStyle = 'corporate';
+  _ganttPhases = [];
+  _ganttUnit = 'weeks';
+  _ganttSvgStr = '';
+  state.bidUploadedFiles = [];
+  state.bidCompanyFiles = [];
+  state.resolvedPlaceholders = {};
+
+  $("bidModalTitle").textContent = "Bid Application Response Assistant";
+  const subheader = $("bidModalSubheader");
+  if (subheader) subheader.textContent = "All checked points below will be included to generate your bid response";
+  const hint = $("bidModalHint");
+  if (hint) hint.textContent = "Tender documents will be fetched automatically from the portal.";
+
+  const btnRun = $("btnRunBidAssistant");
+  if (btnRun) {
+    btnRun.disabled = false;
+    btnRun.textContent = "📝 Generate Bid Response";
+    btnRun.classList.remove("hidden");
+  }
+  $("btnReRunBidAssistant")?.classList.add("hidden");
+  // bidCompanyName removed — company name comes from selected profile
+  const filesInput = $("bidTenderFiles");
+  if (filesInput) filesInput.value = "";
+  const bidTenderText = $("bidTenderText");
+  if (bidTenderText) bidTenderText.value = "";
+  const fileList = $("bidFileList");
+  if (fileList) fileList.innerHTML = "";
+
+  const companyFilesInput = $("bidCompanyFiles");
+  if (companyFilesInput) companyFilesInput.value = "";
+  const companyFileList = $("bidCompanyFileList");
+  if (companyFileList) companyFileList.innerHTML = "";
+  // The buyer documents kept for this tender (8 Dec: opened from Pipeline after logging in again, Bid response showed none)
+  if (typeof window.loadBidSupportingDocs === "function") window.loadBidSupportingDocs();
+
+  setBidProfile(rememberedBidProfile(rkey) || state.activeProfileId);
+  showBidClarificationAnswers(row);
+  loadCompanyProfiles();
+
+  // Ensure all steps start collapsed (no persisted expand state)
+  collapseAllBidSteps();
+  
+  // Reload server preferences before loading document checklist and step check states
+  loadPrefsFromServer().then(() => {
+    loadBidStepCheckStates();
+    applyPastBidPrefs();
+    restoreBidPanels();
+    refreshWillUse();
+    loadBidUserDocsChecklist();
+    loadBidWinningBids();
+  });
+
+  $("bidModalBody").innerHTML = renderBidModalPlaceholder();
+  $("bidModal").classList.remove("hidden");
+  try { loadBrandKit(); } catch (e) { /* optional */ }
+
+  // Restore saved proposal from DB if available
+  fetch(`/api/proposals/latest?tender_key=${encodeURIComponent(rkey)}`)
+    .then(r => r.json())
+    .then(data => {
+      if (!(data && data.ok && data.proposal) && _bidRow && rowKey(_bidRow) === rkey) askBiddingCompany(row);
+      if (data && data.ok && data.proposal && _bidRow && rowKey(_bidRow) === rkey) {
+        _lastProposal = data.proposal;
+        rememberDeadlineZone(_bidRow, _lastProposal);
+        if (data.proposal.methodology) _methodologyData = data.proposal.methodology;
+        if (data.proposal.gantt) {
+          _ganttPhases = data.proposal.gantt.phases || [];
+          _ganttUnit = data.proposal.gantt.unit || 'weeks';
+        }
+        showProposalResultInModal({ id: "proposal-" + rkey, row: row, proposal: data.proposal });
+        // The draft exists and is paid for: offer "Re-run", not "Generate", and bring it into view.
+        $("btnRunBidAssistant")?.classList.add("hidden");
+        $("btnReRunBidAssistant")?.classList.remove("hidden");
+        $("bidModalBody").scrollIntoView({ block: "start" });
+        _showToast("Your saved draft is shown below.", "success");
+      }
+    })
+    .catch(err => { console.warn("Could not load saved proposal:", err); if (_bidRow && rowKey(_bidRow) === rkey) askBiddingCompany(row); });
+}
+
+// D1 (client re-test 4 Dec): the client's original problem was a bid made as the default company without noticing. With
+// more than one company, the first time a tender is opened for a bid the page asks which company is bidding; the answer is
+// remembered for that tender, so it is asked once.
+// TF-R4: two profiles with the same name in different capitals ("Positive Contractors Ltd" / "POSITIVE CONTRACTORS LTD")
+// are one company in the lists: the one in use (keepIds), else the default, else the one with the most answers and
+// documents. Company profiles marks the other so it can be renamed or deleted.
+function companyNameKey(name) {
+  return String(name || "").toLowerCase().replace(/\blimited\b/g, "ltd").replace(/[^a-z0-9]+/g, " ").trim();
+}
+function uniqueCompanyProfiles(profiles, keepIds) {
+  const keep = new Set((keepIds || []).filter(Boolean).map(String));
+  const weight = (p) => (keep.has(String(p.id)) ? 1e9 : 0) + (p.is_default ? 1e8 : 0) + (Number(p.answer_count) || 0) + (Number(p.document_count) || 0);
+  const best = new Map();
+  for (const p of profiles || []) {
+    const k = companyNameKey(p.name) || "#" + p.id;
+    const had = best.get(k);
+    if (!had || weight(p) > weight(had)) best.set(k, p);
+  }
+  const chosen = new Set([...best.values()]);
+  return (profiles || []).filter((p) => chosen.has(p));
+}
+
+function askBiddingCompany(row) {
+  const current = $("bidCompanyProfileSelect")?.value || state.activeProfileId || "";
+  const profiles = uniqueCompanyProfiles(state.companyProfiles || [], [current]);
+  const key = rowKey(row);
+  if (profiles.length < 2 || rememberedBidProfile(key) || document.getElementById("bidCompanyAsk")) return;
+  const box = document.createElement("div");
+  box.id = "bidCompanyAsk";
+  box.className = "bid-company-ask";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-labelledby", "bidCompanyAskTitle");
+  box.innerHTML = `
+    <div class="bid-company-ask__card">
+      <h3 id="bidCompanyAskTitle">Which company is bidding for this tender?</h3>
+      <p class="bid-company-ask__tender">${esc(row.title || "This tender")}</p>
+      <div class="bid-company-ask__list" role="radiogroup">
+        ${profiles.map((p) => `<label class="bid-company-ask__option"><input type="radio" name="bidCompanyAsk" value="${esc(String(p.id))}"${String(p.id) === String(current) ? " checked" : ""}>
+          <span>${esc(p.name)}${p.is_default ? ' <em>(default)</em>' : ""}</span></label>`).join("")}
+      </div>
+      <p class="bid-company-ask__note">The bid uses this company's profile, answers and documents. You can change it later under step 1, "Bidding as".</p>
+      <div class="bid-company-ask__actions"><button type="button" class="btn" data-ask-close>Not now</button> <button type="button" class="btn btn--primary" data-ask-ok>Bid as this company</button></div>
+    </div>`;
+  document.body.appendChild(box);
+  const ok = box.querySelector("[data-ask-ok]");
+  const choose = () => {
+    const picked = box.querySelector('input[name="bidCompanyAsk"]:checked');
+    if (!picked) return;
+    box.remove();
+    if (!_bidRow || rowKey(_bidRow) !== key) return; // another tender was opened meanwhile
+    setBidProfile(picked.value);
+    rememberBidProfile(key, picked.value);
+    const analyse = $("analyseCompanyProfileSelect");
+    if (analyse) { analyse.value = picked.value; if (typeof syncAnalyseCompanyNameInput === "function") syncAnalyseCompanyNameInput(); }
+    const name = profiles.find((p) => String(p.id) === picked.value)?.name || "";
+    if (name) _showToast(`Bidding as ${name}.`, "success");
+  };
+  ok.disabled = !box.querySelector('input[name="bidCompanyAsk"]:checked');
+  box.addEventListener("change", () => { ok.disabled = false; });
+  ok.addEventListener("click", choose);
+  box.querySelector("[data-ask-close]").addEventListener("click", () => box.remove());
+  // Esc closes the question only, not the bid page behind it
+  const onEsc = (e) => {
+    if (!box.isConnected) return document.removeEventListener("keydown", onEsc, true);
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    box.remove();
+    document.removeEventListener("keydown", onEsc, true);
+  };
+  document.addEventListener("keydown", onEsc, true);
+  box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !ok.disabled && !e.target.closest("[data-ask-close]")) { e.preventDefault(); choose(); } });
+  (box.querySelector('input[name="bidCompanyAsk"]:checked') || box.querySelector('input[name="bidCompanyAsk"]'))?.focus();
+}
+
+// B6 (9 Dec): the buyer's answers to clarification questions, listed on the bid page before generating; the draft uses them.
+async function showBidClarificationAnswers(row) {
+  const body = $("bidModalBody");
+  if (!body || !row) return;
+  let box = $("bidClarAnswers");
+  if (!box) {
+    box = document.createElement("details");
+    box.id = "bidClarAnswers";
+    box.className = "bid-clar-answers";
+    body.parentNode.insertBefore(box, body);
+  }
+  box.classList.add("hidden");
+  const key = rowKey(row);
+  try {
+    const q = new URLSearchParams({ source: row.source || "", resource_id: String(row.resource_id || "") });
+    const d = await fetch(`/api/clarification-answers?${q}`).then((r) => r.json());
+    if (!_bidRow || rowKey(_bidRow) !== key) return;
+    const items = (d && d.answers) || [];
+    if (!items.length) return;
+    box.innerHTML = `<summary>Buyer's answers this bid will use (${items.length})</summary><ul>${items.map((x) =>
+      `<li><strong>${esc(x.question)}</strong><br>${esc(x.answer)}${x.source ? ` <span class="muted">(${esc(x.source)})</span>` : ""}</li>`).join("")}</ul>`;
+    box.classList.remove("hidden");
+  } catch (_) { /* the draft still reads them */ }
+}
+
+async function saveProposalToServer(proposalData, tenderKey) {
+  if (!proposalData || !tenderKey) return;
+  try {
+    const res = await fetch('/api/proposals/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tender_key: tenderKey, proposal: proposalData })
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  } catch (e) {
+    console.warn("Failed to save proposal to server:", e);
+    _showToast("This draft could not be saved. Download it before you leave the page.", "error");
+  }
+}
+
+function renderBidModalPlaceholder() {
+  return `
+    <div class="bid-modal-placeholder-card" style="padding: 24px; text-align: center; background: var(--surface-2, #f8fafc); border: 1px dashed var(--border, #cbd5e1); border-radius: 12px; margin-top: 12px;">
+      <div style="font-size: 32px; margin-bottom: 8px;">📝</div>
+      <div style="font-size: 12.5px; color: var(--muted, #64748b); max-width: 480px; margin: 0 auto; line-height: 1.5;">
+        Click <strong>Generate Bid Response</strong> to compile the checklist and draft proposal covering letter.
+      </div>
+    </div>
+  `;
+}
+
+function openCustomBidModal() {
+  _bidRow = null;
+  _lastProposal = null;
+  _methodologyData = null;
+  _ganttPhases = [];
+  _ganttUnit = 'weeks';
+  _ganttSvgStr = '';
+  _ganttTotalUnits = null;
+  _ganttDurationStr = '';
+  _ganttSubmissionDeadline = '';
+  state.bidUploadedFiles = [];
+  state.bidCompanyFiles = [];
+  state.resolvedPlaceholders = {};
+
+  $("bidModalTitle").textContent = "Bid on Custom Tender Opportunity";
+  const hint = $("bidModalHint");
+  if (hint) hint.textContent = "Please upload tender document.";
+
+  const btnRun = $("btnRunBidAssistant");
+  if (btnRun) {
+    btnRun.disabled = false;
+    btnRun.textContent = "📝 Generate Bid Response";
+    btnRun.classList.remove("hidden");
+  }
+  $("btnReRunBidAssistant")?.classList.add("hidden");
+
+  // bidCompanyName removed — company name comes from selected profile
+
+  const filesInput = $("bidTenderFiles");
+  if (filesInput) filesInput.value = "";
+  
+  loadBidSupportingDocs();
+
+  const companyFilesInput = $("bidCompanyFiles");
+  if (companyFilesInput) companyFilesInput.value = "";
+
+  const companyFileList = $("bidCompanyFileList");
+  if (companyFileList) companyFileList.innerHTML = "";
+
+  // Release 5: a new custom tender opens with the account's default company, not the one the last bid used.
+  setBidProfile(state.defaultProfileId || state.activeProfileId);
+
+  // Ensure all steps start collapsed (no persisted expand state)
+  collapseAllBidSteps();
+  
+  // Load profiles first, then load prefs, then load document checklist
+  loadCompanyProfiles();
+  
+  // Reload server preferences before loading document checklist and step check states
+  loadPrefsFromServer().then(() => {
+    loadBidStepCheckStates();
+    setTimeout(() => {
+      loadBidUserDocsChecklist();
+      loadBidWinningBids();
+    }, 50);
+  });
+
+  $("bidModalBody").innerHTML = renderBidModalPlaceholder();
+  $("bidModal").classList.remove("hidden");
+}
+
+function closeBidModal() {
+  const taskId = _bidRow ? "proposal-" + rowKey(_bidRow) : null;
+  const runningTask = taskId ? state.tasks.find(t => t.id === taskId && t.status === "running") : null;
+
+  $("bidModal").classList.add("hidden");
+  _bidRow = null;
+  _lastProposal = null;
+  _methodologyData = null;
+  _ganttPhases = [];
+  _ganttUnit = 'weeks';
+  _ganttSvgStr = '';
+  _ganttTotalUnits = null;
+  _ganttDurationStr = '';
+  _ganttSubmissionDeadline = '';
+  state.bidUploadedFiles = [];
+  state.bidCompanyFiles = [];
+  state.resolvedPlaceholders = {};
+  _activeModalTaskId = null;
+
+  const profileSelect = $("bidCompanyProfileSelect");
+  if (profileSelect) profileSelect.value = "";
+
+  if (runningTask) {
+    cpShowToast("Proposal generation is running in the background. Monitor it in the Active Tasks panel.", "info");
+  }
+}
+
+let _activeModalTaskId = null;
+
+function updateActiveModalProgress(task) {
+  const stages = [
+    "Analysing tender documents...",
+    "Building submission checklist...",
+    "Drafting bid response... (takes 30-60 seconds)",
+    "Generating clarification questions...",
+    "Extracting Gantt project timeline..."
+  ];
+
+  // Sync footer action buttons state
+  const footerPauseBtn = $("btnPauseBidAssistant");
+  if (footerPauseBtn) {
+    footerPauseBtn.disabled = false;
+    if (task.isPaused) {
+      footerPauseBtn.classList.add("is-paused");
+      footerPauseBtn.innerHTML = '<span class="pause-icon">▶</span> Resume';
+    } else {
+      footerPauseBtn.classList.remove("is-paused");
+      footerPauseBtn.innerHTML = '<span class="pause-icon">⏸</span> Pause';
+    }
+  }
+
+  const btnRun = $("btnRunBidAssistant");
+  if (btnRun) {
+    btnRun.disabled = true;
+    btnRun.textContent = task.isPaused ? "Paused" : "Generating...";
+  }
+  const btnReRun = $("btnReRunBidAssistant");
+  if (btnReRun) {
+    btnReRun.disabled = true;
+    btnReRun.textContent = task.isPaused ? "Paused" : "Generating...";
+  }
+
+  const timerTextEl = document.getElementById("bidLoadingTimerText");
+  const msgEl = document.getElementById("bidLoadingMsg");
+
+  if (timerTextEl && msgEl) {
+    // In-place update existing DOM
+    timerTextEl.textContent = `Time elapsed: ${task.elapsedSeconds.toFixed(1)}s${task.isPaused ? ' (Paused)' : ''}`;
+    msgEl.textContent = task.isPaused ? 'Generation paused. Click Resume to continue.' : task.message;
+
+    const stageItems = document.querySelectorAll(".progress-stage-item");
+    stageItems.forEach((item, idx) => {
+      const stageNum = idx + 1;
+      const iconSpan = item.querySelector(".progress-stage-icon");
+      if (stageNum < task.stage) {
+        item.className = "progress-stage-item stage--completed";
+        if (iconSpan) {
+          iconSpan.className = "progress-stage-icon icon--completed";
+          iconSpan.textContent = "✓";
+        }
+      } else if (stageNum === task.stage) {
+        item.className = task.isPaused ? "progress-stage-item stage--paused" : "progress-stage-item stage--active";
+        if (iconSpan) {
+          iconSpan.className = task.isPaused ? "progress-stage-icon icon--paused" : "progress-stage-icon icon--active";
+          iconSpan.textContent = task.isPaused ? "⏸" : "";
+        }
+      } else {
+        item.className = "progress-stage-item";
+        if (iconSpan) {
+          iconSpan.className = "progress-stage-icon icon--pending";
+          iconSpan.textContent = "⬜";
+        }
+      }
+    });
+
+    const inlinePauseBtn = document.querySelector("#bidLoadingTimer .bid-btn-pause");
+    if (inlinePauseBtn) {
+      if (task.isPaused) {
+        inlinePauseBtn.classList.add("is-paused");
+        inlinePauseBtn.innerHTML = '<span class="pause-icon">▶</span> Resume';
+      } else {
+        inlinePauseBtn.classList.remove("is-paused");
+        inlinePauseBtn.innerHTML = '<span class="pause-icon">⏸</span> Pause';
+      }
+    }
+    return;
+  }
+
+  // First render: build full HTML structure
+  let stagesHtml = '<div class="progress-stages-list">';
+  stagesHtml += '<h3 style="margin: 0 0 15px; font-size: 14px; font-weight: 700; color: #1e3a8a; display: flex; align-items: center; gap: 8px;">⚙️ Generating Bid Proposal</h3>';
+  stages.forEach((label, idx) => {
+    const stageNum = idx + 1;
+    let iconClass = "icon--pending";
+    let itemClass = "";
+    let iconHtml = "⬜";
+
+    if (stageNum < task.stage) {
+      iconClass = "icon--completed";
+      itemClass = "stage--completed";
+      iconHtml = "✓";
+    } else if (stageNum === task.stage) {
+      iconClass = task.isPaused ? "icon--paused" : "icon--active";
+      itemClass = task.isPaused ? "stage--paused" : "stage--active";
+      iconHtml = task.isPaused ? "⏸" : "";
+    }
+
+    stagesHtml += `
+      <div class="progress-stage-item ${itemClass}">
+        <span class="progress-stage-icon ${iconClass}">${iconHtml}</span>
+        <span>${label}</span>
+      </div>
+    `;
+  });
+  stagesHtml += `
+      <div id="bidLoadingTimer" style="font-size: 13px; font-weight: 600; color: var(--primary); text-align: center; margin-top: 15px; border-top: 1px dashed var(--border); padding-top: 12px; display: flex; flex-direction: column; align-items: center; gap: 8px;">
+        <span id="bidLoadingTimerText">Time elapsed: ${task.elapsedSeconds.toFixed(1)}s ${task.isPaused ? '(Paused)' : ''}</span>
+        <div style="display: flex; gap: 8px; margin-top: 5px;">
+          <button type="button" class="btn btn--small" onclick="closeBidModal()">Run in Background</button>
+          <button type="button" class="bid-btn-pause ${task.isPaused ? 'is-paused' : ''}" onclick="togglePauseTask('${esc(task.id)}')"><span class="pause-icon">${task.isPaused ? '▶' : '⏸'}</span> ${task.isPaused ? 'Resume' : 'Pause'}</button>
+          <button type="button" class="bid-btn-stop" onclick="stopTask('${esc(task.id)}')"><span class="stop-sq">⏹</span> Stop Generation</button>
+        </div>
+      </div>
+    </div>
+    <div class="shimmer-container" style="max-width: 480px;">
+      <div class="shimmer-line"></div>
+      <div class="shimmer-line"></div>
+      <div class="shimmer-line"></div>
+    </div>
+    <p id="bidLoadingMsg" class="muted blink-cursor" style="text-align: center; font-size: 12px; margin-top: 10px;">${task.isPaused ? 'Generation paused. Click Resume to continue.' : esc(task.message)}</p>`;
+
+  $("bidModalBody").innerHTML = stagesHtml;
+}
+
+function togglePauseTask(taskId) {
+  let task = taskId ? state.tasks.find(t => t.id === taskId) : null;
+  if (!task && _activeModalTaskId) {
+    task = state.tasks.find(t => t.id === _activeModalTaskId);
+  }
+  if (!task) {
+    task = state.tasks.find(t => t.type === "proposal" && (t.status === "running" || t.isPaused));
+  }
+  if (!task || task.status === "failed" || task.status === "completed") return;
+
+  if (task.isPaused) {
+    task.isPaused = false;
+    task.startTime = Date.now() - (task.elapsedSeconds * 1000);
+    cpShowToast("Proposal generation resumed.", "info");
+  } else {
+    task.isPaused = true;
+    cpShowToast("Proposal generation paused.", "info");
+  }
+  updateTasksUI();
+  if (_activeModalTaskId === task.id) {
+    updateActiveModalProgress(task);
+  }
+}
+window.togglePauseTask = togglePauseTask;
+
+function stopTask(taskId) {
+  let task = taskId ? state.tasks.find(t => t.id === taskId) : null;
+  if (!task && _activeModalTaskId) {
+    task = state.tasks.find(t => t.id === _activeModalTaskId);
+  }
+  if (!task) {
+    task = state.tasks.find(t => t.type === "proposal" && (t.status === "running" || t.isPaused));
+  }
+  if (!task) return;
+
+  if (task.controller) {
+    try { task.controller.abort(); } catch (e) {}
+  }
+  task.status = "failed";
+  task.isPaused = false;
+  task.error = "Generation stopped by user.";
+  task.elapsedSeconds = (Date.now() - (task.startTime || Date.now())) / 1000;
+
+  const btnRun = $("btnRunBidAssistant");
+  if (btnRun) {
+    btnRun.disabled = false;
+    btnRun.textContent = "📝 Generate Bid Response";
+  }
+  const btnReRun = $("btnReRunBidAssistant");
+  if (btnReRun) {
+    btnReRun.disabled = false;
+    btnReRun.textContent = "🔄 Re-run Bid Response";
+  }
+  const btnPause = $("btnPauseBidAssistant");
+  if (btnPause) {
+    btnPause.disabled = true;
+    btnPause.classList.remove("is-paused");
+    btnPause.innerHTML = `<span class="pause-icon">⏸</span> Pause`;
+  }
+  const btnStop = $("btnStopBidAssistant");
+  if (btnStop) {
+    btnStop.disabled = true;
+    btnStop.innerHTML = `<span class="stop-sq">⏹</span> Stop Generation`;
+  }
+
+  if (_activeModalTaskId === task.id) {
+    showModalError("Generation stopped by user.");
+  }
+  updateTasksUI();
+}
+window.stopTask = stopTask;
+
+// 8 Dec: a Windows Etc draft named a person from Solitaire Group. The server marks another company's people, emails and
+// phones as NEEDS INPUT and lists them; this says so above the draft, in red, before anything is copied or downloaded.
+function companyMixupHtml(p) {
+  const found = (p && Array.isArray(p.company_mixups)) ? p.company_mixups : [];
+  if (!found.length) return "";
+  const issue = ((p.qa_report || {}).issues || []).find(i => i && i.check === "company");
+  return `<div class="placeholder-warning-card" role="alert" style="border-color:#fecaca;background:#fef2f2">
+      <h4 class="placeholder-warning-title" style="color:#991b1b">⛔ Another company's details were found in this draft</h4>
+      <p style="font-size:12px;margin:0;color:#7f1d1d">${esc(issue ? issue.detail : "Check the parts marked NEEDS INPUT before you send it.")}</p>
+    </div>`;
+}
+
+function showProposalResultInModal(task) {
+  _lastProposal = task.proposal;
+  setTimeout(() => { try { renderBidPreview(); } catch (e) { /* preview is optional */ } }, 0);
+  try { applyBrandingRules(_lastProposal); if ($("bidReadinessCard")?.open) loadReadiness(false); } catch (e) { console.warn("branding rules:", e); }
+  rememberDeadlineZone(_bidRow, _lastProposal);
+  state.resolvedPlaceholders = {};
+  if (task.proposal?.bid_response?.all_placeholders) {
+    task.proposal.bid_response.all_placeholders.forEach(ph => {
+      state.resolvedPlaceholders[ph.placeholder_text] = "";
+    });
+  }
+  $("bidModalBody").innerHTML = renderProposal(task.proposal, task.row);
+  wireBidResultButtons();
+  wireTabNavigation();
+
+  const btnRun = $("btnRunBidAssistant");
+  if (btnRun) {
+    btnRun.disabled = false;
+    btnRun.textContent = "📝 Generate Bid Response";
+  }
+  const btnReRun = $("btnReRunBidAssistant");
+  if (btnReRun) {
+    btnReRun.disabled = false;
+    btnReRun.textContent = "🔄 Re-run Bid Response";
+  }
+  const btnPause = $("btnPauseBidAssistant");
+  if (btnPause) {
+    btnPause.disabled = true;
+    btnPause.classList.remove("is-paused");
+    btnPause.innerHTML = `<span class="pause-icon">⏸</span> Pause`;
+  }
+  const btnStop = $("btnStopBidAssistant");
+  if (btnStop) {
+    btnStop.disabled = true;
+    btnStop.innerHTML = `<span class="stop-sq">⏹</span> Stop Generation`;
+  }
+}
+
+function showModalError(errorMsg) {
+  const isRateLimit = /rate.?limit|too many requests/i.test(errorMsg || '');
+  $("bidModalBody").innerHTML = `
+    <div style="margin:16px 0;padding:12px 16px;background:${isRateLimit ? '#fffbeb' : '#fef2f2'};border:1px solid ${isRateLimit ? '#fde68a' : '#fecaca'};border-radius:10px;display:flex;align-items:flex-start;gap:10px;">
+      <span style="font-size:20px;flex-shrink:0;">${isRateLimit ? '⏱️' : '❌'}</span>
+      <div>
+        <div style="font-weight:700;color:${isRateLimit ? '#92400e' : '#b91c1c'};font-size:13px;margin-bottom:2px;">${isRateLimit ? 'Rate limited by DeepSeek' : 'Error'}</div>
+        <div style="color:${isRateLimit ? '#78350f' : '#b91c1c'};font-size:12px;">${esc(errorMsg)}</div>
+      </div>
+    </div>`;
+  const btnRun = $("btnRunBidAssistant");
+  if (btnRun) {
+    btnRun.disabled = false;
+    btnRun.textContent = "📝 Generate Bid Response";
+  }
+  const btnReRun = $("btnReRunBidAssistant");
+  if (btnReRun) {
+    btnReRun.disabled = false;
+    btnReRun.textContent = "🔄 Re-run Bid Response";
+  }
+  const btnPause = $("btnPauseBidAssistant");
+  if (btnPause) {
+    btnPause.disabled = true;
+    btnPause.classList.remove("is-paused");
+    btnPause.innerHTML = `<span class="pause-icon">⏸</span> Pause`;
+  }
+  const btnStop = $("btnStopBidAssistant");
+  if (btnStop) {
+    btnStop.disabled = true;
+    btnStop.innerHTML = `<span class="stop-sq">⏹</span> Stop Generation`;
+  }
+}
+
+// The first click used to show nothing for ~20 s (fresh tender details, document checks), and a second click then
+// said a generation was already running. Show the busy state at once and ignore a second click while starting.
+let _bidStarting = false;
+// Internal bid plan: how to bid, which files to prepare and what each one must meet. Free, one read of the documents.
+function renderBidPlan(plan) {
+  const li = (arr) => arr.map(x => `<li>${esc(x)}</li>`).join("");
+  const kindIcon = { technical: "📄", commercial: "💷", form: "✍️", certificate: "🏅", insurance: "🛡️",
+                     financial: "📊", references: "👥", social_value: "🌱", registration: "🔑" };
+  const files = (plan.files || []).map(f => `
+    <div style="padding:10px 12px;border:1px solid var(--border,#e2e8f0);border-radius:10px;background:var(--surface,#fff);">
+      <div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;">
+        <strong>${kindIcon[f.kind] || "📎"} ${esc(f.name)}</strong>
+        <span style="font-size:11px;padding:1px 8px;border-radius:99px;background:${f.mandatory ? "#fee2e2" : "#e2e8f0"};color:${f.mandatory ? "#991b1b" : "#475569"};">${f.mandatory ? "Required" : "Scored or optional"}</span>
+        <span style="font-size:11.5px;color:var(--muted,#64748b);">${esc(f.who)}</span>
+      </div>
+      ${(f.rules || []).length ? `<ul style="margin:6px 0 0 18px;padding:0;font-size:12.5px;line-height:1.5;">${li(f.rules)}</ul>` : ""}
+    </div>`).join("");
+  const dates = (plan.dates || []).map(d => `
+    <tr style="${d.passed ? "opacity:.55;" : ""}"><td style="padding:3px 10px 3px 0;white-space:nowrap;"><strong>${esc(d.date)}</strong></td>
+    <td style="padding:3px 0;">${esc(d.event)}${d.action && !d.passed ? " ⚑" : ""}${d.note ? ` <span style="color:var(--muted,#64748b);">(${esc(d.note)})</span>` : ""}${d.passed ? " <em>(passed)</em>" : ""}</td></tr>`).join("");
+  const rq = plan.requirements || {};
+  const mand = (rq.mandatory || []).map(m =>
+    `<li>${esc(m.requirement)}${m.evidence ? ` <span style="color:var(--muted,#64748b);">Proof: ${esc(m.evidence)}.</span>` : ""}${m.if_missed ? ` <strong>If missed: ${esc(m.if_missed)}.</strong>` : ""}</li>`).join("");
+  const scoring = (rq.scoring || []).map(c =>
+    `<li>${esc(c.criterion)}${c.weight != null ? ` — ${esc(c.weight)}%` : ""}${c.type ? ` (${esc(c.type)})` : ""}</li>`).join("");
+  const rulings = (rq.buyer_rulings || []).map(r => `<li>${r.topic ? `<strong>${esc(r.topic)}:</strong> ` : ""}${esc(r.ruling)}</li>`).join("");
+  const sect = (title, inner) => inner ? `<h4 style="margin:16px 0 6px;font-size:13.5px;">${title}</h4>${inner}` : "";
+  const head = [plan.title, plan.buyer, plan.reference].filter(Boolean).map(esc).join(" · ");
+  return `
+    <div class="bid-plan" style="padding:14px 4px;font-size:13px;line-height:1.5;">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap;">
+        <h3 style="margin:0;font-size:15px;">🗺 Bid plan</h3>
+        <span style="font-size:11.5px;color:var(--muted,#64748b);">Internal. Not part of the submission.${plan._saved ? ` <button type="button" class="bpt-btn" id="btnBidPlanRebuild" title="Read the tender documents again and rebuild the plan. Ticks and notes stay with items that are unchanged.">↻ Rebuild from documents</button>` : ""}</span>
+      </div>
+      ${head ? `<div style="color:var(--muted,#64748b);margin-top:2px;">${head}</div>` : ""}
+      ${(plan.warnings || []).length ? `<div style="margin-top:10px;padding:8px 12px;border-radius:8px;background:#fef3c7;color:#78350f;"><ul style="margin:0 0 0 16px;padding:0;">${li(plan.warnings)}</ul></div>` : ""}
+      ${plan.notice_kind === "pre_market" ? `<div style="margin-top:10px;padding:8px 12px;border-radius:8px;background:#e0f2fe;color:#075985;"><strong>Notice, not open for bids.</strong> Nothing can be submitted yet, so there are no files to prepare.</div>` : ""}
+      ${(typeof window !== "undefined" && window.BidPlanTracker) ? `<div id="bidPlanTrackTop"></div><div id="bidPlanTrack"></div>` : `
+      ${sect(plan.notice_kind === "pre_market" ? "What to do" : "How to bid", `<ol style="margin:0 0 0 20px;padding:0;">${li(plan.steps || [])}</ol>`)}
+      ${plan.notice_kind === "pre_market" ? "" : sect(`Files to prepare (${(plan.files || []).length})`, `<div style="display:grid;gap:8px;">${files}</div>`)}
+      ${sect("Timetable", dates ? `<table style="border-collapse:collapse;font-size:12.5px;">${dates}</table><div style="font-size:11.5px;color:var(--muted,#64748b);margin-top:4px;">⚑ = you have to do something by this date.</div>` : "")}
+      ${sect("Mandatory requirements", mand ? `<ul style="margin:0 0 0 18px;padding:0;">${mand}</ul>` : "")}
+      ${sect("Buyer's published rulings (these override the tender text)", rulings ? `<ul style="margin:0 0 0 18px;padding:0;">${rulings}</ul>` : "")}
+      ${sect("How it is scored", scoring ? `<ul style="margin:0 0 0 18px;padding:0;">${scoring}</ul>` : "")}
+      ${(rq.excluded || []).length ? sect("Must not be offered", `<p style="margin:0;">${esc(rq.excluded.join(", "))}</p>`) : ""}`}
+      ${(typeof window !== "undefined" && window.BidPlanTracker) && (plan.dates || []).some(d => d.action && !d.passed) ? `<div style="font-size:11.5px;color:var(--muted,#64748b);margin-top:4px;">⚑ = you have to do something by this date.</div>` : ""}
+      ${plan.empty ? `<p>The documents did not state what to submit. Upload the buyer's invitation to tender or instructions and run the plan again.</p>` : ""}
+      ${(plan.documents_read || []).length ? `<div style="margin-top:14px;font-size:11.5px;color:var(--muted,#64748b);">Read: ${esc(plan.documents_read.join("; "))}</div>` : ""}
+    </div>`;
+}
+
+// Bid plan tracker (owner side): tick boxes and notes on every item, Edit on every section, and delegating items or
+// sections to a team member or anyone by email. The delegate gets a private link (plan.html) and the owner can be
+// emailed when they tick or add notes. Saved per tender on the server, so it is there when the bid is reopened.
+let _bpt = null;
+let _bptTeam = null;
+function _bptHeaders() { return { "Content-Type": "application/json" }; }
+async function _bptCall(method, url, body) {
+  const r = await fetch(url, { method, headers: _bptHeaders(), body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || d.ok === false) throw new Error(d.error || "That did not save. Try again.");
+  return d;
+}
+function _bptLabel(id) {
+  const T = window.BidPlanTracker;
+  if (!_bpt || !T) return "";
+  const secs = T.sections(_bpt.plan, _bpt.state);
+  if (String(id).startsWith("section:")) {
+    const s = secs.find(x => "section:" + x.key === id);
+    return s ? `${s.title} (whole section)` : "";
+  }
+  for (const s of secs) { const it = s.items.find(i => i.id === id); if (it) return it.text; }
+  return "";
+}
+async function initBidPlanTracker(plan, loaded, save) {
+  const T = window.BidPlanTracker;
+  if (!T || !$("bidPlanTrack")) return;
+  T.injectCss();
+  const key = _bidRow ? rowKey(_bidRow) : "";
+  _bpt = { key, plan, state: (loaded && loaded.state) || { items: {}, sections: {} }, delegates: (loaded && loaded.delegates) || [] };
+  $("btnBidPlanRebuild")?.addEventListener("click", () => runBidPlan(null, true));
+  drawBidPlanTracker();
+  if (key && save) {
+    try {
+      const d = await _bptCall("PUT", "/api/bid-plan/tracker", { tender_key: key, title: plan.title || (_bidRow && _bidRow.title) || "", plan });
+      if (_bpt && _bpt.key === key) { _bpt.state = d.state || _bpt.state; _bpt.delegates = d.delegates || []; drawBidPlanTracker(); }
+    } catch (e) { console.warn("bid plan not kept:", e); }
+  }
+}
+// The bidding company's documents on file, for the note under "Gather the forms, certificates…" (11 Dec). Read once per
+// company; the plan is drawn again when they arrive. null = not known yet (no note).
+let _bptDocs = { pid: "", docs: null, busy: false };
+function bptCompanyDocsNote() {
+  const T = window.BidPlanTracker;
+  const pid = String($("bidCompanyProfileSelect")?.value || (typeof tenderCompanyId === "function" && _bidRow ? tenderCompanyId(_bidRow) : "") || state.activeProfileId || "");
+  if (!T || !T.docsOnFileHtml || !pid) return null;
+  if (_bptDocs.pid !== pid) _bptDocs = { pid, docs: null, busy: false };
+  if (_bptDocs.docs === null) {
+    if (!_bptDocs.busy) {
+      _bptDocs.busy = true;
+      fetch(`/api/company-profiles/${encodeURIComponent(pid)}/documents`).then(r => (r.ok ? r.json() : null)).then((d) => {
+        if (_bptDocs.pid !== pid) return;
+        _bptDocs.docs = d && d.ok && Array.isArray(d.documents) ? d.documents : [];
+        drawBidPlanTracker();
+      }).catch(() => { if (_bptDocs.pid === pid) _bptDocs.busy = false; });
+    }
+    return null;
+  }
+  const prof = (state.companyProfiles || []).find(p => String(p.id) === pid);
+  const dl = _bidRow && (_bidRow.newer_deadline_elsewhere?.date || _bidRow.submission_deadline);
+  const m = String(dl || "").match(/(\d{4})-(\d{2})-(\d{2})/);
+  return T.docsOnFileHtml(_bptDocs.docs, prof ? prof.name : "", m ? new Date(+m[1], +m[2] - 1, +m[3]) : null, new Date());
+}
+// A document added, re-dated or deleted in the bid page is read again for the note.
+function bptForgetCompanyDocs() { _bptDocs = { pid: "", docs: null, busy: false }; }
+function drawBidPlanTracker() {
+  const T = window.BidPlanTracker;
+  const host = $("bidPlanTrack"), top = $("bidPlanTrackTop");
+  if (!T || !host || !_bpt) return;
+  const p = T.progress(_bpt.plan, _bpt.state);
+  const can = Boolean(_bpt.key);
+  const dels = _bpt.delegates || [];
+  if (top) {
+    top.innerHTML = `<div class="bpt-top">
+        <span><strong>${p.done} of ${p.total}</strong> done</span>
+        <span class="bpt-bar" aria-hidden="true"><i style="width:${p.total ? Math.round(100 * p.done / p.total) : 0}%"></i></span>
+        ${can ? `<button type="button" class="bpt-btn bpt-btn--primary" id="btnBptDelegate">👤 Delegate…</button>` : `<span class="bpt-hint">Ticks and notes are kept once the plan belongs to a tender.</span>`}
+      </div>
+      ${dels.length ? `<div class="bpt-dels" aria-label="Delegates">${dels.map(d => `
+        <div class="bpt-del" data-token="${esc(d.token)}">
+          <span><strong>${esc(d.name || d.email)}</strong>${d.name ? ` <span class="bpt-hint">${esc(d.email)}</span>` : ""}
+            · ${d.role === "edit" ? "can edit" : "can tick and add notes"} · ${(d.items || []).length} part${(d.items || []).length === 1 ? "" : "s"}
+            · <span class="bpt-hint">${d.last_seen ? "opened " + esc(window.BidPlanTracker.when(d.last_seen)) : "not opened yet"}</span></span>
+          <span class="bpt-sec__tools">
+            <label class="bpt-hint" title="Email me when they tick an item or add a note"><input type="checkbox" data-bpt-notify ${d.notify_owner ? "checked" : ""} /> Email me updates</label>
+            <button type="button" class="bpt-btn" data-bpt-copy="${esc(d.link)}">Copy link</button>
+            <button type="button" class="bpt-btn" data-bpt-remind="1">Email reminder</button>
+            <button type="button" class="bpt-btn" data-bpt-remove="1">Remove</button>
+          </span>
+        </div>`).join("")}</div>` : ""}`;
+    $("btnBptDelegate")?.addEventListener("click", () => openBptDelegate(null));
+    top.querySelectorAll(".bpt-del").forEach(row => {
+      const token = row.dataset.token;
+      row.querySelector("[data-bpt-notify]")?.addEventListener("change", e => {
+        _bptCall("PATCH", `/api/bid-plan/tracker/delegates/${encodeURIComponent(token)}`, { notify_owner: e.target.checked })
+          .then(() => { const d = dels.find(x => x.token === token); if (d) d.notify_owner = e.target.checked; })
+          .catch(err => showToast(err.message, "error"));
+      });
+      row.querySelector("[data-bpt-copy]")?.addEventListener("click", e => {
+        const link = e.target.getAttribute("data-bpt-copy");
+        (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject()).then(() => showToast("Link copied"))
+          .catch(() => window.prompt("Copy the link:", link));
+      });
+      row.querySelector("[data-bpt-remind]")?.addEventListener("click", async () => {
+        try {
+          const d = await _bptCall("POST", `/api/bid-plan/tracker/delegates/${encodeURIComponent(token)}/remind`);
+          showToast(d.emailed ? "Reminder emailed" : "The email could not be sent. Copy the link and send it yourself.", d.emailed ? "success" : "error");
+        } catch (err) { showToast(err.message, "error"); }
+      });
+      row.querySelector("[data-bpt-remove]")?.addEventListener("click", async () => {
+        const d = dels.find(x => x.token === token) || {};
+        const ok = window.showConfirm ? await window.showConfirm(`${d.name || d.email}'s link will stop working. Their ticks and notes stay on the plan.`, "Remove this delegate?", { okText: "Remove", cancelText: "Keep" }) : confirm("Remove this delegate?");
+        if (!ok) return;
+        try {
+          await _bptCall("DELETE", `/api/bid-plan/tracker/delegates/${encodeURIComponent(token)}`);
+          _bpt.delegates = dels.filter(x => x.token !== token);
+          drawBidPlanTracker();
+        } catch (err) { showToast(err.message, "error"); }
+      });
+    });
+  }
+  const _docsNote = bptCompanyDocsNote();
+  T.render(host, {
+    plan: _bpt.plan, state: _bpt.state, delegates: dels, canEdit: can, canTick: can, owner: can,
+    extra: (item, sec) => (sec === "steps" && _docsNote !== null && T.GATHER_STEP && T.GATHER_STEP.test(String(item.text || "")) ? _docsNote : ""),
+    onItem: async (id, patch) => {
+      try {
+        const d = await _bptCall("POST", "/api/bid-plan/tracker/item", Object.assign({ tender_key: _bpt.key, id }, patch));
+        _bpt.state = d.state;
+      } catch (err) { showToast(err.message, "error"); }
+      drawBidPlanTracker();
+    },
+    onSection: async (key, lines) => {
+      try {
+        const d = await _bptCall("POST", "/api/bid-plan/tracker/section", { tender_key: _bpt.key, key, lines });
+        _bpt.state = d.state;
+      } catch (err) { showToast(err.message, "error"); }
+      drawBidPlanTracker();
+    },
+    onDelegate: (what) => openBptDelegate(what),
+  });
+}
+async function _bptTeamMembers() {
+  if (_bptTeam) return _bptTeam;
+  try {
+    const r = await fetch("/api/team");
+    const d = await r.json().catch(() => ({}));
+    _bptTeam = (d && d.team && Array.isArray(d.members)) ? d.members.filter(m => m.username && m.username !== d.me) : [];
+  } catch (e) { _bptTeam = []; }
+  return _bptTeam;
+}
+// what: {items: [ids], title} from an item's or section's Delegate button, or null (the top button: pick sections)
+async function openBptDelegate(what) {
+  const T = window.BidPlanTracker;
+  if (!T || !_bpt || !_bpt.key) return;
+  const members = await _bptTeamMembers();
+  const secs = T.sections(_bpt.plan, _bpt.state);
+  const pickSections = !what;
+  const box = document.createElement("div");
+  box.className = "bpt-dlg";
+  box.innerHTML = `<div class="bpt-dlg__box" role="dialog" aria-modal="true" aria-labelledby="bptDlgTitle">
+      <h3 id="bptDlgTitle">Delegate ${pickSections ? "part of the bid plan" : "this " + (what.items[0].startsWith("section:") ? "section" : "item")}</h3>
+      ${pickSections ? `<div class="bpt-hint">Pick the sections they should work on.</div>
+        ${secs.map(s => `<label class="bpt-opt"><input type="checkbox" data-sec="${esc(s.key)}" /> ${esc(s.title)} <span class="bpt-hint">(${s.items.length})</span></label>`).join("")}`
+        : `<div style="padding:6px 8px;background:var(--surface-2,#f8fafc);border-radius:8px;">${esc(what.title || _bptLabel(what.items[0]))}</div>`}
+      ${members.length ? `<label>Team member
+        <select id="bptWho"><option value="">Someone else (enter their email)</option>${members.map(m => `<option value="${esc(m.username)}">${esc(m.username)}</option>`).join("")}</select></label>` : ""}
+      <label>Email<input type="email" id="bptEmail" placeholder="name@company.co.uk" autocomplete="off" /></label>
+      <label>Name <span class="bpt-hint">(optional)</span><input type="text" id="bptName" maxlength="80" autocomplete="off" /></label>
+      <label>What they can do</label>
+      <label class="bpt-opt"><input type="radio" name="bptRole" value="contribute" checked /> Contribute: tick items and add notes</label>
+      <label class="bpt-opt"><input type="radio" name="bptRole" value="edit" /> Edit: also change the text of any section</label>
+      <label>Message <span class="bpt-hint">(optional, goes in the email)</span><textarea id="bptMsg" rows="3" maxlength="1500" placeholder="e.g. Please get the insurance certificates by Friday."></textarea></label>
+      <label class="bpt-opt"><input type="checkbox" id="bptSend" checked /> Email them the invitation now</label>
+      <label class="bpt-opt"><input type="checkbox" id="bptNotify" checked /> Email me when they tick an item or add a note</label>
+      <div class="bpt-hint">They get a private link to this plan. No account is needed; you can remove the link at any time.</div>
+      <div id="bptDlgErr" class="bpt-hint" style="color:#b91c1c;" role="alert"></div>
+      <div class="bpt-row" style="justify-content:flex-end;margin-top:12px;">
+        <button type="button" class="bpt-btn" data-x="1">Cancel</button>
+        <button type="button" class="bpt-btn bpt-btn--primary" id="bptDlgGo">Delegate</button>
+      </div></div>`;
+  document.body.appendChild(box);
+  const close = () => { box.remove(); document.removeEventListener("keydown", onKey); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", onKey);
+  box.addEventListener("click", e => { if (e.target === box || e.target.hasAttribute("data-x")) close(); });
+  box.querySelector("#bptWho")?.addEventListener("change", e => { const v = e.target.value; const em = box.querySelector("#bptEmail"); em.value = v; em.disabled = Boolean(v); });
+  (box.querySelector("#bptWho") || box.querySelector("#bptEmail")).focus();
+  box.querySelector("#bptDlgGo").addEventListener("click", async (ev) => {
+    const err = box.querySelector("#bptDlgErr");
+    const items = pickSections ? [...box.querySelectorAll("[data-sec]:checked")].map(c => "section:" + c.dataset.sec) : what.items;
+    const email = (box.querySelector("#bptEmail").value || "").trim();
+    if (!items.length) { err.textContent = "Pick at least one section."; return; }
+    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(email)) { err.textContent = "Enter a valid email address."; return; }
+    ev.target.disabled = true;
+    try {
+      const d = await _bptCall("POST", "/api/bid-plan/tracker/delegates", {
+        tender_key: _bpt.key, email, name: box.querySelector("#bptName").value, items, labels: items.map(_bptLabel),
+        role: (box.querySelector('input[name="bptRole"]:checked') || {}).value || "contribute",
+        message: box.querySelector("#bptMsg").value, send_email: box.querySelector("#bptSend").checked,
+        notify_owner: box.querySelector("#bptNotify").checked });
+      _bpt.delegates = d.delegates || _bpt.delegates;
+      close();
+      drawBidPlanTracker();
+      if (box.querySelector("#bptSend").checked && !d.emailed) {
+        if (window.showAlert) await window.showAlert(`The email could not be sent. Send them this link yourself:\n\n${d.link}`, "Email not sent");
+      } else {
+        showToast(d.emailed ? `Invitation emailed to ${email}` : "Delegated. Copy their link from the list to send it.", "success");
+      }
+    } catch (e2) { err.textContent = e2.message; ev.target.disabled = false; }
+  });
+}
+
+let _lastBidPlanQuestions = [];
+let _bidPlanBusy = false;
+// On the full-page Bid response view the results sit below the setup steps; bring them into view when they appear.
+function revealBidResults() {
+  const el = $("bidModalBody");
+  if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// Release 8 (F1): readiness score, to-do list and sign-off list. Free; runs on the draft already on screen.
+function _brandPrefKey() { return "tf_brand_" + (_bidRow ? rowKey(_bidRow) : ""); }
+function applyBrandingRules(proposal) {
+  // Buyer rules win: anonymised answers, a buyer template or set fonts switch branding off, with the reason shown.
+  const rules = proposal?.branding_rules || {};
+  const on = $("bidBrandingOn"), anon = $("bidAnonymiseAnswers"), sum = $("bidBrandSummary");
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(_brandPrefKey()) || "null"); } catch (e) { saved = null; }
+  if (anon) anon.checked = saved ? Boolean(saved.anon) : Boolean(rules.anonymise);
+  if (on && rules.auto_off && !saved) { on.checked = false; }
+  else if (on && saved) { on.checked = Boolean(saved.on); }
+  if (sum && rules.auto_off) sum.textContent = rules.reason || "";
+  if (typeof syncBrandStep === "function") syncBrandStep();
+}
+// The per-bid branding choices, sent with every export so the Word file, the PDF and the submission pack agree.
+function brandExportFields() {
+  return { profile_id: $("bidCompanyProfileSelect")?.value || "", branding_enabled: $("bidBrandingOn") ? $("bidBrandingOn").checked : true,
+           anonymise_answers: Boolean($("bidAnonymiseAnswers")?.checked) };
+}
+function rememberBrandPrefs() {
+  try { localStorage.setItem(_brandPrefKey(), JSON.stringify({ on: Boolean($("bidBrandingOn")?.checked), anon: Boolean($("bidAnonymiseAnswers")?.checked) })); } catch (e) { /* private window */ }
+}
+$("bidBrandingOn")?.addEventListener("change", rememberBrandPrefs);
+$("bidAnonymiseAnswers")?.addEventListener("change", rememberBrandPrefs);
+
+function renderReadiness(d) {
+  const sev = { P0: "#b91c1c", P1: "#b45309", P2: "#64748b" };
+  const items = (d.items || []).map(i => `<li style="margin:3px 0;"><b style="color:${sev[i.severity] || "#64748b"};">${esc(i.severity)}</b> ${esc(i.text)}`
+    + (i.goto ? ` <a href="#" class="rd-goto" data-goto="${esc(i.goto)}" style="font-size:12px;">Go to ${esc(i.goto)}</a>` : "")
+    + (i.fix ? ` <button type="button" class="btn btn--small rd-fix" data-fix="${esc(JSON.stringify(i.fix))}">Regenerate this</button>` : "")
+    + `</li>`).join("");
+  const sign = (d.signoff || []).map(s => `<label style="display:block;margin:4px 0;"><input type="checkbox" data-signoff="${esc(s.key)}" ${s.ticked ? "checked" : ""}/> ${esc(s.text)}${s.ticked ? ` <span style="color:var(--text-muted);">(${esc(s.by)}, ${esc(s.at)})</span>` : ""}</label>`).join("");
+  const head = d.limited
+    ? `<div style="font-weight:600;">${esc(d.label)}</div>`
+    : `<div style="font-size:22px;font-weight:700;">${d.score}<span style="font-size:13px;font-weight:400;"> / 100 readiness</span></div>
+       <div style="color:var(--text-muted);margin-bottom:6px;">A readiness check, not a prediction of the evaluators' marks.</div>`;
+  return `${head}
+    <h4 style="margin:10px 0 4px;">To do, most marks first</h4>${items ? `<ul style="margin:0;padding-left:18px;">${items}</ul>` : "<div>Nothing open.</div>"}
+    <h4 style="margin:10px 0 4px;">Sign-off before the final export</h4>${sign}
+    <div style="margin-top:6px;color:var(--text-muted);">${d.ready ? "Ready for the final export." : "The final export unlocks when nothing is open and every box above is ticked."}</div>`;
+}
+// Release 10: scroll to the part of the draft a to-do item names ("Question 4", "Social value").
+function gotoBidSection(label) {
+  const body = $("bidModalBody");
+  if (!body || !label) return;
+  if (/^things to confirm$/i.test(String(label).trim())) { _scrollToTodoCard(); return; }
+  const q = /^question\s+(.+)$/i.exec(label);
+  const wants = [label.toLowerCase()].concat(q ? ["q" + q[1].toLowerCase(), "question " + q[1].toLowerCase()] : []);
+  const heads = [...body.querySelectorAll("h1,h2,h3,h4,h5,summary,.bid-section-title,.proposal-section-title,strong")];
+  const hit = heads.find(h => { const t = (h.textContent || "").trim().toLowerCase(); return t.length < 140 && wants.some(w => t.startsWith(w) || t.includes(w + ":") || t.includes(w + " -")); })
+    || heads.find(h => { const t = (h.textContent || "").trim().toLowerCase(); return t.length < 140 && wants.some(w => t.includes(w)); });
+  if (!hit) { showToastError("Could not find that part on the page. Look for " + label + " in the draft."); return; }
+  hit.scrollIntoView({ behavior: "smooth", block: "center" });
+  const old = hit.style.background; hit.style.background = "#fef3c7";
+  setTimeout(() => { hit.style.background = old; }, 2500);
+}
+// Release 10: write one failed or cut-off answer or section again, without a full run and without credits.
+async function regenerateBidPart(btn, fix, gate) {
+  if (!_lastProposal?.bid_response || btn.disabled) return;
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = "Writing it again...";
+  try {
+    const res = await fetch("/api/bid-regenerate-section", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...fix, dissection: _lastProposal.dissection || {}, tender: _bidRow || {},
+                             profile_id: $("bidCompanyProfileSelect")?.value || "" })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || "It still could not be written. Try again in a minute.");
+    const r = _lastProposal.bid_response;
+    if (fix.question_number) {
+      const q = (r.itt_question_responses || []).find(x => String(x.question_number).toLowerCase() === String(fix.question_number).toLowerCase());
+      if (q && data.answer) Object.assign(q, data.answer);
+    } else if (fix.section) {
+      r[fix.section] = { ...(r[fix.section] || {}), content: data.content };
+    }
+    $("bidModalBody").innerHTML = renderProposal(_lastProposal, _bidRow);
+    wireBidResultButtons(); wireTabNavigation();
+    await loadReadiness(gate);
+  } catch (e) {
+    showToastError(e.message || "It could not be written again.");
+    btn.disabled = false; btn.textContent = label;
+  }
+}
+async function loadReadiness(gate = false) {
+  const out = $("bidReadinessOut");
+  if (!out) return;
+  if (!_lastProposal?.bid_response) { out.textContent = "Generate the bid first. The score is worked out from the draft."; return; }
+  try {
+    const res = await fetch("/api/bid-readiness", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bid_response: _lastProposal.bid_response, dissection: _lastProposal.dissection || {},
+        tender_closed: Boolean(_lastProposal.tender_closed), bid_key: _bidRow ? rowKey(_bidRow) : "", gate })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || "Could not work out the score.");
+    out.innerHTML = renderReadiness(data.readiness);
+    out.querySelectorAll("a.rd-goto").forEach(a => a.addEventListener("click", ev => { ev.preventDefault(); gotoBidSection(a.dataset.goto); }));
+    out.querySelectorAll("button.rd-fix").forEach(b => b.addEventListener("click", () => regenerateBidPart(b, JSON.parse(b.dataset.fix), gate)));
+    out.querySelectorAll("input[data-signoff]").forEach(cb => cb.addEventListener("change", async () => {
+      await fetch("/api/bid-signoff", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bid_key: rowKey(_bidRow), item_key: cb.dataset.signoff, ticked: cb.checked }) });
+      loadReadiness(gate);
+    }));
+  } catch (e) { out.textContent = e.message || "Could not work out the score."; }
+}
+$("bidReadinessCard")?.addEventListener("toggle", e => { if (e.target.open) loadReadiness(false); });
+$("btnRefreshReadiness")?.addEventListener("click", () => loadReadiness(false));
+
+// Release 8 (F2): "What TenderFlow learned" and the answer plan. Free; reads the user's own past bids.
+// Release 12: shown as two tabs of the preview beside the steps, laid out as in the per-bid branding prototype.
+function _outcomeBadge(o) {
+  const k = o === "won" ? "won" : o === "lost" ? "lost" : "pend";
+  return `<span class="bid-badge ${k}">${k === "won" ? "Won" : k === "lost" ? "Lost" : "Outcome pending"}</span>`;
+}
+function renderLearnedHtml(d) {
+  const p = (d && d.profile) || {};
+  if (!p.learned) {
+    return `<div class="bid-preview__empty">${d && d.mode === "off" ? "Learning from past bids is switched off for this bid."
+      : "Choose or upload a past bid in step 5 to see what TenderFlow learns from it. A bid needs some answer text to learn from."}</div>`;
+  }
+  const bids = d.bids || [];
+  const stat = (v, l) => `<div class="bid-stat"><strong>${esc(String(v))}</strong><span>${esc(l)}</span></div>`;
+  return `<p class="bid-pv-muted">Learned from ${bids.length} bid${bids.length === 1 ? "" : "s"}: ${bids.map(b => esc(b.title)).join("; ")}.</p>
+    ${d.advice ? `<p class="bid-pv-warn" role="note" style="margin:6px 0 10px;padding:8px 10px;border-radius:6px;background:#fef3c7;color:#78350f;font-size:12.5px;max-width:70ch;">${esc(d.advice)}</p>` : ""}
+    <div class="bid-stats">
+      ${stat(p.words_per_sentence, "words per sentence on average")}${stat(p.figures_per_100, "figures per 100 words")}
+      ${stat(p.tables + " of " + p.answers, "answers use a table")}${stat(p.subheadings, "sub-headings per answer")}
+      ${stat(p.words_per_answer, "words per answer on average")}${stat(p.opens_direct ? "Yes" : "No", "opens each answer with a direct summary")}
+    </div>
+    <h3 class="bid-pv-h">Style brief added to the drafting prompt</h3><p style="margin:0;max-width:70ch;">${esc(d.style_brief || "")}</p>
+    <h3 class="bid-pv-h">Fact guard</h3>
+    <p style="margin:0;max-width:70ch;">Money, percentages, dates, years, accreditations, counts and other organisations' names from old bids come back as <span class="bid-cf">[CONFIRM]</span>. The old buyer's name becomes "[the buyer]".</p>`;
+}
+function renderPlanHtml(d) {
+  const plan = (d && d.plan) || [];
+  if (!plan.length) return `<div class="bid-preview__empty">Build the Bid plan first so TenderFlow has the buyer's questions, then open this tab again.</div>`;
+  const learned = Boolean(d.profile && d.profile.learned);
+  // Release 12: a notice with no questions shows the sections TenderFlow will write, and says so.
+  const bySections = d.plan_source === "sections";
+  const rows = plan.map(r => `<tr>
+      <td class="n">${esc(r.number)}</td><td>${esc(r.question)}</td><td class="n">${r.weight_pct == null ? "" : esc(String(r.weight_pct)) + "%"}</td>
+      <td class="n">${esc(String(r.words || ""))}${r.limit ? `<small style="display:block;color:var(--muted,#64748b)">limit ${esc(String(r.limit))}</small>` : ""}</td><td>${esc(r.subheadings)}</td>
+      <td>${r.reusable ? `<span class="bid-badge won">1 paragraph</span><small>From ${esc(r.reusable.source_bid)}, ${esc(r.reusable.source_question)}. ${esc(String(r.reusable.facts_to_confirm))} fact(s) to confirm.</small>` : `<span class="bid-pv-muted">-</span>`}</td></tr>`).join("");
+  const noQ = bySections ? `<div class="bid-pv-warn" role="alert"><b>We found no numbered questions - check the documents.</b> If the buyer's questionnaire is a separate file, upload it in step 6 before you spend credits.</div>` : "";
+  return `${noQ}<p class="bid-pv-muted">${bySections ? "The buyer's documents list no questions, so this is the plan for the sections TenderFlow will write. Upload the questionnaire in step 6 if there is one." :"The buyer's questions and order stay exactly as issued."} ${learned ? "Sub-headings follow the learned style." : "Standard sub-headings, because no past bid is in use."}</p>
+    <div class="bid-tblwrap"><table class="bid-plan"><thead><tr><th>${bySections ? "#" : "Q"}</th><th>${bySections ? "Section" : "Question"}</th><th>Weight</th><th>Words</th><th>Sub-headings</th><th>Reusable text</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function renderStylePreview(d) { return renderLearnedHtml(d) + `<h4 style="margin:12px 0 4px;">Answer plan</h4>` + renderPlanHtml(d); }
+let _lastStyleData = null;
+let _willUseData = null;   // the same endpoint without questions, read for the "Will use" list in step 5
+let _styleLoading = false;
+async function loadStylePreview() {
+  const out = $("bidStyleOut");
+  if (!$("bidStepCheck5")?.checked) {
+    _lastStyleData = { mode: "off", profile: {}, bids: [], plan: [] };
+    if (out) out.innerHTML = renderStylePreview(_lastStyleData);
+    renderBidPreview();
+    return;
+  }
+  if (_styleLoading) return;
+  _styleLoading = true;
+  const ids = typeof getSelectedWinningBidIds === "function" ? getSelectedWinningBidIds() : [];
+  const fromDraft = (_lastProposal?.bid_response?.itt_question_responses || [])
+    .filter(q => q && q.question_number).map(q => ({ number: String(q.question_number), question_text: String(q.question_text || "") }));
+  const questions = _lastBidPlanQuestions.length ? _lastBidPlanQuestions
+    : ((_lastProposal?.dissection?.itt_questions || []).length ? _lastProposal.dissection.itt_questions : fromDraft);
+  try {
+    const res = await fetch("/api/bid-style-preview", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tender: _bidRow || {}, profile_id: $("bidCompanyProfileSelect")?.value || "",
+        past_bids_mode: $("bidPastBidsMode")?.value || "", winning_bid_ids: ids, questions })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || "Could not read your past bids.");
+    _lastStyleData = data;
+  } catch (e) {
+    _lastStyleData = { error: e.message || "Could not read your past bids." };
+  } finally { _styleLoading = false; }
+  if (out) out.innerHTML = _lastStyleData.error ? esc(_lastStyleData.error) : renderStylePreview(_lastStyleData);
+  renderBidPreview();
+}
+$("bidStyleCard")?.addEventListener("toggle", e => { if (e.target.open) loadStylePreview(); });
+
+// Release 11/12: the preview beside the steps. "Draft preview" renders one page of the draft already made, in Word styling
+// with the brand kit as it will be applied, and updates as the branding settings change. Before a draft exists it shows an
+// empty page in the same styling, so the branding switch can be judged first. No credits: nothing is generated.
+let _previewTab = "draft";
+let _brandKitCache = null;
+function _previewBrand() {
+  const kit = _brandKitCache;
+  const anon = Boolean($("bidAnonymiseAnswers")?.checked);
+  const on = Boolean($("bidBrandingOn")?.checked) && Boolean(kit);
+  return { kit, anon, on, branded: on && !anon };
+}
+function _initials(name) {
+  const w = String(name || "").replace(/\b(?:ltd|limited|plc|llp|inc|cic)\b\.?/gi, "").trim().split(/\s+/).filter(Boolean);
+  return (w.length > 1 ? w.slice(0, 3).map(x => x[0]).join("") : (w[0] || "").slice(0, 3)).toUpperCase() || "LOGO";
+}
+function _bidCompanyName() {
+  const fromDraft = _lastProposal && (_lastProposal.bid_company || _lastProposal.company);
+  if (fromDraft) return String(fromDraft).trim();
+  const sel = $("bidCompanyProfileSelect");
+  const opt = sel && sel.selectedOptions && sel.selectedOptions[0];
+  return opt ? String(opt.textContent || "").replace(/\s*\((?:default)\)\s*$/i, "").trim() : "";
+}
+function _sourceForQuestion(num) {
+  const rows = (_lastStyleData && _lastStyleData.plan) || [];
+  const r = rows.find(x => x && x.reusable && String(x.number) === String(num));
+  return r ? `Reused from: ${r.reusable.source_bid}, ${r.reusable.source_question}.` : "";
+}
+// Paragraphs, headings, lists and tables for the preview page (the draft view shows the text as written; the page should
+// look like the Word file). Inline bold, italics and [placeholders] go through renderFormattedMarkdownHtml.
+function _previewMarkdown(text) {
+  const inline = t => _inlineMarkdown(String(t || "").trim());
+  const cells = l => l.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+  const out = [];
+  String(text || "").replace(/\r\n?/g, "\n").split(/\n\s*\n/).forEach(block => {
+    const lines = block.split("\n").filter(l => l.trim());
+    if (!lines.length) return;
+    let i = 0;
+    while (i < lines.length) {
+      const l = lines[i];
+      const h = /^\s*(#{1,6})\s+(.*)$/.exec(l);
+      if (h) { out.push(h[1].length <= 2 ? `<h3>${inline(h[2])}</h3>` : `<h4>${inline(h[2])}</h4>`); i++; continue; }
+      if (/^\s*\|/.test(l)) {
+        const rows = [];
+        while (i < lines.length && /^\s*\|/.test(lines[i])) rows.push(lines[i++]);
+        const body = rows.filter(r => !/^\s*\|?\s*:?-{2,}/.test(r));
+        const hasHead = rows.length > 1 && /^\s*\|?\s*:?-{2,}/.test(rows[1]);
+        const head = hasHead ? `<thead><tr>${cells(body[0]).map(c => `<th>${inline(c)}</th>`).join("")}</tr></thead>` : "";
+        const trs = (hasHead ? body.slice(1) : body).map(r => `<tr>${cells(r).map(c => `<td>${inline(c)}</td>`).join("")}</tr>`).join("");
+        out.push(`<table>${head}<tbody>${trs}</tbody></table>`);
+        continue;
+      }
+      const li = /^\s*(?:[-*•]|\d+[.)])\s+/;
+      if (li.test(l)) {
+        const ordered = /^\s*\d/.test(l);
+        const items = [];
+        while (i < lines.length && li.test(lines[i])) items.push(`<li>${inline(lines[i++].replace(li, ""))}</li>`);
+        out.push(ordered ? `<ol>${items.join("")}</ol>` : `<ul>${items.join("")}</ul>`);
+        continue;
+      }
+      const para = [];
+      while (i < lines.length && !/^\s*(#{1,6}\s|\||(?:[-*•]|\d+[.)])\s)/.test(lines[i])) para.push(lines[i++].trim());
+      out.push(`<p>${inline(para.join(" "))}</p>`);
+    }
+  });
+  return out.join("");
+}
+function renderBidPreview() {
+  const body = $("bidPreviewBody");
+  if (!body) return;
+  document.querySelectorAll(".bid-preview__tab").forEach(b => {
+    const on = b.dataset.pv === _previewTab;
+    b.classList.toggle("is-active", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  const pastOn = Boolean($("bidStepCheck5")?.checked);
+  if (_previewTab !== "draft") {
+    if (!pastOn) { body.innerHTML = `<div class="bid-preview__empty">Learning from past bids is switched off for this bid. Switch on step 5 to use them.</div>`; return; }
+    if (!_lastStyleData) { body.innerHTML = `<div class="bid-preview__empty">Working it out...</div>`; loadStylePreview(); return; }
+    if (_lastStyleData.error) { body.innerHTML = `<div class="bid-preview__empty">${esc(_lastStyleData.error)}</div>`; return; }
+    body.innerHTML = _previewTab === "learned" ? renderLearnedHtml(_lastStyleData) : renderPlanHtml(_lastStyleData);
+    return;
+  }
+  const r = _lastProposal && _lastProposal.bid_response;
+  const first = r && ((r.itt_question_responses || []).find(q => q && String(q.response || "").trim())
+    || (r.cover_letter && r.cover_letter.content ? { question_number: "", question_text: "Covering letter", response: r.cover_letter.content } : null));
+  const b = _previewBrand();
+  const kit = b.kit || {};
+  const company = _bidCompanyName();
+  const tender = String((_bidRow && (_bidRow.title || _bidRow.name)) || "Tender response").slice(0, 70);
+  const ref = String((_bidRow && (_bidRow.reference || _bidRow.notice_id || _bidRow.ref)) || "").slice(0, 30);
+  const tenderLabel = esc(tender) + (ref ? " · " + esc(ref) : "");
+  const mark = kit.logo ? `<img src="${esc(kit.logo)}" alt="" />` : `<i>${esc(_initials(company))}</i>`;
+  const head = b.branded
+    ? `<div class="bid-paper__head"><span class="bid-paper__lg">${kit.has_logo || kit.logo ? mark : ""}${esc(company)}</span><span>${tenderLabel}</span></div>`
+    : `<div class="bid-paper__head"><span>${b.anon ? "Bidder reference: [assigned by portal]" : "Tender response"}</span><span>${tenderLabel}</span></div>`;
+  const foot = `<div class="bid-paper__foot"><span>${b.branded ? esc(kit.footer_text || company) : ""}</span><span>Page 1</span></div>`;
+  let inner;
+  if (first) {
+    const raw = typeof applyPlaceholders === "function" ? applyPlaceholders(String(first.response || "")) : String(first.response || "");
+    // about one page: cut at a paragraph break near 420 words
+    const paras = raw.split(/\n\s*\n/);
+    let text = "", n = 0;
+    for (const p of paras) { const w = p.split(/\s+/).length; if (n && n + w > 420) { text += "\n\n..."; break; } text += (text ? "\n\n" : "") + p; n += w; }
+    const title = (first.question_number ? esc(String(first.question_number)) + ". " : "") + esc(String(first.question_text || "").slice(0, 200));
+    inner = `<h3>${title}</h3>${_previewMarkdown(text)}`;
+  } else {
+    const q = (_lastBidPlanQuestions || [])[0] || {};
+    const qn = q.number || q.question_number || "1";
+    const qt = q.question || q.question_text || q.text || "Your first answer";
+    inner = `<h3>${esc(String(qn))}. ${esc(String(qt).slice(0, 160))}</h3>
+      <p class="bid-paper__ghost">Your answer appears here after you generate. Switch branding on or off to see how the Word file will look.</p>
+      <div class="bid-paper__lines"><i></i><i></i><i style="width:72%"></i></div>
+      <h4>How we will measure and report</h4>
+      <table><thead><tr><th>Check</th><th>When</th><th>Reported to</th></tr></thead><tbody><tr><td><i></i></td><td><i></i></td><td><i></i></td></tr><tr><td><i></i></td><td><i></i></td><td><i></i></td></tr></tbody></table>`;
+  }
+  const font = b.branded && kit.font ? kit.font : "Calibri";
+  const brandColor = b.branded && kit.color ? "#" + String(kit.color).replace(/[^0-9A-Fa-f]/g, "").slice(0, 6) : "#1B1F24";
+  body.innerHTML = `<div class="bid-paperwrap"><article class="bid-paper${b.branded ? " branded" : ""}" style="--brand:${brandColor}; font-family:'${esc(String(font).replace(/['"\;<>]/g, ""))}', Calibri, Carlito, 'Segoe UI', sans-serif;">${head}<div class="bid-paper__body">${inner}</div>${foot}</article></div><div class="bid-callouts" id="bidPreviewCallouts"></div>`;
+  const reused = first ? markReusedParagraphs(body.querySelector(".bid-paper__body"), _sourceForQuestion(first.question_number)) : 0;
+  // the source line needs the answer plan; it is free to read and is re-read only when the past-bid choice changes
+  if (reused && pastOn && !_lastStyleData) loadStylePreview();
+  const notes = [];
+  if (b.branded) notes.push("Branding on: logo in the header, headings and table headers in your brand colour, company footer.");
+  else if (b.anon) notes.push("Anonymised: no name or logo in the answers, because the buyer asked for it. The cover page keeps them.");
+  else if (b.kit) notes.push("Branding off for this bid: plain styles, no logo. The profile's brand kit is unchanged.");
+  else notes.push("No brand kit yet: add your logo, colour and footer once in Company profiles → Brand kit.");
+  const prof = (_lastStyleData && _lastStyleData.profile) || (_willUseData && _willUseData.profile);
+  if (!pastOn) notes.push("Past bids off: TenderFlow's standard style.");
+  else if (prof && prof.learned) notes.push(`Answers follow the style learned from your past bids: about ${esc(String(prof.words_per_sentence))} words per sentence and ${esc(String(prof.subheadings))} sub-headings per answer.`);
+  else notes.push("No past bid with answer text chosen yet, so TenderFlow uses its standard style.");
+  if (reused) notes.push("Reused text is boxed, shows its source, and every fact from the old bid is a [CONFIRM] tag. Click a tag to confirm it.");
+  notes.push(first ? "One page of the draft; the Word file has all of it. The preview uses no credits." : "Nothing is generated here and no credits are used.");
+  $("bidPreviewCallouts").innerHTML = notes.map((t, i) => `<div class="bid-callout"><b>${i + 1}</b><span>${t}</span></div>`).join("");
+}
+document.querySelectorAll(".bid-preview__tab").forEach(b => b.addEventListener("click", () => {
+  _previewTab = b.dataset.pv || "draft";
+  renderBidPreview();
+}));
+["bidBrandingOn", "bidAnonymiseAnswers"].forEach(id => $(id)?.addEventListener("change", () => { syncBrandStep(); renderBidPreview(); }));
+["bidStepCheck5", "bidPastBidsMode"].forEach(id => $(id)?.addEventListener("change", () => { _lastStyleData = null; renderBidPreview(); }));
+$("btnRefreshStyle")?.addEventListener("click", loadStylePreview);
+
+// Step 4: the switch shows or hides the kit card; the anonymised notice shows when the buyer asks for it.
+function syncBrandStep() {
+  const on = $("bidBrandingOn"), anon = $("bidAnonymiseAnswers");
+  const card = $("bidBrandKitInfo"), note = $("bidAnonNote");
+  if (card) card.hidden = !(on && on.checked);
+  if (note) note.hidden = !(anon && anon.checked);
+}
+
+async function runBidPlan(ev, rebuild = false) {
+  if (_bidPlanBusy) return;
+  const body = $("bidModalBody");
+  const btn = $("btnBidPlan");
+  // A plan built before (with its ticks, notes and delegates) opens at once; "Rebuild from documents" reads them again.
+  if (!rebuild && _bidRow && window.BidPlanTracker) {
+    try {
+      const r = await fetch(`/api/bid-plan/tracker?tender_key=${encodeURIComponent(rowKey(_bidRow))}`);
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && d.ok && d.plan) {
+        _lastBidPlanQuestions = Array.isArray(d.plan.questions) ? d.plan.questions : [];
+        if (body) body.innerHTML = renderBidPlan(Object.assign({}, d.plan, { _saved: true }));
+        initBidPlanTracker(d.plan, d, false);
+        revealBidResults();
+        return;
+      }
+    } catch (e) { /* build it below */ }
+  }
+  const pastedText = $("bidTenderText")?.value?.trim() || "";
+  const files = [...(state.bidUploadedFiles || [])];
+  if (!_bidRow && !files.length && !pastedText) {
+    await showAlert("Upload the tender documents or paste the tender text first, then build the plan.");
+    return;
+  }
+  _bidPlanBusy = true;
+  const label = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Reading the tender…"; }
+  if (body) body.innerHTML = `<div style="padding:24px;text-align:center;color:var(--muted,#64748b);">Reading the tender documents to build your plan. This takes up to a minute.</div>`;
+  revealBidResults();
+  try {
+    const res = await fetch("/api/bid-plan", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tender: _bidRow || {}, files, text: pastedText })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || "The plan could not be built.");
+    _lastBidPlanQuestions = Array.isArray(data.plan?.questions) ? data.plan.questions : [];
+    _lastStyleData = null;   // the Answer plan tab reads the new questions next time (release 12)
+    if (body) body.innerHTML = renderBidPlan(Object.assign({}, data.plan, { _saved: Boolean(_bidRow) }));
+    try { initBidPlanTracker(data.plan, null, true); } catch (e) { console.warn("bid plan tracker:", e); }
+    revealBidResults();
+  } catch (e) {
+    const needsDocs = /not enough tender text/i.test(e.message || "");
+    if (body) body.innerHTML = needsDocs
+      ? `<div style="padding:18px 20px;border:1px solid #f1d9a8;background:#fdf6e6;border-radius:12px;">
+           <div style="font-weight:700;margin-bottom:4px;">Add the tender documents to build the plan</div>
+           <div style="color:#5b6785;margin-bottom:12px;">The portal notice for this tender is too short to plan from, and no documents could be fetched automatically. Upload the ITT or instructions (PDF, Word, Excel, TXT), or paste the text, then click Bid plan again.</div>
+           <button type="button" id="btnPlanAddDocs" class="btn btn--small" style="background:#c58a1b;color:#1b1303;border:0;font-weight:700;">Add tender documents</button>
+         </div>`
+      : `<div style="padding:16px;color:#991b1b;">${esc(e.message || "The plan could not be built.")} You can still generate the bid.</div>`;
+    $("btnPlanAddDocs")?.addEventListener("click", () => {
+      const card = $("bidStepCard4");
+      if (card) {
+        if (card.classList.contains("is-collapsed") && typeof window.toggleBidStep === "function") window.toggleBidStep(4);
+        card.scrollIntoView({ behavior: "smooth", block: "center" });
+        setTimeout(() => $("bidTenderText")?.focus(), 350);
+      }
+    });
+    revealBidResults();
+  } finally {
+    _bidPlanBusy = false;
+    if (btn) { btn.disabled = false; btn.textContent = label; }
+  }
+}
+

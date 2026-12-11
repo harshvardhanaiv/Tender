@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const read = (n) => fs.readFileSync(path.join(__dirname, "..", "web", n), "utf8");
-const app = read("app.js");
+const app = require("../frontend/joined-files.cjs").readJoined("app.js");
 const index = read("index.html");
 
 const tests = [];

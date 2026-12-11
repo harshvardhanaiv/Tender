@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const T = require(path.join(__dirname, "..", "web", "bid-plan-tracker.js"));
-const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8").replace(/\r\n/g, "\n");
+const app = require("../frontend/joined-files.cjs").readJoined("app.js").replace(/\r\n/g, "\n");
 const html = fs.readFileSync(path.join(__dirname, "..", "web", "index.html"), "utf8");
 
 // The bid plan's "Gather the forms, certificates…" step says what is already on file

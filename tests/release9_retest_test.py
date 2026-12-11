@@ -9,6 +9,7 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+from tender_app.joined_files import joined_text  # noqa: E402  (app.js is kept as parts in web/js/app/)
 from tender_app import bid_release5 as r5, bid_release7 as r7  # noqa: E402
 from tender_app.bid_pdf import text_to_html  # noqa: E402
 from tender_app.bid_writer import extract_questions, qa_gate, ends_cleanly  # noqa: E402
@@ -96,7 +97,7 @@ ok("<ol>" in h and "<li>First</li>" in h and '<span class="ph">[CONFIRM: x]</spa
 ok("h3, h4" in read("tender_app/bid_pdf.py"), "brand colour reaches the PDF sub-headings")
 
 # ---- P0 4: the download clicked by mistake ---------------------------------------------------------------------------------
-app = read("web/app.js")
+app = joined_text("app.js")
 fn = app[app.index("async function downloadFullProposalPdf"):]
 fn = fn[:fn.index("\n}\n") if "\n}\n" in fn else 4000]
 ok("showConfirm" in fn[:1200] and fn.index("showConfirm") < fn.index("/api/download-proposal-pdf"), "the PDF download asks before charging")

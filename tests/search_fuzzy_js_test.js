@@ -4,7 +4,7 @@ const path = require("path");
 const vm = require("vm");
 const assert = require("assert");
 
-const src = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+const src = require("../frontend/joined-files.cjs").readJoined("app.js");
 function grab(name) {
   const start = src.indexOf(`function ${name}(`);
   assert(start >= 0, `${name} not found`);

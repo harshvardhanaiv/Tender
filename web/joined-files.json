@@ -1,0 +1,5 @@
+{
+  "_about": "Each file here is written as numbered parts in the folder named. The parts are joined in name order, with nothing added, to give the file the browser loads. Edit the parts; never re-create the joined file in web/. See docs/FRONTEND_BUILD.md.",
+  "app.js": "js/app",
+  "styles.css": "css/styles"
+}
