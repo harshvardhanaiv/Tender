@@ -988,12 +988,31 @@
     if (target) target.focus();
   }
 
+  let reactOff = false;
+  function drawWithReact(panel) {
+    const R = root.TFReact;
+    if (reactOff || !R || typeof R.drawConnections !== "function") return false;
+    try {
+      return R.drawConnections(panel, model, model.view);
+    } catch (e) {
+      reactOff = true;
+      if (root.console) root.console.warn("Connections: React view failed, using the built-in one", e);
+      panel.textContent = "";
+      return false;
+    }
+  }
+  // React's file arrived after the window was drawn from the HTML: draw it again with React (it looks the same)
+  root.addEventListener("tf:react-screens", () => { if (model.open) render(); });
+
   function render() {
     const panel = document.getElementById("connectionsPanel");
     if (!panel) return;
     const active = document.activeElement;
     const keep = panel.contains(active) ? active.getAttribute("data-cx") || active.getAttribute("data-action") : null;
-    panel.innerHTML = connectionsHtml(model, model.view);
+    // The built app draws this body with React (frontend/src/screens/Connections.tsx, the same markup, so the listeners
+    // above still work). Until React's file has loaded, and in the source pages, the HTML below draws it; once React has
+    // the panel it keeps it, unless it fails (then this HTML takes over for good).
+    if (!drawWithReact(panel)) panel.innerHTML = connectionsHtml(model, model.view);
     // a password typed before this redraw (a status answer arriving) is put back into the box; it is never written into the markup
     const held = [['[data-cxm="password"]', model.mail.form && model.mail.form.password], ['[data-cx="password"]', model.form.password]];
     for (const [sel, value] of held) {
