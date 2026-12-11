@@ -641,6 +641,7 @@ async function loadBrandKit() {
          <div class="bid-swatches" aria-hidden="true"><i style="background:${color};"></i><i style="background:${color}22;"></i><i style="background:#fff;"></i></div></div>`
       : "";
     syncBrandStep();
+    if (typeof refreshBidBrandChip === "function") refreshBidBrandChip();
     renderBidPreview();
   } catch (e) { if (sum) sum.textContent = ""; }
 }

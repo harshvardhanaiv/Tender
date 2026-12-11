@@ -611,7 +611,7 @@ function creditCostText(kind) {
 function labelChargedDownloads() {
   const cost = creditCostText("download");
   if (!cost) return;
-  ["btnDownloadCoveringLetter", "btnDownloadFullProposal", "btnDownloadFullProposalHeader", "btnDownloadProposalPdf", "btnFinalExport", "btnDownloadSubmissionPack", "btnDownloadFullProposalS1",
+  ["btnDownloadCoveringLetter", "btnDownloadFullProposal", "btnDownloadDraftBoth", "btnDownloadFullProposalHeader", "btnDownloadProposalPdf", "btnFinalExport", "btnDownloadSubmissionPack", "btnDownloadFullProposalS1",
    "btnDownloadFullProposalS2", "btnDownloadFullProposalS4", "btnDownloadDissection", "btnDownloadChecklist",
    "btnDownloadClarifications"].forEach(id => {
     const b = $(id);
@@ -957,6 +957,38 @@ async function applyBidPrices() {
   } finally { const b = $("btnApplyBidPrices"); if (b) b.disabled = false; }
 }
 
+// The branding switch beside the downloads mirrors the step-4 switch (one setting, saved per bid).
+function refreshBidBrandChip() {
+  const chip = $("bidBrandChip");
+  if (!chip || typeof bidBrandChipHtml !== "function") return;
+  chip.innerHTML = bidBrandChipHtml();
+  $("bidBrandChipOn")?.addEventListener("change", ev => {
+    const on = $("bidBrandingOn");
+    if (!on || on.disabled) return;
+    on.checked = ev.target.checked;
+    on.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  $("bidBrandChipEdit")?.addEventListener("click", ev => { ev.preventDefault(); openBrandKitEditor(); });
+}
+function wireBidBrandChip() { refreshBidBrandChip(); }
+$("bidBrandingOn")?.addEventListener("change", () => {
+  const c = $("bidBrandChipOn");
+  if (c) c.checked = Boolean($("bidBrandingOn")?.checked);
+});
+// Opens the bidding company's profile with its brand kit open and in view.
+function openBrandKitEditor() {
+  if (typeof openCpEditForCurrentBidProfile !== "function") return;
+  openCpEditForCurrentBidProfile();
+  let tries = 0;
+  const show = () => {
+    const card = $("cpBrandKitCard"), modal = $("cpModal");
+    const visible = card && card.offsetParent !== null && (!modal || getComputedStyle(modal).display !== "none");
+    if (visible) { card.open = true; card.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
+    if (++tries < 20) setTimeout(show, 150);
+  };
+  setTimeout(show, 150);
+}
+
 function wireBidResultButtons() {
   markReusedParagraphs();
   try { renderBidPreview(); } catch (e) { /* preview is optional */ }
@@ -970,9 +1002,11 @@ function wireBidResultButtons() {
   $("btnDownloadProposalPdf")?.addEventListener("click", downloadFullProposalPdf);
   $("btnFinalExport")?.addEventListener("click", () => downloadFullProposalDoc($("btnFinalExport"), { final: true }));
   $("btnDownloadSubmissionPack")?.addEventListener("click", downloadSubmissionPack);
-  $("btnDownloadFullProposalS1")?.addEventListener("click", downloadFullProposalDoc);
-  $("btnDownloadFullProposalS2")?.addEventListener("click", downloadFullProposalDoc);
-  $("btnDownloadFullProposalS4")?.addEventListener("click", downloadFullProposalDoc);
+  ["btnDownloadDraftBoth", "btnDownloadFullProposalS1", "btnDownloadFullProposalS2", "btnDownloadFullProposalS4"].forEach(id =>
+    $(id)?.addEventListener("click", () => downloadFullProposalDoc($(id), { withPdf: true })));
+  // The "Word only / PDF only" menu closes once a choice is made.
+  document.querySelectorAll(".bid-dl-menu button").forEach(b => b.addEventListener("click", () => b.closest("details")?.removeAttribute("open")));
+  wireBidBrandChip();
   $("btnDownloadDissection")?.addEventListener("click", downloadDissectionDoc);
   $("btnDownloadChecklist")?.addEventListener("click", downloadChecklistDoc);
   $("btnDownloadClarifications")?.addEventListener("click", downloadClarificationsDoc);

@@ -3,6 +3,9 @@ async function downloadFullProposalDoc(btnElem = null, opts = null) {
   // O1: a final export is the file that goes to the buyer: no writer's note, no working appendices, and the
   // server refuses it (without charging) while any [NEEDS INPUT] / [CONFIRM] item or failed check remains.
   const finalExport = Boolean(opts && opts.final);
+  // "Download draft (Word + PDF)": both files of the working draft in one zip, for one charge (the server does not
+  // charge the PDF of a Word file it has just been paid for).
+  const withPdf = Boolean(opts && opts.withPdf) && !finalExport;
   const title = _bidRow.title || "Unknown Tender";
   // N4: the buyer named in the buyer's own documents beats the notice's (a parent company, an agent).
   const authority = _lastProposal.buyer_name || _bidRow.contracting_authority || "Unknown Authority";
@@ -42,6 +45,7 @@ async function downloadFullProposalDoc(btnElem = null, opts = null) {
   const targetBtns = [
     btnElem instanceof HTMLElement ? btnElem : null,
     $("btnDownloadFullProposalHeader"),
+    $("btnDownloadDraftBoth"),
     $("btnDownloadFullProposalS1"),
     $("btnDownloadFullProposalS2"),
     $("btnDownloadFullProposal"),
@@ -51,7 +55,7 @@ async function downloadFullProposalDoc(btnElem = null, opts = null) {
   const origTexts = targetBtns.map(b => b.textContent || b.innerText);
   targetBtns.forEach(b => {
     b.disabled = true;
-    b.textContent = "⏳ Assembling DOCX...";
+    b.textContent = withPdf ? "⏳ Building Word + PDF..." : "⏳ Assembling DOCX...";
   });
 
   const resetButtons = () => {
@@ -196,6 +200,7 @@ async function downloadFullProposalDoc(btnElem = null, opts = null) {
           format_requirements: _lastProposal?.dissection?.format_requirements || null,
           writer_note: _lastProposal?.writer_note || "",
           final_export: finalExport,
+          with_pdf: withPdf,
           profile_id: $("bidCompanyProfileSelect")?.value || "",
           bid_key: _bidRow ? rowKey(_bidRow) : "",
           dissection: _lastProposal?.dissection || null,
@@ -224,17 +229,22 @@ async function downloadFullProposalDoc(btnElem = null, opts = null) {
         }
         throw new Error((errJson && errJson.error) || `Docx creation failed (HTTP ${res.status})`);
       }
-      refreshCredits();
       const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
       const sanitizedTitle = title.replace(/[^a-z0-9]/gi, '_').toLowerCase();
-      a.download = `${sanitizedTitle}_${finalExport ? "bid_submission" : "full_bid_proposal"}.docx`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const docxName = `${sanitizedTitle}_${finalExport ? "bid_submission" : "full_bid_proposal"}.docx`;
+      if (withPdf) {
+        let pdf = null;
+        try { pdf = await fetchProposalPdf(true); } catch (e) { showToastError("The PDF could not be built, so only the Word file was downloaded: " + e.message); }
+        refreshCredits();
+        if (pdf) {
+          const zip = await makeStoredZip([{ name: docxName, blob }, { name: `${sanitizedTitle}_bid.pdf`, blob: pdf.blob }]);
+          saveBlobAs(zip, `${sanitizedTitle}_draft_word_and_pdf.zip`);
+          reportPdfPages(pdf.counts);
+          return;
+        }
+      }
+      refreshCredits();
+      saveBlobAs(blob, docxName);
     } catch (err) {
       showToastError("Failed to download DOCX: " + err.message);
     } finally {
@@ -301,62 +311,120 @@ async function downloadFullProposalPdf() {
   const label = btn ? btn.textContent : "";
   if (btn) { btn.disabled = true; btn.textContent = "Building PDF..."; }
   try {
-    const r = _lastProposal.bid_response;
-    const title = _bidRow.title || "Tender";
-    const res = await fetch("/api/download-proposal-pdf", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...brandExportFields(),
-        title,
-        authority: _lastProposal.buyer_name || _bidRow.contracting_authority || "",
-        company_name: _lastProposal.bid_company || _lastProposal.company || _bidRow.company || "",
-        tender_closed: Boolean(_lastProposal.tender_closed),
-        writer_note: _lastProposal.writer_note || "",
-        dissection_rulings: {
-          clarification_rulings: _lastProposal.dissection?.clarification_rulings || [],
-          published_clarifications: _lastProposal.dissection?.published_clarifications || []
-        },
-        bid_response: {
-          document_title: applyPlaceholders(r.document_title || ""),
-          cover_letter: { content: applyPlaceholders(r.cover_letter?.content || "") },
-          itt_question_responses: (r.itt_question_responses || []).map(q => ({
-            question_number: q.question_number || "", question_text: q.question_text || "",
-            response: applyPlaceholders(q.response || ""), status: q.status || null,
-            budget_words: q.budget_words || null, word_limit: q.word_limit || null, page_limit: q.page_limit || null
-          })),
-          ...Object.fromEntries(["executive_summary", "understanding_of_requirements", "technical_methodology",
-            "relevant_experience", "team_and_personnel", "quality_and_compliance", "social_value", "pricing_notes",
-            "declarations"].map(k => [k, { content: applyPlaceholders(r[k]?.content || "") }]))
-        }
-      })
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => null);
-      throw new Error((err && err.error) || `PDF creation failed (HTTP ${res.status})`);
-    }
+    const pdf = await fetchProposalPdf(false);
     refreshCredits();
-    let counts = [];
-    try { counts = JSON.parse(res.headers.get("X-Page-Counts") || "[]"); } catch (e) { /* header optional */ }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${title.replace(/[^a-z0-9]/gi, "_").toLowerCase()}_bid.pdf`;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    const over = counts.filter(c => c.over);
-    const summary = counts.filter(c => /^Question|Covering/.test(c.label)).map(c => `${c.label}: ${c.pages} p${c.limit ? "/" + c.limit : ""}`).join(", ");
-    if (over.length && typeof showToastError === "function") {
-      showToastError("Over the page limit: " + over.map(c => `${c.label} is ${c.pages} pages (limit ${c.limit})`).join("; "));
-    } else if (summary && typeof showToast === "function") {
-      showToast("PDF ready. Pages: " + summary);
-    }
+    saveBlobAs(pdf.blob, `${(_bidRow.title || "Tender").replace(/[^a-z0-9]/gi, "_").toLowerCase()}_bid.pdf`);
+    reportPdfPages(pdf.counts);
   } catch (err) {
     showToastError("Failed to download PDF: " + err.message);
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = label; }
   }
+}
+
+// The working draft as a PDF. `paired`: the PDF half of "Download draft (Word + PDF)", not charged again.
+async function fetchProposalPdf(paired) {
+  const r = _lastProposal.bid_response;
+  const title = _bidRow.title || "Tender";
+  const res = await fetch("/api/download-proposal-pdf", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...brandExportFields(),
+      title,
+      paired: Boolean(paired),
+      bid_key: _bidRow ? rowKey(_bidRow) : "",
+      authority: _lastProposal.buyer_name || _bidRow.contracting_authority || "",
+      company_name: _lastProposal.bid_company || _lastProposal.company || _bidRow.company || "",
+      tender_closed: Boolean(_lastProposal.tender_closed),
+      writer_note: _lastProposal.writer_note || "",
+      dissection_rulings: {
+        clarification_rulings: _lastProposal.dissection?.clarification_rulings || [],
+        published_clarifications: _lastProposal.dissection?.published_clarifications || []
+      },
+      bid_response: {
+        document_title: applyPlaceholders(r.document_title || ""),
+        cover_letter: { content: applyPlaceholders(r.cover_letter?.content || "") },
+        itt_question_responses: (r.itt_question_responses || []).map(q => ({
+          question_number: q.question_number || "", question_text: q.question_text || "",
+          response: applyPlaceholders(q.response || ""), status: q.status || null,
+          budget_words: q.budget_words || null, word_limit: q.word_limit || null, page_limit: q.page_limit || null
+        })),
+        ...Object.fromEntries(["executive_summary", "understanding_of_requirements", "technical_methodology",
+          "relevant_experience", "team_and_personnel", "quality_and_compliance", "social_value", "pricing_notes",
+          "declarations"].map(k => [k, { content: applyPlaceholders(r[k]?.content || "") }]))
+      }
+    })
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => null);
+    throw new Error((err && err.error) || `PDF creation failed (HTTP ${res.status})`);
+  }
+  let counts = [];
+  try { counts = JSON.parse(res.headers.get("X-Page-Counts") || "[]"); } catch (e) { /* header optional */ }
+  return { blob: await res.blob(), counts };
+}
+
+function reportPdfPages(counts) {
+  const over = (counts || []).filter(c => c.over);
+  const summary = (counts || []).filter(c => /^Question|Covering/.test(c.label)).map(c => `${c.label}: ${c.pages} p${c.limit ? "/" + c.limit : ""}`).join(", ");
+  if (over.length && typeof showToastError === "function") {
+    showToastError("Over the page limit: " + over.map(c => `${c.label} is ${c.pages} pages (limit ${c.limit})`).join("; "));
+  } else if (summary && typeof showToast === "function") {
+    showToast("PDF ready. Pages: " + summary);
+  }
+}
+
+function saveBlobAs(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// A zip with the files stored as they are (Word and PDF files are compressed already), so no library is needed and
+// one download carries both files: two downloads in a row make Edge and Chrome ask "allow multiple downloads?".
+let _crcTable = null;
+function _crc32(bytes) {
+  if (!_crcTable) {
+    _crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; _crcTable[n] = c >>> 0; }
+  }
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) c = _crcTable[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+async function makeStoredZip(files) {
+  const enc = new TextEncoder(), parts = [], central = [];
+  const d = new Date();
+  const dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const dosDate = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  let offset = 0;
+  for (const f of files) {
+    const data = new Uint8Array(await f.blob.arrayBuffer());
+    const name = enc.encode(f.name), crc = _crc32(data);
+    const head = new DataView(new ArrayBuffer(30));
+    [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, dosTime, 2], [12, dosDate, 2], [14, crc, 4],
+     [18, data.length, 4], [22, data.length, 4], [26, name.length, 2], [28, 0, 2]]
+      .forEach(([o, v, n]) => n === 4 ? head.setUint32(o, v, true) : head.setUint16(o, v, true));
+    const cen = new DataView(new ArrayBuffer(46));
+    [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, dosTime, 2], [14, dosDate, 2],
+     [16, crc, 4], [20, data.length, 4], [24, data.length, 4], [28, name.length, 2], [30, 0, 2], [32, 0, 2],
+     [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, offset, 4]]
+      .forEach(([o, v, n]) => n === 4 ? cen.setUint32(o, v, true) : cen.setUint16(o, v, true));
+    parts.push(head, name, data);
+    central.push(cen, name);
+    offset += 30 + name.length + data.length;
+  }
+  const cenSize = central.reduce((t, p) => t + p.byteLength, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  [[0, 0x06054b50, 4], [4, 0, 2], [6, 0, 2], [8, files.length, 2], [10, files.length, 2], [12, cenSize, 4],
+   [16, offset, 4], [20, 0, 2]].forEach(([o, v, n]) => n === 4 ? end.setUint32(o, v, true) : end.setUint16(o, v, true));
+  return new Blob([...parts, ...central, end], { type: "application/zip" });
 }
 
 async function downloadDissectionDoc() {
