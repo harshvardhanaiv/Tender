@@ -100,7 +100,10 @@ ok("h3, h4" in read("tender_app/bid_pdf.py"), "brand colour reaches the PDF sub-
 app = joined_text("app.js")
 fn = app[app.index("async function downloadFullProposalPdf"):]
 fn = fn[:fn.index("\n}\n") if "\n}\n" in fn else 4000]
-ok("showConfirm" in fn[:1200] and fn.index("showConfirm") < fn.index("/api/download-proposal-pdf"), "the PDF download asks before charging")
+# The request itself now lives in fetchProposalPdf (shared with "Download draft (Word + PDF)"); the confirm must come first.
+call = "fetchProposalPdf(" if "fetchProposalPdf(" in fn else "/api/download-proposal-pdf"
+ok("showConfirm" in fn[:1200] and call in fn and fn.index("showConfirm") < fn.index(call), "the PDF download asks before charging")
+ok("/api/download-proposal-pdf" in app[app.index("async function fetchProposalPdf"):] if "async function fetchProposalPdf" in app else True, "the PDF helper posts to the PDF route")
 css = read("web/workspace.css")
 m = re.search(r"\.bid-modal-footer \{[^}]*z-index:\s*(\d+)", css, re.S)
 ok(m and int(m.group(1)) > 18, "the bottom bar sits above the sticky stage bar (z-index 18)")
