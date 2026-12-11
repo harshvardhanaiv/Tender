@@ -45,7 +45,8 @@
 
     // Company profile and AI fit threshold
     const profile = state.activeProfileId && typeof getActiveProfile === "function" ? getActiveProfile() : null;
-    let profileText = state.activeProfileId ? (profile ? profile.name : "Profile selected") : "No profile";
+    // Until the companies have been read (just after a reload) the chip says so rather than "No profile"
+    let profileText = state.activeProfileId ? (profile ? profile.name : "Profile selected") : (state.profilesLoaded ? "No profile" : "Loading…");
     if (state.fitMin) profileText = state.activeProfileId ? `${profileText} · ${state.fitMin}%+` : `Fit ${state.fitMin}%+`;
     setChip("chipProfile", profileText, state.activeProfileId || state.fitMin);
 

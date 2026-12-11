@@ -8341,6 +8341,12 @@ function renderEmptyState(container, asCard) {
     icon = "⏳";
     title = "Searching portals…";
     msg = "Results appear as each portal responds.";
+  } else if (!hasQuery && !state.profilesLoaded) {
+    // A reload draws the page before the companies have been read: say so, instead of the first-run "Welcome" form
+    // that is only for someone who really has no company yet.
+    icon = "⏳";
+    title = "Loading your companies…";
+    msg = "";
   } else if (!hasQuery && (!state.companyProfiles || state.companyProfiles.length === 0)) {
     icon = "🏢";
     title = "Welcome! Let's get started";
@@ -8381,7 +8387,7 @@ function renderEmptyState(container, asCard) {
     }
   }
 
-  const showCreateBtn = !loading && !hasQuery && (!state.companyProfiles || state.companyProfiles.length === 0);
+  const showCreateBtn = !loading && !hasQuery && state.profilesLoaded && (!state.companyProfiles || state.companyProfiles.length === 0);
   const suggested = !loading && !hasQuery && state.activeProfileId ? suggestedSearchTerms(getActiveProfileMeta()) : [];
   // One click for the whole profile: the top words searched together (a comma means "or"), so a new user gets a result list
   // from one button instead of having to guess which single word to try first.
@@ -22697,6 +22703,15 @@ async function loadCompanyProfiles() {
     }
   } catch (err) {
     console.error(err);
+  } finally {
+    // The first answer (or failure) ends the "Loading your companies…" state; redraw the start screen if it is showing.
+    if (!state.profilesLoaded) {
+      state.profilesLoaded = true;
+      try {
+        if (typeof updateFiltersPanelSummary === "function") updateFiltersPanelSummary();
+        if (!String(state.q || "").trim() && !(state.rows || []).length && typeof renderRows === "function") renderRows();
+      } catch (e) { console.warn(e); }
+    }
   }
 }
 

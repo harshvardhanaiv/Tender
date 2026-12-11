@@ -152,3 +152,29 @@ test("the buyer map draws", async () => {
   assert.ok(drawn, "map drawn (if this fails offline, set LEAFLET_DIR)");
   noNewErrors(from, "drawing the map");
 });
+
+test("a reload never shows the first-run Welcome form to someone who has a company", async (t) => {
+  const has = await page.evaluate(() => (window.tfCompany?.profiles || []).length);
+  if (!has) return t.skip("the test user has no company profile");
+  const from = errors.length;
+  await closeDialogs();
+  // Slow the companies request down, as on a slow connection, and look at the page while it is still waiting
+  let release;
+  const held = new Promise((r) => { release = r; });
+  await page.route("**/api/company-profiles", async (r) => { await held; await r.continue().catch(() => { /* the reload already dropped this request */ }); });
+  try {
+    await page.reload();
+    await page.waitForFunction(() => !!document.querySelector(".empty-state__title"), null, { timeout: 30000 });
+    const waiting = await page.evaluate(() => ({ title: document.querySelector(".empty-state__title")?.textContent, form: !!document.getElementById("qsForm") }));
+    assert.ok(!/Welcome/i.test(waiting.title || ""), `while loading the page said "${waiting.title}"`);
+    assert.equal(waiting.form, false, "the new-company form showed while the companies were loading");
+  } finally {
+    release();
+    await page.unroute("**/api/company-profiles");
+  }
+  await page.waitForFunction(() => (window.tfCompany?.profiles || []).length > 0, null, { timeout: 30000 });
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => !!document.getElementById("qsForm")), false, "Welcome form after the companies loaded");
+  await page.evaluate(() => document.getElementById("walkthroughOverlay")?.remove());
+  noNewErrors(from, "reloading the page");
+});
