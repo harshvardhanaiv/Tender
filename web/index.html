@@ -18,6 +18,34 @@
     })();
   </script>
   <script>
+    /* Paint in the user's colour from the first frame: pages.css defaults to gold and styles.css to teal, and app.js
+       only applies the saved colour once the account has loaded, so a reload flashed gold first. */
+    (function () {
+      try {
+        var hex = localStorage.getItem("tf_boot_accent") || "";
+        var m = /^#?([0-9a-f]{6})$/i.exec(hex);
+        var c = m ? "#" + m[1].toUpperCase() : "#8E7CC3";
+        var n = parseInt(c.slice(1), 16), r = n >> 16 & 255, g = n >> 8 & 255, b = n & 255;
+        var rgb = r + ", " + g + ", " + b;
+        var st = document.documentElement.style;
+        st.setProperty("--pg-gold", c);
+        st.setProperty("--pg-gold-soft", "rgba(" + rgb + ", 0.16)");
+        st.setProperty("--pg-gold-ink", (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.6 ? "#1A1304" : "#FFFFFF");
+        st.setProperty("--pg-glow", "rgba(" + rgb + ", 0.28)");
+        if (!m) return;
+        var d = function (v) { return Math.max(0, Math.min(255, Math.round(v * 0.88)));  };
+        var hov = "#" + [d(r), d(g), d(b)].map(function (v) { return v.toString(16).padStart(2, "0"); }).join("").toUpperCase();
+        [["--user-accent", c], ["--profile-accent", c], ["--primary", c], ["--user-accent-hover", hov],
+         ["--primary-hover", hov], ["--primary-2", hov], ["--user-accent-soft", "rgba(" + rgb + ", 0.12)"],
+         ["--user-accent-glow", "rgba(" + rgb + ", 0.28)"], ["--primary-light", "rgba(" + rgb + ", 0.12)"],
+         ["--primary-bg", "rgba(" + rgb + ", 0.12)"], ["--row-hover", "rgba(" + rgb + ", 0.05)"],
+         ["--accent-grad", "linear-gradient(135deg, " + c + " 0%, " + hov + " 100%)"],
+         ["--plan-badge-bg", "linear-gradient(135deg, " + c + " 0%, " + hov + " 100%)"],
+         ["--plan-badge-shadow", "0 2px 6px rgba(" + rgb + ", 0.3)"]].forEach(function (p) { st.setProperty(p[0], p[1]); });
+      } catch (e) { /* ignore */ }
+    })();
+  </script>
+  <script>
     /* A link straight to a section (/funding?q=TRIF, /planning, /buyers ...) must not flash Tender search first (re-test 3 FN5):
        the page shows a neutral "Loading" until that section opens (shell.js removes the class), or after 4 seconds at the latest. */
     (function () {
