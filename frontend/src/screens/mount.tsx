@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { Billing, type BillingHost } from "./Billing";
+import { CompanyProfiles } from "./CompanyProfiles";
 import { Connections } from "./Connections";
 import { CreditHistory } from "./CreditHistory";
 import { HistoryList, RecentViews } from "./History";
@@ -46,6 +47,7 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   // the old code adds its own listeners to these rows after each draw, so each draw makes new rows (as innerHTML did)
   historyList: (p) => <HistoryList key={++fresh} {...p} />,
   recentViews: (p) => <RecentViews key={++fresh} {...p} />,
+  cpProfiles: (p) => <CompanyProfiles key={++fresh} {...p} />,
   teamStart: (p) => <TeamStart key={++fresh} {...p} />,
   teamInvite: (p) => <TeamInvite key={++fresh} {...p} />,
   teamTabs: (p) => <TeamTabs key={++fresh} {...p} />,

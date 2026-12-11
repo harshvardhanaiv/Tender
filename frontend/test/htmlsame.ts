@@ -7,6 +7,8 @@ const decode = (s: string) =>
   s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) =>
     e[0] === "#" ? String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : ENT[e.toLowerCase()] ?? m);
 
+const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
+
 /** One line per tag or text run, attributes sorted, entities decoded */
 export function canonicalHtml(html: string, opts: { space?: boolean } = {}): string[] {
   const out: string[] = [];
@@ -33,7 +35,10 @@ export function canonicalHtml(html: string, opts: { space?: boolean } = {}): str
       if (name === "style") value = value.split(";").map((r) => r.trim().replace(/\s*:\s*/, ":")).filter(Boolean).join(";");
       attrs.push(`${name}=${JSON.stringify(value)}`);
     }
-    out.push(`<${m[2].toLowerCase()} ${attrs.sort().join(" ")}>`);
+    const tag = m[2].toLowerCase();
+    out.push(`<${tag} ${attrs.sort().join(" ")}>`);
+    // <path .../> in SVG is an empty element, as React's <path ...></path> is (HTML's void elements have no end tag either way)
+    if (/\/>$/.test(tok) && !VOID.has(tag)) out.push(`</${tag}>`);
     // void elements: <input> has no closing tag in either form
   }
   flush();
