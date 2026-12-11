@@ -240,3 +240,17 @@ function billingDay(isoDay) {
     : "";
 }
 
+
+// The low-credit banner is fixed to the bottom of the window. While it shows, --tf-bottom-banner holds its height and the
+// pages beside the sidebar end above it (theme.css), so it never covers a Save bar such as My Profile's.
+(function watchLowCreditBanner() {
+  const el = document.getElementById("lowCreditBanner");
+  if (!el) return;
+  const sync = () => {
+    const h = el.classList.contains("hidden") ? 0 : el.offsetHeight;
+    document.documentElement.style.setProperty("--tf-bottom-banner", h + "px");
+  };
+  new MutationObserver(sync).observe(el, { attributes: true, attributeFilter: ["class"] });
+  if (window.ResizeObserver) new ResizeObserver(sync).observe(el);
+  sync();
+})();

@@ -103,7 +103,7 @@ select.cx-input { appearance: auto; }
 
 /* Full page beside the sidebar, like Company profiles and the other sections (theme.css "Sections shown as pages") */
 body.tf-shell #connectionsModal.cx-overlay {
-  inset: calc(var(--tf-head) + 3px) 0 0 var(--tf-rail);
+  inset: calc(var(--tf-head) + 3px) 0 var(--tf-bottom-banner, 0px) var(--tf-rail);
   z-index: 150;
   padding: 0;
   display: block;

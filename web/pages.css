@@ -28,7 +28,7 @@
 .pg-actions--split { justify-content: space-between; }
 
 /* ── page shell for the custom tender page ── */
-body.tf-shell #customTenderModal.modal-overlay { inset: calc(var(--tf-head) + 3px) 0 0 var(--tf-rail) !important; z-index: 150 !important; padding: 0 !important; background: var(--pg-ground) !important;
+body.tf-shell #customTenderModal.modal-overlay { inset: calc(var(--tf-head) + 3px) 0 var(--tf-bottom-banner, 0px) var(--tf-rail) !important; z-index: 150 !important; padding: 0 !important; background: var(--pg-ground) !important;
   backdrop-filter: none !important; align-items: stretch !important; justify-content: stretch !important; overflow: hidden !important; }
 .ct-page { width: 100%; height: 100%; display: flex; flex-direction: column; background: var(--pg-ground); }
 .pg-bar { display: flex; align-items: center; justify-content: space-between; gap: 13px; padding: 11px 32px; background: var(--pg-card); border-bottom: 1px solid var(--pg-line); }
