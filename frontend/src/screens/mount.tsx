@@ -1,11 +1,17 @@
 // Loaded only when a React screen is first opened, so React is not part of the first page load.
+import type { ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { Billing, type BillingHost } from "./Billing";
 import { Connections } from "./Connections";
 import { CreditHistory } from "./CreditHistory";
+import { HistoryList, RecentViews } from "./History";
+import { KeyPeople } from "./KeyPeople";
+import { MessageCenter } from "./MessageCenter";
 
 const roots = new WeakMap<Element, Root>();
+const watched = new WeakMap<Element, MutationObserver>();
+const dirty = new WeakSet<Element>();
 
 function rootFor(el: Element): Root {
   let r = roots.get(el);
@@ -27,4 +33,40 @@ export function mountBilling(el: Element, host: BillingHost): void {
 export function drawConnections(el: Element, model: unknown, view: string | null): void {
   flushSync(() => rootFor(el).render(<Connections m={model as Record<string, unknown>} view={view} />));
   (el as HTMLElement).dataset.react = "connections";
+}
+
+let fresh = 0;
+
+/** Screens the old code draws through TFReact.draw(name, el, props): each takes the props its old HTML builder took */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const DRAW: Record<string, (props: any) => ReactElement> = {
+  messages: (p) => <MessageCenter {...p} />,
+  keyPeople: (p) => <KeyPeople {...p} />,
+  // the old code adds its own listeners to these rows after each draw, so each draw makes new rows (as innerHTML did)
+  historyList: (p) => <HistoryList key={++fresh} {...p} />,
+  recentViews: (p) => <RecentViews key={++fresh} {...p} />,
+};
+
+/** Draw a screen from DRAW into el, at once; false if there is no such screen (the caller draws its own HTML) */
+export function draw(name: string, el: Element, props: unknown): boolean {
+  const make = DRAW[name];
+  if (!make) return false;
+  // The old code may have changed el since React last drew it (its own "Loading…" line, a row it added, a button it
+  // disabled, its HTML after a failure). React cannot work on nodes it did not leave there, so it then starts again on a
+  // clean element, as the old innerHTML did every time.
+  let mo = watched.get(el);
+  if (mo && (dirty.has(el) || mo.takeRecords().length)) {
+    roots.delete(el);
+    el.textContent = "";
+  }
+  flushSync(() => rootFor(el).render(make(props)));
+  (el as HTMLElement).dataset.react = name;
+  if (!mo) {
+    mo = new MutationObserver(() => dirty.add(el));
+    mo.observe(el, { subtree: true, childList: true, attributes: true, characterData: true });
+    watched.set(el, mo);
+  }
+  mo.takeRecords(); // React's own changes
+  dirty.delete(el);
+  return true;
 }

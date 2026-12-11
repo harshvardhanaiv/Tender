@@ -144,19 +144,8 @@ function renderRecentViews(container, emptyState, countLabel) {
     return;
   }
   emptyState.style.display = "none";
-  container.innerHTML = `<div class="rv-bar"><span>Kept in this browser only.</span> <button type="button" class="rv-clear" id="rvClear">Clear</button></div>` + items.map((e, i) => `
-    <div class="history-card rv-card" data-rv="${i}" tabindex="0" role="button" style="cursor:pointer;">
-      <div class="history-card__icon-wrapper icon--summary" aria-hidden="true">${KIND[e.kind][0]}</div>
-      <div class="history-card__info">
-        <h4 class="history-card__title" title="${esc(e.title)}">${esc(e.title)}</h4>
-        <div class="history-card__meta">
-          <span class="history-card__badge badge--summary">${KIND[e.kind][1]}</span>
-          ${e.sub ? `<span>${esc(e.sub)}</span>` : ""}
-          <span class="history-card__date">🕘 ${esc(window.RecentViews.ago(e.ts))}${e.views > 1 ? ` · viewed ${e.views}×` : ""}</span>
-        </div>
-      </div>
-      <div class="history-card__actions"><button type="button" class="btn-history-view" tabindex="-1">Open</button></div>
-    </div>`).join("");
+  const rv = { items, ago: items.map(e => window.RecentViews.ago(e.ts)) };
+  if (!window.TFDraw || !window.TFDraw("recentViews", container, rv)) container.innerHTML = recentViewsHtml(rv);
   const open = (e) => {
     closeHistoryModal();
     if (e.kind === "buyer") openBuyerProfileDrawer(e.title);
@@ -169,6 +158,24 @@ function renderRecentViews(container, emptyState, countLabel) {
     card.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(e); } });
   });
   $("rvClear")?.addEventListener("click", () => { window.RecentViews.clear(); renderHistoryList(); });
+}
+
+// Pure view of the Recently viewed list (frontend/src/screens/History.tsx draws the same markup): rv = {items, ago}
+function recentViewsHtml(rv) {
+  const KIND = { tender: ["📄", "Tender"], buyer: ["🏛️", "Buyer"], supplier: ["🏢", "Supplier"] };
+  return `<div class="rv-bar"><span>Kept in this browser only.</span> <button type="button" class="rv-clear" id="rvClear">Clear</button></div>` + rv.items.map((e, i) => `
+    <div class="history-card rv-card" data-rv="${i}" tabindex="0" role="button" style="cursor:pointer;">
+      <div class="history-card__icon-wrapper icon--summary" aria-hidden="true">${KIND[e.kind][0]}</div>
+      <div class="history-card__info">
+        <h4 class="history-card__title" title="${esc(e.title)}">${esc(e.title)}</h4>
+        <div class="history-card__meta">
+          <span class="history-card__badge badge--summary">${KIND[e.kind][1]}</span>
+          ${e.sub ? `<span>${esc(e.sub)}</span>` : ""}
+          <span class="history-card__date">🕘 ${esc(rv.ago[i])}${e.views > 1 ? ` · viewed ${e.views}×` : ""}</span>
+        </div>
+      </div>
+      <div class="history-card__actions"><button type="button" class="btn-history-view" tabindex="-1">Open</button></div>
+    </div>`).join("");
 }
 
 // "NOT STATED NOT STATED (NOT STATED)" read as three missing facts: say it once, and leave out any part that was not stated (re-test 3 HS4).
@@ -248,10 +255,50 @@ function renderHistoryList() {
 
   emptyState.style.display = "none";
 
+  const list = { groups, now: Date.now() };
+  if (!window.TFDraw || !window.TFDraw("historyList", container, list)) container.innerHTML = historyListHtml(list);
+  updateHistoryPillCounts();
+
+  container.querySelectorAll("[data-runs-toggle]").forEach(btn => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const panel = container.querySelector(`[data-runs-for="${btn.dataset.runsToggle}"]`);
+      const open = panel ? panel.classList.toggle("hidden") === false : false;
+      btn.setAttribute("aria-expanded", String(open));
+    });
+  });
+
+  container.querySelectorAll(".btn-history-view").forEach(btn => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      loadHistoryItem(btn.dataset.id);
+    });
+  });
+
+  container.querySelectorAll(".btn-history-download").forEach(btn => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      downloadHistoryItem(btn.dataset.id, btn.dataset.title, btn.dataset.type);
+    });
+  });
+
+  container.querySelectorAll(".btn-history-delete").forEach(btn => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const id = btn.dataset.id;
+      if (await showConfirm("Are you sure you want to delete this history record?")) {
+        await deleteHistoryItem(id);
+      }
+    });
+  });
+}
+
+// Pure view of the History list (frontend/src/screens/History.tsx draws the same markup): list = {groups, now}
+function historyListHtml(list) {
   // Day, then tender, then one row per kind of output (latest run first), so related outputs stay together
   const TYPE_ROW = { proposal: ["Proposal", "Bid proposal draft"], analysis: ["Analysis", "Tender analysis"], summary: ["Summary", "Tender summary"], deep: ["Deep", "Deep analysis"] };
   const dayStart = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime(); };
-  const todayMs = dayStart(new Date());
+  const todayMs = dayStart(new Date(list.now));
   const dayLabel = (iso) => {
     const diff = Math.round((todayMs - dayStart(iso)) / 86400000);
     if (diff === 0) return "Today";
@@ -260,7 +307,7 @@ function renderHistoryList() {
   };
   const titleKey = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const days = new Map();
-  groups.forEach(group => {
+  list.groups.forEach(group => {
     const item = group.latest;
     const dk = String(dayStart(item.created_at));
     if (!days.has(dk)) days.set(dk, { label: dayLabel(item.created_at), tenders: new Map() });
@@ -304,41 +351,7 @@ function renderHistoryList() {
     html += `</div>`;
   });
 
-  container.innerHTML = html;
-  updateHistoryPillCounts();
-
-  container.querySelectorAll("[data-runs-toggle]").forEach(btn => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const panel = container.querySelector(`[data-runs-for="${btn.dataset.runsToggle}"]`);
-      const open = panel ? panel.classList.toggle("hidden") === false : false;
-      btn.setAttribute("aria-expanded", String(open));
-    });
-  });
-
-  container.querySelectorAll(".btn-history-view").forEach(btn => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      loadHistoryItem(btn.dataset.id);
-    });
-  });
-
-  container.querySelectorAll(".btn-history-download").forEach(btn => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      downloadHistoryItem(btn.dataset.id, btn.dataset.title, btn.dataset.type);
-    });
-  });
-
-  container.querySelectorAll(".btn-history-delete").forEach(btn => {
-    btn.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      const id = btn.dataset.id;
-      if (await showConfirm("Are you sure you want to delete this history record?")) {
-        await deleteHistoryItem(id);
-      }
-    });
-  });
+  return html;
 }
 
 // Counts on the type chips (All, Proposal, Analysis, Summary, Recently viewed)
@@ -757,3 +770,8 @@ async function deleteHistoryItem(id) {
   }
 }
 
+
+// React's file arrived while History was open: draw the list again with React (it looks the same)
+window.addEventListener("tf:react-screens", () => {
+  if ($("historyModal") && !$("historyModal").classList.contains("hidden") && state.historyItems) renderHistoryList();
+});

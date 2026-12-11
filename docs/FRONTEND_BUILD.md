@@ -101,26 +101,36 @@ company move to React, the store becomes the owner and the event goes the other 
 | Billing & credits → Credit history | `src/screens/CreditHistory.tsx` | `loadCreditHistory()` in `app.js` draws the same list when React is not there (source pages, or the file did not load) |
 | Billing & credits (whole body: balance, allowance, plans, top-up packs, checkout, history), Phase 3 step 1, 11 Dec 2026 | `src/screens/Billing.tsx`, rules in `src/billing/plans.ts` | `renderPricingModalContent()` in `js/app/47-pricing-notifications.js`. The modal frame (header, Manage subscription, Close) stays in the old code, which reads the account (`refreshCredits()`) and hands it over with its own confirm/alert dialogs |
 | Connected apps (the whole Connections window body: Outreach steps, Email / Calls / Social tabs, email accounts, numbers, social accounts), Phase 3 step 2, 11 Dec 2026 | `src/screens/Connections.tsx` | `connectionsHtml()` in `web/connections.js`. The window frame, the state and every action stay in `connections.js`, which listens on the window for clicks, typing and submits by the same `data-cx` / `data-cxm` marks, and calls `TFReact.drawConnections()` from its `render()`. React draws exactly the old markup: `test/connections.test.tsx` renders every state that `tests/connections_test.js` draws, in every tab, and compares the two (attribute order and escaping aside). Boxes are not controlled by React; a form gets a new key when it is sent, so a sent password is wiped as before |
+| Message center (the 🔔 panel), Phase 3 step 3, 11 Dec 2026 | `src/screens/MessageCenter.tsx` | `panelHtml()` in `web/message-center.js`, which still polls `/api/messages` and handles the clicks (`data-mc-*`) |
+| Key people and CVs (under the company profile form), Phase 3 step 3 | `src/screens/KeyPeople.tsx` | `bodyHtml()` in `web/key-people.js`, which keeps the list, reads the form and handles the clicks (`kp*` ids, `data-kp-*`) |
+| History list and Recently viewed, Phase 3 step 3 | `src/screens/History.tsx` | `historyListHtml()` / `recentViewsHtml()` in `js/app/38-history.js`, which loads and filters the runs and wires the row buttons after each draw (so React draws new rows every time, as `innerHTML` did) |
 
-To move the next screen: write it under `src/screens/`, add a `mountX(el)` in `src/screens/mount.tsx` and in
-`window.TFReact` (`src/islands.ts`), and call it from the old code with the old code as fallback. Remove the fallback
+To move the next screen: write it under `src/screens/`, add it to `DRAW` in `src/screens/mount.tsx`, and in the old
+code replace `el.innerHTML = xHtml(st)` with `if (!window.TFDraw || !window.TFDraw("name", el, st)) el.innerHTML = xHtml(st);`
+(`web/react-draw.js`; it returns false until React's file has loaded, and for good after a React error, so the old
+HTML is always the fallback). The old code listens for `tf:react-screens` on window to draw again once React is there.
+If the old code changes the drawn element itself (a row it adds, a button it disables, a tooltip), `draw()` notices
+(a MutationObserver) and React starts again on a clean element, as `innerHTML` did. Text that mixes words and values
+is written as one string, so the browser lays it out exactly as before (split text nodes move glyphs by a sub-pixel). Remove the fallback
 once the screen has run in production for a while.
 
 React screens show only in the built app (`FRONTEND_DIST=1`); `python server.py` without it serves the old versions.
 
 Unit tests for the React part are in `frontend/test/*.test.ts(x)`: rules are tested directly, screens with
 `renderToStaticMarkup`. Where the old screen is an HTML-string view, `test/htmlsame.ts` compares the React markup with
-the old markup the way a browser reads it, so the move can be checked state by state. Run `cd frontend && npm test` (CI runs it with the type check). A screen keeps the ids and
+the old markup the way a browser reads it, so the move can be checked state by state (`{ space: true }`: the line
+breaks and indents of the old templates read as the browser reads them). `test/appjs.ts` takes a pure view function
+out of the old `app.js` parts so a test can call it. Run `cd frontend && npm test` (CI runs it with the type check). A screen keeps the ids and
 CSS classes of the version it replaces, so the page's CSS, translations (`data-i18n`) and the browser tests still apply.
 
 ### Phase 3 order (one section at a time)
 
 1. Billing & credits: **done**
 2. Connected apps: **done**; My Profile next
-3. Company profiles (incl. Key people): owns the company store
-4. History
+3. Company profiles (incl. Key people: **done**): owns the company store
+4. History: **done**
 5. Answer Bank, Documents
-6. Pipeline, Team, Messages
+6. Pipeline, Team, Messages (Message center: **done**)
 7. Buyer / Supplier intelligence, Planning leads, Funding, Growth Studio
 8. Tender search
 9. The tender workspace (Summary, Clarifications, Bid response, Deep analysis), last

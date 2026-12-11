@@ -3,7 +3,7 @@
 // change a requirement, changes on tracked tenders, team tasks, bid plan updates from delegates).
 // The app supplies how to open things (window.TFMessageCenter.open = {tender, bidplan, credits, ...}); anything it
 // does not supply falls back to clicking the page's own button.
-(function () {
+(function (root) {
   "use strict";
   const POLL_MS = 120000;
   const ICON = { deadline: "⏰", credits: "⚡", matches: "🔎", clarification: "❓", tender_change: "⚠️", plan: "🗂️", task: "✅", system: "📣" };
@@ -16,11 +16,11 @@
 
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-  function ago(iso) {
+  function ago(iso, now) {
     if (!iso) return "";
     const t = Date.parse(iso);
     if (!Number.isFinite(t)) return "";
-    const s = Math.max(0, (Date.now() - t) / 1000);
+    const s = Math.max(0, ((now == null ? Date.now() : now) - t) / 1000);
     if (s < 60) return "just now";
     if (s < 3600) return Math.floor(s / 60) + " min ago";
     if (s < 86400) return Math.floor(s / 3600) + " h ago";
@@ -87,34 +87,45 @@ body.tf-shell .tf-masthead .topbar-btn .mc-btn__badge,.mc-btn .mc-btn__badge{col
   }
 
   function visible() {
-    if (filter === "unread") return messages.filter((m) => !m.read);
-    if (filter === "all") return messages;
-    return messages.filter((m) => m.kind === filter);
+    return visibleOf(messages, filter);
+  }
+
+  // Pure view (tests and frontend/src/screens/MessageCenter.tsx, which draws the same markup): st = {messages, filter, loading, now}
+  function visibleOf(msgs, f) {
+    if (f === "unread") return msgs.filter((m) => !m.read);
+    if (f === "all") return msgs;
+    return msgs.filter((m) => m.kind === f);
+  }
+
+  function panelHtml(st) {
+    const msgs = st.messages || [];
+    const kinds = Array.from(new Set(msgs.map((m) => m.kind)));
+    const unread = msgs.filter((m) => !m.read).length;
+    const tab = (k, label) => `<button type="button" class="mc-tab${st.filter === k ? " is-on" : ""}" data-mc-filter="${esc(k)}">${esc(label)}</button>`;
+    const list = visibleOf(msgs, st.filter);
+    return `<div class="mc-head"><h2>Message center</h2>
+        ${unread ? `<button type="button" data-mc-allread="1">Mark all read</button>` : ""}
+        <button type="button" data-mc-refresh="1" title="Check again">↻</button>
+        <button type="button" data-mc-close="1" aria-label="Close" style="font-size:18px">×</button></div>
+      <div class="mc-tabs">${tab("all", `All (${msgs.length})`)}${tab("unread", `Unread (${unread})`)}${kinds.length > 1 ? kinds.map((k) => tab(k, KIND_LABEL[k] || k)).join("") : ""}</div>
+      <div class="mc-list" role="list">${list.length ? list.map((m) => item(m, st.now)).join("") : `<div class="mc-empty">${st.loading ? "Loading…" : st.filter === "unread" ? "Nothing unread." : "No messages. Deadlines, credit alerts, new matches and updates from your team will show here."}</div>`}</div>`;
   }
 
   function render() {
     const p = panel();
     if (!p || p.hidden) return;
-    const kinds = Array.from(new Set(messages.map((m) => m.kind)));
-    const unread = messages.filter((m) => !m.read).length;
-    const tab = (k, label) => `<button type="button" class="mc-tab${filter === k ? " is-on" : ""}" data-mc-filter="${esc(k)}">${esc(label)}</button>`;
-    const list = visible();
-    p.innerHTML = `<div class="mc-head"><h2>Message center</h2>
-        ${unread ? `<button type="button" data-mc-allread="1">Mark all read</button>` : ""}
-        <button type="button" data-mc-refresh="1" title="Check again">↻</button>
-        <button type="button" data-mc-close="1" aria-label="Close" style="font-size:18px">×</button></div>
-      <div class="mc-tabs">${tab("all", `All (${messages.length})`)}${tab("unread", `Unread (${unread})`)}${kinds.length > 1 ? kinds.map((k) => tab(k, KIND_LABEL[k] || k)).join("") : ""}</div>
-      <div class="mc-list" role="list">${list.length ? list.map(item).join("") : `<div class="mc-empty">${loading ? "Loading…" : filter === "unread" ? "Nothing unread." : "No messages. Deadlines, credit alerts, new matches and updates from your team will show here."}</div>`}</div>`;
+    const st = { messages, filter, loading, now: Date.now() };
+    if (!root.TFDraw || !root.TFDraw("messages", p, st)) p.innerHTML = panelHtml(st);
   }
 
-  function item(m) {
+  function item(m, now) {
     const act = m.action && m.action.label ? `<button type="button" class="mc-act" data-mc-act="${esc(m.key)}">${esc(m.action.label)}</button>` : "";
     return `<div class="mc-item${m.read ? "" : " mc-item--unread"}" role="listitem" data-mc-key="${esc(m.key)}">
       <div class="mc-item__icon" aria-hidden="true">${ICON[m.kind] || "📣"}</div>
       <div class="mc-item__main">
         <div class="mc-item__title">${esc(m.title)}</div>
         ${m.body ? `<div class="mc-item__body">${esc(m.body)}</div>` : ""}
-        <div class="mc-item__meta"><span class="mc-sev mc-sev--${esc(m.severity)}" aria-hidden="true"></span>${esc(KIND_LABEL[m.kind] || "")}${m.when && m.when.includes("T") ? " · " + esc(ago(m.when)) : ""}
+        <div class="mc-item__meta"><span class="mc-sev mc-sev--${esc(m.severity)}" aria-hidden="true"></span>${esc(KIND_LABEL[m.kind] || "")}${m.when && m.when.includes("T") ? " · " + esc(ago(m.when, now)) : ""}
           ${act}${m.read ? "" : `<button type="button" class="mc-act" data-mc-read="${esc(m.key)}">Mark read</button>`}
           <button type="button" class="mc-x" data-mc-dismiss="${esc(m.key)}" title="Dismiss" aria-label="Dismiss">×</button></div>
       </div></div>`;
@@ -240,6 +251,9 @@ body.tf-shell .tf-masthead .topbar-btn .mc-btn__badge,.mc-btn .mc-btn__badge{col
     document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
   }
 
+  if (typeof module === "object" && module.exports) module.exports = { panelHtml, ago, ICON, KIND_LABEL };
+  if (typeof document === "undefined") return;
+  if (root.addEventListener) root.addEventListener("tf:react-screens", render);
   const api = window.TFMessageCenter || {};
   api.refresh = refresh;
   api.openPanel = open;
@@ -249,4 +263,4 @@ body.tf-shell .tf-masthead .topbar-btn .mc-btn__badge,.mc-btn .mc-btn__badge{col
   window.TFMessageCenter = api;
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
-})();
+})(typeof window !== "undefined" ? window : globalThis);
