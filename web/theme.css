@@ -294,7 +294,13 @@ body.tf-shell :is(#dashboardModal, #abModal, #supplierIntelligenceModal, #buyerI
   overflow: hidden !important;
 }
 body.tf-shell :is(#dashboardModal, #abModal, #supplierIntelligenceModal, #buyerIntelligenceModal, #cpModal,
-  #userDocumentsModal, #historyModal, #profileModal, #pricingModal, #planningLeadsModal, #growthStudioModal, #fundingModal, #aivDashboardModal).modal-overlay > :is(.modal, .cp-modal, .ab-modal, .profile-modal) {
+  #userDocumentsModal, #historyModal, #profileModal, #pricingModal, #planningLeadsModal, #growthStudioModal, #fundingModal, #aivDashboardModal).modal-overlay > .modal,
+body.tf-shell :is(#dashboardModal, #abModal, #supplierIntelligenceModal, #buyerIntelligenceModal, #cpModal,
+  #userDocumentsModal, #historyModal, #profileModal, #pricingModal, #planningLeadsModal, #growthStudioModal, #fundingModal, #aivDashboardModal).modal-overlay > .cp-modal,
+body.tf-shell :is(#dashboardModal, #abModal, #supplierIntelligenceModal, #buyerIntelligenceModal, #cpModal,
+  #userDocumentsModal, #historyModal, #profileModal, #pricingModal, #planningLeadsModal, #growthStudioModal, #fundingModal, #aivDashboardModal).modal-overlay > .ab-modal,
+body.tf-shell :is(#dashboardModal, #abModal, #supplierIntelligenceModal, #buyerIntelligenceModal, #cpModal,
+  #userDocumentsModal, #historyModal, #profileModal, #pricingModal, #planningLeadsModal, #growthStudioModal, #fundingModal, #aivDashboardModal).modal-overlay > .profile-modal {
   width: 100% !important;
   max-width: none !important;
   height: 100% !important;
@@ -548,7 +554,9 @@ body.tf-shell .active-keyword-badge.is-searching {
 }
 :root[data-theme="dark"] body.tf-shell .active-keyword-badge { border-color: #5C4A1F; color: #F0D48F; }
 body.tf-shell .active-keyword-badge:hover { background: var(--gold-soft); border-color: var(--gold); }
-body.tf-shell :is(.active-keyword-status-icon, .active-keyword-label, .active-keyword-text),
+body.tf-shell .active-keyword-status-icon,
+body.tf-shell .active-keyword-label,
+body.tf-shell .active-keyword-text,
 body.tf-shell .active-keyword-badge.is-searching .active-keyword-label { color: inherit; }
 body.tf-shell .active-keyword-label { font-size: 10px; font-weight: 600; letter-spacing: 0.05em; opacity: 0.75; }
 body.tf-shell .active-keyword-text { max-width: 260px; font-weight: 600; }
@@ -763,7 +771,9 @@ a.portal-summary__action { text-decoration: none; }
 
 /* Table: muted uppercase headers, compact rows, numbers right-aligned */
 body.tf-shell .table { min-width: 0; margin-bottom: 0; }
-body.tf-shell .table :is(col, th, td) { min-width: 0; }
+body.tf-shell .table col,
+body.tf-shell .table th,
+body.tf-shell .table td { min-width: 0; }
 body.tf-shell .table thead th {
   padding: 7px 8px;
   border-bottom: 1px solid var(--line);
@@ -777,14 +787,16 @@ body.tf-shell .table thead th {
   text-transform: uppercase !important;
   vertical-align: bottom;
 }
-body.tf-shell .table :is(.sort-label, .fit-sort-label) {
+body.tf-shell .table .sort-label,
+body.tf-shell .table .fit-sort-label {
   display: inline;
   font-size: inherit;
   font-weight: inherit;
   line-height: inherit;
   color: inherit;
 }
-body.tf-shell .table :is(.th--sortable:hover, .th--sorted) :is(.sort-label, .fit-sort-label) { color: var(--ink); }
+body.tf-shell .table :is(.th--sortable:hover, .th--sorted) .sort-label,
+body.tf-shell .table :is(.th--sortable:hover, .th--sorted) .fit-sort-label { color: var(--ink); }
 
 body.tf-shell .table tbody tr { cursor: pointer; }
 body.tf-shell .table tbody td {
@@ -803,8 +815,14 @@ body.tf-shell .table tbody tr.tr--active td { background: var(--gold-soft) !impo
 body.tf-shell .table tbody tr.tr--active td:first-child { box-shadow: inset 3px 0 0 var(--gold) !important; }
 body.tf-shell .table tbody td.td--watchlist { padding: 4px 0 0 !important; vertical-align: top !important; }
 body.tf-shell .table tbody td:empty::before { content: "—"; color: var(--mute); }
-body.tf-shell .table :is(th, td):is(.col-value, .col-ai-score, .col-days) { text-align: right; }
-body.tf-shell .table :is(.col-value, .col-ai-score, .col-days, .col-published, .col-award-date, .col-duration) {
+body.tf-shell .table th:is(.col-value, .col-ai-score, .col-days),
+body.tf-shell .table td:is(.col-value, .col-ai-score, .col-days) { text-align: right; }
+body.tf-shell .table .col-value,
+body.tf-shell .table .col-ai-score,
+body.tf-shell .table .col-days,
+body.tf-shell .table .col-published,
+body.tf-shell .table .col-award-date,
+body.tf-shell .table .col-duration {
   font-variant-numeric: tabular-nums;
 }
 body.tf-shell :is(.table, .cards-wrap) .td--not-available { font-size: 12px; font-style: normal; color: var(--mute) !important; }
@@ -922,7 +940,8 @@ body.tf-shell :is(.table, .cards-wrap) .days-badge {
 body.tf-shell :is(.table, .cards-wrap) .days-badge--critical { color: var(--neg) !important; }
 body.tf-shell :is(.table, .cards-wrap) .days-badge--soon { color: var(--gold) !important; }
 body.tf-shell :is(.table, .cards-wrap) .days-badge--normal { color: var(--ink) !important; font-weight: 500; }
-body.tf-shell :is(.table, .cards-wrap) :is(.days-badge--past, .days-badge--unknown) { color: var(--mute) !important; font-weight: 400; }
+body.tf-shell :is(.table, .cards-wrap) .days-badge--past,
+body.tf-shell :is(.table, .cards-wrap) .days-badge--unknown { color: var(--mute) !important; font-weight: 400; }
 body.tf-shell .table .td--deadline-raw { margin-top: 1px; color: var(--mute) !important; font-size: 11px; font-variant-numeric: tabular-nums; }
 
 body.tf-shell :is(.table, .cards-wrap) .track-btn {
@@ -958,7 +977,8 @@ body.tf-shell .table .match-group-header-row td {
   text-align: left !important;
 }
 body.tf-shell .table .match-group-header-row:hover td { background: var(--paper) !important; }
-body.tf-shell :is(.match-group-header-content, .match-group-header-card) {
+body.tf-shell .match-group-header-content,
+body.tf-shell .match-group-header-card {
   color: var(--slate);
   font-size: 10.5px;
   font-weight: 600;
@@ -1009,19 +1029,25 @@ body.tf-shell .pg-info { color: var(--mute); font-size: 12px; }
 body.tf-shell .pg-info strong { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 body.tf-shell .pg-controls { gap: 14px; }
 body.tf-shell .pg-label { color: var(--mute); font-size: 11.5px; }
-body.tf-shell :is(.pg-select, .pg-jump-input, .pg-nav-btn, .pg-btn) {
+body.tf-shell .pg-select,
+body.tf-shell .pg-jump-input,
+body.tf-shell .pg-nav-btn,
+body.tf-shell .pg-btn {
   height: 24px;
   border-radius: 2px;
   box-shadow: none;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-body.tf-shell :is(.pg-select, .pg-jump-input, .pg-nav-btn) { border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+body.tf-shell .pg-select,
+body.tf-shell .pg-jump-input,
+body.tf-shell .pg-nav-btn { border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
 body.tf-shell .pg-select { padding: 0 4px; }
 body.tf-shell .pg-jump-input { width: 44px; padding: 0 4px; }
 body.tf-shell .pg-nav-btn { padding: 0 8px; color: var(--slate); }
 body.tf-shell .pg-btn { min-width: 24px; padding: 0 5px; color: var(--slate); }
-body.tf-shell :is(.pg-select, .pg-jump-input):is(:hover, :focus),
+body.tf-shell .pg-select:is(:hover, :focus),
+body.tf-shell .pg-jump-input:is(:hover, :focus),
 body.tf-shell .pg-nav-btn:hover:not(:disabled) { border-color: var(--ink); background: var(--panel); color: var(--ink); }
 body.tf-shell .pg-btn:hover:not(.pg-btn--active) { background: var(--paper); color: var(--ink); }
 body.tf-shell .pg-btn--active { background: var(--ink) !important; color: var(--panel) !important; font-weight: 600; box-shadow: none; }
@@ -1060,12 +1086,20 @@ body.tf-shell .cp-modal {
 body.tf-shell .modal-overlay * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 
 /* Dialogs that float over the page */
-body.tf-shell :is(.modal-overlay, .ab-editor-overlay) {
+body.tf-shell .modal-overlay,
+body.tf-shell .ab-editor-overlay {
   background: rgba(12, 29, 48, 0.45);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-body.tf-shell :is(.modal, .profile-modal, .cp-modal, .ab-modal, .ab-editor, .modal-card, .profile-drawer, .expand-modal__inner) {
+body.tf-shell .modal,
+body.tf-shell .profile-modal,
+body.tf-shell .cp-modal,
+body.tf-shell .ab-modal,
+body.tf-shell .ab-editor,
+body.tf-shell .modal-card,
+body.tf-shell .profile-drawer,
+body.tf-shell .expand-modal__inner {
   border: 1px solid var(--line);
   border-radius: 2px !important;
   background: var(--panel);
@@ -1074,15 +1108,25 @@ body.tf-shell :is(.modal, .profile-modal, .cp-modal, .ab-modal, .ab-editor, .mod
   font-family: var(--font-sans);
   animation: none;
 }
-body.tf-shell :is(.modal__body, .profile-body) { font-size: 12.5px; }
+body.tf-shell .modal__body,
+body.tf-shell .profile-body { font-size: 12.5px; }
 body.tf-shell .profile-body { padding: 16px 20px; gap: 16px; }
-body.tf-shell :is(.modal__company-row, .modal__upload-row, .modal__doc-status, .modal__actions-row) {
+body.tf-shell .modal__company-row,
+body.tf-shell .modal__upload-row,
+body.tf-shell .modal__doc-status,
+body.tf-shell .modal__actions-row {
   background: var(--panel-2) !important;
   border-color: var(--line) !important;
 }
 
 /* Page and dialog headers */
-body.tf-shell :is(.modal__header, .profile-header, .ab-header, .cp-header, .ab-editor__header, .bid-modal-header, .expand-modal__header) {
+body.tf-shell .modal__header,
+body.tf-shell .profile-header,
+body.tf-shell .ab-header,
+body.tf-shell .cp-header,
+body.tf-shell .ab-editor__header,
+body.tf-shell .bid-modal-header,
+body.tf-shell .expand-modal__header {
   min-height: 56px;
   gap: 12px;
   padding: 10px 20px !important;
@@ -1090,7 +1134,13 @@ body.tf-shell :is(.modal__header, .profile-header, .ab-header, .cp-header, .ab-e
   background: var(--panel) !important;
   color: var(--ink) !important;
 }
-body.tf-shell :is(.modal__title, .profile-header__title, .ab-header__title, .cp-header__title, .ab-editor__title, .bid-modal-header__title, .expand-modal__title) {
+body.tf-shell .modal__title,
+body.tf-shell .profile-header__title,
+body.tf-shell .ab-header__title,
+body.tf-shell .cp-header__title,
+body.tf-shell .ab-editor__title,
+body.tf-shell .bid-modal-header__title,
+body.tf-shell .expand-modal__title {
   margin: 0 !important;
   color: var(--ink) !important;
   font-family: var(--font-sans) !important;
@@ -1098,7 +1148,12 @@ body.tf-shell :is(.modal__title, .profile-header__title, .ab-header__title, .cp-
   font-weight: 600 !important;
   letter-spacing: -0.01em !important;
 }
-body.tf-shell :is(.modal__subtitle, .profile-header__sub, .ab-header__sub, .cp-header__sub, .ab-editor__sub, .bid-modal-header__subtitle) {
+body.tf-shell .modal__subtitle,
+body.tf-shell .profile-header__sub,
+body.tf-shell .ab-header__sub,
+body.tf-shell .cp-header__sub,
+body.tf-shell .ab-editor__sub,
+body.tf-shell .bid-modal-header__subtitle {
   margin: 2px 0 0;
   color: var(--mute) !important;
   font-size: 12px !important;
@@ -1140,10 +1195,13 @@ body.tf-shell :is(.profile-header__close, .ab-close-btn, .cp-header__close, .ab-
   color: var(--ink) !important;
 }
 /* Pages already fill the content area, so their full-screen toggles have nothing to do */
-body.tf-shell :is(#btnExpandPipeline, #btnSupplierIntelExpand) { display: none !important; }
+body.tf-shell #btnExpandPipeline,
+body.tf-shell #btnSupplierIntelExpand { display: none !important; }
 
 /* Buttons */
-body.tf-shell :is(.btn, .cp-btn, .ab-btn) {
+body.tf-shell .btn,
+body.tf-shell .cp-btn,
+body.tf-shell .ab-btn {
   min-height: 30px;
   padding: 0 12px;
   border: 1px solid var(--line);
@@ -1159,30 +1217,73 @@ body.tf-shell :is(.btn, .cp-btn, .ab-btn) {
   transform: none !important;
   transition: background-color 0.12s, border-color 0.12s, color 0.12s;
 }
-body.tf-shell :is(.btn, .cp-btn, .ab-btn):hover:not(:disabled) { border-color: var(--mute); background-color: var(--paper); color: var(--ink); }
-body.tf-shell :is(.btn, .cp-btn, .ab-btn):focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; box-shadow: none; }
+body.tf-shell .btn:hover:not(:disabled),
+body.tf-shell .cp-btn:hover:not(:disabled),
+body.tf-shell .ab-btn:hover:not(:disabled) { border-color: var(--mute); background-color: var(--paper); color: var(--ink); }
+body.tf-shell .btn:focus-visible,
+body.tf-shell .cp-btn:focus-visible,
+body.tf-shell .ab-btn:focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; box-shadow: none; }
 body.tf-shell .btn--small { min-height: 26px; padding: 0 10px; font-size: 12px; }
 body.tf-shell .btn--xs { min-height: 22px; padding: 0 8px; font-size: 11px; }
 body.tf-shell .btn--dialog { min-width: 80px; padding: 0 14px; }
 body.tf-shell .details-panel__btn-row .btn { padding: 0 4px; font-size: 11.5px; }
 body.tf-shell .empty-state .btn { margin-top: 10px !important; padding: 0 14px !important; font-size: 12.5px !important; }
 
-body.tf-shell :is(.btn--primary, .cp-btn--primary, .ab-btn--primary, .btn--run-bid, .btn--analyse-run, .btn--portal-link),
-body.tf-shell :is(.btn--primary, .cp-btn--primary, .ab-btn--primary, .btn--run-bid, .btn--analyse-run, .btn--portal-link):hover:not(:disabled) {
+body.tf-shell .btn--primary,
+body.tf-shell .cp-btn--primary,
+body.tf-shell .ab-btn--primary,
+body.tf-shell .btn--run-bid,
+body.tf-shell .btn--analyse-run,
+body.tf-shell .btn--portal-link,
+body.tf-shell .btn--primary:hover:not(:disabled),
+body.tf-shell .cp-btn--primary:hover:not(:disabled),
+body.tf-shell .ab-btn--primary:hover:not(:disabled),
+body.tf-shell .btn--run-bid:hover:not(:disabled),
+body.tf-shell .btn--analyse-run:hover:not(:disabled),
+body.tf-shell .btn--portal-link:hover:not(:disabled) {
   border-color: var(--accent) !important;
   background: var(--accent) !important;
   box-shadow: none !important;
   color: #FFFFFF !important;
   transform: none !important;
 }
-body.tf-shell :is(.btn--primary, .cp-btn--primary, .ab-btn--primary, .btn--run-bid, .btn--analyse-run, .btn--portal-link):hover:not(:disabled) { filter: brightness(1.08); }
-:root[data-theme="dark"] body.tf-shell :is(.btn--primary, .cp-btn--primary, .ab-btn--primary, .btn--run-bid, .btn--analyse-run, .btn--portal-link) { color: #0A1521 !important; }
+body.tf-shell .btn--primary:hover:not(:disabled),
+body.tf-shell .cp-btn--primary:hover:not(:disabled),
+body.tf-shell .ab-btn--primary:hover:not(:disabled),
+body.tf-shell .btn--run-bid:hover:not(:disabled),
+body.tf-shell .btn--analyse-run:hover:not(:disabled),
+body.tf-shell .btn--portal-link:hover:not(:disabled) { filter: brightness(1.08); }
+:root[data-theme="dark"] body.tf-shell .btn--primary,
+:root[data-theme="dark"] body.tf-shell .cp-btn--primary,
+:root[data-theme="dark"] body.tf-shell .ab-btn--primary,
+:root[data-theme="dark"] body.tf-shell .btn--run-bid,
+:root[data-theme="dark"] body.tf-shell .btn--analyse-run,
+:root[data-theme="dark"] body.tf-shell .btn--portal-link { color: #0A1521 !important; }
 
 /* Tinted legacy buttons become the neutral secondary button */
-body.tf-shell :is(.btn--secondary, .btn--summary, .btn--analyse, .btn--ready-bid, .btn--answer-bank-inline, .btn--manage-profiles,
-  .btn--history, .btn--logout, .btn--dashboard, .btn--answer-bank, .btn--profile, .btn--aiv-dashboard, .btn--expand,
-  .btn-history-view, .btn-adjust-credits, .btn-doc-action, .btn-alert-edit-dates, .btn-bid-add-doc, .track-panel__view-pipeline,
-  .pricing-btn-back, .pricing-btn-manage, .ab-btn--ai, .ab-btn--enrich) {
+body.tf-shell .btn--secondary,
+body.tf-shell .btn--summary,
+body.tf-shell .btn--analyse,
+body.tf-shell .btn--ready-bid,
+body.tf-shell .btn--answer-bank-inline,
+body.tf-shell .btn--manage-profiles,
+body.tf-shell .btn--history,
+body.tf-shell .btn--logout,
+body.tf-shell .btn--dashboard,
+body.tf-shell .btn--answer-bank,
+body.tf-shell .btn--profile,
+body.tf-shell .btn--aiv-dashboard,
+body.tf-shell .btn--expand,
+body.tf-shell .btn-history-view,
+body.tf-shell .btn-adjust-credits,
+body.tf-shell .btn-doc-action,
+body.tf-shell .btn-alert-edit-dates,
+body.tf-shell .btn-bid-add-doc,
+body.tf-shell .track-panel__view-pipeline,
+body.tf-shell .pricing-btn-back,
+body.tf-shell .pricing-btn-manage,
+body.tf-shell .ab-btn--ai,
+body.tf-shell .ab-btn--enrich {
   border: 1px solid var(--line) !important;
   border-radius: 2px !important;
   background: var(--panel) !important;
@@ -1190,10 +1291,29 @@ body.tf-shell :is(.btn--secondary, .btn--summary, .btn--analyse, .btn--ready-bid
   color: var(--ink) !important;
   transform: none !important;
 }
-body.tf-shell :is(.btn--secondary, .btn--summary, .btn--analyse, .btn--ready-bid, .btn--answer-bank-inline, .btn--manage-profiles,
-  .btn--history, .btn--logout, .btn--dashboard, .btn--answer-bank, .btn--profile, .btn--aiv-dashboard, .btn--expand,
-  .btn-history-view, .btn-adjust-credits, .btn-doc-action, .btn-alert-edit-dates, .btn-bid-add-doc, .track-panel__view-pipeline,
-  .pricing-btn-back, .pricing-btn-manage, .ab-btn--ai, .ab-btn--enrich):hover:not(:disabled) {
+body.tf-shell .btn--secondary:hover:not(:disabled),
+body.tf-shell .btn--summary:hover:not(:disabled),
+body.tf-shell .btn--analyse:hover:not(:disabled),
+body.tf-shell .btn--ready-bid:hover:not(:disabled),
+body.tf-shell .btn--answer-bank-inline:hover:not(:disabled),
+body.tf-shell .btn--manage-profiles:hover:not(:disabled),
+body.tf-shell .btn--history:hover:not(:disabled),
+body.tf-shell .btn--logout:hover:not(:disabled),
+body.tf-shell .btn--dashboard:hover:not(:disabled),
+body.tf-shell .btn--answer-bank:hover:not(:disabled),
+body.tf-shell .btn--profile:hover:not(:disabled),
+body.tf-shell .btn--aiv-dashboard:hover:not(:disabled),
+body.tf-shell .btn--expand:hover:not(:disabled),
+body.tf-shell .btn-history-view:hover:not(:disabled),
+body.tf-shell .btn-adjust-credits:hover:not(:disabled),
+body.tf-shell .btn-doc-action:hover:not(:disabled),
+body.tf-shell .btn-alert-edit-dates:hover:not(:disabled),
+body.tf-shell .btn-bid-add-doc:hover:not(:disabled),
+body.tf-shell .track-panel__view-pipeline:hover:not(:disabled),
+body.tf-shell .pricing-btn-back:hover:not(:disabled),
+body.tf-shell .pricing-btn-manage:hover:not(:disabled),
+body.tf-shell .ab-btn--ai:hover:not(:disabled),
+body.tf-shell .ab-btn--enrich:hover:not(:disabled) {
   border-color: var(--mute) !important;
   background: var(--paper) !important;
   color: var(--ink) !important;
@@ -1205,7 +1325,12 @@ body.tf-shell .btn--dialog.btn--danger { border-color: var(--neg) !important; ba
 
 body.tf-shell .btn--icon { width: 30px; height: 30px; min-height: 30px; padding: 0; border-color: transparent; background-color: transparent; color: var(--slate); font-size: 18px; font-weight: 400; }
 body.tf-shell .btn--icon:hover:not(:disabled) { border-color: var(--line); background-color: var(--paper); color: var(--ink); }
-body.tf-shell :is(.btn-doc-icon-btn, .cp-profile-card__btn, .ab-card__action-btn, .btn-history-delete, .cp-doc-row__delete, .profile-doc-row__delete) {
+body.tf-shell .btn-doc-icon-btn,
+body.tf-shell .cp-profile-card__btn,
+body.tf-shell .ab-card__action-btn,
+body.tf-shell .btn-history-delete,
+body.tf-shell .cp-doc-row__delete,
+body.tf-shell .profile-doc-row__delete {
   width: 28px !important;
   min-width: 28px !important;
   height: 28px !important;
@@ -1217,8 +1342,15 @@ body.tf-shell :is(.btn-doc-icon-btn, .cp-profile-card__btn, .ab-card__action-btn
   color: var(--slate) !important;
   transform: none !important;
 }
-body.tf-shell :is(.btn-doc-icon-btn, .cp-profile-card__btn, .ab-card__action-btn):hover { border-color: var(--ink) !important; background: var(--paper) !important; color: var(--ink) !important; }
-body.tf-shell :is(.btn-history-delete, .cp-doc-row__delete, .profile-doc-row__delete, .btn-doc-delete, .cp-profile-card__btn--delete, .ab-card__btn--del):hover {
+body.tf-shell .btn-doc-icon-btn:hover,
+body.tf-shell .cp-profile-card__btn:hover,
+body.tf-shell .ab-card__action-btn:hover { border-color: var(--ink) !important; background: var(--paper) !important; color: var(--ink) !important; }
+body.tf-shell .btn-history-delete:hover,
+body.tf-shell .cp-doc-row__delete:hover,
+body.tf-shell .profile-doc-row__delete:hover,
+body.tf-shell .btn-doc-delete:hover,
+body.tf-shell .cp-profile-card__btn--delete:hover,
+body.tf-shell .ab-card__btn--del:hover {
   border-color: var(--neg) !important;
   background: var(--panel) !important;
   color: var(--neg) !important;
@@ -1289,8 +1421,17 @@ body.tf-shell #historyCompanyFilter {
 }
 
 /* Form fields */
-body.tf-shell :is(.input, .input--field, .cp-input, .cp-select, .cp-textarea, .ab-form__input, .ab-form__select, .ab-form__textarea,
-  .ab-search-input, .track-panel__notes, .dash-card__stage-select),
+body.tf-shell .input,
+body.tf-shell .input--field,
+body.tf-shell .cp-input,
+body.tf-shell .cp-select,
+body.tf-shell .cp-textarea,
+body.tf-shell .ab-form__input,
+body.tf-shell .ab-form__select,
+body.tf-shell .ab-form__textarea,
+body.tf-shell .ab-search-input,
+body.tf-shell .track-panel__notes,
+body.tf-shell .dash-card__stage-select,
 body.tf-shell .modal-overlay :is(input:is([type="text"], [type="search"], [type="email"], [type="number"], [type="url"], [type="tel"], [type="password"], [type="date"]), select, textarea) {
   border: 1px solid var(--line) !important;
   border-radius: 2px !important;
@@ -1300,20 +1441,35 @@ body.tf-shell .modal-overlay :is(input:is([type="text"], [type="search"], [type=
   font-family: var(--font-sans);
   font-size: 12.5px;
 }
-body.tf-shell :is(.input, .input--field, .cp-input, .cp-select, .cp-textarea, .ab-form__input, .ab-form__select, .ab-form__textarea,
-  .ab-search-input, .track-panel__notes, .dash-card__stage-select):focus,
+body.tf-shell .input:focus,
+body.tf-shell .input--field:focus,
+body.tf-shell .cp-input:focus,
+body.tf-shell .cp-select:focus,
+body.tf-shell .cp-textarea:focus,
+body.tf-shell .ab-form__input:focus,
+body.tf-shell .ab-form__select:focus,
+body.tf-shell .ab-form__textarea:focus,
+body.tf-shell .ab-search-input:focus,
+body.tf-shell .track-panel__notes:focus,
+body.tf-shell .dash-card__stage-select:focus,
 body.tf-shell .modal-overlay :is(input:is([type="text"], [type="search"], [type="email"], [type="number"], [type="url"], [type="tel"], [type="password"], [type="date"]), select, textarea):focus {
   border-color: var(--teal) !important;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--teal) 16%, transparent) !important;
   outline: none;
 }
-body.tf-shell :is(input[type="checkbox"], input[type="radio"], input[type="range"]) { accent-color: var(--teal) !important; }
-body.tf-shell :is(.cp-label, .ab-form__label) { color: var(--slate); font-size: 12px; font-weight: 600; }
+body.tf-shell input[type="checkbox"],
+body.tf-shell input[type="radio"],
+body.tf-shell input[type="range"] { accent-color: var(--teal) !important; }
+body.tf-shell .cp-label,
+body.tf-shell .ab-form__label { color: var(--slate); font-size: 12px; font-weight: 600; }
 body.tf-shell .profile-info-label { color: var(--mute); font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; }
 body.tf-shell .profile-info-value { font-size: 13px; font-weight: 600; }
 
 /* Tabs: underlined, teal when active */
-body.tf-shell :is(.buyer-tab-btn, .bid-tab-btn, .rm-region-tab, .pricing-toggle__btn) {
+body.tf-shell .buyer-tab-btn,
+body.tf-shell .bid-tab-btn,
+body.tf-shell .rm-region-tab,
+body.tf-shell .pricing-toggle__btn {
   margin-bottom: -1px;
   padding: 8px 10px 7px !important;
   border: 0 !important;
@@ -1325,7 +1481,10 @@ body.tf-shell :is(.buyer-tab-btn, .bid-tab-btn, .rm-region-tab, .pricing-toggle_
   font-size: 12.5px !important;
   font-weight: 400 !important;
 }
-body.tf-shell :is(.buyer-tab-btn, .bid-tab-btn, .rm-region-tab, .pricing-toggle__btn):hover { color: var(--ink) !important; }
+body.tf-shell .buyer-tab-btn:hover,
+body.tf-shell .bid-tab-btn:hover,
+body.tf-shell .rm-region-tab:hover,
+body.tf-shell .pricing-toggle__btn:hover { color: var(--ink) !important; }
 body.tf-shell :is(.buyer-tab-btn.active, .bid-tab-btn.active, .bid-tab-btn--active, .rm-region-tab.active, .pricing-toggle__btn--active) {
   border-bottom-color: var(--teal) !important;
   color: var(--ink) !important;
@@ -1340,7 +1499,10 @@ body.tf-shell .pricing-toggle {
 }
 
 /* Filter chips: grey until chosen, teal when on */
-body.tf-shell :is(.pill, .buyer-chip, .ab-tab, .dash-quick-chip) {
+body.tf-shell .pill,
+body.tf-shell .buyer-chip,
+body.tf-shell .ab-tab,
+body.tf-shell .dash-quick-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1357,7 +1519,10 @@ body.tf-shell :is(.pill, .buyer-chip, .ab-tab, .dash-quick-chip) {
   cursor: pointer !important;
   transition: all 0.15s ease-in-out;
 }
-body.tf-shell :is(.pill, .buyer-chip, .ab-tab, .dash-quick-chip):hover { border-color: var(--mute) !important; background: var(--panel) !important; color: var(--ink) !important; }
+body.tf-shell .pill:hover,
+body.tf-shell .buyer-chip:hover,
+body.tf-shell .ab-tab:hover,
+body.tf-shell .dash-quick-chip:hover { border-color: var(--mute) !important; background: var(--panel) !important; color: var(--ink) !important; }
 body.tf-shell :is(.pill.active, .pill--active, .buyer-chip.active, .ab-tab--active) {
   border-color: var(--teal) !important;
   background: var(--teal-soft) !important;
@@ -1378,9 +1543,25 @@ body.tf-shell .ab-tab--active .ab-tab__badge {
 body.tf-shell .ab-legend__dot--green { background: var(--pos); }
 
 /* Badges and tags */
-body.tf-shell :is(.badge, .badge-sme, .badge-vcse, .badge-non-sme, .badge-proc-open, .badge-proc-direct, .category-badge, .risk-badge,
-  .doc-expiry-badge, .cp-profile-card__tag, .ab-card__cat-pill, .ab-card__profile-pill, .ab-card__shared-pill, .ab-card__file-pill,
-  .history-card__badge, .plan-card__badge, .pricing-toggle__badge, .dash-card__source, .fit-badge) {
+body.tf-shell .badge,
+body.tf-shell .badge-sme,
+body.tf-shell .badge-vcse,
+body.tf-shell .badge-non-sme,
+body.tf-shell .badge-proc-open,
+body.tf-shell .badge-proc-direct,
+body.tf-shell .category-badge,
+body.tf-shell .risk-badge,
+body.tf-shell .doc-expiry-badge,
+body.tf-shell .cp-profile-card__tag,
+body.tf-shell .ab-card__cat-pill,
+body.tf-shell .ab-card__profile-pill,
+body.tf-shell .ab-card__shared-pill,
+body.tf-shell .ab-card__file-pill,
+body.tf-shell .history-card__badge,
+body.tf-shell .plan-card__badge,
+body.tf-shell .pricing-toggle__badge,
+body.tf-shell .dash-card__source,
+body.tf-shell .fit-badge {
   padding: 0 6px !important;
   border-radius: 9px !important;
   font-size: 10.5px !important;
@@ -1389,22 +1570,34 @@ body.tf-shell :is(.badge, .badge-sme, .badge-vcse, .badge-non-sme, .badge-proc-o
   line-height: 17px !important;
   text-transform: none !important;
 }
-body.tf-shell :is(.badge, .badge-non-sme, .cp-profile-card__tag, .ab-card__shared-pill, .history-card__badge, .dash-card__source) {
+body.tf-shell .badge,
+body.tf-shell .badge-non-sme,
+body.tf-shell .cp-profile-card__tag,
+body.tf-shell .ab-card__shared-pill,
+body.tf-shell .history-card__badge,
+body.tf-shell .dash-card__source {
   border: 1px solid var(--line) !important;
   background: var(--paper) !important;
   color: var(--slate) !important;
 }
-body.tf-shell :is(.badge-sme, .ab-card__cat-pill, .pricing-toggle__badge, .fit-badge--strong) {
+body.tf-shell .badge-sme,
+body.tf-shell .ab-card__cat-pill,
+body.tf-shell .pricing-toggle__badge,
+body.tf-shell .fit-badge--strong {
   border: 1px solid color-mix(in srgb, var(--pos) 30%, var(--line)) !important;
   background: color-mix(in srgb, var(--pos) 8%, var(--panel)) !important;
   color: var(--pos) !important;
 }
-body.tf-shell :is(.badge-vcse, .badge-proc-open, .ab-card__profile-pill, .ab-card__file-pill) {
+body.tf-shell .badge-vcse,
+body.tf-shell .badge-proc-open,
+body.tf-shell .ab-card__profile-pill,
+body.tf-shell .ab-card__file-pill {
   border: 1px solid color-mix(in srgb, var(--sky) 30%, var(--line)) !important;
   background: color-mix(in srgb, var(--sky) 8%, var(--panel)) !important;
   color: var(--sky) !important;
 }
-body.tf-shell :is(.badge-proc-direct, .fit-badge--possible) {
+body.tf-shell .badge-proc-direct,
+body.tf-shell .fit-badge--possible {
   border: 1px solid color-mix(in srgb, var(--gold) 35%, var(--line)) !important;
   background: color-mix(in srgb, var(--gold) 8%, var(--panel)) !important;
   color: var(--gold) !important;
@@ -1417,19 +1610,42 @@ body.tf-shell .doc-expiry-badge--critical {
 body.tf-shell .fit-badge--weak { border: 1px solid var(--line) !important; background: var(--paper) !important; color: var(--mute) !important; }
 
 /* Cards and rows of content */
-body.tf-shell :is(.dash-card, .dash-list__item, .ab-card, .cp-profile-card, .history-card, .plan-card, .fit-card, .bid-step-card, .instruction-card,
-  .feed-card, .cp-doc-row, .profile-doc-row, .supplier-kpi-card, .pricing-card-wrap, .cp-generator-card) {
+body.tf-shell .dash-card,
+body.tf-shell .dash-list__item,
+body.tf-shell .ab-card,
+body.tf-shell .cp-profile-card,
+body.tf-shell .history-card,
+body.tf-shell .plan-card,
+body.tf-shell .fit-card,
+body.tf-shell .bid-step-card,
+body.tf-shell .instruction-card,
+body.tf-shell .feed-card,
+body.tf-shell .cp-doc-row,
+body.tf-shell .profile-doc-row,
+body.tf-shell .supplier-kpi-card,
+body.tf-shell .pricing-card-wrap,
+body.tf-shell .cp-generator-card {
   border: 1px solid var(--line) !important;
   border-radius: 2px !important;
   background-color: var(--panel) !important;
   box-shadow: none !important;
   transform: none !important;
 }
-body.tf-shell :is(.dash-card, .dash-list__item, .ab-card, .cp-profile-card, .history-card, .feed-card, .plan-card--clickable, .cp-doc-row, .profile-doc-row):hover {
+body.tf-shell .dash-card:hover,
+body.tf-shell .dash-list__item:hover,
+body.tf-shell .ab-card:hover,
+body.tf-shell .cp-profile-card:hover,
+body.tf-shell .history-card:hover,
+body.tf-shell .feed-card:hover,
+body.tf-shell .plan-card--clickable:hover,
+body.tf-shell .cp-doc-row:hover,
+body.tf-shell .profile-doc-row:hover {
   border-color: var(--mute) !important;
   background-color: var(--panel) !important;
 }
-body.tf-shell :is(.track-panel, .profile-grid, .custom-color-panel) {
+body.tf-shell .track-panel,
+body.tf-shell .profile-grid,
+body.tf-shell .custom-color-panel {
   border: 1px solid var(--line) !important;
   border-radius: 2px !important;
   background: var(--panel-2) !important;
@@ -1448,14 +1664,21 @@ body.tf-shell .ab-card__answer-text { border-radius: 2px; background: var(--pane
 body.tf-shell .ab-card__answer-text::after { background: linear-gradient(transparent, var(--panel-2)); }
 body.tf-shell .ab-card__expand-link { color: var(--teal); }
 body.tf-shell .history-card__icon-wrapper { width: 32px; height: 32px; border-radius: 2px; background: var(--paper) !important; color: var(--slate) !important; font-size: 15px; }
-body.tf-shell :is(.ab-controls, .cp-list-view__footer, .ab-editor__footer) { border-color: var(--line); }
-body.tf-shell :is(.cp-list-view__footer, .ab-editor__footer) { background: var(--panel-2); }
-body.tf-shell :is(.stage-popover, .topbar-dropdown__menu) { border-color: var(--line); border-radius: 2px; box-shadow: 0 10px 30px rgba(12, 29, 48, 0.18); }
-body.tf-shell :is(.stage-popover__item, .stage-popover__remove) { border-radius: 2px; }
+body.tf-shell .ab-controls,
+body.tf-shell .cp-list-view__footer,
+body.tf-shell .ab-editor__footer { border-color: var(--line); }
+body.tf-shell .cp-list-view__footer,
+body.tf-shell .ab-editor__footer { background: var(--panel-2); }
+body.tf-shell .stage-popover,
+body.tf-shell .topbar-dropdown__menu { border-color: var(--line); border-radius: 2px; box-shadow: 0 10px 30px rgba(12, 29, 48, 0.18); }
+body.tf-shell .stage-popover__item,
+body.tf-shell .stage-popover__remove { border-radius: 2px; }
 body.tf-shell .tasks-panel__header { background: var(--head-bg); }
 
 /* Section labels */
-body.tf-shell :is(.dash-section__title, .cp-section-title, .profile-docs-list-title) {
+body.tf-shell .dash-section__title,
+body.tf-shell .cp-section-title,
+body.tf-shell .profile-docs-list-title {
   border-color: var(--line);
   color: var(--mute);
   font-size: 10.5px;
@@ -1465,7 +1688,9 @@ body.tf-shell :is(.dash-section__title, .cp-section-title, .profile-docs-list-ti
 }
 body.tf-shell .profile-section__title { padding-left: 0; border-left: 0; font-family: var(--font-sans); font-size: 13.5px; font-weight: 600; }
 body.tf-shell .pricing-section-title { font-family: var(--font-sans); font-size: 14.5px; font-weight: 600; }
-body.tf-shell .modal-overlay :is(h2, h3, h4) { font-family: var(--font-sans) !important; font-weight: 600 !important; }
+body.tf-shell .modal-overlay h2,
+body.tf-shell .modal-overlay h3,
+body.tf-shell .modal-overlay h4 { font-family: var(--font-sans) !important; font-weight: 600 !important; }
 
 /* KPI tiles: label, figure, note, with a coloured top edge */
 body.tf-shell .supplier-kpi-card { padding: 9px 12px !important; border-top: 3px solid var(--teal) !important; }
@@ -1553,8 +1778,14 @@ body.tf-shell .dash-card__days--urgent { color: var(--neg); }
 body.tf-shell .dash-card__actions { border-top-color: var(--line); }
 
 /* Empty states */
-body.tf-shell :is(.empty-state, .dashboard-empty, .cp-empty-state, .ab-empty) { gap: 4px; padding: 40px 24px; }
-body.tf-shell :is(.empty-state__icon, .dashboard-empty__icon, .cp-empty-state__icon, .ab-empty__icon) {
+body.tf-shell .empty-state,
+body.tf-shell .dashboard-empty,
+body.tf-shell .cp-empty-state,
+body.tf-shell .ab-empty { gap: 4px; padding: 40px 24px; }
+body.tf-shell .empty-state__icon,
+body.tf-shell .dashboard-empty__icon,
+body.tf-shell .cp-empty-state__icon,
+body.tf-shell .ab-empty__icon {
   width: auto;
   height: auto;
   margin: 0 0 6px;
@@ -1566,8 +1797,14 @@ body.tf-shell :is(.empty-state__icon, .dashboard-empty__icon, .cp-empty-state__i
   filter: grayscale(1);
   opacity: 0.45;
 }
-body.tf-shell :is(.empty-state__title, .dashboard-empty__title, .cp-empty-state__title, .ab-empty__title) { color: var(--ink); font-family: var(--font-sans); font-size: 14px; font-weight: 600; }
-body.tf-shell :is(.empty-state__msg, .dashboard-empty__msg, .cp-empty-state__sub, .ab-empty__sub) { color: var(--mute); font-size: 12.5px; }
+body.tf-shell .empty-state__title,
+body.tf-shell .dashboard-empty__title,
+body.tf-shell .cp-empty-state__title,
+body.tf-shell .ab-empty__title { color: var(--ink); font-family: var(--font-sans); font-size: 14px; font-weight: 600; }
+body.tf-shell .empty-state__msg,
+body.tf-shell .dashboard-empty__msg,
+body.tf-shell .cp-empty-state__sub,
+body.tf-shell .ab-empty__sub { color: var(--mute); font-size: 12.5px; }
 
 /* Tables inside pages and dialogs */
 body.tf-shell .modal-overlay table:not(.table) thead tr { border-bottom: 0 !important; }
@@ -1591,9 +1828,12 @@ body.tf-shell .table thead .col-resizer::after { opacity: 0; }
 body.tf-shell .table thead th:hover .col-resizer::after { opacity: 1; }
 
 /* Supplier Intelligence SME and VCSE toggles are filter chips; styles.css styles them by ID, so these need ID strength */
-body.tf-shell :is(#btnFilterSmeOnly, #btnFilterVcseOnly),
-body.tf-shell :is(#btnFilterSmeOnly, #btnFilterVcseOnly):hover,
-:root[data-theme="dark"] body.tf-shell :is(#btnFilterSmeOnly, #btnFilterVcseOnly):not(.active):not(.pill--active) {
+body.tf-shell #btnFilterSmeOnly,
+body.tf-shell #btnFilterVcseOnly,
+body.tf-shell #btnFilterSmeOnly:hover,
+body.tf-shell #btnFilterVcseOnly:hover,
+:root[data-theme="dark"] body.tf-shell #btnFilterSmeOnly:not(.active):not(.pill--active),
+:root[data-theme="dark"] body.tf-shell #btnFilterVcseOnly:not(.active):not(.pill--active) {
   height: 30px;
   padding: 0 10px !important;
   border: 1px solid var(--line) !important;
@@ -1604,15 +1844,19 @@ body.tf-shell :is(#btnFilterSmeOnly, #btnFilterVcseOnly):hover,
   font-size: 12.5px !important;
   font-weight: 400 !important;
 }
-body.tf-shell :is(#btnFilterSmeOnly, #btnFilterVcseOnly):hover { border-color: var(--mute) !important; color: var(--ink) !important; }
-body.tf-shell :is(#btnFilterSmeOnly, #btnFilterVcseOnly):is(.active, .pill--active),
-body.tf-shell :is(#btnFilterSmeOnly, #btnFilterVcseOnly):is(.active, .pill--active):hover {
+body.tf-shell #btnFilterSmeOnly:hover,
+body.tf-shell #btnFilterVcseOnly:hover { border-color: var(--mute) !important; color: var(--ink) !important; }
+body.tf-shell #btnFilterSmeOnly:is(.active, .pill--active),
+body.tf-shell #btnFilterVcseOnly:is(.active, .pill--active),
+body.tf-shell #btnFilterSmeOnly:is(.active, .pill--active):hover,
+body.tf-shell #btnFilterVcseOnly:is(.active, .pill--active):hover {
   border-color: #E0C88C !important;
   background: var(--gold-soft) !important;
   color: #5A4406 !important;
   font-weight: 600 !important;
 }
-:root[data-theme="dark"] body.tf-shell :is(#btnFilterSmeOnly, #btnFilterVcseOnly):is(.active, .pill--active) { border-color: #5C4A1F !important; color: #F0D48F !important; }
+:root[data-theme="dark"] body.tf-shell #btnFilterSmeOnly:is(.active, .pill--active),
+:root[data-theme="dark"] body.tf-shell #btnFilterVcseOnly:is(.active, .pill--active) { border-color: #5C4A1F !important; color: #F0D48F !important; }
 
 /* Supplier Intelligence list */
 .supplier-list-head {
@@ -1631,13 +1875,18 @@ body.tf-shell .supplier-item-card.active { border-color: var(--gold); background
 /* Buyer and Supplier Intelligence are still drawn with inline styles. Until their templates use the shared
    classes, flatten those styles here: square corners, rounded tags, no shadows or gradients, one heading weight. */
 body.tf-shell :is(#supplierIntelligenceModal, #buyerIntelligenceModal, #buyerProfileDrawerModal, #supplierSummaryModal, #bdPlaybookModal) [style*="border-radius"] { border-radius: 2px !important; }
-body.tf-shell :is(#supplierIntelligenceModal, #buyerIntelligenceModal, #buyerProfileDrawerModal, #supplierSummaryModal, #bdPlaybookModal) :is(span, div)[style*="border-radius"]:is([style*="padding: 1px"], [style*="padding:1px"], [style*="padding: 2px"], [style*="padding:2px"], [style*="padding: 3px"], [style*="padding:3px"]) {
+body.tf-shell :is(#supplierIntelligenceModal, #buyerIntelligenceModal, #buyerProfileDrawerModal, #supplierSummaryModal, #bdPlaybookModal) span[style*="border-radius"]:is([style*="padding: 1px"], [style*="padding:1px"], [style*="padding: 2px"], [style*="padding:2px"], [style*="padding: 3px"], [style*="padding:3px"]),
+body.tf-shell :is(#supplierIntelligenceModal, #buyerIntelligenceModal, #buyerProfileDrawerModal, #supplierSummaryModal, #bdPlaybookModal) div[style*="border-radius"]:is([style*="padding: 1px"], [style*="padding:1px"], [style*="padding: 2px"], [style*="padding:2px"], [style*="padding: 3px"], [style*="padding:3px"]) {
   border-radius: 9px !important;
 }
-body.tf-shell :is(#supplierIntelligenceModal, #buyerIntelligenceModal) :is(.buyer-chip, .pill) { border-radius: 13px !important; }
+body.tf-shell :is(#supplierIntelligenceModal, #buyerIntelligenceModal) .buyer-chip,
+body.tf-shell :is(#supplierIntelligenceModal, #buyerIntelligenceModal) .pill { border-radius: 13px !important; }
 body.tf-shell #buyerIntelligenceModal .buyer-tab-btn { border-radius: 0 !important; }
 body.tf-shell :is(#supplierIntelligenceModal, #buyerIntelligenceModal, #buyerProfileDrawerModal, #supplierSummaryModal, #bdPlaybookModal) [style*="box-shadow"] { box-shadow: none !important; }
-body.tf-shell :is(#supplierIntelligenceModal, #buyerIntelligenceModal, #buyerProfileDrawerModal, #supplierSummaryModal, #bdPlaybookModal) :is([style*="font-weight: 700"], [style*="font-weight:700"], [style*="font-weight: 800"], [style*="font-weight:800"]) {
+body.tf-shell :is(#supplierIntelligenceModal, #buyerIntelligenceModal, #buyerProfileDrawerModal, #supplierSummaryModal, #bdPlaybookModal) [style*="font-weight: 700"],
+body.tf-shell :is(#supplierIntelligenceModal, #buyerIntelligenceModal, #buyerProfileDrawerModal, #supplierSummaryModal, #bdPlaybookModal) [style*="font-weight:700"],
+body.tf-shell :is(#supplierIntelligenceModal, #buyerIntelligenceModal, #buyerProfileDrawerModal, #supplierSummaryModal, #bdPlaybookModal) [style*="font-weight: 800"],
+body.tf-shell :is(#supplierIntelligenceModal, #buyerIntelligenceModal, #buyerProfileDrawerModal, #supplierSummaryModal, #bdPlaybookModal) [style*="font-weight:800"] {
   font-weight: 600 !important;
 }
 body.tf-shell :is(#supplierIntelligenceModal, #buyerIntelligenceModal, #buyerProfileDrawerModal, #supplierSummaryModal, #bdPlaybookModal) button[style*="linear-gradient"] {
@@ -1665,7 +1914,16 @@ body.tf-shell #buyerProfileDrawerModal {
 }
 
 /* Pages open from the sidebar, so they need no close button */
-body.tf-shell :is(#btnCloseDashboard, #planningLeadsClose, #buyerIntelClose, #supplierIntelClose, #abClose, #cpClose, #userDocumentsClose, #btnCloseHistoryModal, #profileClose, #btnPricingModalCloseX) {
+body.tf-shell #btnCloseDashboard,
+body.tf-shell #planningLeadsClose,
+body.tf-shell #buyerIntelClose,
+body.tf-shell #supplierIntelClose,
+body.tf-shell #abClose,
+body.tf-shell #cpClose,
+body.tf-shell #userDocumentsClose,
+body.tf-shell #btnCloseHistoryModal,
+body.tf-shell #profileClose,
+body.tf-shell #btnPricingModalCloseX {
   display: none !important;
 }
 
@@ -1730,7 +1988,8 @@ body.tf-shell .tf-filterbar select.tf-chip--select.is-set { border-color: #E0C88
 .tf-field__note { color: var(--mute); font-size: 11px; line-height: 1.4; }
 body.tf-shell .tf-filterbar input[type="range"] { width: 100%; }
 /* .input's own 11px top and bottom padding leaves 8px for text in a 32px box, which cut the letters in half */
-body.tf-shell .tf-popover .tf-field :is(select.input, input.input) { width: 100%; min-width: 0; height: 32px; padding: 0 8px; font-size: 12.5px; }
+body.tf-shell .tf-popover .tf-field select.input,
+body.tf-shell .tf-popover .tf-field input.input { width: 100%; min-width: 0; height: 32px; padding: 0 8px; font-size: 12.5px; }
 /* "Measure from": room for "RG2 6UB (your company profile)" beside the location buttons */
 .tf-popover .tf-field:has(> .tf-field__row) { min-width: min(320px, 80vw); }
 .tf-field__row select.input { flex: 1 1 0; text-overflow: ellipsis; }
@@ -1767,7 +2026,10 @@ body.tf-shell .buyer-tabs { gap: 2px; padding: 0 12px; }
 
 /* ── Every page: a white header, a tinted filter bar, then white cards on a grey ground ─────────
    Only the cards scroll, so a scrollbar always sits inside a card, never at the window edge. */
-body.tf-shell :is(#dashboardModal, #abModal, #supplierIntelligenceModal, #buyerIntelligenceModal, #cpModal, #userDocumentsModal, #historyModal, #profileModal, #pricingModal, #planningLeadsModal, #growthStudioModal, #fundingModal, #aivDashboardModal).modal-overlay > :is(.modal, .cp-modal, .ab-modal, .profile-modal) {
+body.tf-shell :is(#dashboardModal, #abModal, #supplierIntelligenceModal, #buyerIntelligenceModal, #cpModal, #userDocumentsModal, #historyModal, #profileModal, #pricingModal, #planningLeadsModal, #growthStudioModal, #fundingModal, #aivDashboardModal).modal-overlay > .modal,
+body.tf-shell :is(#dashboardModal, #abModal, #supplierIntelligenceModal, #buyerIntelligenceModal, #cpModal, #userDocumentsModal, #historyModal, #profileModal, #pricingModal, #planningLeadsModal, #growthStudioModal, #fundingModal, #aivDashboardModal).modal-overlay > .cp-modal,
+body.tf-shell :is(#dashboardModal, #abModal, #supplierIntelligenceModal, #buyerIntelligenceModal, #cpModal, #userDocumentsModal, #historyModal, #profileModal, #pricingModal, #planningLeadsModal, #growthStudioModal, #fundingModal, #aivDashboardModal).modal-overlay > .ab-modal,
+body.tf-shell :is(#dashboardModal, #abModal, #supplierIntelligenceModal, #buyerIntelligenceModal, #cpModal, #userDocumentsModal, #historyModal, #profileModal, #pricingModal, #planningLeadsModal, #growthStudioModal, #fundingModal, #aivDashboardModal).modal-overlay > .profile-modal {
   background: var(--paper) !important;
 }
 body.tf-shell :is(#abModal .ab-body, #cpModal .cp-list-view__body, #cpModal .cp-body, #userDocumentsModal .profile-body, #profileModal .profile-body, #historyModal .modal__body, #pricingModal .modal__body) {
@@ -1827,7 +2089,8 @@ body.tf-shell #abModal .ab-add-btn:hover { background: var(--accent); filter: br
 :root[data-theme="dark"] body.tf-shell #abModal .ab-add-btn { color: #0A1521; }
 /* One row: search, category chips (scrolling sideways when the window is narrow), then Add answer */
 body.tf-shell #abModal .ab-controls { flex-direction: row; flex-wrap: wrap; align-items: center; }
-body.tf-shell #abModal :is(.ab-controls__row, .ab-legend-row) { display: contents; }
+body.tf-shell #abModal .ab-controls__row,
+body.tf-shell #abModal .ab-legend-row { display: contents; }
 body.tf-shell #abModal .ab-search-container { order: 1; flex: 0 0 220px; width: 220px; margin-right: auto; }
 /* the category chips get a line of their own (wrapping, then scrolling), not the space left beside the buttons where they ran under them (re-test 3 AB3) */
 body.tf-shell #abModal .ab-tabs { order: 4; flex: 1 1 100%; min-width: 0; flex-wrap: wrap; gap: 6px; padding: 2px 0; max-height: 84px; overflow-y: auto; scrollbar-width: thin; }

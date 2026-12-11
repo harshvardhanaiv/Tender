@@ -7,7 +7,8 @@
 }
 
 /* ── Headings that were cut off ("Supplier Intellig…", "Past winners and award histories for 159,111 sup…") ── */
-body.tf-shell :is(.profile-header__title, .profile-header__sub) {
+body.tf-shell .profile-header__title,
+body.tf-shell .profile-header__sub {
   white-space: normal !important;
   overflow: visible !important;
   text-overflow: clip !important;
@@ -30,7 +31,8 @@ body.tf-shell .tf-keyword .sidebar-search-input { min-width: 0; text-overflow: e
 .table-wrap { container-type: inline-size; container-name: results; }
 /* 1366px screen with no details panel: the table area is ~1,114px and the twelve columns want 1,420px */
 @container results (max-width: 1180px) {
-  .table :is(.col-procedure, .col-status) { display: none; }
+  .table .col-procedure,
+.table .col-status { display: none; }
   .table col.col-title, .table th.col-title { width: 270px !important; min-width: 0 !important; }
   .table col.col-authority, .table th.col-authority { width: 170px !important; min-width: 0 !important; }
   .table col.col-source, .table th.col-source { width: 100px !important; min-width: 0 !important; }
@@ -38,7 +40,9 @@ body.tf-shell .tf-keyword .sidebar-search-input { min-width: 0; text-overflow: e
 }
 @container results (max-width: 1000px) {
   /* Source stays: it is how people tell which portal a tender came from */
-  .table :is(.col-ai-score, .col-procedure, .col-status) { display: none; }
+  .table .col-ai-score,
+.table .col-procedure,
+.table .col-status { display: none; }
   .table col.col-title, .table th.col-title { width: 220px !important; }
   .table col.col-authority, .table th.col-authority { width: 150px !important; }
   .table col.col-source, .table th.col-source { width: 90px !important; min-width: 0 !important; }

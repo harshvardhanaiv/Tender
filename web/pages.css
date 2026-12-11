@@ -85,7 +85,8 @@ body.tf-shell #profileModal .profile-info-value { display: block; padding: 10px 
 /* countries as soft rounded cards */
 body.tf-shell #profileModal .profile-country-card { border-radius: 999px; border: 1px solid var(--pg-line); }
 body.tf-shell #profileModal .profile-country-card.active { border-color: #0C1A33; background: #0C1A33; color: #fff; }
-body.tf-shell #profileModal .profile-country-card.active :is(.profile-country-card__name, .profile-country-card__portals) { color: #fff; }
+body.tf-shell #profileModal .profile-country-card.active .profile-country-card__name,
+body.tf-shell #profileModal .profile-country-card.active .profile-country-card__portals { color: #fff; }
 /* accent colour swatches as round dots */
 body.tf-shell #profileModal .color-swatch { width: 29px; height: 29px; border-radius: 50%; border: 2px solid var(--pg-card); box-shadow: 0 0 0 1px var(--pg-line); }
 body.tf-shell #profileModal .color-swatch.active, body.tf-shell #profileModal .color-swatch.selected, body.tf-shell #profileModal .color-swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--pg-ink); }
@@ -119,8 +120,11 @@ body.tf-shell #profileModal .profile-btn-save-global svg { display: none; }
 /* the compact shell sizes every button and input; these pages use the larger controls */
 body.tf-shell .pg-btn { font-size: 13px !important; padding: 9px 18px !important; border-radius: 10px !important; line-height: 1.2; height: auto !important; min-height: 0 !important; }
 body.tf-shell .pg-btn--gold { background: var(--pg-gold) !important; border-color: var(--pg-gold) !important; color: var(--pg-gold-ink) !important; }
-body.tf-shell .pg-field :is(input, textarea, select) { font-size: 14px !important; padding: 11px 13px !important; border-radius: 10px !important; height: auto !important; min-height: 0 !important; background: var(--pg-card) !important; border: 1px solid var(--pg-line) !important; }
-body.tf-shell .pg-field :is(input, textarea):focus { border-color: var(--pg-gold) !important; box-shadow: 0 0 0 3px var(--pg-glow, rgba(242,181,46,.28)) !important; }
+body.tf-shell .pg-field input,
+body.tf-shell .pg-field textarea,
+body.tf-shell .pg-field select { font-size: 14px !important; padding: 11px 13px !important; border-radius: 10px !important; height: auto !important; min-height: 0 !important; background: var(--pg-card) !important; border: 1px solid var(--pg-line) !important; }
+body.tf-shell .pg-field input:focus,
+body.tf-shell .pg-field textarea:focus { border-color: var(--pg-gold) !important; box-shadow: 0 0 0 3px var(--pg-glow, rgba(242,181,46,.28)) !important; }
 body.tf-shell .ct-step { font-size: 14px !important; border-radius: 999px !important; padding: 6px 16px 6px 6px !important; }
 body.tf-shell .ct-step.is-active { background: #0C1A33 !important; color: #fff !important; border-color: #0C1A33 !important; }
 body.tf-shell .pg-card { border-radius: 16px !important; box-shadow: none !important; }
@@ -139,11 +143,17 @@ body.tf-shell #profileModal .profile-footer { flex: none; }
 body.tf-shell #profileModal .profile-btn-save-global:disabled { opacity: .55; }
 
 /* ══ Shared page header for History, Documents and Billing & credits ══ */
-body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) :is(.modal__header, .profile-header) { background: var(--pg-card) !important; padding: 11px 32px 18px !important; border-bottom: 1px solid var(--pg-line) !important; align-items: flex-end; flex: none; min-height: 0; }
-body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) :is(.modal__title, .profile-header__title) { font-size: 28px !important; font-weight: 800 !important; letter-spacing: -.02em !important; margin: 8px 0 5px !important; line-height: 1.15; }
-body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) :is(.modal__subtitle, .profile-header__sub) { font-size: 14px !important; color: var(--pg-mute) !important; margin: 0 !important; }
-body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) :is(#btnCloseHistoryModal, #userDocumentsClose, #btnPricingModalCloseX) { display: none !important; }
-body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) :is(.modal, .profile-modal) { background: var(--pg-ground) !important; }
+body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) .modal__header,
+body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) .profile-header { background: var(--pg-card) !important; padding: 11px 32px 18px !important; border-bottom: 1px solid var(--pg-line) !important; align-items: flex-end; flex: none; min-height: 0; }
+body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) .modal__title,
+body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) .profile-header__title { font-size: 28px !important; font-weight: 800 !important; letter-spacing: -.02em !important; margin: 8px 0 5px !important; line-height: 1.15; }
+body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) .modal__subtitle,
+body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) .profile-header__sub { font-size: 14px !important; color: var(--pg-mute) !important; margin: 0 !important; }
+body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) #btnCloseHistoryModal,
+body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) #userDocumentsClose,
+body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) #btnPricingModalCloseX { display: none !important; }
+body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) .modal,
+body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) .profile-modal { background: var(--pg-ground) !important; }
 .pg-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .pg-chip, body.tf-shell #historyFilterPills .pill { font: 600 14px var(--font-sans); padding: 7px 16px; border-radius: 999px; border: 1px solid var(--pg-line); background: var(--pg-card); color: var(--pg-ink); cursor: pointer; }
 .pg-chip span, .pill__n { font-weight: 400; color: var(--pg-mute); }
@@ -172,8 +182,10 @@ body.tf-shell #historyModal .modal__body { background: transparent !important; b
 .hs-row__title { font-size: 13px; font-weight: 700; color: var(--pg-ink); }
 .hs-row__time { font-size: 12px; color: var(--pg-mute); margin-top: 2px; }
 .hs-row__act { display: flex; gap: 8px; }
-.hs-row__act button, .dc-actions :is(button, a) { font: 600 13px var(--font-sans); padding: 7px 14px; border-radius: 10px; border: 1px solid var(--pg-line); background: var(--pg-card); color: var(--pg-ink); cursor: pointer; text-decoration: none; display: inline-block; line-height: 1.2; }
-.hs-row__act button:hover, .dc-actions :is(button, a):hover { background: var(--pg-ground); }
+.hs-row__act button, .dc-actions button,
+.dc-actions a { font: 600 13px var(--font-sans); padding: 7px 14px; border-radius: 10px; border: 1px solid var(--pg-line); background: var(--pg-card); color: var(--pg-ink); cursor: pointer; text-decoration: none; display: inline-block; line-height: 1.2; }
+.hs-row__act button:hover, .dc-actions button:hover,
+.dc-actions a:hover { background: var(--pg-ground); }
 .hs-row__act .btn-history-delete, .dc-actions .dc-del { color: #B3261E; border-color: #F1C9C6; background: #FFF8F7; }
 .history-card__runs { background: none; border: 0; color: var(--pg-mute); text-decoration: underline; cursor: pointer; font-size: 12px; }
 @media (max-width: 760px) { .hs-row { grid-template-columns: 1fr; gap: 8px; } body.tf-shell #historyModal .modal__body, body.tf-shell #historyModal .tf-filterbar { padding-left: 13px !important; padding-right: 13px !important; } }
@@ -254,11 +266,13 @@ body.tf-shell #pricingModal .modal__body.bl-body { background: transparent !impo
 .bl-buy { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; color: var(--pg-mute); font-size: 13px; }
 body.tf-shell #pricingModal .modal__footer { display: none !important; }
 body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) .pg-btn--gold { background: var(--pg-gold) !important; border-color: var(--pg-gold) !important; color: var(--pg-gold-ink) !important; }
-@media (max-width: 760px) { .bl-balance { padding: 19px; } .bl-balance__num { font-size: 42px; } body.tf-shell #pricingModal .modal__body.bl-body, body.tf-shell #userDocumentsModal .profile-body { padding-left: 13px !important; padding-right: 13px !important; } body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) :is(.modal__header, .profile-header) { padding-left: 13px !important; padding-right: 13px !important; } }
+@media (max-width: 760px) { .bl-balance { padding: 19px; } .bl-balance__num { font-size: 42px; } body.tf-shell #pricingModal .modal__body.bl-body, body.tf-shell #userDocumentsModal .profile-body { padding-left: 13px !important; padding-right: 13px !important; } body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) .modal__header,
+body.tf-shell :is(#historyModal, #userDocumentsModal, #pricingModal) .profile-header { padding-left: 13px !important; padding-right: 13px !important; } }
 #pricingModalPlanBadge[hidden] { display: none !important; }
 
 /* beat the older per-component button rules */
-body.tf-shell .hs-row__act button, body.tf-shell .dc-actions :is(button, a) { font-size: 12px !important; font-weight: 600 !important; padding: 5px 11px !important; border-radius: 10px !important; border: 1px solid var(--pg-line) !important; background: var(--pg-card) !important; color: var(--pg-ink) !important; height: auto !important; min-height: 0 !important; box-shadow: none !important; }
+body.tf-shell .hs-row__act button, body.tf-shell .dc-actions button,
+body.tf-shell .dc-actions a { font-size: 12px !important; font-weight: 600 !important; padding: 5px 11px !important; border-radius: 10px !important; border: 1px solid var(--pg-line) !important; background: var(--pg-card) !important; color: var(--pg-ink) !important; height: auto !important; min-height: 0 !important; box-shadow: none !important; }
 body.tf-shell .hs-row__act .btn-history-delete, body.tf-shell .dc-actions .dc-del { color: #B3261E !important; border-color: #F1C9C6 !important; background: #FFF8F7 !important; }
 body.tf-shell #historyModal #historyFilterPills .pill { font-size: 12.5px !important; padding: 5px 12px !important; height: auto !important; border: 1px solid var(--pg-line) !important; background: var(--pg-card); color: var(--pg-ink); }
 body.tf-shell #historyModal #historyFilterPills .pill.active { background: #0C1A33 !important; color: #fff !important; border-color: #0C1A33 !important; }
@@ -276,7 +290,9 @@ body.tf-shell :is(#planningLeadsModal, #buyerIntelligenceModal) .profile-header_
 body.tf-shell :is(#planningLeadsModal, #buyerIntelligenceModal) .profile-header__title { font-size: 26px !important; font-weight: 800 !important; letter-spacing: -.02em; color: var(--pg-ink) !important; margin: 6px 0 0 !important; }
 body.tf-shell :is(#planningLeadsModal, #buyerIntelligenceModal) .profile-header__sub { font-size: 13px !important; color: var(--pg-mute) !important; }
 body.tf-shell :is(#planningLeadsModal, #buyerIntelligenceModal) .profile-header__scope { display: none; }
-body.tf-shell :is(#planningLeadsClose, #buyerIntelClose, #cpClose) { display: none !important; }
+body.tf-shell #planningLeadsClose,
+body.tf-shell #buyerIntelClose,
+body.tf-shell #cpClose { display: none !important; }
 body.tf-shell #cpModal .cp-header { background: transparent !important; border: 0 !important; padding: 14px 28px 4px !important; align-items: flex-start; flex: none; }
 body.tf-shell #cpModal .cp-header__left { display: flex; flex-direction: column; gap: 4px; }
 body.tf-shell #cpModal .cp-header__title { font-size: 26px !important; font-weight: 800 !important; letter-spacing: -.02em; color: var(--pg-ink) !important; margin: 6px 0 0 !important; }
@@ -313,7 +329,8 @@ body.tf-shell #planningFilterBar select.tf-chip--select, body.tf-shell #planning
 body.tf-shell #planningFilterBar .tf-search input { height: 32px; border-radius: 10px !important; font-size: 12.5px; background: var(--pg-field) !important; }
 body.tf-shell #planningFilterBar .tf-clearall { text-align: right; font-size: 12px; }
 body.tf-shell #planningLeadsModal .planning-workspace { grid-column: 2; grid-row: 2; min-height: 70vh; min-width: 0; }
-body.tf-shell #planningLeadsModal :is(.planning-list-card, .planning-detail) { background: var(--pg-card) !important; border: 1px solid var(--pg-line) !important; border-radius: 14px !important; }
+body.tf-shell #planningLeadsModal .planning-list-card,
+body.tf-shell #planningLeadsModal .planning-detail { background: var(--pg-card) !important; border: 1px solid var(--pg-line) !important; border-radius: 14px !important; }
 @media (max-width: 960px) { body.tf-shell #planningLeadsModal .planning-page { grid-template-columns: 1fr; } body.tf-shell #planningFilterBar, body.tf-shell #planningLeadsModal .planning-workspace { grid-column: 1; grid-row: auto; } }
 
 /* Buyer intelligence: rounded pill tabs and chips, white cards */
@@ -321,7 +338,8 @@ body.tf-shell #buyerIntelligenceModal #buyerFilterBar { background: transparent 
 body.tf-shell #buyerIntelligenceModal #buyerFilterBar :is(select, .tf-chip, .tf-chip--select) { height: 30px; border-radius: 999px !important; background-color: var(--pg-card) !important; border: 1px solid var(--pg-line) !important; font-size: 12.5px; }
 body.tf-shell #buyerIntelligenceModal #buyerFilterBar .tf-search input { height: 30px; border-radius: 999px !important; background: var(--pg-card) !important; border: 1px solid var(--pg-line) !important; font-size: 12.5px; }
 body.tf-shell #buyerIntelligenceModal .buyer-tab-btn { border-radius: 999px !important; padding: 6px 16px !important; font-size: 13px; }
-body.tf-shell #buyerIntelligenceModal :is(.buyer-chip, .pill) { border-radius: 999px !important; border: 1px solid var(--pg-line) !important; background: var(--pg-card); font-size: 12.5px; padding: 5px 12px; }
+body.tf-shell #buyerIntelligenceModal .buyer-chip,
+body.tf-shell #buyerIntelligenceModal .pill { border-radius: 999px !important; border: 1px solid var(--pg-line) !important; background: var(--pg-card); font-size: 12.5px; padding: 5px 12px; }
 body.tf-shell #buyerIntelligenceModal :is(.buyer-chip, .pill).active { background: #0C1A33 !important; border-color: #0C1A33 !important; color: #fff !important; }
 
 /* chip filters (a select shown as chips), the planning figures, and the counts on the company profile cards */
@@ -349,7 +367,8 @@ body.tf-shell #planningFilterBar, body.tf-shell #planningLeadsModal .planning-wo
 @media (max-width: 960px) { .pl-stats { grid-template-columns: 1fr; } }
 
 body.tf-shell #cpModal .cp-profile-card__stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
-body.tf-shell #cpModal .cp-profile-card__stats > :is(div, button) { background: var(--pg-field); border: 1px solid transparent; border-radius: 10px; padding: 8px 12px; text-align: left; font: inherit; color: inherit; }
+body.tf-shell #cpModal .cp-profile-card__stats > div,
+body.tf-shell #cpModal .cp-profile-card__stats > button { background: var(--pg-field); border: 1px solid transparent; border-radius: 10px; padding: 8px 12px; text-align: left; font: inherit; color: inherit; }
 body.tf-shell #cpModal .cp-profile-card__stats > button { cursor: pointer; }
 body.tf-shell #cpModal .cp-profile-card__stats > button:is(:hover, :focus-visible) { border-color: var(--pg-gold); }
 body.tf-shell #cpModal .cp-profile-card__stats b { display: block; font-size: 18px; font-weight: 800; color: var(--pg-ink); }
@@ -392,7 +411,8 @@ body.tf-shell #supplierIntelligenceModal .profile-header__left { display: flex; 
 body.tf-shell #supplierIntelligenceModal .profile-header__title { font-size: 26px !important; font-weight: 800 !important; letter-spacing: -.02em; color: var(--pg-ink) !important; margin: 6px 0 0 !important; }
 body.tf-shell #supplierIntelligenceModal .profile-header__sub { font-size: 13px !important; color: var(--pg-mute) !important; }
 body.tf-shell #supplierIntelligenceModal .profile-header__scope { display: none; }
-body.tf-shell :is(#supplierIntelClose, #btnSupplierIntelExpand) { display: none !important; }
+body.tf-shell #supplierIntelClose,
+body.tf-shell #btnSupplierIntelExpand { display: none !important; }
 body.tf-shell #btnSyncContractsFinder { border-radius: 10px !important; background: var(--pg-card) !important; border: 1px solid var(--pg-line) !important; color: var(--pg-ink) !important; font-size: 12.5px !important; font-weight: 600; padding: 7px 14px !important; height: auto !important; }
 
 body.tf-shell #supplierIntelligenceModal #supplierFilterBar { display: flex !important; flex-wrap: wrap; align-items: center; gap: 8px !important; margin: 4px 28px 12px !important; padding: 12px 14px !important; background: var(--pg-card) !important; border: 1px solid var(--pg-line) !important; border-radius: 14px !important; }
@@ -497,7 +517,8 @@ body.tf-shell #dashboardModal .modal { background: var(--pg-ground) !important; 
 body.tf-shell #dashboardModal .modal__header--dashboard { background: transparent !important; border: 0 !important; padding: 14px 28px 6px !important; align-items: flex-start; flex: none; gap: 16px; }
 body.tf-shell #dashboardModal .modal__title { font-size: 26px !important; font-weight: 800 !important; letter-spacing: -.02em; color: var(--pg-ink) !important; margin: 6px 0 0 !important; }
 body.tf-shell #dashboardModal .modal__subtitle { font-size: 13px !important; color: var(--pg-mute) !important; margin: 2px 0 0 !important; }
-body.tf-shell :is(#btnCloseDashboard, #btnExpandPipeline) { display: none !important; }
+body.tf-shell #btnCloseDashboard,
+body.tf-shell #btnExpandPipeline { display: none !important; }
 body.tf-shell #dashboardModal .modal__header--dashboard .tf-search { margin-left: auto; flex: 0 1 380px; min-width: 240px; align-self: center; }
 body.tf-shell #dashboardModal .modal__header--dashboard .tf-search input { height: 36px; border-radius: 12px !important; background: var(--pg-card) !important; border: 1px solid var(--pg-line) !important; font-size: 13px; }
 body.tf-shell #dashboardModal #pipelineFilterBar { background: transparent !important; border: 0 !important; padding: 0 28px 8px !important; margin: 0 !important; gap: 8px !important; order: 2; }
@@ -604,14 +625,18 @@ body.tf-shell.tf-rail-collapsed .tf-rail .tf-nav__pin { display: none; }
 @media (max-width: 1024px) { body.tf-shell .tf-rail .tf-nav__pin.is-on { display: none; } }
 
 /* top bar buttons: dark text on white, and the loading placeholders visible */
-body.tf-shell .tf-masthead .topbar-btn :is(span, svg, i) { color: var(--pg-ink) !important; }
+body.tf-shell .tf-masthead .topbar-btn span,
+body.tf-shell .tf-masthead .topbar-btn svg,
+body.tf-shell .tf-masthead .topbar-btn i { color: var(--pg-ink) !important; }
 body.tf-shell .tf-masthead .topbar-btn svg { stroke: currentColor; }
 /* Flags are filled shapes: the icon outline above, in the 3x2 drawing of the French and Dutch flags, covered every stripe (UI test 9 Dec) */
 body.tf-shell .tf-masthead .topbar-btn .flag-icon svg, .flag-icon svg { stroke: none; }
-body.tf-shell .tf-masthead .topbar-btn--cta :is(span, svg) { color: var(--pg-gold-ink) !important; }
+body.tf-shell .tf-masthead .topbar-btn--cta span,
+body.tf-shell .tf-masthead .topbar-btn--cta svg { color: var(--pg-gold-ink) !important; }
 body.tf-shell .tf-masthead .topbar-skeleton { background: var(--pg-line) !important; }
 body.tf-shell .tf-masthead .topbar-btn--credits { min-width: 84px; justify-content: center; }
-body.tf-shell .tf-masthead .topbar-avatar :is(span, svg) { color: #fff !important; }
+body.tf-shell .tf-masthead .topbar-avatar span,
+body.tf-shell .tf-masthead .topbar-avatar svg { color: #fff !important; }
 
 /* filter card: nothing clipped, and the icon-only chips show their icon */
 body.tf-shell .app-layout #focusPillBar.tf-filterbar { overflow: visible !important; }
@@ -725,7 +750,9 @@ body.tf-shell #dashboardModal .dashboard-header-right { display: none !important
 
 /* ══ Tender search table: all the columns of the old layout are back (AI Deep Score, Procedure, Status), sized to fit the card ══ */
 body.tf-shell .app-layout .table { min-width: 1040px; }
-body.tf-shell .app-layout .table :is(.col-procedure, .col-status, .col-ai-score) { display: table-cell; }
+body.tf-shell .app-layout .table .col-procedure,
+body.tf-shell .app-layout .table .col-status,
+body.tf-shell .app-layout .table .col-ai-score { display: table-cell; }
 body.tf-shell .app-layout .table col:is(.col-procedure, .col-status, .col-ai-score) { display: table-column; }
 body.tf-shell .app-layout .table col.col-watchlist, body.tf-shell .app-layout .table th.col-watchlist { width: 30px !important; }
 body.tf-shell .app-layout .table col.col-source, body.tf-shell .app-layout .table th.col-source { width: 88px !important; }
@@ -751,7 +778,8 @@ body.tf-shell .app-layout #focusPillBar.tf-filterbar { padding: 8px 12px !import
 body.tf-shell .app-layout #focusPillBar #rmSearchKeywordInput { height: 34px !important; }
 body.tf-shell .app-layout #focusPillBar :is(.search-scope-segment, #btnRmSearchSubmit) { height: 34px !important; }
 body.tf-shell .app-layout #focusPillBar .tf-chip--icon { height: 34px; width: 34px; }
-body.tf-shell .app-layout #focusPillBar .tf-chip-wrap > .tf-chip, body.tf-shell .app-layout #focusPillBar :is(#btnRmSaveSearch, #btnManageSavedSearches) { height: 32px; }
+body.tf-shell .app-layout #focusPillBar .tf-chip-wrap > .tf-chip, body.tf-shell .app-layout #focusPillBar #btnRmSaveSearch,
+body.tf-shell .app-layout #focusPillBar #btnManageSavedSearches { height: 32px; }
 body.tf-shell .app-layout #focusPillBar .rm-pill { padding: 4px 14px !important; }
 body.tf-shell .app-layout .tf-cardhead { padding: 7px 14px !important; display: flex !important; align-items: center; gap: 12px; }
 body.tf-shell .app-layout .tf-cardhead .results-total { margin-right: auto; }
@@ -790,7 +818,8 @@ body.tf-shell #detailsPanel #details { padding: 14px 16px 16px !important; }
 .td-hero__card small { display: block; font-size: 10.5px; font-weight: 800; letter-spacing: .1em; color: var(--pg-mute); }
 .td-hero__card b { display: block; margin-top: 3px; font-size: 14px; font-weight: 800; color: var(--pg-ink); }
 
-body.tf-shell #detailsPanel :is(.fit-panel, .track-panel) { border-radius: 14px !important; border: 1px solid var(--pg-line) !important; box-shadow: none !important; }
+body.tf-shell #detailsPanel .fit-panel,
+body.tf-shell #detailsPanel .track-panel { border-radius: 14px !important; border: 1px solid var(--pg-line) !important; box-shadow: none !important; }
 body.tf-shell #detailsPanel .fit-card { border-radius: 12px !important; }
 body.tf-shell #detailsPanel .track-panel .track-panel__view-pipeline { border-radius: 9px; }
 body.tf-shell #detailsPanel .kv { margin-top: 12px; }
@@ -817,7 +846,9 @@ body.tf-shell #bidModal .bid-modal-header__close, body.tf-shell #analyseModal #b
 /* setup cards keep their own height (never squeezed to slivers by a long result); the result below scrolls instead */
 body.tf-shell #bidModal .bid-modal-content { padding: 16px 20px 8px !important; overflow-y: auto; flex: 0 0 auto; max-height: 34vh; min-height: 120px; }
 /* one "Download Full Proposal" button (the header one); the per-stage copies only repeated it */
-body.tf-shell #bidModal :is(#btnDownloadFullProposalS1, #btnDownloadFullProposalS2, #btnDownloadFullProposalS4) { display: none !important; }
+body.tf-shell #bidModal #btnDownloadFullProposalS1,
+body.tf-shell #bidModal #btnDownloadFullProposalS2,
+body.tf-shell #bidModal #btnDownloadFullProposalS4 { display: none !important; }
 body.tf-shell #bidModal .bid-step-card { flex: 0 0 auto !important; min-height: 46px;border: 1px solid var(--pg-line) !important; border-radius: 12px !important; background: var(--pg-card) !important; box-shadow: none !important; margin: 0 0 8px !important; overflow: hidden; }
 body.tf-shell #bidModal .bid-step-header { padding: 10px 12px !important; min-height: 0; }
 body.tf-shell #bidModal .bid-step-badge { width: 22px; height: 22px; border-radius: 50% !important; background: var(--pg-gold-soft) !important; color: #6B4A00 !important; font-size: 12px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
@@ -832,8 +863,10 @@ body.tf-shell #bidModal :is(select, textarea, input[type="text"]) { border-radiu
 body.tf-shell #bidModal .bid-modal-footer { display: flex; align-items: center; gap: 10px; padding: 12px 20px !important; margin: 0 !important; border-top: 1px solid var(--pg-line) !important; background: var(--pg-field) !important; flex: none; justify-content: flex-end; }
 body.tf-shell #bidModal .bid-modal-footer__actions { display: flex; gap: 8px; align-items: center; }
 body.tf-shell #bidModal .bid-btn-generate { background: var(--pg-gold) !important; color: var(--pg-gold-ink) !important; border: 0 !important; border-radius: 10px !important; padding: 9px 16px; font-weight: 700; font-size: 13px; box-shadow: none !important; order: 3; }
-body.tf-shell #bidModal :is(.bid-btn-pause, .bid-btn-stop) { background: var(--pg-card) !important; color: var(--pg-ink) !important; border: 1px solid var(--pg-line) !important; border-radius: 10px !important; padding: 8px 12px; font-size: 12.5px; font-weight: 600; }
-body.tf-shell #bidModal :is(.bid-btn-pause, .bid-btn-stop):disabled { opacity: .5; }
+body.tf-shell #bidModal .bid-btn-pause,
+body.tf-shell #bidModal .bid-btn-stop { background: var(--pg-card) !important; color: var(--pg-ink) !important; border: 1px solid var(--pg-line) !important; border-radius: 10px !important; padding: 8px 12px; font-size: 12.5px; font-weight: 600; }
+body.tf-shell #bidModal .bid-btn-pause:disabled,
+body.tf-shell #bidModal .bid-btn-stop:disabled { opacity: .5; }
 body.tf-shell #bidModal #bidModalBody { padding: 0 20px 18px !important; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
 body.tf-shell #bidModal .bid-modal-placeholder-card { border-radius: 12px !important; background: var(--pg-field) !important; border: 1px dashed var(--pg-line) !important; }
 
@@ -847,11 +880,18 @@ body.tf-shell #analyseModal .btn--analyse-run { border-radius: 10px !important; 
 body.tf-shell #analyseModal .btn--analyse-run.btn--primary { background: var(--pg-gold) !important; color: var(--pg-gold-ink) !important; border: 0 !important; }
 body.tf-shell #analyseModal .btn--analyse-run:not(.btn--primary) { background: #0C1A33 !important; color: #fff !important; }
 body.tf-shell #analyseModal .modal__body { padding: 6px 20px 20px !important; overflow-y: auto; flex: 1 1 auto; min-height: 0; border: 0 !important; background: transparent !important; }
-body.tf-shell #analyseModal .modal__body :is(h2, h3, h4) { color: var(--pg-ink); }
-body.tf-shell #analyseModal .modal__body :is(h3, h4) { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--pg-mute); font-weight: 800; }
-body.tf-shell #analyseModal .modal__body :is(.card, .analysis-card, .summary-card, .deep-card, [class*="-card"]):not([class*="clar-card__"]) { border-radius: 12px !important; border: 1px solid var(--pg-line) !important; background: var(--pg-field) !important; box-shadow: none !important; }
-body.tf-shell #analyseModal .modal__body :is(table) { border-radius: 12px; overflow: hidden; border-collapse: separate; border-spacing: 0; border: 1px solid var(--pg-line); }
-body.tf-shell #analyseModal .modal__body :is(th) { background: var(--pg-field); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--pg-mute); }
+body.tf-shell #analyseModal .modal__body h2,
+body.tf-shell #analyseModal .modal__body h3,
+body.tf-shell #analyseModal .modal__body h4 { color: var(--pg-ink); }
+body.tf-shell #analyseModal .modal__body h3,
+body.tf-shell #analyseModal .modal__body h4 { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--pg-mute); font-weight: 800; }
+body.tf-shell #analyseModal .modal__body .card:not([class*="clar-card__"]),
+body.tf-shell #analyseModal .modal__body .analysis-card:not([class*="clar-card__"]),
+body.tf-shell #analyseModal .modal__body .summary-card:not([class*="clar-card__"]),
+body.tf-shell #analyseModal .modal__body .deep-card:not([class*="clar-card__"]),
+body.tf-shell #analyseModal .modal__body [class*="-card"]:not([class*="clar-card__"]) { border-radius: 12px !important; border: 1px solid var(--pg-line) !important; background: var(--pg-field) !important; box-shadow: none !important; }
+body.tf-shell #analyseModal .modal__body table { border-radius: 12px; overflow: hidden; border-collapse: separate; border-spacing: 0; border: 1px solid var(--pg-line); }
+body.tf-shell #analyseModal .modal__body th { background: var(--pg-field); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--pg-mute); }
 body.tf-shell #analyseModal .modal__body :is(button, .btn):not(:disabled) { border-radius: 10px; }
 
 /* ══ Phone search bar: the keyword field had shrunk to 48px beside the scope and Search buttons ══ */
