@@ -1,3 +1,32 @@
+// Words as the server counts them (bid_writer.answer_words): each [NEEDS INPUT] / [CONFIRM] tag stands for one figure or
+// name, so it counts as one word. The same count is printed under each answer in the Word and PDF drafts.
+function bidAnswerWords(text) {
+  return String(text || "").replace(/\[(?!\d+\])(?![xX ]\])[^\[\]\n]{2,240}\](?!\()/g, "X").split(/\s+/).filter(Boolean).length;
+}
+// "650 / 1,000 words" against the buyer's limit (red when over), "650 words · target about 700" against the weighting
+// budget, else "650 words".
+function wordCountBadgeHtml(text, q) {
+  const words = bidAnswerWords(applyPlaceholders(text || ""));
+  if (!words) return "";
+  const n = v => Number(v).toLocaleString("en-GB");
+  const limit = Number(q && q.word_limit) || 0, budget = Number(q && q.budget_words) || 0;
+  if (limit) {
+    const over = words > limit;
+    return `<span class="bid-wc${over ? " bid-wc--over" : ""}" title="${over ? "Over the buyer's word limit" : "Words used against the buyer's word limit"}">${n(words)} / ${n(limit)} words</span>`;
+  }
+  if (budget) return `<span class="bid-wc" title="Target from this question's weighting">${n(words)} words · target about ${n(budget)}</span>`;
+  return `<span class="bid-wc">${n(words)} words</span>`;
+}
+// The branding switch and a way to the brand kit, beside the download buttons: the step-4 switch is only on the setup
+// screen, so on the results it could not be found.
+function bidBrandChipHtml() {
+  const on = typeof $ === "function" ? $("bidBrandingOn") : null;
+  const hasKit = Boolean(on && !on.disabled);
+  return `<label class="bid-brand-chip__switch" title="${hasKit ? "Use your logo, colour, font and footer in the Word and PDF files" : "No brand kit yet for this company"}">
+      <input type="checkbox" id="bidBrandChipOn" ${hasKit && on.checked ? "checked" : ""} ${hasKit ? "" : "disabled"} /> Branding
+    </label><a href="#" id="bidBrandChipEdit">${hasKit ? "Edit brand kit" : "Add brand kit"}</a>`;
+}
+
 function renderProposal(p, row) {
   let html = "";
 
@@ -12,12 +41,18 @@ function renderProposal(p, row) {
         <button type="button" id="bidTodoPill" class="pill" style="padding: 6px 12px; font-weight: 600; border-radius: 6px;" title="Jump to the list of things to confirm">${_todoPillText(collectBidTodos(p).length)}</button>
       </div>
       ${(p.dissection && p.dissection.separate_technical_commercial) ? `<button id="btnDownloadSubmissionPack" class="btn btn--small" title="Technical offer with no prices, and the buyer's price schedule as a separate Excel file" style="background-color: #fff; color: #1e3a8a; border: 1px solid #1e3a8a; padding: 7px 14px; font-size: 12px; border-radius: 6px; font-weight: 700; cursor: pointer; white-space: nowrap; flex: 0 0 auto;">Technical + commercial (zip)</button>` : ""}
-      <button id="btnDownloadProposalPdf" class="btn btn--small" title="PDF with a page count for each section" style="background-color: #fff; color: #1e3a8a; border: 1px solid #1e3a8a; padding: 7px 14px; font-size: 12px; border-radius: 6px; font-weight: 700; cursor: pointer; white-space: nowrap; flex: 0 0 auto;">Download PDF</button>
-      <button id="btnFinalExport" class="btn btn--small" title="The file for the buyer: no writer's note, no to-do appendices. Only available once every [NEEDS INPUT] and [CONFIRM] item is filled in." style="background-color: #fff; color: #166534; border: 1px solid #166534; padding: 7px 14px; font-size: 12px; border-radius: 6px; font-weight: 700; cursor: pointer; white-space: nowrap; flex: 0 0 auto;">Final export</button>
-      <button id="btnDownloadFullProposalHeader" class="btn btn--small" style="background-color: #1e3a8a; color: #fff; border: none; padding: 7px 14px; font-size: 12px; border-radius: 6px; font-weight: 700; cursor: pointer; transition: all 0.2s; box-shadow: 0 2px 6px rgba(37,99,235,0.25); display: flex; align-items: center; gap: 6px; white-space: nowrap; flex: 0 0 auto; min-width: max-content;">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        <span>Download Full Proposal (.docx)</span>
-      </button>
+      <div class="bid-dl-bar">
+        <span class="bid-brand-chip" id="bidBrandChip">${bidBrandChipHtml()}</span>
+        <button id="btnDownloadDraftBoth" class="btn btn--small bid-dl-main" title="The working draft as a Word file and a PDF, in one zip, for one charge">Download draft (Word + PDF)</button>
+        <details class="bid-dl-more">
+          <summary class="btn btn--small" title="Download one file only" aria-label="More download options">▾</summary>
+          <div class="bid-dl-menu">
+            <button id="btnDownloadFullProposalHeader" class="btn btn--small" type="button">Word only (.docx)</button>
+            <button id="btnDownloadProposalPdf" class="btn btn--small" type="button" title="PDF with a page count for each section">PDF only</button>
+          </div>
+        </details>
+        <button id="btnFinalExport" class="btn btn--small bid-dl-final" title="The file for the buyer: no writer's note, no word counts, no to-do appendices. Only available once every [NEEDS INPUT] and [CONFIRM] item is filled in.">Final export</button>
+      </div>
     </div>
   `;
 
@@ -46,7 +81,7 @@ function renderProposal(p, row) {
           </div>
           <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end;">
             <button id="btnDownloadDissection" class="btn btn--small" style="background: rgba(255,255,255,0.2); color: #fff; border: 1px solid rgba(255,255,255,0.5); padding: 6px 12px; font-size: 11px; border-radius: 6px; font-weight: 700; cursor: pointer; transition: all 0.2s;">📥 Stage 1 (.docx)</button>
-            <button id="btnDownloadFullProposalS1" class="btn btn--small" style="background: #fff; color: #0f766e; border: none; padding: 6px 12px; font-size: 11px; border-radius: 6px; font-weight: 700; cursor: pointer; transition: all 0.2s;">📦 Download Full Proposal (.docx)</button>
+            <button id="btnDownloadFullProposalS1" class="btn btn--small" style="background: #fff; color: #0f766e; border: none; padding: 6px 12px; font-size: 11px; border-radius: 6px; font-weight: 700; cursor: pointer; transition: all 0.2s;">📦 Download draft (Word + PDF)</button>
           </div>
         </div>
 
@@ -166,7 +201,7 @@ function renderProposal(p, row) {
           </div>
           <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end;">
             <button id="btnDownloadChecklist" class="btn btn--small" style="background: rgba(255,255,255,0.2); color: #fff; border: 1px solid rgba(255,255,255,0.5); padding: 6px 12px; font-size: 11px; border-radius: 6px; font-weight: 700; cursor: pointer; transition: all 0.2s;">📥 Stage 2 (.docx)</button>
-            <button id="btnDownloadFullProposalS2" class="btn btn--small" style="background: #fff; color: #4338ca; border: none; padding: 6px 12px; font-size: 11px; border-radius: 6px; font-weight: 700; cursor: pointer; transition: all 0.2s;">📦 Download Full Proposal (.docx)</button>
+            <button id="btnDownloadFullProposalS2" class="btn btn--small" style="background: #fff; color: #4338ca; border: none; padding: 6px 12px; font-size: 11px; border-radius: 6px; font-weight: 700; cursor: pointer; transition: all 0.2s;">📦 Download draft (Word + PDF)</button>
           </div>
         </div>
         ${submissionListHtml ? `
@@ -342,7 +377,7 @@ function renderProposal(p, row) {
 
             ${r.cover_letter ? `
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; border-bottom: 1px dashed var(--border); padding-bottom: 6px;">
-                <h4 style="margin: 0; font-size: 13px; color: var(--primary);">✉️ Draft Bid Covering Letter</h4>
+                <h4 style="margin: 0; font-size: 13px; color: var(--primary);">✉️ Draft Bid Covering Letter ${wordCountBadgeHtml(r.cover_letter?.content)}</h4>
                 <div style="display: flex; gap: 8px; align-items: center;">
                   <button class="btn-save-to-ab btn btn--small" data-section-key="cover_letter" data-category="Company Overview" style="padding: 4px 10px; font-size: 11px; border-radius: 6px; font-weight: 700; background: #0f766e; color: #fff; border: none; cursor: pointer;">🗂 Save to Answer Bank</button>
                   <button class="btn-enrich-section btn btn--small" data-section="cover_letter" style="padding: 4px 10px; font-size: 11px; border-radius: 6px; font-weight: 700; background-color: #6366f1; color:#fff; border:none; cursor:pointer;">✨ Enrich</button>
@@ -355,7 +390,7 @@ function renderProposal(p, row) {
 
             ${r.executive_summary ? `
               <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 15px; margin-bottom: 6px;">
-                <h4 style="margin: 0; font-size: 13px; color: var(--primary);">📋 Executive Summary</h4>
+                <h4 style="margin: 0; font-size: 13px; color: var(--primary);">📋 Executive Summary ${wordCountBadgeHtml(r.executive_summary?.content)}</h4>
                 <div style="display: flex; gap: 6px; align-items: center;">
                   <button class="btn-save-to-ab btn btn--small" data-section-key="executive_summary" data-category="Company Overview" style="padding: 4px 10px; font-size: 11px; border-radius: 6px; font-weight: 700; background: #0f766e; color: #fff; border: none; cursor: pointer;">🗂 Save to Answer Bank</button>
                   <button class="btn-enrich-section btn btn--small" data-section="executive_summary" style="padding: 4px 10px; font-size: 11px; border-radius: 6px; font-weight: 700; background-color: #6366f1; color:#fff; border:none; cursor:pointer;">✨ Enrich</button>
@@ -366,7 +401,7 @@ function renderProposal(p, row) {
 
             ${r.understanding_of_requirements ? `
               <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 15px; margin-bottom: 6px;">
-                <h4 style="margin: 0; font-size: 13px; color: var(--primary);">🔍 Understanding of Scope & Requirements</h4>
+                <h4 style="margin: 0; font-size: 13px; color: var(--primary);">🔍 Understanding of Scope & Requirements ${wordCountBadgeHtml(r.understanding_of_requirements?.content)}</h4>
                 <div style="display: flex; gap: 6px; align-items: center;">
                   <button class="btn-save-to-ab btn btn--small" data-section-key="understanding_of_requirements" data-category="Methodology" style="padding: 4px 10px; font-size: 11px; border-radius: 6px; font-weight: 700; background: #0f766e; color: #fff; border: none; cursor: pointer;">🗂 Save to Answer Bank</button>
                   <button class="btn-enrich-section btn btn--small" data-section="understanding_of_requirements" style="padding: 4px 10px; font-size: 11px; border-radius: 6px; font-weight: 700; background-color: #6366f1; color:#fff; border:none; cursor:pointer;">✨ Enrich</button>
@@ -380,7 +415,7 @@ function renderProposal(p, row) {
               ${r.itt_question_responses.map((q, qIdx) => `
                 <div style="margin-bottom: 15px; background: #f8fafc; border: 1px solid var(--border); padding: 12px; border-radius: 8px;">
                   <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                    <div style="font-weight: 700; font-size: 12px; color: #1e3a8a;">Question ${esc(q.question_number)}</div>
+                    <div style="font-weight: 700; font-size: 12px; color: #1e3a8a;">Question ${esc(q.question_number)} ${wordCountBadgeHtml(q.response, q)}</div>
                     <div style="display: flex; gap: 4px; align-items: center;">
                       <button class="btn-save-to-ab btn btn--small" data-section-key="itt_question_${qIdx}" data-category="General" style="padding: 3px 8px; font-size: 10px; border-radius: 6px; font-weight: 700; background: #0f766e; color: #fff; border: none; cursor: pointer;">🗂 Save to Answer Bank</button>
                       <button class="btn-enrich-section btn btn--small" data-section="itt_question_${qIdx}" style="padding: 3px 8px; font-size: 10px; border-radius: 6px; font-weight: 700; background-color: #6366f1; color:#fff; border:none; cursor:pointer;">✨ Enrich</button>
@@ -394,7 +429,7 @@ function renderProposal(p, row) {
 
             ${r.technical_methodology ? `
               <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 15px; margin-bottom: 6px;">
-                <h4 style="margin: 0; font-size: 13px; color: var(--primary);">⚙️ Technical Methodology</h4>
+                <h4 style="margin: 0; font-size: 13px; color: var(--primary);">⚙️ Technical Methodology ${wordCountBadgeHtml(r.technical_methodology?.content)}</h4>
                 <div style="display:flex; gap:6px; flex-wrap:wrap; align-items: center;">
                   <button class="btn-save-to-ab btn btn--small" data-section-key="technical_methodology" data-category="Methodology" style="padding: 4px 10px; font-size: 11px; border-radius: 6px; font-weight: 700; background: #0f766e; color: #fff; border: none; cursor: pointer;">🗂 Save to Answer Bank</button>
                   <button class="btn-enrich-section btn btn--small" data-section="technical_methodology" style="padding: 4px 10px; font-size: 11px; border-radius: 6px; font-weight: 700; background-color: #6366f1; color:#fff; border:none; cursor:pointer;">✨ Enrich</button>
@@ -414,7 +449,7 @@ function renderProposal(p, row) {
 
             ${r.social_value ? `
               <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 15px; margin-bottom: 6px;">
-                <h4 style="margin: 0; font-size: 13px; color: var(--primary);">🌱 Social Value Commitments</h4>
+                <h4 style="margin: 0; font-size: 13px; color: var(--primary);">🌱 Social Value Commitments ${wordCountBadgeHtml(r.social_value?.content)}</h4>
                 <div style="display: flex; gap: 6px; align-items: center;">
                   <button class="btn-save-to-ab btn btn--small" data-section-key="social_value" data-category="Social Value" style="padding: 4px 10px; font-size: 11px; border-radius: 6px; font-weight: 700; background: #0f766e; color: #fff; border: none; cursor: pointer;">🗂 Save to Answer Bank</button>
                   <button class="btn-enrich-section btn btn--small" data-section="social_value" style="padding: 4px 10px; font-size: 11px; border-radius: 6px; font-weight: 700; background-color: #6366f1; color:#fff; border:none; cursor:pointer;">✨ Enrich</button>
@@ -427,7 +462,7 @@ function renderProposal(p, row) {
               <!-- Shown on screen too (preview check 20 Nov): "Put prices in the draft" changed only the Word/PDF, so the
                    priced table and its total could not be seen before downloading. -->
               <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 15px; margin-bottom: 6px;">
-                <h4 style="margin: 0; font-size: 13px; color: var(--primary);">💷 Pricing and commercial offer</h4>
+                <h4 style="margin: 0; font-size: 13px; color: var(--primary);">💷 Pricing and commercial offer ${wordCountBadgeHtml(r.pricing_notes?.content)}</h4>
               </div>
               <div class="draft-box text-block-draft" id="bidPricingDraft" data-section-key="pricing_notes" data-original-text="${esc(r.pricing_notes.content)}" style="max-height: 360px; margin-bottom: 20px; font-size: 12px; line-height: 1.5; background: #fafaf9;">${renderFormattedMarkdownHtml(applyPlaceholders(r.pricing_notes.content))}</div>
             ` : ""}
@@ -455,7 +490,7 @@ function renderProposal(p, row) {
           </div>
           <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end;">
             <button id="btnDownloadClarifications" class="btn btn--small" style="background: rgba(255,255,255,0.2); color: #fff; border: 1px solid rgba(255,255,255,0.5); padding: 6px 12px; font-size: 11px; border-radius: 6px; font-weight: 700; cursor: pointer; transition: all 0.2s;">📥 Stage 4 (.docx)</button>
-            <button id="btnDownloadFullProposalS4" class="btn btn--small" style="background: #fff; color: #b45309; border: none; padding: 6px 12px; font-size: 11px; border-radius: 6px; font-weight: 700; cursor: pointer; transition: all 0.2s;">📦 Download Full Proposal (.docx)</button>
+            <button id="btnDownloadFullProposalS4" class="btn btn--small" style="background: #fff; color: #b45309; border: none; padding: 6px 12px; font-size: 11px; border-radius: 6px; font-weight: 700; cursor: pointer; transition: all 0.2s;">📦 Download draft (Word + PDF)</button>
           </div>
         </div>
         ${qObj.strategic_notes ? `

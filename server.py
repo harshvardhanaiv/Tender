@@ -11291,13 +11291,31 @@ Return ONLY valid JSON with no markdown fences:
         except Exception:  # noqa: BLE001
             return False
 
+    def _pdf_pair_key(b: dict) -> str:
+        return f"{str(b.get('bid_key') or '')[:200]}|{str(b.get('title') or '')[:200]}"
+
+    def _paired_pdf() -> bool:
+        """True for the PDF half of "Download draft (Word + PDF)": the Word file of the same bid was just paid for."""
+        try:
+            b = request.get_json(silent=True) or {}
+            if not b.get("paired") or b.get("final_export"):
+                return False
+            pair = session.get("tf_pdf_pair") or {}
+            if pair.get("k") == _pdf_pair_key(b) and time.time() - float(pair.get("t") or 0) < 600:
+                session.pop("tf_pdf_pair", None)
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
     @app.post("/api/download-proposal-pdf")
-    @require_credits(CREDIT_COST_AI_DOWNLOAD, "download_proposal", get_db_connection, skip_if=_no_charge_download)
+    @require_credits(CREDIT_COST_AI_DOWNLOAD, "download_proposal", get_db_connection,
+                     skip_if=lambda: _no_charge_download() or _paired_pdf())
     def api_download_proposal_pdf():
         """The bid as a PDF with a page count per section (QA scorecard N6). Same charge as a .docx download."""
         from datetime import datetime
         from tender_app.bid_pdf import build_pdf, text_to_html
-        from tender_app.bid_writer import qa_gate as _qa_gate, SECTION_LABELS
+        from tender_app.bid_writer import qa_gate as _qa_gate, SECTION_LABELS, word_count_label as _word_count_label
         from tender_app.bid_release4 import rulings_list as _rl
         import html as _html
         body = _clean_export_body(request.get_json(silent=True) or {})
@@ -11338,7 +11356,10 @@ Return ONLY valid JSON with no markdown fences:
             sections.append({
                 "label": f"Question {num}", "page_limit": q.get("page_limit"),
                 "html": f"<h2>Question {e(str(num))}</h2><p class=\"q\">{e(str(q.get('question_text') or ''))}</p>"
-                        + text_to_html(str(q.get("response") or ""))})
+                        + text_to_html(str(q.get("response") or ""))
+                        # The word count of each answer, in the working draft only.
+                        + ("" if final_export or not str(q.get("response") or "").strip()
+                           else f'<p class="wc">{e(_word_count_label(q))}</p>')})
         for key, label in SECTION_LABELS[1:]:
             obj = bid.get(key)
             if isinstance(obj, dict) and str(obj.get("content") or "").strip():
@@ -11860,6 +11881,14 @@ Return ONLY valid JSON with no markdown fences:
                 xml_content.append('    </w:p>')
 
                 add_paragraphs(response_text)
+                # The word count of each answer, in the working draft only (the buyer's file carries none).
+                if not final_export and str(response_text).strip():
+                    from tender_app.bid_writer import word_count_label as _wcl
+                    _over = "over the limit" in _wcl(q_item)
+                    xml_content.append('    <w:p><w:pPr><w:jc w:val="right"/><w:spacing w:before="40" w:after="160"/></w:pPr>'
+                                       '<w:r><w:rPr><w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"/><w:i/><w:sz w:val="18"/>'
+                                       f'<w:color w:val="{"B91C1C" if _over else "64748B"}"/></w:rPr>'
+                                       f'<w:t>{xml_escape(_wcl(q_item))}</w:t></w:r></w:p>')
 
         itt_responses = _itt_list
         if itt_responses:
@@ -12729,6 +12758,10 @@ Return ONLY valid JSON with no markdown fences:
             z.writestr("word/document.xml", doc_xml)
 
         out.seek(0)
+        # "Download draft (Word + PDF)": the PDF of the same draft, asked for straight after this paid Word file, is not
+        # charged again. One use, within 10 minutes, for this bid only.
+        if body.get("with_pdf") and not final_export:
+            session["tf_pdf_pair"] = {"k": _pdf_pair_key(body), "t": time.time()}
         return send_file(
             out,
             mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",

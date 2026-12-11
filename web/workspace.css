@@ -327,3 +327,23 @@ body.tf-shell #bidModal.ws-page #bidModalBody .pills-container {
 /* A tender page (z-index 10100) sits below the top bar, but the top bar's menus (profile, language) drop down over the page.
    While one is open, the bar is lifted above the page so the menu is not hidden behind it. */
 body:not(.results-fullscreen) .tf-masthead:has(.topbar-dropdown--open, [aria-expanded="true"]) { z-index: 10200 !important; }
+
+/* Bid response: one download bar (branding switch, Word + PDF draft, single-file menu, final export) and word counts */
+#bidModalBody .bid-dl-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+#bidModalBody .bid-dl-bar .btn { padding: 7px 14px; font-size: 12px; border-radius: 6px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+#bidModalBody .bid-dl-main { background: #1e3a8a; color: #fff; border: 1px solid #1e3a8a; box-shadow: 0 2px 6px rgba(37,99,235,0.25); }
+#bidModalBody .bid-dl-final { background: #fff; color: #166534; border: 1px solid #166534; }
+#bidModalBody .bid-dl-more { position: relative; }
+#bidModalBody .bid-dl-more > summary { list-style: none; background: #fff; color: #1e3a8a; border: 1px solid #1e3a8a; padding: 7px 10px; }
+#bidModalBody .bid-dl-more > summary::-webkit-details-marker { display: none; }
+#bidModalBody .bid-dl-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 120; display: grid; gap: 4px; min-width: 210px;
+  background: var(--card, #fff); border: 1px solid var(--border, #e2e8f0); border-radius: 8px; padding: 6px; box-shadow: 0 8px 24px rgba(15,23,42,0.12); }
+#bidModalBody .bid-dl-menu .btn { background: #fff; color: #1e3a8a; border: 1px solid transparent; text-align: left; }
+#bidModalBody .bid-dl-menu .btn:hover { border-color: #cbd5e1; background: #f8fafc; }
+#bidModalBody .bid-brand-chip { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; padding: 5px 10px; border: 1px solid var(--border, #e2e8f0);
+  border-radius: 999px; background: #f8fafc; color: #334155; }
+#bidModalBody .bid-brand-chip__switch { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; cursor: pointer; }
+#bidModalBody .bid-brand-chip a { color: var(--primary, #1e3a8a); font-weight: 600; text-decoration: underline; }
+#bidModalBody .bid-wc { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  color: #475569; background: #f1f5f9; border: 1px solid #e2e8f0; vertical-align: middle; }
+#bidModalBody .bid-wc--over { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }

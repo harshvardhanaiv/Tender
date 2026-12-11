@@ -310,6 +310,19 @@ def answer_words(text: str) -> int:
     return len(PLACEHOLDER_RE.sub("X", text or "").split())
 
 
+def word_count_label(q: dict) -> str:
+    """The word count printed under an answer in the working draft: "650 / 1,000 words" against the buyer's limit,
+    "650 words (target about 700)" against the weighting budget, else "650 words". Counted as answer_words counts."""
+    words = answer_words(str(q.get("response") or ""))
+    limit = _as_int(q.get("word_limit"))
+    if limit:
+        return f"{words:,} / {limit:,} words" + (" - over the limit" if words > limit else "")
+    budget = _as_int(q.get("budget_words"))
+    if budget:
+        return f"{words:,} words (target about {budget:,})"
+    return f"{words:,} words"
+
+
 def word_cap(q: dict) -> int:
     """The most words an answer may have: the buyer's limit, else the weighting budget plus the tolerance."""
     limit = _as_int(q.get("word_limit"))

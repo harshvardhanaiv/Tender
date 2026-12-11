@@ -18,6 +18,7 @@ h2 { font-size: 13pt; color: #1e3a8a; margin: 0 0 4pt 0; }
 p { margin: 0 0 6pt 0; }
 .ph { background-color: #fef08a; color: #854d0e; font-weight: bold; }
 .note { color: #b45309; font-weight: bold; }
+.wc { font-size: 9pt; color: #64748b; font-style: italic; text-align: right; margin: 2pt 0 8pt 0; }
 li { margin: 0 0 3pt 0; }
 h3 { font-size: 11.5pt; color: #1e3a8a; margin: 8pt 0 4pt 0; }
 h4 { font-size: 10.5pt; color: #1e3a8a; margin: 6pt 0 3pt 0; }
