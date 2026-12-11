@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const src = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8").replace(/\r\n/g, "\n");
+const src = require("../frontend/joined-files.cjs").readJoined("app.js").replace(/\r\n/g, "\n");
 const lines = src.split("\n");
 function cut(name) {
   const start = lines.findIndex((l) => new RegExp(`^(async )?function ${name}\\(`).test(l));

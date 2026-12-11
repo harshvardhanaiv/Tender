@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tender_app.joined_files import joined_text  # noqa: E402  (app.js is kept as parts in web/js/app/)
 
 from tender_app import company_guard as g  # noqa: E402
 from tender_app import clarify_accuracy as acc  # noqa: E402
@@ -64,7 +65,7 @@ def test_n1_downloads_are_checked_and_m5_wording():
         assert "_clean_export_body(request.get_json" in server[i:i + 1500], route
     html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     assert "Picks the closest bids from your library" not in html and "data-bid-co" in html
-    app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    app = joined_text("app.js")
     i = app.index("function abPopulateProfileSelect(")
     body = app[i:app.index("\n}\n", i)]
     assert body.index("profiles.map") < body.index("Shared by all companies"), "a company is listed first, Shared last"
@@ -75,7 +76,7 @@ def test_n1_downloads_are_checked_and_m5_wording():
 def test_n2_run_is_a_background_job():
     server = (ROOT / "server.py").read_text(encoding="utf-8")
     assert '@app.post("/api/analyse-job")' in server and '@app.get("/api/run-jobs/<job_id>")' in server
-    app = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+    app = joined_text("app.js")
     assert app.count("await runAnalyseJob(") == 2 and "fetch(`/api/analyse${langParam}`" not in app
     assert "function showAnalyseFailure(" in app and "Your last result is kept below." in app
 

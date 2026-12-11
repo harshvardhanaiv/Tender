@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const WEB = path.join(__dirname, "..", "web");
 const read = (n) => fs.readFileSync(path.join(WEB, n), "utf8").replace(/\r\n/g, "\n");
-const app = read("app.js");
+const app = require("../frontend/joined-files.cjs").readJoined("app.js");
 const appLines = app.split("\n");
 
 function cutFunction(name) {
@@ -22,7 +22,8 @@ function cutFunction(name) {
 }
 
 // everything the page can define: functions and variables in every script it loads, plus browser built-ins
-const ALL_SOURCE = fs.readdirSync(WEB).filter((f) => f.endsWith(".js")).map(read).join("\n");
+const ALL_SOURCE = fs.readdirSync(WEB).filter((f) => f.endsWith(".js")).map(read)
+  .concat(require("../frontend/joined-files.cjs").readJoined("app.js")).join("\n"); // app.js is kept as parts in web/js/app/
 const defined = new Set();
 for (const m of ALL_SOURCE.matchAll(/(?:^|[^.\w$])(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/g)) defined.add(m[1]);
 for (const m of ALL_SOURCE.matchAll(/(?:^|[^.\w$])(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g)) defined.add(m[1]);

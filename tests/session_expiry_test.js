@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const appSrc = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8").replace(/\r\n/g, "\n");
+const appSrc = require("../frontend/joined-files.cjs").readJoined("app.js").replace(/\r\n/g, "\n");
 const startIdx = appSrc.indexOf("// Global fetch interceptor");
 const endIdx = appSrc.indexOf("async function showCreditsModal(");
 assert.ok(startIdx === 0 && endIdx > startIdx, "the fetch interceptor block moved");

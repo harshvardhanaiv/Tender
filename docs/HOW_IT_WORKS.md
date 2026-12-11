@@ -195,6 +195,9 @@ Flow inside `search_description_page`:
 
 ## 7. Frontend logic (`web/app.js`)
 
+`app.js` is kept as numbered parts in `web/js/app/` (map in its README) and joined into one file when served; see
+`docs/FRONTEND_BUILD.md`.
+
 State object:
 
 ```javascript

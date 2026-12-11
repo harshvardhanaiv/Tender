@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const lines = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8").replace(/\r\n/g, "\n").split("\n");
+const lines = require("../frontend/joined-files.cjs").readJoined("app.js").replace(/\r\n/g, "\n").split("\n");
 function cut(first, lastPattern) {
   const start = lines.findIndex((l) => l.startsWith(first));
   assert.ok(start >= 0, `app.js has no line starting ${first}`);
@@ -72,7 +72,7 @@ test("report 6 T1: award notices and no-deadline notices are never open; a futur
 });
 
 test("report 6 T2: opening a tender does not run the paid deep score", () => {
-  const src = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+  const src = require("../frontend/joined-files.cjs").readJoined("app.js");
   assert.ok(!/renderRows\(\);\s*loadDeepFit\(/.test(src), "the detail view starts the paid score on open again");
   assert.ok(!/if \(fitActive\(\)\) loadDeepFit\(window\._detailRow, null\)/.test(src), "a profile switch starts the paid score again");
   assert.ok(src.includes("data-run-deep-fit"), "the 'Run AI deep score · 1 credit' button is gone");
@@ -88,7 +88,7 @@ test("report 6 T7: the results table shows one date format", () => {
 });
 
 test("report 6 T7/T8: duplicate supplier lines, a buyer's area and profile suggestions are wired in", () => {
-  const src = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+  const src = require("../frontend/joined-files.cjs").readJoined("app.js");
   assert.ok(src.includes("shownLabelValues"), "the details list the awarded supplier twice again");
   assert.ok(src.includes("(buyer's area)"), "a council's own name no longer gives the card a place");
   assert.ok(src.includes("data-suggested-search") && src.includes("function suggestedSearchTerms"), "the empty start page lost its profile suggestions");
@@ -110,13 +110,13 @@ test("re-test 3 T1: a scraped field label is not a deadline, but real and portal
 });
 
 test("re-test 3 T1/T5: weaker portal matches are counted and can be shown, after the real matches", () => {
-  const src = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+  const src = require("../frontend/joined-files.cjs").readJoined("app.js");
   assert.ok(src.includes("data-toggle-loose") && src.includes("state.showLooseMatches"), "the hidden weaker matches are not announced");
   assert.ok(src.includes("if (!!a._loose !== !!b._loose) return a._loose ? 1 : -1;"), "loose matches must sort after real ones");
 });
 
 test("re-test 3 HS1: opening a saved proposal makes no AI call by itself", () => {
-  const src = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+  const src = require("../frontend/joined-files.cjs").readJoined("app.js");
   assert.ok(!src.includes("// Auto-generate the AI methodology diagram"), "the methodology diagram is generated on open again");
   assert.ok(src.includes('addEventListener("click", () => openMethodologyStudio(true))'), "the methodology button must still generate");
   assert.ok(!/else if \(_lastProposal\?\.bid_response\?\.technical_methodology\) \{\s*\/\/ Missing phases[\s\S]{0,120}openGanttPanel\(\)/.test(src), "the timeline is built on open again");
@@ -144,7 +144,7 @@ test("re-test 5 PL2: text that is not a date has no days left, so it is never 'd
 });
 
 test("re-test 3 SN8/T8/G0: the selected supplier is in the address, the company's own name is not suggested, sections have addresses", () => {
-  const src = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+  const src = require("../frontend/joined-files.cjs").readJoined("app.js");
   assert.ok(src.includes('parts.push("id=" + encodeURIComponent(supplierId))'), "the selected supplier is not written to the address");
   assert.ok(src.includes("ownName.has(w)"), "the company's own name can be suggested as a keyword again");
   for (const route of ["/growth", "/answers", "/documents", "/history", "/pipeline"]) {
@@ -170,7 +170,7 @@ test("re-test 3 DC1/DC2: a certificate with no expiry date is flagged, and the s
   assert.equal(ctx.docNeedsExpiryDate({ filename: "Public Liability Insurance 2026.pdf", expiry_date: "2027-01-01" }), false);
   assert.equal(ctx.docNeedsExpiryDate({ filename: "Company brochure.pdf" }), false, "an ordinary file needs no date");
   assert.equal(ctx.docNameKey("AIVHUB LTD - ISMS ISO27001.pdf"), ctx.docNameKey("AIVHUB_LTD_-_ISMS_ISO27001.pdf"), "the server stores the name with underscores");
-  const src = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+  const src = require("../frontend/joined-files.cjs").readJoined("app.js");
   assert.ok(src.includes("diffDays <= 60"), "the expiry warning starts 60 days before");
   assert.ok(src.includes("Already uploaded"), "a second upload of the same file is not questioned");
 });

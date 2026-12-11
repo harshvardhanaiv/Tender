@@ -12,6 +12,27 @@
 - **Pre-compressed:** `.br` and `.gz` copies are written at build time and sent as they are. Flask no longer compresses
   scripts on every request. `app.js` goes over the network as 233 KB (brotli) instead of about 450 KB.
 
+## app.js and styles.css are kept in parts (Phase 1, 11 Dec 2026)
+
+`web/app.js` (34,700 lines) and `web/styles.css` (14,900 lines) are no longer single files in the repository. They are
+kept as numbered parts, one per feature, and joined back into the same single file the browser always loaded:
+
+| Served file | Parts | Map |
+|---|---|---|
+| `/app.js` | `web/js/app/01-…js` to `50-…js` | `web/js/app/README.md` |
+| `/styles.css` | `web/css/styles/01-…css` to `22-…css` | `web/css/styles/README.md` |
+
+- `web/joined-files.json` lists them. The parts are joined in name order with nothing added, so the result is
+  byte-for-byte the old file: the page behaves exactly as before and the built `web_dist/app.js` is unchanged.
+- **Development** (`python server.py`, or `FRONTEND_DIST=0`): Flask joins the parts on each request
+  (`tender_app/joined_files.py`), so an edit to a part shows on the next reload.
+- **Production:** `frontend/build.mjs` joins them before minifying; the part folders are not copied to `web_dist/`.
+- **Tests** read the joined text through `frontend/joined-files.cjs` (Node) or `tender_app.joined_files.joined_text`
+  (Python), never `web/app.js`. `tests/joined_files_test.js` checks that every JavaScript part parses on its own (no
+  function cut in two) and that nobody re-creates `web/app.js` or `web/styles.css`.
+
+This step is for maintenance only and makes nothing faster. Phase 2 loads each section's parts when it is opened.
+
 ## Commands
 
 ```bash

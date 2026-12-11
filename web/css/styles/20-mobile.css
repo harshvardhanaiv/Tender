@@ -1,0 +1,266 @@
+/* ── COMPREHENSIVE MOBILE RESPONSIVE DESIGN (PHONES & TABLETS) ────────────── */
+/* ─────────────────────────────────────────────────────────────────────────── */
+
+@media (max-width: 768px) {
+  html, body {
+    overflow-x: hidden;
+    touch-action: manipulation;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .container, .container--wide {
+    padding-left: 12px !important;
+    padding-right: 12px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  /* 1. Topbar Header Mobile Optimization */
+  .topbar__inner {
+    flex-wrap: wrap !important;
+    padding-top: 8px !important;
+    padding-bottom: 8px !important;
+    gap: 8px !important;
+  }
+
+  .topbar__left {
+    flex: 1 1 100% !important;
+    justify-content: space-between !important;
+    gap: 8px !important;
+  }
+
+  .topbar__nav-links {
+    flex: 1 1 100% !important;
+    overflow-x: auto !important;
+    padding-bottom: 4px !important;
+    margin-top: 4px !important;
+    -webkit-overflow-scrolling: touch !important;
+    scrollbar-width: none !important;
+  }
+  .topbar__nav-links::-webkit-scrollbar {
+    display: none !important;
+  }
+
+  .topbar-btn {
+    font-size: 11.5px !important;
+    padding: 4px 8px !important;
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+  }
+
+  .topbar__nav {
+    flex-wrap: nowrap !important;
+    gap: 4px !important;
+  }
+
+  .topbar-btn--credits {
+    font-size: 11px !important;
+    padding: 3px 8px !important;
+  }
+
+  .brand__title {
+    font-size: 18px !important;
+  }
+
+  .plan-badge {
+    font-size: 9px !important;
+    padding: 2px 6px !important;
+  }
+
+  /* 2. Filter Sidebar Overlay Drawer on Mobile */
+  .app-layout {
+    position: relative !important;
+  }
+
+  .filter-sidebar:not(.sidebar--collapsed):not(.focus-mode-hidden) {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    bottom: 0 !important;
+    width: 86vw !important;
+    max-width: 320px !important;
+    height: 100vh !important;
+    max-height: 100vh !important;
+    z-index: 1100 !important;
+    box-shadow: 6px 0 28px rgba(0, 0, 0, 0.3) !important;
+  }
+
+  /* 3. Results Grid & Toolbar */
+  .main-content {
+    width: 100% !important;
+    min-width: 0 !important;
+    padding: 0 !important;
+  }
+
+  .main-topbar-right {
+    width: 100% !important;
+    justify-content: space-between !important;
+  }
+
+  .view-toggle {
+    margin-left: auto !important;
+  }
+
+  .card--main {
+    height: auto !important;
+    min-height: auto !important;
+    max-height: none !important;
+    padding: 10px !important;
+    border-radius: 10px !important;
+  }
+
+  .table-wrap {
+    max-height: calc(100vh - 240px) !important;
+    overflow-x: auto !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+  }
+
+  .table th, .table td {
+    padding: 8px 6px !important;
+    font-size: 12px !important;
+  }
+
+  /* 4. Tender Details Drawer as Fullscreen Overlay on Mobile */
+  .grid.grid--with-details {
+    grid-template-columns: 1fr !important;
+  }
+
+  /* left/top leave room for the sidebar rail and masthead (--tf-rail / --tf-head), same as
+     every full-page section (Buyer Intelligence, Planning Leads, etc.) already does -- without
+     this, the fullscreen overlay drew over the rail and masthead while leaving them in the
+     layout underneath, so their nav buttons stayed hit-testable-looking but were actually
+     unreachable to a real click (it always landed on this panel instead). */
+  .card--side, #detailsPanel {
+    position: fixed !important;
+    top: var(--tf-head, 0) !important;
+    left: var(--tf-rail, 0) !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    max-height: none !important;
+    z-index: 1200 !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    padding: 14px !important;
+    overflow-y: auto !important;
+    background: var(--card, #ffffff) !important;
+  }
+
+  /* 5. Modals on Mobile */
+  .modal-overlay, .modal {
+    padding: 10px !important;
+  }
+
+  .modal__dialog, .modal-content, .modal--bid, .modal--wide, .modal--profile {
+    width: 96vw !important;
+    max-width: 96vw !important;
+    margin: 10px auto !important;
+    padding: 16px !important;
+    border-radius: 14px !important;
+    max-height: 90vh !important;
+    overflow-y: auto !important;
+  }
+
+  .modal-actions, .bid-actions-row, .modal-footer {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+  }
+
+  .modal-actions .btn, .modal-footer .btn {
+    width: 100% !important;
+    justify-content: center !important;
+  }
+
+  /* 6. Pagination Bar on Mobile */
+  .pagination-bar {
+    flex-direction: column !important;
+    align-items: center !important;
+    text-align: center !important;
+    gap: 10px !important;
+    padding: 10px 12px !important;
+  }
+
+  .pg-controls {
+    justify-content: center !important;
+    width: 100% !important;
+    flex-wrap: wrap !important;
+    gap: 10px !important;
+  }
+
+  .pg-nav {
+    justify-content: center !important;
+  }
+
+  .pg-numbers {
+    overflow-x: auto !important;
+    max-width: 100% !important;
+    padding-bottom: 2px !important;
+  }
+
+  /* 7. Search Input Row on Mobile */
+  .search-wrap, .search-field-row {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+  }
+
+  .search-btn, #btnSearch {
+    width: 100% !important;
+    justify-content: center !important;
+  }
+
+  /* 8. Card View Improvements on Mobile */
+  .result-card {
+    padding: 12px !important;
+    border-radius: 10px !important;
+  }
+
+  .result-card__header {
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 6px !important;
+  }
+
+  .result-card__meta {
+    flex-wrap: wrap !important;
+    gap: 6px !important;
+  }
+
+  /* 9. Dashboard & Pricing Page on Mobile */
+
+  .dash-stat-grid {
+    grid-template-columns: repeat(2, 1fr) !important;
+    gap: 8px !important;
+  }
+
+  .pricing-grid {
+    grid-template-columns: 1fr !important;
+    gap: 16px !important;
+  }
+
+  .pricing-header {
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 12px !important;
+  }
+}
+
+@media (max-width: 480px) {
+  .brand__title {
+    font-size: 16px !important;
+  }
+
+  .topbar-avatar {
+    width: 28px !important;
+    height: 28px !important;
+    font-size: 11px !important;
+  }
+
+  .dash-stat-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
+

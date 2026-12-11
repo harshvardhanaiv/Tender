@@ -12,12 +12,12 @@ test("SN5: the supplier header shows no count until the number arrives", () => {
   const html = web("index.html");
   assert.ok(/id="lblSupplierCountWrap" hidden>/.test(html), "the count sentence starts hidden");
   assert.ok(!/id="lblSupplierCount">—</.test(html), "no dash placeholder");
-  const app = web("app.js");
+  const app = require("../frontend/joined-files.cjs").readJoined("app.js");
   assert.ok(app.includes('$("lblSupplierCountWrap").hidden = !known'));
 });
 
 test("T7: one date format in cards and the detail panel, and a time of day is kept", () => {
-  const app = web("app.js");
+  const app = require("../frontend/joined-files.cjs").readJoined("app.js");
   const m = app.match(/function noticeDate\(value\) \{[\s\S]*?\n\}\n/);
   assert.ok(m, "noticeDate exists");
   const ctx = {};
@@ -45,7 +45,7 @@ test("AB3: the Answer Bank category chips have a line of their own, wrapping, in
 });
 
 test("DC3: the Bid Response Assistant ticks the profile's current documents when nothing valid is remembered", () => {
-  const app = web("app.js");
+  const app = require("../frontend/joined-files.cjs").readJoined("app.js");
   const m = app.match(/function bidDocsToTick\(docs, rememberedIds, today\) \{[\s\S]*?\n\}\n/);
   assert.ok(m);
   const ctx = {};
@@ -60,7 +60,7 @@ test("DC3: the Bid Response Assistant ticks the profile's current documents when
 });
 
 function cut(name) {
-  const app = web("app.js");
+  const app = require("../frontend/joined-files.cjs").readJoined("app.js");
   const m = app.match(new RegExp("function " + name + "\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n"));
   assert.ok(m, name + " exists");
   const ctx = {};
@@ -91,7 +91,7 @@ test("HS3: runs of the same tender are one History entry, newest first", () => {
 });
 
 test("B9: the radar sends its two widening filters and says what it shows", () => {
-  const app = web("app.js"), html = web("index.html");
+  const app = require("../frontend/joined-files.cjs").readJoined("app.js"), html = web("index.html");
   assert.ok(app.includes('queryParams.set("all_categories", "1")') && app.includes('queryParams.set("ending_soon", "1")'));
   assert.ok(html.includes('id="chkRadarAllCategories"') && html.includes('id="chkRadarEndingSoon"') && html.includes('id="radarScopeText"'));
   const f = cut("radarScopeText");
@@ -108,7 +108,7 @@ test("T5: the weaker-matches link says whether they are in the count and how man
   assert.match(words(1, false), /1 weaker match not counted Show it/);
   assert.match(f(1500, true), /1,500 weaker matches/);
   assert.ok(f(3, false).includes('data-toggle-loose="1"'), "the click handler still finds it");
-  assert.ok(web("app.js").includes("looseHint = looseHintHtml(loose, wasShowing)"));
+  assert.ok(require("../frontend/joined-files.cjs").readJoined("app.js").includes("looseHint = looseHintHtml(loose, wasShowing)"));
 });
 
 //__MORE__

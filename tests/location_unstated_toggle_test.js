@@ -10,7 +10,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const WEB = path.join(__dirname, "..", "web");
 const read = (n) => fs.readFileSync(path.join(WEB, n), "utf8").replace(/\r\n/g, "\n");
-const lines = read("app.js").split("\n");
+const lines = require("../frontend/joined-files.cjs").readJoined("app.js").split("\n");
 function cutFunction(name) {
   const start = lines.findIndex((l) => new RegExp(`^function ${name}\\(`).test(l));
   assert.ok(start >= 0, `app.js has no function ${name}()`);
@@ -81,7 +81,7 @@ test("filteredAndSortedRows drops unstated rows only while the toggle is on and 
 });
 
 test("the saved value is read on load", () => {
-  assert.match(read("app.js"), /state\.hideLocationNotStated = lsGet\(LS_HIDE_UNSTATED_LOCATION, true\) !== false;/);
+  assert.match(require("../frontend/joined-files.cjs").readJoined("app.js"), /state\.hideLocationNotStated = lsGet\(LS_HIDE_UNSTATED_LOCATION, true\) !== false;/);
 });
 
 (async () => {

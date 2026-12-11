@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("fs");
 const path = require("path");
-const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8").replace(/\r\n/g, "\n");
+const app = require("../frontend/joined-files.cjs").readJoined("app.js").replace(/\r\n/g, "\n");
 const grab = (name) => app.match(new RegExp(`^function ${name}\\([\\s\\S]*?\\n}\\n`, "m"))[0];
 const { editedAfterDeadline, deadlineName } = new Function(
   `${["_calendarDate", "parseDate", "editedAfterDeadline", "deadlineName"].map(grab).join("")}

@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from tender_app.joined_files import joined_text  # noqa: E402  (app.js is kept as parts in web/js/app/)
 os.environ["ENABLE_EMAIL_SCHEDULER"] = "0"
 os.environ["ENABLE_SCHEDULERS"] = "0"
 os.environ["EMAIL_DRY_RUN"] = "1"
@@ -71,7 +72,7 @@ def test_ids_match_between_browser_module_and_server_rules():
 
 
 def test_page_wiring():
-    app = read("web/app.js")
+    app = joined_text("app.js")
     html = read("web/index.html")
     assert '<script src="/bid-plan-tracker.js' in html and html.index("bid-plan-tracker.js") < html.index('src="/app.js')
     assert "initBidPlanTracker(" in app and "openBptDelegate" in app and "/api/bid-plan/tracker/delegates" in app
@@ -83,7 +84,7 @@ def test_page_wiring():
 
 
 def test_brand_kit_reload_and_distance_options():
-    app = read("web/app.js")
+    app = joined_text("app.js")
     assert "_brandKitSeq" in app and "seq !== _brandKitSeq" in app, "an older brand-kit answer must not win"
     i = app.index("function setBidProfile(id)")
     assert "loadBrandKit()" in app[i:i + 400], "setting the bid's company reads its brand kit"

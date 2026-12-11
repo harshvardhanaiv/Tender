@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const read = (f) => fs.readFileSync(path.join(__dirname, "..", "web", f), "utf8").replace(/\r\n/g, "\n");
 const html = read("index.html");
-const app = read("app.js");
+const app = require("../frontend/joined-files.cjs").readJoined("app.js");
 const theme = read("theme.css");
 
 const tests = [];

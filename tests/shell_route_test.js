@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const shell = require(path.join(__dirname, "..", "web", "shell.js"));
-const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
+const app = require("../frontend/joined-files.cjs").readJoined("app.js");
 let passed = 0, failed = 0;
 function test(name, fn) { try { fn(); passed++; console.log("ok   " + name); } catch (e) { failed++; console.log("FAIL " + name + "\n  " + e.message); } }
 

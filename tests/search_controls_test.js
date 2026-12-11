@@ -9,7 +9,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const WEB = path.join(__dirname, "..", "web");
-const appLines = fs.readFileSync(path.join(WEB, "app.js"), "utf8").replace(/\r\n/g, "\n").split("\n");
+const appLines = require("../frontend/joined-files.cjs").readJoined("app.js").replace(/\r\n/g, "\n").split("\n");
 function cutFunction(name) {
   const start = appLines.findIndex((l) => new RegExp(`^(async )?function ${name}\\(`).test(l));
   assert.ok(start >= 0, `app.js has no top-level function ${name}()`);

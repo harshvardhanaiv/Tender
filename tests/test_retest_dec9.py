@@ -8,6 +8,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+from tender_app.joined_files import joined_text  # noqa: E402  (app.js is kept as parts in web/js/app/)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
 
@@ -69,7 +70,7 @@ def test_google_translate_calls_are_spaced_out():
 
 
 def test_page_fixes_from_the_retest():
-    app = read("web/app.js")
+    app = joined_text("app.js")
     # Summary / Clarifications: one question before the tender's company changes
     assert "function confirmedAnalyseCompanyChange(" in app
     assert "if (!confirmedAnalyseCompanyChange(e.target, val)) return;" in app
@@ -197,7 +198,7 @@ def test_history_counts_the_portal_documents_a_run_read():
 
 
 def test_remaining_page_items():
-    app = read("web/app.js")
+    app = joined_text("app.js")
     # county note says what happened to notices with no location stated
     assert "function countyUnstatedSentence(cf)" in app and "countyUnstatedSentence(cf)" in app
     # No-bid: the page's own dialog with "Draft anyway"
@@ -222,7 +223,7 @@ def test_remaining_page_items():
 def test_a_comma_term_made_of_an_ignored_word_is_still_matched():
     # live 9 Dec: "construction, services, intelligence, analytics" showed "services 847 +2,193 hidden" with no filter
     # on: "services" is an ignored word, so the page dropped the rows it was the only match for
-    app = read("web/app.js")
+    app = joined_text("app.js")
     assert "if (!kept.length && all.some((w) => w.length >= 4)) return all.filter((w) => w.length >= 3).map(queryWordStem);" in app
 
 

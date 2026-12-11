@@ -46,3 +46,23 @@ test("build: minified, versioned by content, pre-compressed, globals kept", { sk
   assert.ok(chunks.some((f) => /^mount-[A-Z0-9]+\.js$/.test(f)), "React screens in a hashed chunk: " + chunks);
   fs.rmSync(tmp, { recursive: true, force: true });
 });
+
+// Frontend Phase 1 (11 Dec): a file kept as numbered parts (web/joined-files.json) is built as one joined file, and
+// the parts and the list are not copied.
+test("build: parts listed in joined-files.json become one file", { skip: !hasEsbuild && "esbuild not installed" }, () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tfbuild-"));
+  const src = path.join(tmp, "web"), out = path.join(tmp, "web_dist");
+  fs.mkdirSync(path.join(src, "js", "main"), { recursive: true });
+  fs.writeFileSync(path.join(src, "joined-files.json"), JSON.stringify({ _about: "test", "main.js": "js/main" }));
+  fs.writeFileSync(path.join(src, "js", "main", "02-second.js"), "function secondPart() { return firstPart() + 1; }\n");
+  fs.writeFileSync(path.join(src, "js", "main", "01-first.js"), "function firstPart() { return 1; }\n");
+  fs.writeFileSync(path.join(src, "index.html"), '<body><script src="/main.js?v=1"></script></body>');
+  execFileSync(process.execPath, [path.join(ROOT, "frontend", "build.mjs")], { env: { ...process.env, WEB_SRC: src, WEB_OUT: out }, stdio: "pipe" });
+
+  const js = fs.readFileSync(path.join(out, "main.js"), "utf8");
+  assert.ok(js.indexOf("function firstPart(") >= 0 && js.indexOf("function firstPart(") < js.indexOf("function secondPart("), "joined in name order");
+  assert.ok(!fs.existsSync(path.join(out, "js")), "the parts are not copied");
+  assert.ok(!fs.existsSync(path.join(out, "joined-files.json")), "the list is not copied");
+  assert.match(fs.readFileSync(path.join(out, "index.html"), "utf8"), /src="\/main\.js\?v=[0-9a-f]{10}"/);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});

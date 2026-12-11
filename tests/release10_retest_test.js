@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8").replace(/\r\n/g, "\n");
+const app = require("../frontend/joined-files.cjs").readJoined("app.js").replace(/\r\n/g, "\n");
 const index = fs.readFileSync(path.join(__dirname, "..", "web", "index.html"), "utf8").replace(/\r\n/g, "\n");
 function cut(name) {
   const at = app.indexOf("function " + name + "(");
