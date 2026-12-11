@@ -511,38 +511,17 @@ function _cpAvatarGradient(name) {
   return _CP_AVATAR_GRADIENTS[Math.abs(hash) % _CP_AVATAR_GRADIENTS.length];
 }
 
-function renderCpProfilesList() {
-  const container = $("cpProfilesList");
-  if (!container) return;
-
-  const countEl = $("cpProfileCount");
-  const profiles = state.companyProfiles || [];
-
-  if (countEl) {
-    countEl.textContent = profiles.length
-      ? `${profiles.length} profile${profiles.length !== 1 ? "s" : ""}`
-      : "";
-  }
-
-  if (profiles.length === 0) {
-    container.innerHTML = `
+// Pure view of the saved profiles (frontend/src/screens/CompanyProfiles.tsx draws the same markup)
+function cpProfilesListHtml(v) {
+  const profiles = v.profiles;
+  if (profiles.length === 0) return `
       <div class="cp-empty-state">
         <div class="cp-empty-state__icon">🏢</div>
         <div class="cp-empty-state__title">No company profiles yet</div>
         <div class="cp-empty-state__sub">Create your first profile so the AI can tailor summaries, analysis, and bid responses to your business.</div>
         <button type="button" class="cp-btn cp-btn--primary" id="cpEmptyNewBtn">＋ Create your first profile</button>
       </div>`;
-    $("cpEmptyNewBtn")?.addEventListener("click", () => {
-      cpState.editId = null; cpState.dirty = false;
-      cpResetForm();
-      cpShowFormView(false);
-    });
-    return;
-  }
-
-  container.innerHTML = `<div class="cp-saved-label"><span>${profiles.length} saved profile${profiles.length !== 1 ? "s" : ""}</span></div>`;
-
-  profiles.forEach(p => {
+  return `<div class="cp-saved-label"><span>${profiles.length} saved profile${profiles.length !== 1 ? "s" : ""}</span></div>` + profiles.map(p => {
     const initials = _cpInitials(p.name);
     const orgName = p.org_name || p.organization_name || "";
     const bizType = p.business_type || p.company_type || "";
@@ -551,8 +530,6 @@ function renderCpProfilesList() {
 
     const avatarGrad = _cpAvatarGradient(p.name);
     const isDefault = Boolean(p.is_default);
-    const card = document.createElement("div");
-    card.className = "cp-profile-card" + (isDefault ? " cp-profile-card--default" : "");
 
     const defaultBadge = isDefault
       ? `<span class="cp-default-badge" title="This is your default company profile"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg> Default</span>`
@@ -568,7 +545,7 @@ function renderCpProfilesList() {
            <span>Set as default</span>
          </button>`;
 
-    card.innerHTML = `
+    return `<div class="cp-profile-card${isDefault ? " cp-profile-card--default" : ""}">
       <div class="cp-profile-card__avatar" style="background:${avatarGrad}">${esc(initials)}</div>
       <div class="cp-profile-card__info">
         <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 3px;">
@@ -591,17 +568,35 @@ function renderCpProfilesList() {
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="2 4 14 4"/><path d="M12 4v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4"/><path d="M6 4V2h4v2"/></svg>
         </button>
       </div>
-    `;
-    container.appendChild(card);
-  });
+    </div>`;
+  }).join("") + `<button type="button" class="cp-newtile"><i>+</i><span>New profile</span></button>`;
 
-  // A dashed "New profile" tile ends the grid; it does what the footer button does
-  const newTile = document.createElement("button");
-  newTile.type = "button";
-  newTile.className = "cp-newtile";
-  newTile.innerHTML = `<i>+</i><span>New profile</span>`;
-  newTile.addEventListener("click", () => $("cpNewProfileBtn")?.click());
-  container.appendChild(newTile);
+}
+
+function renderCpProfilesList() {
+  const container = $("cpProfilesList");
+  if (!container) return;
+
+  const countEl = $("cpProfileCount");
+  const profiles = state.companyProfiles || [];
+
+  if (countEl) {
+    countEl.textContent = profiles.length
+      ? `${profiles.length} profile${profiles.length !== 1 ? "s" : ""}`
+      : "";
+  }
+
+  const v = { profiles };
+  if (!window.TFDraw || !window.TFDraw("cpProfiles", container, v)) container.innerHTML = cpProfilesListHtml(v);
+  if (profiles.length === 0) {
+    $("cpEmptyNewBtn")?.addEventListener("click", () => {
+      cpState.editId = null; cpState.dirty = false;
+      cpResetForm();
+      cpShowFormView(false);
+    });
+    return;
+  }
+  container.querySelector(".cp-newtile")?.addEventListener("click", () => $("cpNewProfileBtn")?.click());
 
   container.querySelectorAll("[data-cp-answers]").forEach(btn => btn.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -1545,3 +1540,8 @@ function formatDocDate(dStr) {
   }
 }
 
+
+// React's file arrived while the profiles list was open: draw it again with React (it looks the same)
+window.addEventListener("tf:react-screens", () => {
+  if ($("cpModal") && !$("cpModal").classList.contains("hidden") && !$("cpListView")?.classList.contains("hidden")) renderCpProfilesList();
+});

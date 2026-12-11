@@ -1,9 +1,8 @@
 // Key people and CVs (10 Dec client request): the people who would deliver a company's contracts, with role,
 // qualifications / licences (with expiry dates) and a CV. Shown under the company profile form. Each person belongs to
 // that company only, so another company's bid never names them.
-(function () {
+(function (root) {
   "use strict";
-  if (typeof window === "undefined") return;
 
   const S = { pid: "", people: [], editing: null, busy: false, msg: "" };
   const $ = (id) => document.getElementById(id);
@@ -42,11 +41,11 @@
     document.head.appendChild(st);
   }
 
-  function statusOf(expires) {
+  function statusOf(expires, now) {
     if (!expires) return "";
     const d = new Date(expires + "T23:59:59");
     if (isNaN(d)) return "";
-    const days = (d - new Date()) / 86400000;
+    const days = (d - (now == null ? new Date() : now)) / 86400000;
     return days < 0 ? "expired" : days <= 60 ? "expiring" : "valid";
   }
   function fmt(iso) {
@@ -54,8 +53,8 @@
     const d = new Date(iso + "T00:00:00");
     return isNaN(d) ? iso : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
   }
-  function qualChip(q) {
-    const st = q.status || statusOf(q.expires);
+  function qualChip(q, now) {
+    const st = q.status || statusOf(q.expires, now);
     const when = q.expires ? (st === "expired" ? ` · expired ${fmt(q.expires)}` : ` · to ${fmt(q.expires)}`) : "";
     return `<span class="kp-q${st ? " kp-q--" + st : ""}" title="${esc(q.number ? "No. " + q.number : "")}">${esc(q.name)}${esc(when)}</span>`;
   }
@@ -69,7 +68,7 @@
     sum.textContent = n ? `${n} ${n === 1 ? "person" : "people"}${bad ? ` · ${bad} expired` : ""}` : "none yet";
   }
 
-  function personHtml(p) {
+  function personHtml(p, now) {
     return `<div class="kp-person" data-kp-id="${p.id}">
       <div class="kp-person__head">
         <div><div class="kp-person__name">${esc(p.name)}</div>
@@ -79,7 +78,7 @@
           <button type="button" class="btn btn--small" data-kp-del="${p.id}">Remove</button>
         </div>
       </div>
-      ${(p.qualifications || []).length ? `<div class="kp-quals">${p.qualifications.map(qualChip).join("")}</div>` : ""}
+      ${(p.qualifications || []).length ? `<div class="kp-quals">${p.qualifications.map((q) => qualChip(q, now)).join("")}</div>` : ""}
       <div class="kp-cv">${p.has_cv ? `CV: <a href="/api/people/${p.id}/cv">${esc(p.cv_filename)}</a>` : "No CV uploaded"}</div>
     </div>`;
   }
@@ -93,7 +92,7 @@
     </div>`;
   }
 
-  function formHtml(p) {
+  function formHtml(p, msg) {
     const quals = (p.qualifications && p.qualifications.length ? p.qualifications : [{}]);
     return `<div class="kp-form" id="kpForm">
       <div class="kp-row">
@@ -111,9 +110,21 @@
       <div class="kp-actions">
         <button type="button" class="btn btn--primary btn--small" id="kpSave">${p.id ? "Save changes" : "Add person"}</button>
         <button type="button" class="btn btn--small" id="kpCancel">Cancel</button>
-        <span class="kp-msg${/^Could|^Enter|^Upload|over 5/.test(S.msg) ? " kp-msg--err" : ""}" id="kpMsg">${esc(S.msg)}</span>
+        <span class="kp-msg${/^Could|^Enter|^Upload|over 5/.test(msg) ? " kp-msg--err" : ""}" id="kpMsg">${esc(msg)}</span>
       </div>
     </div>`;
+  }
+
+  // Pure view (tests and frontend/src/screens/KeyPeople.tsx, which draws the same markup): st = {pid, people, editing, msg, now}
+  function bodyHtml(st) {
+    if (!st.pid) return `<p class="kp-intro">Save the profile first, then add the people who would deliver this company's contracts.</p>`;
+    const editingNew = st.editing && !st.editing.id;
+    return `<p class="kp-intro">The people who would deliver this company's contracts: technical manager, engineers, supervisors,
+      operatives with licences. Bids name only these people, give the tender's required roles to the right person, and warn
+      you when a role has no one or a card has expired. They belong to this company only.</p>
+      <div class="kp-list">${st.people.map(p => st.editing && st.editing.id === p.id ? formHtml(st.editing, st.msg) : personHtml(p, st.now)).join("")
+        || (editingNew ? "" : `<div class="kp-empty">No key people yet.</div>`)}</div>
+      ${editingNew ? formHtml(st.editing, st.msg) : (st.editing ? "" : `<button type="button" class="btn btn--small" id="kpAdd" style="margin-top:8px">+ Add person</button>`)}`;
   }
 
   function render() {
@@ -121,18 +132,13 @@
     const body = $("cpKeyPeopleBody");
     if (!body) return;
     summaryLine();
-    if (!S.pid) {
-      body.innerHTML = `<p class="kp-intro">Save the profile first, then add the people who would deliver this company's contracts.</p>`;
-      return;
-    }
-    const editingNew = S.editing && !S.editing.id;
-    body.innerHTML = `<p class="kp-intro">The people who would deliver this company's contracts: technical manager, engineers, supervisors,
-      operatives with licences. Bids name only these people, give the tender's required roles to the right person, and warn
-      you when a role has no one or a card has expired. They belong to this company only.</p>
-      <div class="kp-list">${S.people.map(p => S.editing && S.editing.id === p.id ? formHtml(S.editing) : personHtml(p)).join("")
-        || (editingNew ? "" : `<div class="kp-empty">No key people yet.</div>`)}</div>
-      ${editingNew ? formHtml(S.editing) : (S.editing ? "" : `<button type="button" class="btn btn--small" id="kpAdd" style="margin-top:8px">+ Add person</button>`)}`;
+    const st = { pid: S.pid, people: S.people, editing: S.editing, msg: S.msg, now: Date.now() };
+    if (!root.TFDraw || !root.TFDraw("keyPeople", body, st)) body.innerHTML = bodyHtml(st);
   }
+
+  if (typeof module === "object" && module.exports) module.exports = { bodyHtml, statusOf, qualChip };
+  if (typeof document === "undefined") return;
+  if (root.addEventListener) root.addEventListener("tf:react-screens", () => { if ($("cpKeyPeopleBody") && S.pid) render(); });
 
   function readForm() {
     const quals = Array.from(document.querySelectorAll("#kpQuals .kp-qrow")).map(r => ({
@@ -242,4 +248,4 @@
   });
 
   window.TFKeyPeople = { load, _state: S, _merge: merge, _statusOf: statusOf };
-})();
+})(typeof window !== "undefined" ? window : globalThis);
