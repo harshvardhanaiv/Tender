@@ -1,12 +1,14 @@
 {
   "name": "tenderflow-frontend-build",
   "private": true,
-  "description": "Builds web/ into web_dist/ (minified, content-hash versions, pre-compressed) and the React + TypeScript part in src/. Run: npm ci && npm run build",
+  "description": "Builds web/ into web_dist/ (minified, content-hash versions, pre-compressed) and the React + TypeScript part in src/. Run: npm ci && npm run build; unit tests: npm test",
   "scripts": {
     "build": "tsc -p . && node build.mjs",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "test": "node test/run.mjs"
   },
   "devDependencies": {
+    "@types/node": "22.20.8",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "esbuild": "0.28.2",

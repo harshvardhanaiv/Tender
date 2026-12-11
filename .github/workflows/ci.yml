@@ -39,3 +39,5 @@ jobs:
       - run: pip install pytest
       - run: python scripts/run_tests.py
       - run: node --test tests/*_test.js
+      # React + TypeScript part: type check and unit tests (frontend/test)
+      - run: cd frontend && npm ci --no-audit --no-fund && npx tsc -p . && npm test
