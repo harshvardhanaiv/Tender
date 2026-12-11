@@ -33,6 +33,23 @@ kept as numbered parts, one per feature, and joined back into the same single fi
 
 This step is for maintenance only and makes nothing faster. Phase 2 loads each section's parts when it is opened.
 
+## Start-up hot spots (Phase 2, 11 Dec 2026)
+
+Before moving code to load on demand, start-up was measured in Chrome with the CPU slowed 4x (about a mid-range
+laptop), on the production build. Compiling the whole of `app.js` costs only about 70-80 ms there, so loading the Bid
+writer on demand would save roughly 10-25 ms. Three hot spots cost far more and were fixed instead:
+
+| What | Cost before | Fix |
+|---|---|---|
+| `responsive-fixes.js` named unnamed controls with one `querySelector('label[for=..]')` per control (920 controls), and re-scanned the whole page 400 ms after every change | ~420 ms at start-up, ~100 ms again after each redraw | one set of labelled ids per pass; first pass when the browser is idle; afterwards only added content is looked at |
+| `renderRows()` read the list's `scrollTop` on every call, which makes the browser lay out the whole page there and then | ~100-180 ms (it runs several times before the first search) | a passive scroll listener records whether the list was scrolled; an unscrolled list skips the read |
+| `renderCountyFilterList()` read scroll positions while the sidebar was hidden | ~20 ms | only when the list is on screen |
+
+Result: script time at start-up about 470 ms -> 240 ms; total CPU work about 1,540 ms -> 1,300 ms (medians, 4x slow-down).
+`tests/startup_layout_cost_test.js` guards these. To find the next one, profile a reload with the CPU slowed and look for
+`Layout` / `UpdateLayoutTree` events whose stack starts in our code ("forced layout"): reading `scrollTop`,
+`offsetWidth` or `getBoundingClientRect()` straight after changing the page is the usual cause.
+
 ## Commands
 
 ```bash

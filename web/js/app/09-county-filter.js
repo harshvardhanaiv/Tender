@@ -128,11 +128,14 @@ function renderCountyFilterList(filterText = "") {
   const listEl = $("countyFilterList");
   if (!listEl) return;
 
+  // Scroll positions are only worth keeping when the list is on screen: reading them makes the browser lay
+  // out the page there and then, which at start-up (sidebar hidden) was pure cost.
+  const listShown = !listEl.closest(".filter-sidebar.focus-mode-hidden, .hidden");
   const scrollPositions = {};
-  listEl.querySelectorAll('.county-region-body').forEach(el => {
+  if (listShown) listEl.querySelectorAll('.county-region-body').forEach(el => {
     if (el.id) scrollPositions[el.id] = el.scrollTop;
   });
-  const sidebarBody = document.querySelector('.filter-sidebar__body');
+  const sidebarBody = listShown ? document.querySelector('.filter-sidebar__body') : null;
   const sidebarScroll = sidebarBody ? sidebarBody.scrollTop : null;
 
   const counties = window.UK_COUNTIES || [];

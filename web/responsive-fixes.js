@@ -15,25 +15,48 @@
       .replace(/^./, (c) => c.toUpperCase());
   }
 
-  function hasName(el) {
+  // ids that a <label for="..."> points at. Built once per pass: looking each control up with its own
+  // querySelector was O(controls x labels) and cost ~400 ms of start-up on a mid-range laptop.
+  function labelledIds() {
+    const ids = new Set();
+    document.querySelectorAll("label[for]").forEach((l) => ids.add(l.htmlFor));
+    return ids;
+  }
+
+  function hasName(el, ids) {
     if (el.getAttribute("aria-label") || el.getAttribute("aria-labelledby")) return true;
-    if (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)) return true;
+    if (el.id && ids.has(el.id)) return true;
     if (el.closest("label")) return true;
     if (el.tagName === "BUTTON" && el.textContent.trim()) return true;
     return false;
   }
 
   function nameFor(el) {
-    return el.getAttribute("title") || el.getAttribute("placeholder") || humanise(el.id || el.getAttribute("name") || el.className.split(" ")[0]);
+    return el.getAttribute("title") || el.getAttribute("placeholder") || humanise(el.id || el.getAttribute("name") || String(el.className || "").split(" ")[0]);
   }
 
-  function labelControls(root) {
-    (root || document).querySelectorAll("button, input:not([type=hidden]), select, textarea").forEach((el) => {
-      if (hasName(el)) return;
+  const CONTROLS = "button, input:not([type=hidden]), select, textarea";
+  const done = new WeakSet(); // controls already named; never looked at again
+
+  function labelControls(roots) {
+    const ids = labelledIds();
+    const one = (el) => {
+      if (done.has(el)) return;
+      if (hasName(el, ids)) { done.add(el); return; }
       const name = nameFor(el);
-      if (name) el.setAttribute("aria-label", name);
-    });
+      if (name) { el.setAttribute("aria-label", name); done.add(el); }
+    };
+    for (const root of roots || [document]) {
+      if (root.nodeType !== 1 && root !== document) continue;
+      // new content inside a control (a button whose text became an icon) means looking at it again
+      const host = root.parentElement && root.parentElement.closest(CONTROLS);
+      if (host) { done.delete(host); one(host); }
+      if (root.matches && root.matches(CONTROLS)) one(root);
+      root.querySelectorAll(CONTROLS).forEach(one);
+    }
   }
+
+  const idle = window.requestIdleCallback ? (fn) => window.requestIdleCallback(fn, { timeout: 2000 }) : (fn) => setTimeout(fn, 200);
 
   function addHeading() {
     if (document.querySelector("h1")) return;
@@ -66,12 +89,19 @@
   function init() {
     addHeading();
     addFiltersButton();
-    labelControls();
-    // content drawn later (dialogs, result rows, popovers): label it as it appears
+    // the first pass waits for a quiet moment, so it never holds up the first screen
+    idle(() => labelControls());
+    // content drawn later (dialogs, result rows, popovers): label only what was added
     let timer = null;
-    new MutationObserver(() => {
+    let added = [];
+    new MutationObserver((records) => {
+      for (const r of records) for (const n of r.addedNodes) if (n.nodeType === 1) added.push(n);
       clearTimeout(timer);
-      timer = setTimeout(() => labelControls(), 400);
+      timer = setTimeout(() => {
+        const roots = added.filter((n) => n.isConnected);
+        added = [];
+        if (roots.length) labelControls(roots);
+      }, 400);
     }).observe(document.body, { childList: true, subtree: true });
   }
 
