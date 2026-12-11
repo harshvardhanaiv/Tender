@@ -8,6 +8,7 @@ import { CreditHistory } from "./CreditHistory";
 import { HistoryList, RecentViews } from "./History";
 import { KeyPeople } from "./KeyPeople";
 import { MessageCenter } from "./MessageCenter";
+import { TeamComments, TeamInvite, TeamMembers, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
 
 const roots = new WeakMap<Element, Root>();
 const watched = new WeakMap<Element, MutationObserver>();
@@ -45,6 +46,13 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   // the old code adds its own listeners to these rows after each draw, so each draw makes new rows (as innerHTML did)
   historyList: (p) => <HistoryList key={++fresh} {...p} />,
   recentViews: (p) => <RecentViews key={++fresh} {...p} />,
+  teamStart: (p) => <TeamStart key={++fresh} {...p} />,
+  teamInvite: (p) => <TeamInvite key={++fresh} {...p} />,
+  teamTabs: (p) => <TeamTabs key={++fresh} {...p} />,
+  teamPipeline: (p) => <TeamPipeline key={++fresh} {...p} />,
+  teamComments: (p) => <TeamComments key={++fresh} {...p} />,
+  teamTasks: (p) => <TeamTasks key={++fresh} {...p} />,
+  teamMembers: (p) => <TeamMembers key={++fresh} {...p} />,
 };
 
 /** Draw a screen from DRAW into el, at once; false if there is no such screen (the caller draws its own HTML) */

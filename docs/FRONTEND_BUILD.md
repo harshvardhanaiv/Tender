@@ -104,6 +104,7 @@ company move to React, the store becomes the owner and the event goes the other 
 | Message center (the 🔔 panel), Phase 3 step 3, 11 Dec 2026 | `src/screens/MessageCenter.tsx` | `panelHtml()` in `web/message-center.js`, which still polls `/api/messages` and handles the clicks (`data-mc-*`) |
 | Key people and CVs (under the company profile form), Phase 3 step 3 | `src/screens/KeyPeople.tsx` | `bodyHtml()` in `web/key-people.js`, which keeps the list, reads the form and handles the clicks (`kp*` ids, `data-kp-*`) |
 | History list and Recently viewed, Phase 3 step 3 | `src/screens/History.tsx` | `historyListHtml()` / `recentViewsHtml()` in `js/app/38-history.js`, which loads and filters the runs and wires the row buttons after each draw (so React draws new rows every time, as `innerHTML` did) |
+| Team workspace: set-up steps, tabs, shared pipeline, comments, tasks, members (roles off), Phase 3 step 4 | `src/screens/Team.tsx` | `noTeamHtml()`, `inviteStepHtml()`, `tabsHtml()`, `pipelineHtml()`, `commentsHtml()`, `tasksHtml()`, `membersHtml()` in `web/team.js`, which loads the team and wires the drawn elements after each draw. The Roles / Activity screens (`team-roles.js`, roles switched on) and Integrations are still the old HTML |
 
 To move the next screen: write it under `src/screens/`, add it to `DRAW` in `src/screens/mount.tsx`, and in the old
 code replace `el.innerHTML = xHtml(st)` with `if (!window.TFDraw || !window.TFDraw("name", el, st)) el.innerHTML = xHtml(st);`
@@ -130,7 +131,7 @@ CSS classes of the version it replaces, so the page's CSS, translations (`data-i
 3. Company profiles (incl. Key people: **done**): owns the company store
 4. History: **done**
 5. Answer Bank, Documents
-6. Pipeline, Team, Messages (Message center: **done**)
+6. Pipeline, Team, Messages (Message center, Team workspace: **done**)
 7. Buyer / Supplier intelligence, Planning leads, Funding, Growth Studio
 8. Tender search
 9. The tender workspace (Summary, Clarifications, Bid response, Deep analysis), last

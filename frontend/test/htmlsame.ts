@@ -1,7 +1,8 @@
 // Compares two pieces of HTML as a browser would read them: attribute order, quoting, `disabled` vs `disabled=""`,
 // `<input>` vs `<input/>` and how characters are escaped do not count. Used to check that a React screen draws exactly
 // what the old HTML-string version drew.
-const ENT: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+const ENT: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", rarr: "→", larr: "←", ldquo: "“",
+  rdquo: "”", lsquo: "‘", rsquo: "’", hellip: "…", mdash: "—", ndash: "–", middot: "·", times: "×", pound: "£", bull: "•", copy: "©" };
 const decode = (s: string) =>
   s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) =>
     e[0] === "#" ? String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : ENT[e.toLowerCase()] ?? m);

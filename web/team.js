@@ -1,6 +1,6 @@
 /* Team workspace and Integrations panels. Both are self-contained overlays opened from the sidebar
    (Team, Integrations). Talks to /api/team* and /api/integrations*, /api/export/*, /api/calendar/*. */
-(function () {
+(function (root) {
   "use strict";
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
@@ -165,6 +165,122 @@
     });
   }
 
+  // Pure views (frontend/src/screens/Team.tsx draws the same markup); listeners are added to the drawn elements after each draw
+  function paint(el, name, v, html) { if (!root.TFDraw || !root.TFDraw(name, el, v)) el.innerHTML = html(v); }
+  function invitesHtml(list) { return list.length && root.TFTeamRoles ? root.TFTeamRoles.invitesHtml(list) : ""; }
+  function noTeamHtml(v) {
+    var invites = invitesHtml(v.invites);
+    return invites + stepsHtml(1) + '<div class="tm-split"><div class="tm-split__l">' +
+        '<div class="tm-hero"><h3>Bid together, in one place</h3><p>Set up a team workspace in under a minute. Everyone sees the same tenders, who is doing what, and what has been said.</p></div>' +
+        '<div class="tm-tiles">' +
+        '<div class="tm-tile"><div class="tm-ico">&#9776;</div><div><b>Shared pipeline</b><span>One list of the tenders your team is tracking.</span></div></div>' +
+        '<div class="tm-tile"><div class="tm-ico">&#10003;</div><div><b>Tasks with owners</b><span>Assign work with a due date.</span></div></div>' +
+        '<div class="tm-tile"><div class="tm-ico">&#9993;</div><div><b>Comments on each tender</b><span>Keep notes on the tender, not in email.</span></div></div></div></div>' +
+        '<div class="tm-split__r tm-big"><label for="tmName">What is your team called?</label>' +
+        '<div class="tm-chips">' + ["Bid team", "Tender response team", "Sales and bids"].map(function (n) { return '<button type="button" class="tm-chip" data-name="' + esc(n) + '">' + esc(n) + '</button>'; }).join("") + '</div>' +
+        '<div class="tm-row"><input id="tmName" class="tm-in" maxlength="80" placeholder="Type a name, e.g. Bid team" autocomplete="off"></div>' +
+        '<button id="tmCreate" class="tm-btn tm-btn--p" type="button" style="width:100%;justify-content:center">Create team</button>' +
+        '<div id="tmErr" class="tm-err"></div><p class="tm-muted" style="margin:0">You become the owner. Next you can invite colleagues by their sign-in email; they need a TenderFlow account first.</p></div></div>';
+  }
+  var INVITE_ROLES = [["member", "Member", "Shares tenders, comments, updates stages and adds tasks. Right for most colleagues."],
+      ["viewer", "Viewer", "Can look but not change anything. Good for managers or partners."],
+      ["admin", "Admin", "Everything a member can do, plus managing the team's members."]];
+  function inviteStepHtml(v) {
+    var roles = INVITE_ROLES;
+    var added = v.added.map(function (a) { return '<div>&#10003; ' + esc(a) + ' added</div>'; }).join("");
+    return stepsHtml(2) + '<div class="tm-split"><div class="tm-split__l">' +
+      '<div class="tm-hero"><h3>Invite your colleagues</h3><p>Add the people who will work on tenders with you. You can skip this and do it later from the Members tab.</p></div>' +
+      '<div class="tm-added" style="margin:0">' + (added || '<div style="background:none;color:var(--muted,#64748b);padding:0">Nobody added yet.</div>') + '</div></div>' +
+      '<div class="tm-split__r tm-big"><label for="mbEmail">Their sign-in email</label>' +
+      '<div class="tm-row"><input id="mbEmail" class="tm-in" type="email" placeholder="name@company.com" autocomplete="off"></div>' +
+      '<label>What can they do?</label><div class="tm-seg" role="radiogroup" aria-label="What can they do?">' + roles.map(function (r, i) {
+        return '<button type="button" role="radio" aria-checked="' + (i === 0) + '" class="' + (i === 0 ? "is-on" : "") + '" data-r="' + r[0] + '">' + r[1] + '</button>';
+      }).join("") + '</div><p id="mbHelp" class="tm-muted" style="margin:8px 0 12px">' + roles[0][2] + '</p>' +
+      '<div class="tm-row" style="margin:0"><button id="mbAdd" class="tm-btn tm-btn--p" type="button">Add colleague</button><button id="mbDone" class="tm-btn" type="button">' + (v.added.length ? "Finish" : "Skip for now") + '</button></div>' +
+      '<div id="tmErr" class="tm-err"></div></div></div>';
+  }
+  function tabsHtml(v) {
+    return v.tabs.map(function (t) {
+      return '<button type="button" class="tm-tab' + (v.tab === t[0] ? " is-on" : "") + '" data-tab="' + t[0] + '">' + esc(t[1]) + '</button>';
+    }).join("");
+  }
+  function pipelineHtml(v) {
+    var items = v.items, h = "";
+    if (v.hidden) return '<div class="tm-empty"><b>The team pipeline is not shared with your role</b>Ask the team owner or an admin if you need to see it.</div>';
+    if (v.canShare) {
+      h += '<div class="tm-row"><select id="tmMine" class="tm-sel" style="flex:1 1 260px"><option value="">Share a tender from my pipeline…</option></select><button id="tmShare" class="tm-btn tm-btn--p" type="button">Share with team</button></div><div id="tmErr" class="tm-err"></div>';
+    }
+    if (!items.length) h += '<div class="tm-empty"><b>No tenders shared yet</b>Track a tender in your own Pipeline, then pick it in the box above and press &ldquo;Share with team&rdquo;. Your colleagues will see it here.</div>';
+    else {
+      h += '<table class="tm-tbl"><thead><tr><th>Tender</th><th>Deadline</th><th>Stage</th><th>Owner</th><th></th></tr></thead><tbody>';
+      items.forEach(function (it) {
+        var k = esc(it.tender_key);
+        h += '<tr><td><b>' + esc(it.title || it.tender_key) + '</b><div class="tm-muted">' + esc(it.contracting_authority || "") + (it.source ? " · " + esc(it.source) : "") + ' · shared by ' + esc(it.added_by) + '</div></td>' +
+          '<td>' + esc(it.submission_deadline || "—") + '</td>' +
+          '<td><select class="tm-sel" data-stage="' + k + '"' + (v.canUpdate ? "" : " disabled") + '>' + STAGES.map(function (s) { return '<option' + (s === it.stage ? " selected" : "") + '>' + s + '</option>'; }).join("") + '</select></td>' +
+          '<td><select class="tm-sel" data-assign="' + k + '"' + (v.canUpdate ? "" : " disabled") + '>' + memberOptions(v.members, it.assignee, true) + '</select></td>' +
+          '<td style="white-space:nowrap"><button class="tm-btn" type="button" data-cm="' + k + '">Comments (' + (it.comment_count || 0) + ')</button>' +
+          ((v.canRemoveAny || (it.added_by === v.me && v.canShare)) ? ' <button class="tm-btn" type="button" data-rm="' + k + '" title="Remove from team">✕</button>' : "") + '</td></tr>' +
+          (v.open[it.tender_key] ? '<tr><td colspan="5"><div class="tm-cm" data-cmbox="' + k + '"><span class="tm-muted">Loading…</span></div></td></tr>' : "");
+      });
+      h += "</tbody></table>";
+    }
+    return h;
+  }
+  function commentsHtml(v) {
+    var list = v.comments.map(function (c) { return '<p><b>' + esc(c.username) + '</b> <span class="tm-muted">' + esc(String(c.created_at || "").slice(0, 16).replace("T", " ")) + '</span><br>' + esc(c.body) + '</p>'; }).join("") || '<p class="tm-muted">No comments yet.</p>';
+    return list + (v.canComment ? '<div class="tm-row" style="margin:6px 0 0"><input class="tm-in" maxlength="1000" placeholder="Add a comment" data-cmin><button class="tm-btn tm-btn--p" type="button" data-cmgo>Post</button></div>' : "");
+  }
+  function tasksHtml(v) {
+    var tasks = v.tasks, h = "";
+    if (v.canManage) {
+      h += '<div class="tm-row tm-row--one"><input id="tkTitle" class="tm-in" maxlength="200" placeholder="New task, e.g. Draft the method statement"><select id="tkWho" class="tm-sel">' + memberOptions(v.members, v.me, true) + '</select><input id="tkDue" class="tm-in" type="date" style="flex:0 0 150px"><select id="tkFor" class="tm-sel"><option value="">No tender</option>' + v.items.map(function (i) { return '<option value="' + esc(i.tender_key) + '">' + esc((i.title || i.tender_key).slice(0, 50)) + '</option>'; }).join("") + '</select><button id="tkAdd" class="tm-btn tm-btn--p" type="button">Add task</button></div><div id="tmErr" class="tm-err"></div>';
+    }
+    if (!tasks.length) h += '<div class="tm-empty"><b>No tasks yet</b>Type what needs doing above, choose who does it and a due date, then press &ldquo;Add task&rdquo;.</div>';
+    else {
+      h += '<table class="tm-tbl"><thead><tr><th></th><th>Task</th><th>Assigned to</th><th>Due</th><th></th></tr></thead><tbody>' + tasks.map(function (t) {
+        var tender = v.items.filter(function (i) { return i.tender_key === t.tender_key; })[0];
+        return '<tr><td><input type="checkbox" data-done="' + t.id + '"' + (t.done ? " checked" : "") + (v.canManage ? "" : " disabled") + ' aria-label="Done"></td><td' + (t.done ? ' style="text-decoration:line-through;color:#64748b"' : "") + '>' + esc(t.title) + (tender ? '<div class="tm-muted">' + esc(tender.title) + '</div>' : "") + '</td><td>' + esc(t.assignee || "—") + '</td><td>' + esc(t.due || "—") + '</td><td>' + (v.canManage ? '<button class="tm-btn" type="button" data-tkrm="' + t.id + '">✕</button>' : "") + '</td></tr>';
+      }).join("") + "</tbody></table>";
+    }
+    return h;
+  }
+  function membersHtml(v) {
+    var members = v.members;
+    var rows = members.map(function (m) {
+      var self = m.username === v.me;
+      var roleCell = (v.isAdmin && m.role !== "owner" && !self)
+        ? '<select class="tm-sel" data-role="' + esc(m.username) + '" aria-label="Role for ' + esc(m.username) + '">' + ROLES.filter(function (r) { return r !== "owner"; }).map(function (r) { return '<option value="' + r + '"' + (r === m.role ? " selected" : "") + '>' + r.charAt(0).toUpperCase() + r.slice(1) + '</option>'; }).join("") + '</select>'
+        : '<span class="tm-badge">' + esc(m.role) + '</span>';
+      var act = (m.role !== "owner" && (v.isAdmin || self)) ? '<button class="tm-btn" type="button" data-kick="' + esc(m.username) + '">' + (self ? "Leave" : "Remove") + '</button>' : "";
+      return '<div class="tm-mem"><span class="tm-av" aria-hidden="true">' + esc(initials(m.username)) + '</span><div class="tm-mem__who"><b>' + esc(String(m.username).split("@")[0]) + (self ? ' <span style="display:inline;font-weight:400">(You)</span>' : "") + '</b><span>' + esc(m.username) + '</span></div>' + roleCell + act + '</div>';
+    }).join("");
+
+    var left;
+    if (v.isAdmin) {
+      left = '<div class="tm-pane"><div class="tm-pane__h">Add a colleague</div>' +
+        '<p class="tm-muted" style="margin:0">Type their TenderFlow sign-in email, then choose what they can do.</p>' +
+        '<div class="tm-seg" role="radiogroup" aria-label="What can they do?">' + ["member", "viewer", "admin"].map(function (r, i) { return '<button type="button" role="radio" aria-checked="' + (i === 0) + '" class="' + (i === 0 ? "is-on" : "") + '" data-r="' + r + '">' + r.charAt(0).toUpperCase() + r.slice(1) + '</button>'; }).join("") + '</div>' +
+        '<p id="mbHelp" class="tm-muted" style="margin:0">' + esc(ROLE_HELP.member) + '</p>' +
+        '<input id="mbEmail" class="tm-in" type="email" placeholder="name@company.com" autocomplete="off" aria-label="Their sign-in email" style="flex:none">' +
+        '<button id="mbAdd" class="tm-btn tm-btn--p" type="button" style="justify-content:center">Add to team</button><div id="tmErr" class="tm-err"></div>' +
+        '<div class="tm-muted">They need a TenderFlow account first.</div></div>';
+    } else {
+      left = '<div class="tm-pane"><div class="tm-pane__h">Add a colleague</div><p class="tm-muted" style="margin:0">Only the team owner and admins can add people. Ask one of them if someone needs access.</p></div>';
+    }
+    var right = '<div class="tm-pane"><div class="tm-pane__h">Team members <span class="tm-pill">' + members.length + (members.length === 1 ? ' member' : ' members') + '</span></div>' +
+      '<div class="tm-mems">' + rows + '</div>' +
+      '<div class="tm-info"><b>Role summary</b>' + ROLES.map(function (r) { return '<div><b style="display:inline;color:inherit;text-transform:capitalize">' + r + ':</b> ' + esc(ROLE_HELP[r]) + '</div>'; }).join("") + '</div>' +
+      (v.owner ? '<button id="mbDel" class="tm-btn" type="button" style="color:#b91c1c;align-self:flex-start">Delete this team</button>' : "") + '</div>';
+    return '<div class="tm-two">' + left + right + '</div>';
+  }
+
+  if (typeof module === "object" && module.exports) {
+    module.exports = { noTeamHtml: noTeamHtml, inviteStepHtml: inviteStepHtml, tabsHtml: tabsHtml, pipelineHtml: pipelineHtml,
+      commentsHtml: commentsHtml, tasksHtml: tasksHtml, membersHtml: membersHtml };
+  }
+  if (typeof document === "undefined") return;
+
   // ───────────────────────── Team ─────────────────────────
   var T = { data: null, tab: "pipeline", openComments: {} };
 
@@ -190,6 +306,10 @@
     body.innerHTML = '<p class="tm-muted">Loading…</p>';
     api("/api/team").then(function (d) { T.data = d; render(); });
   }
+  // React's file arrived while the Team panel was open: draw it again with React (it looks the same)
+  root.addEventListener("tf:react-screens", function () {
+    if (ov && T.data && ov.querySelector('[aria-label="Team workspace"]') && !(rolesOn() && ["roles", "activity", "members"].indexOf(T.tab) >= 0)) render();
+  });
   // Reads the team again without drawing (the Roles screens redraw their own part).
   function refresh() { return api("/api/team").then(function (d) { T.data = d; return d; }); }
   window.TFTeam = {
@@ -205,18 +325,9 @@
     if (d._status && d._status >= 400 && !d.team && d.error) { tabs.hidden = true; body.innerHTML = '<p class="tm-err">' + esc(d.error) + '</p>'; return; }
     if (!d.team) {
       tabs.hidden = true;
-      var invites = (d.invites && d.invites.length && window.TFTeamRoles) ? window.TFTeamRoles.invitesHtml(d.invites) : "";
-      body.innerHTML = invites + stepsHtml(1) + '<div class="tm-split"><div class="tm-split__l">' +
-        '<div class="tm-hero"><h3>Bid together, in one place</h3><p>Set up a team workspace in under a minute. Everyone sees the same tenders, who is doing what, and what has been said.</p></div>' +
-        '<div class="tm-tiles">' +
-        '<div class="tm-tile"><div class="tm-ico">&#9776;</div><div><b>Shared pipeline</b><span>One list of the tenders your team is tracking.</span></div></div>' +
-        '<div class="tm-tile"><div class="tm-ico">&#10003;</div><div><b>Tasks with owners</b><span>Assign work with a due date.</span></div></div>' +
-        '<div class="tm-tile"><div class="tm-ico">&#9993;</div><div><b>Comments on each tender</b><span>Keep notes on the tender, not in email.</span></div></div></div></div>' +
-        '<div class="tm-split__r tm-big"><label for="tmName">What is your team called?</label>' +
-        '<div class="tm-chips">' + ["Bid team", "Tender response team", "Sales and bids"].map(function (n) { return '<button type="button" class="tm-chip" data-name="' + esc(n) + '">' + esc(n) + '</button>'; }).join("") + '</div>' +
-        '<div class="tm-row"><input id="tmName" class="tm-in" maxlength="80" placeholder="Type a name, e.g. Bid team" autocomplete="off"></div>' +
-        '<button id="tmCreate" class="tm-btn tm-btn--p" type="button" style="width:100%;justify-content:center">Create team</button>' +
-        '<div id="tmErr" class="tm-err"></div><p class="tm-muted" style="margin:0">You become the owner. Next you can invite colleagues by their sign-in email; they need a TenderFlow account first.</p></div></div>';
+      var invList = (d.invites && d.invites.length && window.TFTeamRoles) ? d.invites : [];
+      var invites = invList.length > 0;
+      paint(body, "teamStart", { invites: invList }, noTeamHtml);
       var nameIn = body.querySelector("#tmName");
       Array.prototype.forEach.call(body.querySelectorAll(".tm-chip"), function (c) { c.addEventListener("click", function () { nameIn.value = c.getAttribute("data-name"); nameIn.focus(); }); });
       var create = function () {
@@ -245,9 +356,7 @@
       if (can("team.activity")) tabList.push(["activity", "Activity"]);
     }
     if (!tabList.some(function (t) { return t[0] === T.tab; })) T.tab = "pipeline";
-    tabs.innerHTML = tabList.map(function (t) {
-      return '<button type="button" class="tm-tab' + (T.tab === t[0] ? " is-on" : "") + '" data-tab="' + t[0] + '">' + esc(t[1]) + '</button>';
-    }).join("");
+    paint(tabs, "teamTabs", { tabs: tabList, tab: T.tab }, tabsHtml);
     Array.prototype.forEach.call(tabs.querySelectorAll(".tm-tab"), function (b) { b.addEventListener("click", function () { T.tab = b.getAttribute("data-tab"); render(); }); });
     if (rolesOn() && T.tab === "roles") window.TFTeamRoles.renderRoles(body);
     else if (rolesOn() && T.tab === "activity") window.TFTeamRoles.renderActivity(body);
@@ -264,20 +373,8 @@
     tabs.hidden = true;
     ov.querySelector(".tm-head h2").textContent = d.team.name;
     ov.querySelector(".tm-head small").textContent = "Team created";
-    var roles = [["member", "Member", "Shares tenders, comments, updates stages and adds tasks. Right for most colleagues."],
-      ["viewer", "Viewer", "Can look but not change anything. Good for managers or partners."],
-      ["admin", "Admin", "Everything a member can do, plus managing the team's members."]];
-    var added = (T.added || []).map(function (a) { return '<div>&#10003; ' + esc(a) + ' added</div>'; }).join("");
-    body.innerHTML = stepsHtml(2) + '<div class="tm-split"><div class="tm-split__l">' +
-      '<div class="tm-hero"><h3>Invite your colleagues</h3><p>Add the people who will work on tenders with you. You can skip this and do it later from the Members tab.</p></div>' +
-      '<div class="tm-added" style="margin:0">' + (added || '<div style="background:none;color:var(--muted,#64748b);padding:0">Nobody added yet.</div>') + '</div></div>' +
-      '<div class="tm-split__r tm-big"><label for="mbEmail">Their sign-in email</label>' +
-      '<div class="tm-row"><input id="mbEmail" class="tm-in" type="email" placeholder="name@company.com" autocomplete="off"></div>' +
-      '<label>What can they do?</label><div class="tm-seg" role="radiogroup" aria-label="What can they do?">' + roles.map(function (r, i) {
-        return '<button type="button" role="radio" aria-checked="' + (i === 0) + '" class="' + (i === 0 ? "is-on" : "") + '" data-r="' + r[0] + '">' + r[1] + '</button>';
-      }).join("") + '</div><p id="mbHelp" class="tm-muted" style="margin:8px 0 12px">' + roles[0][2] + '</p>' +
-      '<div class="tm-row" style="margin:0"><button id="mbAdd" class="tm-btn tm-btn--p" type="button">Add colleague</button><button id="mbDone" class="tm-btn" type="button">' + (T.added && T.added.length ? "Finish" : "Skip for now") + '</button></div>' +
-      '<div id="tmErr" class="tm-err"></div></div></div>';
+    var roles = INVITE_ROLES;
+    paint(body, "teamInvite", { added: T.added || [] }, inviteStepHtml);
     var emailIn = body.querySelector("#mbEmail"), role = "member";
     Array.prototype.forEach.call(body.querySelectorAll(".tm-seg button"), function (b) {
       b.addEventListener("click", function () {
@@ -301,37 +398,17 @@
     setTimeout(function () { emailIn.focus(); }, 50);
   }
 
-  function memberOptions(sel, withNone) {
-    return (withNone ? '<option value="">Unassigned</option>' : "") + (T.data.members || []).map(function (m) {
+  function memberOptions(members, sel, withNone) {
+    return (withNone ? '<option value="">Unassigned</option>' : "") + members.map(function (m) {
       return '<option value="' + esc(m.username) + '"' + (m.username === sel ? " selected" : "") + '>' + esc(m.username) + '</option>';
     }).join("");
   }
 
   function renderPipeline(body) {
-    var items = T.data.items || [], h = "";
-    if (rolesOn() && T.data.can_see_pipeline === false) {
-      body.innerHTML = '<div class="tm-empty"><b>The team pipeline is not shared with your role</b>Ask the team owner or an admin if you need to see it.</div>';
-      return;
-    }
-    if (can("pipeline.share")) {
-      h += '<div class="tm-row"><select id="tmMine" class="tm-sel" style="flex:1 1 260px"><option value="">Share a tender from my pipeline…</option></select><button id="tmShare" class="tm-btn tm-btn--p" type="button">Share with team</button></div><div id="tmErr" class="tm-err"></div>';
-    }
-    if (!items.length) h += '<div class="tm-empty"><b>No tenders shared yet</b>Track a tender in your own Pipeline, then pick it in the box above and press &ldquo;Share with team&rdquo;. Your colleagues will see it here.</div>';
-    else {
-      h += '<table class="tm-tbl"><thead><tr><th>Tender</th><th>Deadline</th><th>Stage</th><th>Owner</th><th></th></tr></thead><tbody>';
-      items.forEach(function (it) {
-        var k = esc(it.tender_key);
-        h += '<tr><td><b>' + esc(it.title || it.tender_key) + '</b><div class="tm-muted">' + esc(it.contracting_authority || "") + (it.source ? " · " + esc(it.source) : "") + ' · shared by ' + esc(it.added_by) + '</div></td>' +
-          '<td>' + esc(it.submission_deadline || "—") + '</td>' +
-          '<td><select class="tm-sel" data-stage="' + k + '"' + (can("pipeline.update") ? "" : " disabled") + '>' + STAGES.map(function (s) { return '<option' + (s === it.stage ? " selected" : "") + '>' + s + '</option>'; }).join("") + '</select></td>' +
-          '<td><select class="tm-sel" data-assign="' + k + '"' + (can("pipeline.update") ? "" : " disabled") + '>' + memberOptions(it.assignee, true) + '</select></td>' +
-          '<td style="white-space:nowrap"><button class="tm-btn" type="button" data-cm="' + k + '">Comments (' + (it.comment_count || 0) + ')</button>' +
-          ((can("pipeline.remove_any") || (it.added_by === T.data.me && can("pipeline.share"))) ? ' <button class="tm-btn" type="button" data-rm="' + k + '" title="Remove from team">✕</button>' : "") + '</td></tr>' +
-          (T.openComments[it.tender_key] ? '<tr><td colspan="5"><div class="tm-cm" data-cmbox="' + k + '"><span class="tm-muted">Loading…</span></div></td></tr>' : "");
-      });
-      h += "</tbody></table>";
-    }
-    body.innerHTML = h;
+    var v = { hidden: rolesOn() && T.data.can_see_pipeline === false, items: T.data.items || [], members: T.data.members || [], me: T.data.me,
+      open: T.openComments, canShare: can("pipeline.share"), canUpdate: can("pipeline.update"), canRemoveAny: can("pipeline.remove_any") };
+    paint(body, "teamPipeline", v, pipelineHtml);
+    if (v.hidden) return;
     if (can("pipeline.share")) fillMine(body);
     Array.prototype.forEach.call(body.querySelectorAll("[data-stage]"), function (s) { s.addEventListener("change", function () { patchItem(s.getAttribute("data-stage"), { stage: s.value }); }); });
     Array.prototype.forEach.call(body.querySelectorAll("[data-assign]"), function (s) { s.addEventListener("change", function () { patchItem(s.getAttribute("data-assign"), { assignee: s.value }); }); });
@@ -365,8 +442,7 @@
   function loadComments(box) {
     var key = box.getAttribute("data-cmbox");
     api("/api/team/comments?tender_key=" + encodeURIComponent(key)).then(function (r) {
-      var list = (r.comments || []).map(function (c) { return '<p><b>' + esc(c.username) + '</b> <span class="tm-muted">' + esc(String(c.created_at || "").slice(0, 16).replace("T", " ")) + '</span><br>' + esc(c.body) + '</p>'; }).join("") || '<p class="tm-muted">No comments yet.</p>';
-      box.innerHTML = list + (can("pipeline.comment") ? '<div class="tm-row" style="margin:6px 0 0"><input class="tm-in" maxlength="1000" placeholder="Add a comment" data-cmin><button class="tm-btn tm-btn--p" type="button" data-cmgo>Post</button></div>' : "");
+      paint(box, "teamComments", { comments: r.comments || [], canComment: can("pipeline.comment") }, commentsHtml);
       var go = box.querySelector("[data-cmgo]");
       if (go) go.addEventListener("click", function () {
         var inp = box.querySelector("[data-cmin]"), v = inp.value.trim(); if (!v) return;
@@ -376,18 +452,7 @@
   }
 
   function renderTasks(body) {
-    var tasks = T.data.tasks || [], h = "";
-    if (can("tasks.manage")) {
-      h += '<div class="tm-row tm-row--one"><input id="tkTitle" class="tm-in" maxlength="200" placeholder="New task, e.g. Draft the method statement"><select id="tkWho" class="tm-sel">' + memberOptions(T.data.me, true) + '</select><input id="tkDue" class="tm-in" type="date" style="flex:0 0 150px"><select id="tkFor" class="tm-sel"><option value="">No tender</option>' + (T.data.items || []).map(function (i) { return '<option value="' + esc(i.tender_key) + '">' + esc((i.title || i.tender_key).slice(0, 50)) + '</option>'; }).join("") + '</select><button id="tkAdd" class="tm-btn tm-btn--p" type="button">Add task</button></div><div id="tmErr" class="tm-err"></div>';
-    }
-    if (!tasks.length) h += '<div class="tm-empty"><b>No tasks yet</b>Type what needs doing above, choose who does it and a due date, then press &ldquo;Add task&rdquo;.</div>';
-    else {
-      h += '<table class="tm-tbl"><thead><tr><th></th><th>Task</th><th>Assigned to</th><th>Due</th><th></th></tr></thead><tbody>' + tasks.map(function (t) {
-        var tender = (T.data.items || []).filter(function (i) { return i.tender_key === t.tender_key; })[0];
-        return '<tr><td><input type="checkbox" data-done="' + t.id + '"' + (t.done ? " checked" : "") + (can("tasks.manage") ? "" : " disabled") + ' aria-label="Done"></td><td' + (t.done ? ' style="text-decoration:line-through;color:#64748b"' : "") + '>' + esc(t.title) + (tender ? '<div class="tm-muted">' + esc(tender.title) + '</div>' : "") + '</td><td>' + esc(t.assignee || "—") + '</td><td>' + esc(t.due || "—") + '</td><td>' + (can("tasks.manage") ? '<button class="tm-btn" type="button" data-tkrm="' + t.id + '">✕</button>' : "") + '</td></tr>';
-      }).join("") + "</tbody></table>";
-    }
-    body.innerHTML = h;
+    paint(body, "teamTasks", { tasks: T.data.tasks || [], items: T.data.items || [], members: T.data.members || [], me: T.data.me, canManage: can("tasks.manage") }, tasksHtml);
     var add = body.querySelector("#tkAdd");
     if (add) add.addEventListener("click", function () {
       var title = body.querySelector("#tkTitle").value.trim();
@@ -404,33 +469,7 @@
   }
 
   function renderMembers(body) {
-    var members = T.data.members || [];
-    var rows = members.map(function (m) {
-      var self = m.username === T.data.me;
-      var roleCell = (isAdmin() && m.role !== "owner" && !self)
-        ? '<select class="tm-sel" data-role="' + esc(m.username) + '" aria-label="Role for ' + esc(m.username) + '">' + ROLES.filter(function (r) { return r !== "owner"; }).map(function (r) { return '<option value="' + r + '"' + (r === m.role ? " selected" : "") + '>' + r.charAt(0).toUpperCase() + r.slice(1) + '</option>'; }).join("") + '</select>'
-        : '<span class="tm-badge">' + esc(m.role) + '</span>';
-      var act = (m.role !== "owner" && (isAdmin() || self)) ? '<button class="tm-btn" type="button" data-kick="' + esc(m.username) + '">' + (self ? "Leave" : "Remove") + '</button>' : "";
-      return '<div class="tm-mem"><span class="tm-av" aria-hidden="true">' + esc(initials(m.username)) + '</span><div class="tm-mem__who"><b>' + esc(String(m.username).split("@")[0]) + (self ? ' <span style="display:inline;font-weight:400">(You)</span>' : "") + '</b><span>' + esc(m.username) + '</span></div>' + roleCell + act + '</div>';
-    }).join("");
-
-    var left;
-    if (isAdmin()) {
-      left = '<div class="tm-pane"><div class="tm-pane__h">Add a colleague</div>' +
-        '<p class="tm-muted" style="margin:0">Type their TenderFlow sign-in email, then choose what they can do.</p>' +
-        '<div class="tm-seg" role="radiogroup" aria-label="What can they do?">' + ["member", "viewer", "admin"].map(function (r, i) { return '<button type="button" role="radio" aria-checked="' + (i === 0) + '" class="' + (i === 0 ? "is-on" : "") + '" data-r="' + r + '">' + r.charAt(0).toUpperCase() + r.slice(1) + '</button>'; }).join("") + '</div>' +
-        '<p id="mbHelp" class="tm-muted" style="margin:0">' + esc(ROLE_HELP.member) + '</p>' +
-        '<input id="mbEmail" class="tm-in" type="email" placeholder="name@company.com" autocomplete="off" aria-label="Their sign-in email" style="flex:none">' +
-        '<button id="mbAdd" class="tm-btn tm-btn--p" type="button" style="justify-content:center">Add to team</button><div id="tmErr" class="tm-err"></div>' +
-        '<div class="tm-muted">They need a TenderFlow account first.</div></div>';
-    } else {
-      left = '<div class="tm-pane"><div class="tm-pane__h">Add a colleague</div><p class="tm-muted" style="margin:0">Only the team owner and admins can add people. Ask one of them if someone needs access.</p></div>';
-    }
-    var right = '<div class="tm-pane"><div class="tm-pane__h">Team members <span class="tm-pill">' + members.length + (members.length === 1 ? ' member' : ' members') + '</span></div>' +
-      '<div class="tm-mems">' + rows + '</div>' +
-      '<div class="tm-info"><b>Role summary</b>' + ROLES.map(function (r) { return '<div><b style="display:inline;color:inherit;text-transform:capitalize">' + r + ':</b> ' + esc(ROLE_HELP[r]) + '</div>'; }).join("") + '</div>' +
-      (T.data.team.role === "owner" ? '<button id="mbDel" class="tm-btn" type="button" style="color:#b91c1c;align-self:flex-start">Delete this team</button>' : "") + '</div>';
-    body.innerHTML = '<div class="tm-two">' + left + right + '</div>';
+    paint(body, "teamMembers", { members: T.data.members || [], me: T.data.me, isAdmin: isAdmin(), owner: T.data.team.role === "owner" }, membersHtml);
 
     var role = "member";
     Array.prototype.forEach.call(body.querySelectorAll(".tm-seg button"), function (b) {
@@ -524,4 +563,4 @@
     if (i) i.addEventListener("click", openIntegrations);
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire); else wire();
-})();
+})(typeof window !== "undefined" ? window : globalThis);
