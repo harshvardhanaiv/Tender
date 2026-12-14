@@ -8,12 +8,16 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const lines = require("../frontend/joined-files.cjs").readJoined("app.js").replace(/\r\n/g, "\n").split("\n");
-const start = lines.findIndex((l) => l.startsWith("function supplierContactDisplays("));
-assert.ok(start >= 0, "app.js has no supplierContactDisplays()");
-let end = start;
-while (!/^}/.test(lines[end])) end += 1;
+// supplierContactDisplays draws supplierContactModel's items with contactItemHtml (Phase 3 step 14)
+const cut = (name) => {
+  const start = lines.findIndex((l) => l.startsWith(`function ${name}(`));
+  assert.ok(start >= 0, `app.js has no ${name}()`);
+  let end = start;
+  while (!/^}/.test(lines[end])) end += 1;
+  return lines.slice(start, end + 1).join("\n");
+};
 const ctx = vm.createContext({ esc: (v) => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"), encodeURIComponent });
-vm.runInContext(lines.slice(start, end + 1).join("\n") + "\nthis.f = supplierContactDisplays;", ctx);
+vm.runInContext(["supplierContactModel", "contactItemHtml", "supplierContactDisplays"].map(cut).join("\n") + "\nthis.f = supplierContactDisplays;", ctx);
 const show = (s, o) => ctx.f(s, o);
 
 const tests = [];

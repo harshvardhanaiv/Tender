@@ -10,6 +10,7 @@ import { CreditHistory } from "./CreditHistory";
 import { DocChips, UserDocs } from "./Documents";
 import { HistoryList, RecentViews } from "./History";
 import { BuyerFeed, BuyerRadar, SupplierList } from "./Intelligence";
+import { BuyerHistory, BuyerOpps, BuyerRenewals, BuyerSectors, BuyerTopSuppliers, GrantsSlot, SupplierPanel } from "./IntelProfiles";
 import { KeyPeople } from "./KeyPeople";
 import { MessageCenter } from "./MessageCenter";
 import { PipelineBoard } from "./PipelineBoard";
@@ -75,6 +76,13 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   supplierList: (p) => <SupplierList key={++fresh} {...p} />,
   buyerFeed: (p) => <BuyerFeed key={++fresh} {...p} />,
   buyerRadar: (p) => <BuyerRadar key={++fresh} {...p} />,
+  supplierPanel: (p) => <SupplierPanel key={++fresh} {...p} />,
+  grants: (p) => <GrantsSlot key={++fresh} {...p} />,
+  buyerOpps: (p) => <BuyerOpps key={++fresh} {...p} />,
+  buyerTopSuppliers: (p) => <BuyerTopSuppliers key={++fresh} {...p} />,
+  buyerSectors: (p) => <BuyerSectors key={++fresh} {...p} />,
+  buyerRenewals: (p) => <BuyerRenewals key={++fresh} {...p} />,
+  buyerHistory: (p) => <BuyerHistory key={++fresh} {...p} />,
 };
 
 /** Draw a screen from DRAW into el, at once; false if there is no such screen (the caller draws its own HTML) */

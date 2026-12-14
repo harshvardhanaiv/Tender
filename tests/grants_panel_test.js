@@ -5,8 +5,10 @@ const vm = require("vm");
 const assert = require("assert");
 
 const src = require("../frontend/joined-files.cjs").readJoined("app.js").replace(/\r\n/g, "\n");
-const m = src.match(/function grantsPanelHtml\(g, mode\) \{[\s\S]*?\n\}\n/);
-assert(m, "grantsPanelHtml not found in web/app.js");
+// grantsPanelHtml draws the model of grantsModel with grantsHtml (Phase 3 step 14); the three are cut out together
+const fns = ["grantsModel", "grantsHtml", "grantsPanelHtml"].map((n) => src.match(new RegExp(`function ${n}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`)));
+assert(fns.every(Boolean), "grantsPanelHtml and its model not found in app.js");
+const m = [fns.map((f) => f[0]).join("\n")];
 const ctx = {
   esc: (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
   formatCurrencyVal: (v) => "£" + Math.round(v).toLocaleString("en-GB"),
@@ -29,7 +31,9 @@ test("nothing to show gives no panel", () => {
 test("a supplier panel lists grants, links the funder to its buyer profile and says they are not contracts", () => {
   const html = panel({ count: 1, total_value: 249900, items: [item] }, "supplier");
   assert(html.includes("1 grant ·") && html.includes("£249,900 awarded"));
-  assert(html.includes('data-authority-name="Innovate UK"') && html.includes("openBuyerProfileDrawer"));
+  // the funder opens its buyer profile through the page's one click listener (no inline handler, so any name works)
+  assert(html.includes('data-authority-name="Innovate UK"') && !/onclick=/.test(html));
+  assert(/closest\("a\[data-open-notice\], a\[data-authority-name\][^"]*"\)[\s\S]{0,400}openBuyerProfileDrawer\(t\.getAttribute\("data-authority-name"\)\)/.test(src));
   assert(html.includes("not counted in the contract totals or the date filter"));
   assert(html.includes("Smart &lt;boiler&gt; controls"), "titles are escaped");
 });
