@@ -228,6 +228,29 @@ test("Back and Forward step through the pages that were opened", async () => {
   noNewErrors(from, "going Back and Forward");
 });
 
+test("closing Saved searches keeps the search in the address, and Back returns to it", async () => {
+  const from = errors.length;
+  await closeDialogs();
+  await page.goto(BASE + "/?q=roof+repairs&scope=title", { waitUntil: "load" });
+  await page.waitForTimeout(4000);
+  await page.evaluate(() => document.getElementById("walkthroughOverlay")?.remove());
+  const search = await page.evaluate(() => location.search);
+  assert.match(search, /q=roof\+repairs/);
+  await page.evaluate(() => document.getElementById("btnManageSavedSearches").click());
+  await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate(() => location.pathname), "/saved-searches");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate(() => location.pathname + location.search), "/" + search, "closing put the search back");
+  await page.evaluate(() => document.getElementById("btnManageSavedSearches").click());
+  await page.waitForTimeout(1500);
+  await page.goBack();
+  await page.waitForTimeout(2000);
+  const back = await page.evaluate(() => ({ url: location.pathname + location.search, open: !!document.querySelector("#savedSearchesModal:not(.hidden)") }));
+  assert.deepEqual(back, { url: "/" + search, open: false });
+  noNewErrors(from, "closing Saved searches");
+});
+
 test("the buyer map draws", async () => {
   const from = errors.length;
   await page.evaluate(() => document.getElementById("btnBuyerIntelligence").click());

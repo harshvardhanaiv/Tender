@@ -685,6 +685,13 @@ SECTION_ROUTES.forEach((r) => {
 const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|documents|history|pipeline|profiles|account|billing|connections|aiv|saved-searches|buyer-workspace|team|integrations)(\/|$)/;
 (function wireSectionRoutes() {
   let prevTitle = "";
+  // Live test 14 Dec: closing Saved searches set the address to a bare "/", so a reload lost the search on screen. The
+  // search's address ("/?q=…&country=…") is kept when a section opens over it and put back when nothing is open any more.
+  let searchAddress = "";
+  const keepSearchAddress = () => {
+    if (location.pathname === "/") searchAddress = location.search || location.hash ? location.pathname + location.search + location.hash : "";
+  };
+  const homeAddress = () => searchAddress || "/";
   const start = () => {
     // A panel built on first open (Connected apps) is not in the page yet: it is wired when it appears (UI test 9 Dec:
     // Connected apps kept the "Tender search" title).
@@ -712,7 +719,7 @@ const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|do
           if (open) {
             if (document.title !== r.title) prevTitle = document.title;
             document.title = r.title;
-            if (location.pathname !== r.path) history.replaceState(null, "", r.path);
+            if (location.pathname !== r.path) { keepSearchAddress(); history.replaceState(null, "", r.path); }
           } else if (location.pathname === r.path) {
             // "View" on a saved item closes this panel and opens the result on top: stay on /history until nothing is open
             // (Re-test 4). The address is released by the settle() check below.
@@ -736,7 +743,7 @@ const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|do
       if (!anyOpen()) {
         try {
           if (/ · TenderFlow$/.test(document.title) && document.title !== searchPageTitle()) document.title = searchPageTitle();
-          if (SECTION_ROUTES.some((x) => x.path === location.pathname)) history.replaceState(null, "", "/");
+          if (SECTION_ROUTES.some((x) => x.path === location.pathname)) history.replaceState(null, "", homeAddress());
         } catch (_) { /* no history */ }
       }
       const r = SECTION_ROUTES.find((x) => location.pathname === x.path);
@@ -745,7 +752,7 @@ const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|do
       if (modal && !modal.classList.contains("hidden")) return;
       if (anyOpen()) return;
       try {
-        history.replaceState(null, "", "/");
+        history.replaceState(null, "", homeAddress());
         if (document.title === r.title) document.title = prevTitle || searchPageTitle();
       } catch (_) { /* no history */ }
     }

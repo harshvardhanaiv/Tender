@@ -49,7 +49,7 @@ test("live test 14 Dec: moving to another page is a new history entry, so Back r
   assert.equal(shell.historyMove("pipeline", "team", 1000, null, { ...o, restoring: true }), "replace", "Back itself adds nothing");
   assert.equal(shell.historyMove("", "pipeline", 1000, null, { ...o, ready: false }), "replace", "start-up routing adds nothing");
   assert.equal(shell.historyMove("", "nowhere", 1000, null, o), "replace");
-  const navs = new Set(shell.SECTIONS.map((s) => s[0]).concat("navSearch"));
+  const navs = new Set(shell.SECTIONS.map((s) => s[0]).concat("navSearch", "btnManageSavedSearches"));
   Object.values(shell.PATH_NAV).forEach((id) => assert.ok(navs.has(id), id));
 });
 console.log(`\n${passed} of ${passed + failed} passed`);

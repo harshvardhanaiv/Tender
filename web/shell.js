@@ -174,6 +174,7 @@
     planning: "btnPlanningLeads", funding: "btnFunding", aiv: "btnAivDashboard", growth: "btnGrowthStudio", answers: "btnAnswerBank",
     profiles: "btnDropdownCompanyProfiles", documents: "btnUserDocuments", history: "btnHistory", account: "btnProfile",
     connections: "btnConnectionsNav", integrations: "btnIntegrations", billing: "navBilling",
+    "saved-searches": "btnManageSavedSearches",   // a dialog over Tender search, not a sidebar page
   };
   const pageOf = (url) => {
     try { return (new URL(url, location.href).pathname.split("/")[1] || "").toLowerCase(); } catch (e) { return null; }
@@ -193,7 +194,10 @@
     if (document.documentElement.classList.contains("role-buyer")) return;   // the buyer workspace keeps its own addresses
     let ready = false, restoringUntil = 0, last = null;
     const settleMs = 600;
-    window.addEventListener("load", () => setTimeout(() => { ready = true; }, 1500));
+    // Start-up routing has settled 1.5 s after the page has loaded, or at the first click or key press, whichever comes first
+    const arm = () => setTimeout(() => { ready = true; }, 1500);
+    if (document.readyState === "complete") arm(); else window.addEventListener("load", arm);
+    ["pointerdown", "keydown"].forEach((t) => window.addEventListener(t, () => { ready = true; }, { capture: true, once: true }));
     const replace = history.replaceState.bind(history), push = history.pushState.bind(history);
     history.replaceState = function (state, title, url) {
       if (url == null) return replace(state, title, url);
@@ -213,7 +217,14 @@
       const page = pageOf(location.href);
       const navId = PATH_NAV[page];
       if (navId === undefined) return;
+      const saved = byId("savedSearchesModal");
+      if (navId !== "btnManageSavedSearches" && isOpen(saved) && typeof window.closeSavedSearchesModal === "function") window.closeSavedSearchesModal();
       if (navId === "navSearch") { closeAllExcept(null); return; }
+      if (navId === "btnManageSavedSearches") {
+        closeAllExcept(null);
+        if (!isOpen(saved)) byId(navId)?.click();
+        return;
+      }
       const entry = SECTIONS.find(([n]) => n === navId);
       if (entry && isOpen(byId(entry[1]))) { closeAllExcept(entry[1]); return; }
       const btn = byId(navId);
