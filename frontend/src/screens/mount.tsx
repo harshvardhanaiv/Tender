@@ -11,6 +11,7 @@ import { DocChips, UserDocs } from "./Documents";
 import { FundingChips, FundingDetail, FundingEmpty, FundingList, FundingPager } from "./Funding";
 import { CampaignsPane, ConnChips, PerformancePane, SignalsPane } from "./Growth";
 import { BuilderPane } from "./GrowthBuilder";
+import { CallsPane, InboxPane, ServicesCpv, ServicesList, SocialPane } from "./GrowthChannels";
 import { insideForeign } from "./foreign";
 import { HistoryList, RecentViews } from "./History";
 import { BuyerFeed, BuyerRadar, SupplierList } from "./Intelligence";
@@ -104,17 +105,30 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   gsConn: (p) => <ConnChips {...p} />,
   // a campaign is drawn afresh only when another one is opened; within one, only what changed is redrawn
   gsBuilder: (p) => <BuilderPane key={p.kind + ":" + (p.campaignId || "")} {...p} />,
+  // no fresh key: the boxes in these panes keep what the user typed while the pane is redrawn after each key (GrowthChannels.tsx)
+  gsSocial: (p) => <SocialPane {...p} />,
+  gsCalls: (p) => <CallsPane {...p} />,
+  gsInbox: (p) => <InboxPane {...p} />,
+  gsServicesList: (p) => <ServicesList {...p} />,
+  gsServicesCpv: (p) => <ServicesCpv {...p} />,
 };
 
-/** True if tooltips.js made this change (it moves a button's title into data-tip, and names an icon-only button),
+/** True if tooltips.js made this change (it moves a button's title into data-tip, names an icon-only button, and points
+ *  a control at the tip while it shows),
  *  responsive-fixes.js did (it names a control that has none), or the reader did by opening a <details> */
 function ignoredChange(r: MutationRecord): boolean {
   const t = r.target as Element;
   if (r.attributeName === "data-tip" || r.attributeName === "data-tip-auto") return true;
   if (r.attributeName === "title") return !t.hasAttribute("title");
   if (r.attributeName === "open" && t.tagName === "DETAILS") return true; // the reader opened or closed a <details>
+  // tooltips.js points the control under the pointer at its tip while the tip shows
+  if (r.attributeName === "aria-describedby") return r.oldValue === "tfTip" || t.getAttribute("aria-describedby") === "tfTip";
   // tooltips.js names an icon-only button from its tip, responsive-fixes.js any control that has no name
   return r.attributeName === "aria-label" && r.oldValue == null;
+}
+
+function isTextareaText(n: Node): boolean {
+  return n.nodeName === "TEXTAREA" || (n.nodeType === Node.TEXT_NODE && n.parentNode?.nodeName === "TEXTAREA");
 }
 
 /** True if the records change what React drew. Not counted: an attribute on el itself (aria-busy while loading), and
@@ -131,6 +145,9 @@ function changedInside(el: Element, records: MutationRecord[]): boolean {
   }
   return records.some((r) => {
     if (insideForeign(r.target)) return false; // the old code owns this element's insides (foreign.ts)
+    // A textarea's text is only its starting value, which React writes again on each draw (the same text, but a new
+    // text node); what the box shows is its value, which neither React nor the old code changes this way.
+    if (r.type !== "attributes" && isTextareaText(r.target)) return false;
     if (r.type !== "attributes" || !r.attributeName) return true;
     if (r.target === el || ignoredChange(r)) return false;
     return before.get(r.target)?.get(r.attributeName) !== (r.target as Element).getAttribute(r.attributeName);

@@ -18,11 +18,6 @@
     all: ["Nothing here yet", "Emails you send through Outreach appear here, with what became of each."],
   };
 
-  const stamp = (iso) => {
-    const d = V.fmtDate(iso);
-    return d ? esc(d) : "";
-  };
-
   // A mail link only for something that is plainly one address (nothing that could add a header or a second recipient).
   function mailtoHref(address, subject) {
     const a = String(address || "").trim();
@@ -34,20 +29,30 @@
   // The email accounts emails can go out from: the user's own account (set up in Connections) and the mailboxes Outreach reports.
   // Adding or changing the own account opens the Connections window on this page; Outreach's mailboxes belong to the user's
   // Outreach account and are only listed here. The card shows the list and the panel checks again when Connections is closed.
-  function accountsCard(info) {
+  /* Each part is a plain model (accountsModel, filterModel, detailModel, rowModel, inboxView) drawn by the *Html functions
+     here or by frontend/src/screens/GrowthChannels.tsx, which draws the same markup. Models hold plain text; only the
+     *Html functions escape. */
+  function accountsModel(info) {
     const i = info || {};
     const mine = Array.isArray(i.mail_accounts) ? i.mail_accounts : i.mail_account ? [i.mail_account] : [];
     const boxes = ((i.wallet && Array.isArray(i.wallet.mailboxes)) ? i.wallet.mailboxes : []).filter((b) => b && b.email);
-    const ownRows = mine.map((a) =>
-      `<li class="gs-in-acc__row"><span class="gs-in-acc__email">${esc(a.from_email)}</span> ${V.badge("Your email account", "accent")}${mine.length > 1 && a.is_default ? " " + V.badge("Default", "muted") : ""} ${a.verified ? V.badge("Can send", "good") : V.badge("Not checked yet", "warn")} <span class="gs-hint">${esc(a.sent_today || 0)} of ${esc(a.daily_cap)} sent in the last 24 hours</span></li>`).join("");
-    const rows = ownRows + boxes.map((b) => {
-      const ok = b.can_send !== false;
-      const status = b.status && !/^(ok|active|connected)$/i.test(String(b.status)) ? ` <span class="gs-hint">(${esc(String(b.status).replace(/_/g, " "))})</span>` : "";
-      return `<li class="gs-in-acc__row"><span class="gs-in-acc__email">${esc(b.email)}</span> ${V.badge("Outreach", "muted")} ${ok ? V.badge("Can send", "good") : V.badge("Cannot send yet", "warn")}${status}</li>`;
-    }).join("");
+    return {
+      own: mine.map((a) => ({ email: String(a.from_email == null ? "" : a.from_email), isDefault: mine.length > 1 && !!a.is_default, verified: !!a.verified,
+        sent: String(a.sent_today || 0), cap: a.daily_cap == null ? "" : String(a.daily_cap) })),
+      boxes: boxes.map((b) => ({ email: String(b.email), ok: b.can_send !== false,
+        status: b.status && !/^(ok|active|connected)$/i.test(String(b.status)) ? String(b.status).replace(/_/g, " ") : "" })),
+      mine: mine.length > 0,
+    };
+  }
+
+  function accountsHtml(c) {
+    const ownRows = c.own.map((a) =>
+      `<li class="gs-in-acc__row"><span class="gs-in-acc__email">${esc(a.email)}</span> ${V.badge("Your email account", "accent")}${a.isDefault ? " " + V.badge("Default", "muted") : ""} ${a.verified ? V.badge("Can send", "good") : V.badge("Not checked yet", "warn")} <span class="gs-hint">${esc(a.sent)} of ${esc(a.cap)} sent in the last 24 hours</span></li>`).join("");
+    const rows = ownRows + c.boxes.map((b) =>
+      `<li class="gs-in-acc__row"><span class="gs-in-acc__email">${esc(b.email)}</span> ${V.badge("Outreach", "muted")} ${b.ok ? V.badge("Can send", "good") : V.badge("Cannot send yet", "warn")}${b.status ? ` <span class="gs-hint">(${esc(b.status)})</span>` : ""}</li>`).join("");
     const have = !!rows;
-    const add = V.openConnections("mail", mine.length ? "Email account settings" : "＋ Add an email account", !have,
-      mine.length ? "Open Connections to add another email account, change one, send a test email or disconnect it." : "Open Connections on this page to add your own email account (Gmail, Outlook or any other provider).");
+    const add = V.openConnections("mail", c.mine ? "Email account settings" : "＋ Add an email account", !have,
+      c.mine ? "Open Connections to add another email account, change one, send a test email or disconnect it." : "Open Connections on this page to add your own email account (Gmail, Outlook or any other provider).");
     return (
       `<div class="gs-card gs-in-accounts"><div class="gs-in-accounts__head"><div class="gs-card__title">Email accounts</div>` +
       `<div class="gs-actions gs-actions--tight">${add}<button type="button" class="gs-btn gs-btn--sm" data-action="outreach-check" data-tip="Ask again which email accounts you have.">Refresh accounts</button></div></div>` +
@@ -58,83 +63,161 @@
     );
   }
 
-  function filterBar(m) {
-    const pills = FILTERS.map(([v, l]) => `<button type="button" class="gs-btn gs-btn--sm${m.filter === v ? " gs-btn--primary" : ""}" data-action="in-filter" data-filter="${v}" aria-pressed="${m.filter === v}">${esc(l)}</button>`).join("");
+  function accountsCard(info) {
+    return accountsHtml(accountsModel(info));
+  }
+
+  function filterModel(m) {
+    return { filter: m.filter, q: String(m.q || ""), loading: !!m.loading };
+  }
+
+  function filterHtml(f) {
+    const pills = FILTERS.map(([v, l]) => `<button type="button" class="gs-btn gs-btn--sm${f.filter === v ? " gs-btn--primary" : ""}" data-action="in-filter" data-filter="${v}" aria-pressed="${f.filter === v}">${esc(l)}</button>`).join("");
     return (
       `<div class="gs-toolbar gs-in-toolbar"><div class="gs-actions gs-in-pills">${pills}</div>` +
-      `<label class="gs-inline">Search <input type="search" class="gs-input gs-input--sm" data-field="in-q" maxlength="100" value="${esc(m.q || "")}" placeholder="address or subject"></label>` +
+      `<label class="gs-inline">Search <input type="search" class="gs-input gs-input--sm" data-field="in-q" maxlength="100" value="${esc(f.q)}" placeholder="address or subject"></label>` +
       `<button type="button" class="gs-btn gs-btn--sm" data-action="in-search">Search</button>` +
-      `<button type="button" class="gs-btn gs-btn--sm" data-action="in-refresh"${m.loading ? " disabled" : ""}>${m.loading ? "Checking…" : "Refresh"}</button></div>`
+      `<button type="button" class="gs-btn gs-btn--sm" data-action="in-refresh"${f.loading ? " disabled" : ""}>${f.loading ? "Checking…" : "Refresh"}</button></div>`
     );
   }
 
-  function detailHtml(d) {
-    if (!d) return `<div class="gs-in-detail">${V.loading("Opening…")}</div>`;
-    if (d.error) return `<div class="gs-in-detail">${V.note(esc(d.error), "bad")}</div>`;
+  function filterBar(m) {
+    return filterHtml(filterModel(m));
+  }
+
+  // d: the message as the server gave it, null while it loads, or {error}
+  function detailModel(d) {
+    if (!d) return { kind: "loading" };
+    if (d.error) return { kind: "error", message: String(d.error) };
     const msg = d.message || {};
-    const replies = (msg.replies || []).map((r) =>
-      `<div class="gs-in-reply"><div class="gs-hint">${r.from ? `<strong>${esc(r.from)}</strong>` : "Reply"}${r.at ? " · " + stamp(r.at) : ""}${r.subject ? " · " + esc(r.subject) : ""}</div>` +
-      (r.text ? `<p class="gs-ch-caption">${esc(r.text)}</p>` : `<p class="gs-hint">The reply has no text.</p>`) + `</div>`).join("");
-    const href = mailtoHref(d.reply_to, msg.subject);
-    const canMark = d.target_id && d.campaign && d.campaign.id;
+    const replies = (msg.replies || []).map((r) => ({ from: r.from ? String(r.from) : "", at: r.at ? V.fmtDate(r.at) || "" : null, subject: r.subject ? String(r.subject) : "", text: r.text ? String(r.text) : "" }));
+    const canMark = !!(d.target_id && d.campaign && d.campaign.id);
     const status = String(d.target_status || "");
+    return {
+      kind: "message",
+      optOut: d.opt_out_hint ? String(d.buyer || "this buyer") : null,
+      replies,
+      replyPending: !replies.length && msg.status === "replied",
+      bounce: msg.bounce_reason ? String(msg.bounce_reason) : "",
+      noReply: !replies.length && msg.status !== "replied" && !msg.bounce_reason,
+      original: msg.original ? String(msg.original) : "",
+      href: mailtoHref(d.reply_to, msg.subject) || "",
+      target: canMark ? String(d.target_id) : "",
+      campaign: canMark ? String(d.campaign.id) : "",
+      meeting: canMark && (status === "sent" || status === "replied"),
+      optOutButton: canMark && status !== "opted_out",
+      optedOut: status === "opted_out",
+      id: msg.id ? String(msg.id) : "",
+    };
+  }
+
+  function detailViewHtml(v) {
+    if (v.kind === "loading") return `<div class="gs-in-detail">${V.loading("Opening…")}</div>`;
+    if (v.kind === "error") return `<div class="gs-in-detail">${V.note(esc(v.message), "bad")}</div>`;
+    const replies = v.replies.map((r) =>
+      `<div class="gs-in-reply"><div class="gs-hint">${r.from ? `<strong>${esc(r.from)}</strong>` : "Reply"}${r.at != null ? " · " + esc(r.at) : ""}${r.subject ? " · " + esc(r.subject) : ""}</div>` +
+      (r.text ? `<p class="gs-ch-caption">${esc(r.text)}</p>` : `<p class="gs-hint">The reply has no text.</p>`) + `</div>`).join("");
     return (
       `<div class="gs-in-detail">` +
-      (d.opt_out_hint ? V.note(`This reply looks like a request to stop. Add ${esc(d.buyer || "this buyer")} to your do-not-contact list so they are not emailed again.`, "warn") : "") +
-      (replies || (msg.status === "replied" ? `<p class="gs-hint">Outreach has marked this as replied but has not given the reply text yet. Press Refresh in a moment.</p>` : "")) +
-      (msg.bounce_reason ? V.note(`Bounced: ${esc(msg.bounce_reason)}`, "bad") : "") +
-      (!replies && msg.status !== "replied" && !msg.bounce_reason ? `<p class="gs-hint">No reply yet.</p>` : "") +
-      (msg.original ? `<details class="gs-notes"><summary>The email you sent</summary><p class="gs-ch-caption">${esc(msg.original)}</p></details>` : "") +
+      (v.optOut != null ? V.note(`This reply looks like a request to stop. Add ${esc(v.optOut)} to your do-not-contact list so they are not emailed again.`, "warn") : "") +
+      (replies || (v.replyPending ? `<p class="gs-hint">Outreach has marked this as replied but has not given the reply text yet. Press Refresh in a moment.</p>` : "")) +
+      (v.bounce ? V.note(`Bounced: ${esc(v.bounce)}`, "bad") : "") +
+      (v.noReply ? `<p class="gs-hint">No reply yet.</p>` : "") +
+      (v.original ? `<details class="gs-notes"><summary>The email you sent</summary><p class="gs-ch-caption">${esc(v.original)}</p></details>` : "") +
       `<div class="gs-actions">` +
-      (href ? `<a class="gs-btn gs-btn--primary gs-btn--sm" href="${esc(href)}">Reply by email</a>` : "") +
-      (canMark && (status === "sent" || status === "replied") ? `<button type="button" class="gs-btn gs-btn--sm" data-action="in-meeting" data-target="${esc(d.target_id)}" data-campaign="${esc(d.campaign.id)}">Meeting booked</button>` : "") +
-      (canMark && status !== "opted_out" ? `<button type="button" class="gs-btn gs-btn--sm" data-action="in-optout" data-target="${esc(d.target_id)}" data-campaign="${esc(d.campaign.id)}">Add to do-not-contact</button>` : "") +
-      (status === "opted_out" ? V.badge("On your do-not-contact list", "muted") : "") +
-      (msg.id ? `<button type="button" class="gs-btn gs-btn--sm gs-btn--danger" data-action="in-delete" data-id="${esc(msg.id)}">Delete</button>` : "") +
+      (v.href ? `<a class="gs-btn gs-btn--primary gs-btn--sm" href="${esc(v.href)}">Reply by email</a>` : "") +
+      (v.meeting ? `<button type="button" class="gs-btn gs-btn--sm" data-action="in-meeting" data-target="${esc(v.target)}" data-campaign="${esc(v.campaign)}">Meeting booked</button>` : "") +
+      (v.optOutButton ? `<button type="button" class="gs-btn gs-btn--sm" data-action="in-optout" data-target="${esc(v.target)}" data-campaign="${esc(v.campaign)}">Add to do-not-contact</button>` : "") +
+      (v.optedOut ? V.badge("On your do-not-contact list", "muted") : "") +
+      (v.id ? `<button type="button" class="gs-btn gs-btn--sm gs-btn--danger" data-action="in-delete" data-id="${esc(v.id)}">Delete</button>` : "") +
       `</div></div>`
     );
   }
 
-  function rowHtml(m, open) {
+  function detailHtml(d) {
+    return detailViewHtml(detailModel(d));
+  }
+
+  // open: false (closed), true (opening) or the message
+  function rowModel(m, open) {
     const st = STATUS[m.status] || [String(m.status || "unknown").replace(/_/g, " "), "muted"];
-    const who = m.buyer || m.to || "Unknown";
-    const when = stamp(m.replied_at || m.sent_at);
+    return {
+      id: String(m.id == null ? "" : m.id), unread: !!m.unread, who: String(m.buyer || m.to || "Unknown"), to: m.buyer && m.to ? String(m.to) : "",
+      subject: String(m.subject || "(no subject)"), campaign: m.campaign_name ? String(m.campaign_name) : "",
+      status: { text: st[0], tone: st[1] }, when: V.fmtDate(m.replied_at || m.sent_at) || "",
+      open: !!open, detail: open ? detailModel(open === true ? null : open) : null,
+    };
+  }
+
+  function rowViewHtml(r) {
     return (
-      `<li class="gs-in-item${m.unread ? " is-unread" : ""}" data-message="${esc(m.id)}">` +
+      `<li class="gs-in-item${r.unread ? " is-unread" : ""}" data-message="${esc(r.id)}">` +
       `<div class="gs-in-line">` +
-      `<button type="button" class="gs-in-row" data-action="in-open" data-id="${esc(m.id)}" aria-expanded="${open ? "true" : "false"}">` +
-      `<span class="gs-in-dot" aria-hidden="true"></span><span class="gs-in-who"><strong>${esc(who)}</strong>${m.buyer && m.to ? ` <span class="gs-hint">${esc(m.to)}</span>` : ""}</span>` +
-      `<span class="gs-in-subject">${esc(m.subject || "(no subject)")}${m.campaign_name ? ` <span class="gs-hint">· ${esc(m.campaign_name)}</span>` : ""}</span>` +
-      `<span class="gs-in-meta">${V.badge(esc(st[0]), st[1])}${m.unread ? " " + V.badge("New", "accent") : ""} <span class="gs-hint">${when}</span></span></button>` +
-      `<button type="button" class="gs-in-del" data-action="in-delete" data-id="${esc(m.id)}" aria-label="Delete this email from your inbox" title="Delete">Delete</button></div>` +
-      (open ? detailHtml(open === true ? null : open) : "") +
+      `<button type="button" class="gs-in-row" data-action="in-open" data-id="${esc(r.id)}" aria-expanded="${r.open ? "true" : "false"}">` +
+      `<span class="gs-in-dot" aria-hidden="true"></span><span class="gs-in-who"><strong>${esc(r.who)}</strong>${r.to ? ` <span class="gs-hint">${esc(r.to)}</span>` : ""}</span>` +
+      `<span class="gs-in-subject">${esc(r.subject)}${r.campaign ? ` <span class="gs-hint">· ${esc(r.campaign)}</span>` : ""}</span>` +
+      `<span class="gs-in-meta">${V.badge(esc(r.status.text), r.status.tone)}${r.unread ? " " + V.badge("New", "accent") : ""} <span class="gs-hint">${esc(r.when)}</span></span></button>` +
+      `<button type="button" class="gs-in-del" data-action="in-delete" data-id="${esc(r.id)}" aria-label="Delete this email from your inbox" title="Delete">Delete</button></div>` +
+      (r.detail ? detailViewHtml(r.detail) : "") +
       `</li>`
     );
   }
 
-  function inboxPane(m) {
-    if (!m || m.status === "idle" || (m.status === "loading" && !m.info)) return V.loading("Checking Outreach…");
+  function rowHtml(m, open) {
+    return rowViewHtml(rowModel(m, open));
+  }
+
+  function inboxView(m) {
+    if (!m || m.status === "idle" || (m.status === "loading" && !m.info)) return { kind: "loading" };
     const info = m.info || {};
-    const notice = V.channelConnectNotice("mail", m);
-    if (!info.ready) return notice + V.note(esc(info.problem || m.error || "Outreach is not available."), "bad") + (notice ? "" : accountsCard(info)) + V.outreachConnectBox(info, { mail: false });
+    const notice = V.channelNoticeModel("mail", m);
+    if (!info.ready) {
+      return { kind: "off", notice, problem: String(info.problem || m.error || "Outreach is not available."), accounts: notice ? null : accountsModel(info), box: V.connectBoxModel(info, { mail: false }) };
+    }
     const items = m.items || [];
     let list;
-    if (m.loading && !items.length) list = V.loading("Reading your emails from Outreach…");
-    else if (m.error && !items.length) list = V.errorBox(m.error, "in-refresh");
-    else if (!items.length) list = V.empty(EMPTY[m.filter][0], esc(EMPTY[m.filter][1]));
-    else list = `<ul class="gs-in-list">${items.map((x) => rowHtml(x, m.openId === x.id ? (m.details || {})[x.id] || true : false)).join("")}</ul>`;
+    if (m.loading && !items.length) list = { kind: "loading" };
+    else if (m.error && !items.length) list = { kind: "error", message: String(m.error) };
+    else if (!items.length) list = { kind: "empty", title: EMPTY[m.filter][0], text: EMPTY[m.filter][1] };
+    else list = { kind: "items", rows: items.map((x) => rowModel(x, m.openId === x.id ? (m.details || {})[x.id] || true : false)) };
+    const marked = m.marked && m.marked.length ? m.marked.map(String) : [];
+    return {
+      kind: "ok",
+      accounts: accountsModel(info),
+      bar: filterModel(m),
+      marked: marked.length ? `${marked.join(", ")} replied. ${marked.length === 1 ? "That buyer is" : "Those buyers are"} now marked as replied in ${marked.length === 1 ? "its" : "their"} campaign.` : "",
+      list,
+      error: m.error && items.length ? String(m.error) : "",
+      more: m.nextCursor ? { busy: !!m.loadingMore } : null,
+    };
+  }
+
+  function inboxPaneHtml(v) {
+    if (v.kind === "loading") return V.loading("Checking Outreach…");
+    if (v.kind === "off") return V.channelNoticeHtml(v.notice) + V.note(esc(v.problem), "bad") + (v.accounts ? accountsHtml(v.accounts) : "") + V.connectBoxHtml(v.box);
+    const l = v.list;
+    const list = l.kind === "loading" ? V.loading("Reading your emails from Outreach…")
+      : l.kind === "error" ? V.errorBox(l.message, "in-refresh")
+      : l.kind === "empty" ? V.empty(l.title, esc(l.text))
+      : `<ul class="gs-in-list">${l.rows.map(rowViewHtml).join("")}</ul>`;
     return (
-      accountsCard(info) +
-      filterBar(m) +
-      (m.marked && m.marked.length ? V.note(`${esc(m.marked.join(", "))} replied. ${m.marked.length === 1 ? "That buyer is" : "Those buyers are"} now marked as replied in ${m.marked.length === 1 ? "its" : "their"} campaign.`, "info") : "") +
+      accountsHtml(v.accounts) +
+      filterHtml(v.bar) +
+      (v.marked ? V.note(esc(v.marked), "info") : "") +
       list +
-      (m.error && items.length ? `<p class="gs-hint gs-hint--warn">${esc(m.error)}</p>` : "") +
-      (m.nextCursor ? `<div class="gs-actions"><button type="button" class="gs-btn gs-btn--sm" data-action="in-more"${m.loadingMore ? " disabled" : ""}>${m.loadingMore ? "Loading…" : "Look further back"}</button></div>` : "") +
+      (v.error ? `<p class="gs-hint gs-hint--warn">${esc(v.error)}</p>` : "") +
+      (v.more ? `<div class="gs-actions"><button type="button" class="gs-btn gs-btn--sm" data-action="in-more"${v.more.busy ? " disabled" : ""}>${v.more.busy ? "Loading…" : "Look further back"}</button></div>` : "") +
       `<p class="gs-hint">Shows the emails you sent through Outreach and the replies to them. Outreach holds the full conversation; answer from your own mail program with Reply by email. Delete removes an email from this list only: Outreach keeps its own record and the email stays sent.</p>`
     );
   }
 
-  const api = { FILTERS, mailtoHref, accountsCard, filterBar, detailHtml, rowHtml, inboxPane };
+  function inboxPane(m) {
+    return inboxPaneHtml(inboxView(m));
+  }
+
+  const api = { FILTERS, mailtoHref, accountsCard, filterBar, detailHtml, rowHtml, inboxPane,
+    // models and the views that draw them (frontend/src/screens/GrowthChannels.tsx draws the same markup from the same models)
+    accountsModel, accountsHtml, filterModel, filterHtml, detailModel, detailViewHtml, rowModel, rowViewHtml, inboxView, inboxPaneHtml };
   root.GrowthInbox = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 
@@ -181,7 +264,11 @@
     const active = document.activeElement;
     const field = active && pane.contains(active) ? active.getAttribute("data-field") : null;
     const caret = field && active.selectionStart != null ? [active.selectionStart, active.selectionEnd] : null;
-    pane.innerHTML = inboxPane(model);
+    // React draws the pane in the built app (window.TFDraw) and keeps the search box as it is; otherwise the HTML here,
+    // after which the box with the focus is found again and the caret put back
+    const v = inboxView(model);
+    if (root.TFDraw && root.TFDraw("gsInbox", pane, v)) { updateTabCount(); return; }
+    pane.innerHTML = inboxPaneHtml(v);
     if (field) {
       const again = pane.querySelector(`[data-field="${field}"]`);
       if (again) {
@@ -341,6 +428,8 @@
     }
   };
   api.close = function () { model.open = false; };
+  // React's file has arrived: draw the pane with it
+  root.addEventListener("tf:react-screens", () => { if (model.opened) render(); });
   // The Connections window was closed after a change: ask again now if this tab is showing, else the next time it is shown
   document.addEventListener("connections:changed", () => {
     if (!model.opened) return;

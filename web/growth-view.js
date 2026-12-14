@@ -862,35 +862,46 @@
 
   // The same box for the Social, Calls and Inbox tabs (kind "social" | "calls" | "mail"). Shown while that channel cannot be used.
   // Outreach not connected: a connect button; connected but no number / social account yet: the Connections button.
-  function channelConnectNotice(kind, o) {
-    if (kind === "mail") return emailConnectNotice(o);
+  // The model: null (nothing to show), {mail: true} (the email box above) or {title, text, ready}.
+  function channelNoticeModel(kind, o) {
+    if (kind === "mail") return emailConnectShown(o) ? { mail: true } : null;
     const info = o && o.info;
-    if (!info || (o.status !== "ok" && o.status !== "error")) return "";
+    if (!info || (o.status !== "ok" && o.status !== "error")) return null;
     const w = info.wallet || {};
     let title, text;
     if (kind === "calls") {
       const phones = w.phone_status && Number.isFinite(w.phone_status.active) ? w.phone_status.active : Number(w.phone_numbers) || 0;
-      if (info.ready && phones > 0) return "";
+      if (info.ready && phones > 0) return null;
       title = "Calls are not connected";
       text = info.ready
         ? "Your Outreach account has no phone number yet, so the AI has no line to call from. Phone numbers belong to the Outreach account: once it has one, open Connections and press Refresh."
         : "Outreach is not connected, so no calls can be made. Connect Outreach, then add a phone number to it. The window opens on this page.";
     } else {
       const nets = (Array.isArray(w.social_channels) ? w.social_channels : []).filter(Boolean);
-      if (info.ready && nets.length) return "";
+      if (info.ready && nets.length) return null;
       title = "Social is not connected";
       text = info.ready
         ? "No social account is connected yet, so posts cannot be published. Open Connections to connect LinkedIn, Facebook, Instagram, X or Threads."
         : "Outreach is not connected, so nothing can be posted. Connect Outreach, then connect your social accounts. The window opens on this page.";
     }
+    return { title, text, ready: !!info.ready };
+  }
+
+  function channelNoticeHtml(n) {
+    if (!n) return "";
+    if (n.mail) return emailConnectHtml();
     return (
-      `<section class="gs-card gs-conn-card" aria-label="${esc(title)}"><div class="gs-conn-card__txt"><div class="gs-card__title">${esc(title)}</div>` +
-      `<p class="gs-hint gs-hint--warn">${esc(text)}</p></div>` +
-      `<div class="gs-actions gs-actions--tight">${info.ready
+      `<section class="gs-card gs-conn-card" aria-label="${esc(n.title)}"><div class="gs-conn-card__txt"><div class="gs-card__title">${esc(n.title)}</div>` +
+      `<p class="gs-hint gs-hint--warn">${esc(n.text)}</p></div>` +
+      `<div class="gs-actions gs-actions--tight">${n.ready
         ? openConnections("outreach", "Open Connections", true, "Open Connections on this page to connect it.")
         : openConnections("outreach", "Connect Outreach", true, "Sign in to Outreach, or create an account, in a window on this page.")}` +
       `<button type="button" class="gs-btn gs-btn--sm" data-action="outreach-check" data-tip="Ask again what is connected.">Refresh accounts</button></div></section>`
     );
+  }
+
+  function channelConnectNotice(kind, o) {
+    return channelNoticeHtml(channelNoticeModel(kind, o));
   }
 
   // The chips to the right of the Growth Studio tabs: what is connected (and to what) and what is not. Each opens Connections.
@@ -1519,6 +1530,7 @@
     // models and the views that draw them (frontend/src/screens/Growth.tsx draws the same markup from the same models)
     signalsView, signalsPaneHtml, selectionModel, selectionHtml, campaignsView, campaignsPaneHtml, performanceView, performancePaneHtml, connView, connHtml,
     builderView, builderPaneHtml, previewModel, previewViewHtml, warningsModel, warningsListHtml,
+    channelNoticeModel, channelNoticeHtml, connectBoxModel, connectBoxHtml,
   };
   root.GrowthView = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

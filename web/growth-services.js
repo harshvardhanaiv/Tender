@@ -49,6 +49,39 @@
     return ids.length >= max ? ids : ids.concat(id);
   }
 
+  // The two lists in the picker, as plain models (frontend/src/screens/GrowthChannels.tsx draws the same markup from them).
+  // groups: the services that match what was typed, each with whether it is ticked; cpv: what the contracts data offers.
+  function listModel(ids, items, query) {
+    return grouped(items, query).map((g) => ({
+      group: g.group,
+      items: g.items.map((it) => ({ id: String(it.id), label: String(it.label == null ? "" : it.label), hint: String(it.hint == null ? "" : it.hint), on: ids.includes(it.id),
+        mine: !!it.mine, waiting: !!it.mine && it.visibility === "suggested" })),
+    }));
+  }
+
+  function listHtml(groups) {
+    return groups.length
+      ? groups.map((g) => `<div class="gs-svc__group"><div class="gs-svc__ghead">${esc(g.group)}</div>` + g.items.map((it) =>
+        `<label class="gs-svc__row" title="${esc(it.hint)}"><input type="checkbox" data-svc="${esc(it.id)}"${it.on ? " checked" : ""}> <span>${esc(it.label)}</span>` +
+        (it.mine ? `<button type="button" class="gs-svc__del" data-del="${esc(it.id)}" aria-label="Remove ${esc(it.label)}" title="Remove this service">×</button>` : "") +
+        (it.waiting ? '<em class="gs-svc__tag">awaiting approval</em>' : "") + `</label>`).join("") + "</div>").join("")
+      : '<div class="gs-hint">No service matches. Try the CPV search below or add your own.</div>';
+  }
+
+  // null: nothing typed yet (under 3 characters); else the rows found, possibly none
+  function cpvModel(query, rows) {
+    if (String(query || "").trim().length < 3) return null;
+    return (rows || []).map((r) => ({ label: String(r.label == null ? "" : r.label), cpv: String(r.cpv == null ? "" : r.cpv), awards: Number(r.awards).toLocaleString() }));
+  }
+
+  function cpvHtml(rows) {
+    if (!rows) return "";
+    return rows.length
+      ? '<div class="gs-svc__ghead">From the contracts data (any CPV branch)</div>' + rows.map((r) =>
+        `<div class="gs-svc__row"><span>${esc(r.label)} <em class="gs-svc__tag">CPV ${esc(r.cpv)} · ${r.awards} awards</em></span><button type="button" class="gs-btn gs-btn--ghost gs-btn--sm" data-addcpv="${esc(r.cpv)}" data-name="${esc(r.label)}">Add</button></div>`).join("")
+      : '<div class="gs-hint">No CPV description matches those words.</div>';
+  }
+
   // ── the widget ────────────────────────────────────────────────────────────────────────────
   function init(ctx) {
     const $ = (id) => document.getElementById(id);
@@ -64,20 +97,14 @@
       const customActive = Boolean(ctx.filters().cpv || ctx.filters().q);
       $("gsServicesText").textContent = customActive && !ids.length ? "Custom category" : summary(ids, items());
       btn.classList.toggle("is-set", ids.length > 0 || customActive);
-      const list = grouped(items(), st.query);
-      $("gsServicesList").innerHTML = list.length
-        ? list.map((g) => `<div class="gs-svc__group"><div class="gs-svc__ghead">${esc(g.group)}</div>` + g.items.map((it) =>
-          `<label class="gs-svc__row" title="${esc(it.hint)}"><input type="checkbox" data-svc="${esc(it.id)}"${ids.includes(it.id) ? " checked" : ""}> <span>${esc(it.label)}</span>` +
-          (it.mine ? `<button type="button" class="gs-svc__del" data-del="${esc(it.id)}" aria-label="Remove ${esc(it.label)}" title="Remove this service">×</button>` : "") +
-          (it.mine && it.visibility === "suggested" ? '<em class="gs-svc__tag">awaiting approval</em>' : "") + `</label>`).join("") + "</div>").join("")
-        : '<div class="gs-hint">No service matches. Try the CPV search below or add your own.</div>';
-      $("gsServicesCpv").innerHTML = st.query.trim().length >= 3
-        ? (st.cpv.length
-          ? '<div class="gs-svc__ghead">From the contracts data (any CPV branch)</div>' + st.cpv.map((r) =>
-            `<div class="gs-svc__row"><span>${esc(r.label)} <em class="gs-svc__tag">CPV ${esc(r.cpv)} · ${Number(r.awards).toLocaleString()} awards</em></span><button type="button" class="gs-btn gs-btn--ghost gs-btn--sm" data-addcpv="${esc(r.cpv)}" data-name="${esc(r.label)}">Add</button></div>`).join("")
-          : '<div class="gs-hint">No CPV description matches those words.</div>')
-        : "";
+      paint("gsServicesList", $("gsServicesList"), { groups: listModel(ids, items(), st.query) }, (v) => listHtml(v.groups));
+      paint("gsServicesCpv", $("gsServicesCpv"), { rows: cpvModel(st.query, st.cpv) }, (v) => cpvHtml(v.rows));
       $("gsServicesCount").textContent = ids.length ? `${ids.length} of ${max()} selected` : "";
+    }
+
+    // React draws the lists in the built app (window.TFDraw); otherwise the HTML here
+    function paint(name, el, model, html) {
+      if (!(root.TFDraw && root.TFDraw(name, el, model))) el.innerHTML = html(model);
     }
 
     function pick(ids) { ctx.setPreset(presetOf(ids)); render(); }
@@ -154,11 +181,12 @@
     }
     $("gsServicesSave").addEventListener("click", saveService);
     formEl.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); saveService(); } });
+    root.addEventListener("tf:react-screens", render); // React's file has arrived: draw the lists with it
     loadServices();
     return { render, close };
   }
 
-  const api = { idsOf, presetOf, catalogue, grouped, summary, toggle, init };
+  const api = { idsOf, presetOf, catalogue, grouped, summary, toggle, listModel, listHtml, cpvModel, cpvHtml, init };
   root.GrowthServices = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);
