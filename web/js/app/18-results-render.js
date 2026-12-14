@@ -538,7 +538,9 @@ async function loadDetails(row) {
   if (btnTab) { btnTab.href = "#"; btnTab.classList.add("hidden"); }
 
   setDetailsPanelVisible(true);
-  showDetailsPanel(DETAILS_LOADING);
+  // Live test 14 Dec: the panel stayed on a spinner for 24 s. What the results row already says (title, buyer, dates,
+  // summary) shows at once, with a line saying the full notice is on its way; the full notice replaces it when it arrives.
+  showDetailsPanel(row && row.title ? { ...detailsPanelModel(row, {}), fetching: true } : DETAILS_LOADING);
   const btnA = $("btnAnalyse");
   if (btnA) btnA.disabled = true;
   const btnS = $("btnSummary");
@@ -792,6 +794,7 @@ function detailsLoadingHtml() {
 function detailsPanelHtml(m) {
   if (m.loading) return detailsLoadingHtml();
   return (m.hero ? detailsHeroViewHtml(m.hero) : "")
+    + (m.fetching ? `<div class="detail-loading detail-loading--inline"><div class="detail-loading__spinner"></div><div class="detail-loading__text">Fetching the full notice…</div></div>` : "")
     + (m.deadline ? deadlineBannerViewHtml(m.deadline) : "")
     + (m.fit ? fitPanelViewHtml(m.fit) : "")
     + (m.track ? trackPanelViewHtml(m.track) : "")

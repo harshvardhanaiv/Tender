@@ -121,6 +121,7 @@
 @keyframes spin { to { transform: rotate(360deg); } }
 .detail-loading__text { font-style: italic; }
 .detail-skel { padding-top: 16px; }
+.detail-loading--inline { padding: 6px 0 10px; }
 
 /* ── Empty state ────────────────────────────────────────────────────────── */
 .empty-state {

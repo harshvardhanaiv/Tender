@@ -14,6 +14,7 @@ import io
 import json
 import logging
 import re
+import copy
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import smtplib
@@ -2855,6 +2856,7 @@ def _get_tender_details_dict(source: str, resource_id: str, bypass_cache: bool =
       cached_detail = _detail_from_cached_row(cached_row, resource_id)
       cached_detail["source"] = source
       cached_detail["source_label"] = cfg["label"]
+      cached_detail["_from_stored_row"] = True   # the portal's own answer is not this: the details cache skips it
 
     if cfg["type"] == "etenders":
         detail_url = (
@@ -2946,7 +2948,7 @@ def _get_tender_details_dict(source: str, resource_id: str, bypass_cache: bool =
         detail["source_label"] = cfg["label"]
         if cached_detail:
             for k, v in cached_detail.items():
-                if v and not detail.get(k):
+                if v and not detail.get(k) and k != "_from_stored_row":
                     detail[k] = v
         return detail
 
@@ -2999,7 +3001,7 @@ def _get_tender_details_dict(source: str, resource_id: str, bypass_cache: bool =
         detail["source_label"] = cfg["label"]
         if cached_detail:
             for k, v in cached_detail.items():
-                if v and not detail.get(k):
+                if v and not detail.get(k) and k != "_from_stored_row":
                     detail[k] = v
         return detail
 
@@ -3011,7 +3013,7 @@ def _get_tender_details_dict(source: str, resource_id: str, bypass_cache: bool =
             detail["source_label"] = cfg["label"]
             if cached_detail:
                 for k, v in cached_detail.items():
-                    if v and not detail.get(k):
+                    if v and not detail.get(k) and k != "_from_stored_row":
                         detail[k] = v
             return detail
         if cached_detail:
@@ -3174,8 +3176,37 @@ def _is_invalid_tender_row(row: dict, query: str = "") -> bool:
     return False
 
 
+# The details panel's answers, kept 15 minutes: reopening a notice, or the Summary and bid views asking for it again,
+# no longer goes back to the portal. Only a real answer is kept, never a stand-in from a portal that did not answer.
+_DETAIL_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
+_DETAIL_CACHE_LOCK = threading.Lock()
+_DETAIL_CACHE_SECONDS = 15 * 60
+_DETAIL_CACHE_MAX = 2000
+
+
+def _interactive_details(source: str, resource_id: str, bypass_cache: bool = False) -> dict:
+    """_get_tender_details_dict for someone waiting on the page (live test 14 Dec: 24 s for one Find a Tender notice)."""
+    key = (str(source), str(resource_id))
+    now = time.time()
+    if not bypass_cache:
+        with _DETAIL_CACHE_LOCK:
+            hit = _DETAIL_CACHE.get(key)
+        if hit and now - hit[0] < _DETAIL_CACHE_SECONDS:
+            return copy.deepcopy(hit[1])
+    from etenders_scraper.sources.find_tender import interactive
+    with interactive():
+        res = _get_tender_details_dict(source, resource_id, bypass_cache=bypass_cache)
+    if isinstance(res, dict) and "error" not in res and not res.get("_stub") and not res.get("_from_stored_row"):
+        with _DETAIL_CACHE_LOCK:
+            if len(_DETAIL_CACHE) >= _DETAIL_CACHE_MAX:
+                for k in sorted(_DETAIL_CACHE, key=lambda k: _DETAIL_CACHE[k][0])[: _DETAIL_CACHE_MAX // 4]:
+                    _DETAIL_CACHE.pop(k, None)
+            _DETAIL_CACHE[key] = (now, copy.deepcopy(res))
+    return res
+
+
 def _tender_detail_json(source: str, resource_id: str, bypass_cache: bool = False):
-    res = _get_tender_details_dict(source, resource_id, bypass_cache=bypass_cache)
+    res = _interactive_details(source, resource_id, bypass_cache=bypass_cache)
     if "error" in res:
         return jsonify(res), 404
     _check_and_mark_portal_error_page(res)

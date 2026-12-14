@@ -85,9 +85,55 @@ def recently_rate_limited(window: float = 120.0) -> bool:
     return time.monotonic() - _last_429 <= window
 
 
+# Live test 14 Dec: a details panel took 24 s. Every request from this server waits its turn in one queue spaced a second
+# or more apart, so a notice someone is looking at waited behind a search's page crawl and background title lookups. A
+# request made while someone waits (interactive()) skips that queue, keeping only its own 1 s spacing and a short pause
+# after a recent 429, and gives up sooner (one retry, 10 s timeout) so the page falls back to the row it already has.
+_interactive = threading.local()
+_priority_next = 0.0
+_PRIORITY_GAP_SEC = 1.0
+_INTERACTIVE_TIMEOUT = 10
+_INTERACTIVE_RETRIES = 1
+_INTERACTIVE_429_WAIT = 4.0
+
+
+class interactive:
+    """with interactive(): ... -- Find a Tender requests in this thread are for someone waiting on a page."""
+
+    def __enter__(self):
+        self._before = getattr(_interactive, "on", False)
+        _interactive.on = True
+        return self
+
+    def __exit__(self, *exc):
+        _interactive.on = self._before
+        return False
+
+
+def _is_interactive() -> bool:
+    return bool(getattr(_interactive, "on", False))
+
+
+def _priority_wait() -> float:
+    """The wait for a request someone is waiting on: its own 1 s spacing, plus up to 2 s just after a 429."""
+    global _priority_next
+    with _throttle_lock:
+        now = time.monotonic()
+        wait = max(0.0, _priority_next - now)
+        if now - _last_429 < 5.0:
+            wait = max(wait, 2.0)
+        _priority_next = now + wait + _PRIORITY_GAP_SEC
+    return wait
+
+
 def _throttle() -> None:
     """Space requests at least _MIN_GAP_SEC apart across every thread (without sleeping under the lock)."""
     global _next_slot
+    if _is_interactive():
+        wait = _priority_wait()
+        if wait > 0:
+            _sleep(wait)
+        return
     with _throttle_lock:
         now = time.monotonic()
         wait = max(0.0, _next_slot - now)
@@ -122,6 +168,9 @@ def _note_response(status: int) -> None:
 def _request(session: requests.Session, method: str, url: str, *, retries: int = 4, timeout: int = 20, **kwargs: Any) -> requests.Response:
     """One throttled request; 429/503 and network errors are retried a few times, waiting out Retry-After."""
     last: requests.Response | None = None
+    quick = _is_interactive()
+    if quick:
+        retries, timeout = min(retries, _INTERACTIVE_RETRIES), min(timeout, _INTERACTIVE_TIMEOUT)
     for attempt in range(retries + 1):
         _throttle()
         try:
@@ -134,7 +183,7 @@ def _request(session: requests.Session, method: str, url: str, *, retries: int =
         _note_response(resp.status_code)
         if resp.status_code in (429, 503) and attempt < retries:
             last = resp
-            _sleep(min(30.0, _retry_after(resp) or 3.0 * (attempt + 1)))
+            _sleep(min(_INTERACTIVE_429_WAIT if quick else 30.0, _retry_after(resp) or 3.0 * (attempt + 1)))
             continue
         return resp
     assert last is not None
