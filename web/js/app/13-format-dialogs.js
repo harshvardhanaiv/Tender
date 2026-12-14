@@ -177,6 +177,15 @@ function formatDeadline(row) {
 }
 
 function formatDaysLeft(row) {
+  return daysLeftHtml(daysLeftModel(row));
+}
+
+// The days-left badge as data: { cls, title, text } (drawn by daysLeftHtml here and by React's DaysBadge)
+function daysLeftHtml(m) {
+  return `<span class="days-badge ${m.cls}" title="${esc(m.title)}">${esc(m.text)}</span>`;
+}
+
+function daysLeftModel(row) {
   let days = row.days_until_deadline;
   let urgency = row.deadline_urgency || "unknown";
   const deadline = row.submission_deadline || "";
@@ -224,17 +233,18 @@ function formatDaysLeft(row) {
     // A framework or agreement that is still active has no closing date by nature: say so instead of "No deadline" (re-test 4)
     const isOpenFramework = /framework|dynamic purchasing|agreement/i.test(`${row.title || ""} ${row.notice_type || ""} ${row.procedure || ""}`)
       && /^(active|open)$/i.test(String(row.status || "").trim());
-    return `<span class="days-badge days-badge--unknown" title="${esc((deadline || "No deadline stated") + pubText)}">${isOpenFramework ? "Open framework, no deadline published" : (/^(closed|expired|awarded|complete[d]?|cancelled)$/i.test(String(row.status || "").trim()) ? "Closed" : "No deadline")}</span>`;
+    return { cls: "days-badge--unknown", title: (deadline || "No deadline stated") + pubText,
+      text: isOpenFramework ? "Open framework, no deadline published" : (/^(closed|expired|awarded|complete[d]?|cancelled)$/i.test(String(row.status || "").trim()) ? "Closed" : "No deadline") };
   }
   if (urgency === "past") {
-    return `<span class="days-badge days-badge--past" title="Deadline: ${esc(deadline)}">Closed</span>`;
+    return { cls: "days-badge--past", title: `Deadline: ${deadline}`, text: "Closed" };
   }
 
   const label = days === 0 ? "Today" : days === 1 ? "1 day" : `${days} days`;
   const cls = urgency === "critical" ? "days-badge--critical"
     : urgency === "soon" ? "days-badge--soon"
       : "days-badge--normal";
-  return `<span class="days-badge ${cls}" title="Deadline: ${esc(deadline)}">${esc(label)}</span>`;
+  return { cls, title: `Deadline: ${deadline}`, text: label };
 }
 
 // A calendar date built from year / month / day, or null when the combination does not exist. `new Date(2026, 24, 3)`

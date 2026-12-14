@@ -54,96 +54,10 @@ function renderRows() {
   const activeTableScope = getActiveTableScope();
   renderTableHeader(activeTableScope);
 
-  const groupTotalCounts = {};
-  if (isGrouping) {
-    for (const r of allRows) {
-      const role = getRowMatchRole(r);
-      if (role) {
-        groupTotalCounts[role] = (groupTotalCounts[role] || 0) + 1;
-      }
-    }
-  }
-
-  if (isCard && cardsWrap) {
-    cardsWrap.innerHTML = "";
-    if (!rows.length) {
-      renderEmptyState(cardsWrap, true);
-    } else {
-      const frag = document.createDocumentFragment();
-      let lastRole = null;
-      for (const row of rows) {
-        const role = isGrouping ? getRowMatchRole(row) : null;
-        if (isGrouping && role && role !== lastRole) {
-          lastRole = role;
-          const roleMeta = MATCH_ROLES[role];
-          if (roleMeta) {
-            const cardHeader = document.createElement("div");
-            cardHeader.className = "match-group-header-card";
-            cardHeader.setAttribute("data-match-group-header", role);
-            const isCollapsed = _collapsedMatchGroups.has(role);
-            cardHeader.innerHTML = `
-              <span class="match-group-chevron ${isCollapsed ? 'collapsed' : ''}" data-match-group-chevron="${role}">▼</span>
-              <span>${roleMeta.icon} ${esc(roleMeta.label)}</span>
-              <span class="match-group-count">${groupTotalCounts[role] || 0}</span>
-            `;
-            cardHeader.onclick = () => window.toggleMatchGroupCollapse(role);
-            frag.appendChild(cardHeader);
-          }
-        }
-        const cardEl = buildResultCard(row);
-        if (isGrouping && role) {
-          cardEl.setAttribute("data-match-group-row", role);
-          if (_collapsedMatchGroups.has(role)) {
-            cardEl.style.display = "none";
-          }
-        }
-        frag.appendChild(cardEl);
-      }
-      cardsWrap.appendChild(frag);
-    }
-  } else if (body) {
-    body.innerHTML = "";
-    if (!rows.length) {
-      renderEmptyState(body, false);
-    } else {
-      const frag = document.createDocumentFragment();
-      let lastRole = null;
-      const colsCount = (TABLE_COLUMNS[activeTableScope] || TABLE_COLUMNS.all).length;
-      for (const row of rows) {
-        const role = isGrouping ? getRowMatchRole(row) : null;
-        if (isGrouping && role && role !== lastRole) {
-          lastRole = role;
-          const roleMeta = MATCH_ROLES[role];
-          if (roleMeta) {
-            const trHeader = document.createElement("tr");
-            trHeader.className = "match-group-header-row";
-            trHeader.setAttribute("data-match-group-header", role);
-            const isCollapsed = _collapsedMatchGroups.has(role);
-            trHeader.innerHTML = `
-              <td colspan="${colsCount}">
-                <div class="match-group-header-content">
-                  <span class="match-group-chevron ${isCollapsed ? 'collapsed' : ''}" data-match-group-chevron="${role}">▼</span>
-                  <span>${roleMeta.icon} ${esc(roleMeta.label)}</span>
-                  <span class="match-group-count">${groupTotalCounts[role] || 0}</span>
-                </div>
-              </td>
-            `;
-            trHeader.onclick = () => window.toggleMatchGroupCollapse(role);
-            frag.appendChild(trHeader);
-          }
-        }
-        const trRow = buildResultRow(row);
-        if (isGrouping && role) {
-          trRow.setAttribute("data-match-group-row", role);
-          if (_collapsedMatchGroups.has(role)) {
-            trRow.style.display = "none";
-          }
-        }
-        frag.appendChild(trRow);
-      }
-      body.appendChild(frag);
-    }
-  }
+  const list = resultsListModel(rows, allRows, isGrouping, activeTableScope, isCard);
+  _listedRows = rows;
+  if (isCard && cardsWrap) drawResultsList(cardsWrap, "searchCards", list);
+  else if (body) drawResultsList(body, "searchRows", list);
 
   if (wrap && scrollTop) wrap.scrollTop = scrollTop;
   updateSortHeader();
@@ -170,8 +84,10 @@ function renderPagination(totalCount, startItem, endItem, totalPages) {
     }
   }
   if (!container) return;
+  wirePagination(container);
 
   if (totalCount === 0) {
+    _pager = null;
     container.innerHTML = "";
     container.style.display = "none";
     return;
@@ -179,138 +95,274 @@ function renderPagination(totalCount, startItem, endItem, totalPages) {
 
   container.style.display = "flex";
   container.style.flexShrink = "0";
+  _pager = paginationModel(totalCount, startItem, endItem, totalPages);
+  if (!window.TFDraw || !window.TFDraw("searchPager", container, _pager)) container.innerHTML = paginationHtml(_pager);
+}
 
-  const currPage = state.currentPage || 1;
-  const ps = state.pageSize || 25;
+let _pager = null;
 
-  let pageButtonsHtml = "";
+// The pager under the results as data: { total, start, end, totalPages, cur, size, pages: [page number, or 0 for "…"] }
+function paginationModel(totalCount, startItem, endItem, totalPages) {
+  const cur = state.currentPage || 1;
   const maxButtons = 5;
-  let startPage = Math.max(1, currPage - 2);
+  let startPage = Math.max(1, cur - 2);
   let endPage = Math.min(totalPages, startPage + maxButtons - 1);
   if (endPage - startPage < maxButtons - 1) {
     startPage = Math.max(1, endPage - maxButtons + 1);
   }
-
+  const pages = [];
   if (startPage > 1) {
-    pageButtonsHtml += `<button type="button" class="pg-btn" data-page="1">1</button>`;
-    if (startPage > 2) {
-      pageButtonsHtml += `<span class="pg-dots">…</span>`;
-    }
+    pages.push(1);
+    if (startPage > 2) pages.push(0);
   }
-
-  for (let p = startPage; p <= endPage; p++) {
-    const activeClass = p === currPage ? " pg-btn--active" : "";
-    pageButtonsHtml += `<button type="button" class="pg-btn${activeClass}" data-page="${p}">${p}</button>`;
-  }
-
+  for (let p = startPage; p <= endPage; p++) pages.push(p);
   if (endPage < totalPages) {
-    if (endPage < totalPages - 1) {
-      pageButtonsHtml += `<span class="pg-dots">…</span>`;
-    }
-    pageButtonsHtml += `<button type="button" class="pg-btn" data-page="${totalPages}">${totalPages}</button>`;
+    if (endPage < totalPages - 1) pages.push(0);
+    pages.push(totalPages);
   }
+  return {
+    total: totalCount.toLocaleString(), start: (totalCount === 0 ? 0 : startItem).toLocaleString(), end: (totalCount === 0 ? 0 : endItem).toLocaleString(),
+    totalPages, cur, size: String(state.pageSize || 25), pages,
+  };
+}
 
-  const startText = totalCount === 0 ? 0 : startItem;
-  const endText = totalCount === 0 ? 0 : endItem;
-
-  container.innerHTML = `
+function paginationHtml(m) {
+  const pageButtonsHtml = m.pages.map((p) => p === 0 ? `<span class="pg-dots">…</span>`
+    : `<button type="button" class="pg-btn${p === m.cur ? " pg-btn--active" : ""}" data-page="${p}">${p}</button>`).join("");
+  return `
     <div class="pg-info">
-      Showing <strong>${startText.toLocaleString()}–${endText.toLocaleString()}</strong> of <strong>${totalCount.toLocaleString()}</strong> tenders
+      Showing <strong>${m.start}–${m.end}</strong> of <strong>${m.total}</strong> tenders
     </div>
 
     <div class="pg-controls">
       <div class="pg-size-wrap">
         <label for="pgPageSizeSelect" class="pg-label">Per page:</label>
         <select id="pgPageSizeSelect" class="pg-select">
-          <option value="25" ${ps == 25 ? 'selected' : ''}>25</option>
-          <option value="50" ${ps == 50 ? 'selected' : ''}>50</option>
-          <option value="100" ${ps == 100 ? 'selected' : ''}>100</option>
-          <option value="all" ${ps == 'all' ? 'selected' : ''}>All</option>
+          <option value="25" ${m.size === "25" ? 'selected' : ''}>25</option>
+          <option value="50" ${m.size === "50" ? 'selected' : ''}>50</option>
+          <option value="100" ${m.size === "100" ? 'selected' : ''}>100</option>
+          <option value="all" ${m.size === "all" ? 'selected' : ''}>All</option>
         </select>
       </div>
 
       <div class="pg-nav">
-        <button type="button" class="pg-nav-btn" id="pgFirst" ${currPage <= 1 ? 'disabled' : ''} title="First page">« First</button>
-        <button type="button" class="pg-nav-btn" id="pgPrev" ${currPage <= 1 ? 'disabled' : ''} title="Previous page">‹ Prev</button>
+        <button type="button" class="pg-nav-btn" id="pgFirst" ${m.cur <= 1 ? 'disabled' : ''} title="First page">« First</button>
+        <button type="button" class="pg-nav-btn" id="pgPrev" ${m.cur <= 1 ? 'disabled' : ''} title="Previous page">‹ Prev</button>
 
         <div class="pg-numbers">
           ${pageButtonsHtml}
         </div>
 
-        <button type="button" class="pg-nav-btn" id="pgNext" ${currPage >= totalPages ? 'disabled' : ''} title="Next page">Next ›</button>
-        <button type="button" class="pg-nav-btn" id="pgLast" ${currPage >= totalPages ? 'disabled' : ''} title="Last page">Last »</button>
+        <button type="button" class="pg-nav-btn" id="pgNext" ${m.cur >= m.totalPages ? 'disabled' : ''} title="Next page">Next ›</button>
+        <button type="button" class="pg-nav-btn" id="pgLast" ${m.cur >= m.totalPages ? 'disabled' : ''} title="Last page">Last »</button>
       </div>
 
       <div class="pg-jump-wrap">
         <span class="pg-label">Page</span>
-        <input type="number" id="pgJumpInput" class="pg-jump-input" min="1" max="${totalPages}" value="${currPage}" />
-        <span class="pg-label">of ${totalPages}</span>
+        <input type="number" id="pgJumpInput" class="pg-jump-input" min="1" max="${m.totalPages}" value="${m.cur}" />
+        <span class="pg-label">of ${m.totalPages}</span>
       </div>
     </div>
   `;
+}
 
-  container.querySelector("#pgPageSizeSelect")?.addEventListener("change", (e) => {
+// The pager's buttons, page size and page box, handled once for the bar (it is drawn again on every change)
+function wirePagination(container) {
+  if (container._tfWired) return;
+  container._tfWired = true;
+  const goTo = (p) => {
+    if (!_pager) return;
+    p = Math.min(Math.max(p, 1), _pager.totalPages);
+    if (p !== state.currentPage) {
+      state.currentPage = p;
+      renderRows();
+    }
+  };
+  container.addEventListener("click", (e) => {
+    const btn = e.target.closest && e.target.closest("button");
+    if (!btn || btn.disabled || !_pager) return;
+    if (btn.id === "pgFirst") goTo(1);
+    else if (btn.id === "pgPrev") goTo((state.currentPage || 1) - 1);
+    else if (btn.id === "pgNext") goTo((state.currentPage || 1) + 1);
+    else if (btn.id === "pgLast") goTo(_pager.totalPages);
+    else if (btn.matches(".pg-btn[data-page]")) {
+      const p = parseInt(btn.getAttribute("data-page"), 10);
+      if (p) goTo(p);
+    }
+  });
+  container.addEventListener("change", (e) => {
+    if (e.target.id !== "pgPageSizeSelect") return;
     state.pageSize = e.target.value;
     state.currentPage = 1;
     renderRows();
   });
-
-  container.querySelector("#pgFirst")?.addEventListener("click", () => {
-    if (state.currentPage > 1) {
-      state.currentPage = 1;
-      renderRows();
-    }
-  });
-
-  container.querySelector("#pgPrev")?.addEventListener("click", () => {
-    if (state.currentPage > 1) {
-      state.currentPage--;
-      renderRows();
-    }
-  });
-
-  container.querySelector("#pgNext")?.addEventListener("click", () => {
-    if (state.currentPage < totalPages) {
-      state.currentPage++;
-      renderRows();
-    }
-  });
-
-  container.querySelector("#pgLast")?.addEventListener("click", () => {
-    if (state.currentPage < totalPages) {
-      state.currentPage = totalPages;
-      renderRows();
-    }
-  });
-
-  container.querySelectorAll(".pg-btn[data-page]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const p = parseInt(btn.getAttribute("data-page"), 10);
-      if (p && p !== state.currentPage) {
-        state.currentPage = p;
-        renderRows();
-      }
-    });
-  });
-
-  const jumpInput = container.querySelector("#pgJumpInput");
-  if (jumpInput) {
-    const handleJump = () => {
-      let p = parseInt(jumpInput.value, 10);
-      if (isNaN(p)) return;
-      if (p < 1) p = 1;
-      if (p > totalPages) p = totalPages;
-      if (p !== state.currentPage) {
-        state.currentPage = p;
-        renderRows();
-      }
-    };
-    jumpInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") handleJump();
-    });
-    jumpInput.addEventListener("blur", handleJump);
-  }
+  const jump = (input) => {
+    const p = parseInt(input.value, 10);
+    if (!isNaN(p)) goTo(p);
+  };
+  container.addEventListener("keydown", (e) => { if (e.target.id === "pgJumpInput" && e.key === "Enter") jump(e.target); });
+  container.addEventListener("focusout", (e) => { if (e.target.id === "pgJumpInput") jump(e.target); });
 }
+
+// ---- The results list (Phase 3 step 8) ----
+
+let _listedRows = []; // the rows drawn on this page of the list, in order: a click finds its row by its place
+
+// The page of results as data: { view, cols, items: [{ group } | { row }], empty }
+function resultsListModel(rows, allRows, isGrouping, scope, isCard) {
+  const counts = {};
+  if (isGrouping) {
+    for (const r of allRows) {
+      const role = getRowMatchRole(r);
+      if (role) counts[role] = (counts[role] || 0) + 1;
+    }
+  }
+  const items = [];
+  let lastRole = null;
+  for (const row of rows) {
+    const role = isGrouping ? getRowMatchRole(row) : null;
+    if (isGrouping && role && role !== lastRole) {
+      lastRole = role;
+      const meta = MATCH_ROLES[role];
+      if (meta) items.push({ group: { role, icon: meta.icon, label: meta.label, count: counts[role] || 0, collapsed: _collapsedMatchGroups.has(role) } });
+    }
+    const m = isCard ? resultCardModel(row) : resultRowModel(row, scope);
+    if (isGrouping && role) { m.group = role; m.hidden = _collapsedMatchGroups.has(role); }
+    items.push({ row: m });
+  }
+  return { view: isCard ? "card" : "table", cols: (TABLE_COLUMNS[scope] || TABLE_COLUMNS.all).length, items, empty: rows.length ? null : emptyStateModel() };
+}
+
+function matchGroupHeaderHtml(g, cols, isCard) {
+  const inner = isCard ? `
+              <span class="match-group-chevron ${g.collapsed ? 'collapsed' : ''}" data-match-group-chevron="${g.role}">▼</span>
+              <span>${g.icon} ${esc(g.label)}</span>
+              <span class="match-group-count">${g.count}</span>
+            ` : `
+              <td colspan="${cols}">
+                <div class="match-group-header-content">
+                  <span class="match-group-chevron ${g.collapsed ? 'collapsed' : ''}" data-match-group-chevron="${g.role}">▼</span>
+                  <span>${g.icon} ${esc(g.label)}</span>
+                  <span class="match-group-count">${g.count}</span>
+                </div>
+              </td>
+            `;
+  return isCard ? `<div class="match-group-header-card" data-match-group-header="${g.role}">${inner}</div>`
+    : `<tr class="match-group-header-row" data-match-group-header="${g.role}">${inner}</tr>`;
+}
+
+function resultsListHtml(m) {
+  const isCard = m.view === "card";
+  if (m.empty) return isCard ? emptyStateHtml(m.empty) : `<tr><td colspan="12">${emptyStateHtml(m.empty)}</td></tr>`;
+  return m.items.map((it) => it.group ? matchGroupHeaderHtml(it.group, m.cols, isCard)
+    : isCard ? resultCardHtml(it.row) : resultRowHtml(it.row)).join("");
+}
+
+function drawResultsList(el, name, m) {
+  wireResultsList(el);
+  if (!window.TFDraw || !window.TFDraw(name, el, m)) el.innerHTML = resultsListHtml(m);
+}
+
+// The row (or card) a click landed in, and the tender it shows; null for a group header, the empty state or loading rows
+function _listedRowAt(el, target) {
+  const item = target.closest("tr, article.result-card");
+  if (!item || item.parentNode !== el || !item.querySelector(".track-btn")) return null;
+  const items = [...el.children].filter((c) => !c.hasAttribute("data-match-group-header"));
+  const row = _listedRows[items.indexOf(item)];
+  return row ? { item, row } : null;
+}
+
+// Clicks in the results list, handled once for the table body and once for the cards (both are drawn again on every change)
+function wireResultsList(el) {
+  if (!el || el._tfWired) return;
+  el._tfWired = true;
+  el.addEventListener("click", (e) => {
+    const t = e.target;
+    if (!t.closest) return;
+    if (t.closest("#btnEmptyStateCreateProfile")) {
+      // This only ever shows when the user has zero profiles yet, so skip the (empty) list
+      // view and go straight to the creation form — openCpModal would otherwise still make
+      // them click "+ New Profile" a second time right after they just clicked this one.
+      openCpModalForOnboarding();
+      return;
+    }
+    const header = t.closest("[data-match-group-header]");
+    if (header && header.parentNode === el) { window.toggleMatchGroupCollapse(header.getAttribute("data-match-group-header")); return; }
+    const hit = _listedRowAt(el, t);
+    if (!hit) return;
+    const { row } = hit;
+    if (t.closest(".result-select") || t.closest(".td--select")) { e.stopPropagation(); return; }
+    // a buyer or supplier link: opened by the page-wide listener (openIntelFromList)
+    if (t.closest("[data-open-buyer], [data-open-supplier], [data-find-suppliers]")) return;
+    if (t.closest(".watchlist-btn")) {
+      e.stopPropagation();
+      const key = rowKey(row);
+      if (pipelineStageOf(key) === "watching") untrackTender(key);
+      else trackTender(row, "watching");
+      return;
+    }
+    const track = t.closest(".track-btn");
+    if (track) {
+      e.stopPropagation();
+      showStagePopover(track, row);
+      return;
+    }
+    const title = t.closest("a.link");
+    if (title && !title.classList.contains("corrects-link")) {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return;
+      e.preventDefault();
+      loadDetails(row);
+      return;
+    }
+    if (t.closest("input, button, a")) return;
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      window.open(tenderPermalink(row), "_blank");
+      return;
+    }
+    loadDetails(row);
+  });
+  el.addEventListener("dblclick", (e) => {
+    const hit = e.target.closest && _listedRowAt(el, e.target);
+    // the first click of a double click has opened it already (the old list was drawn again by that click, so its
+    // double click never fired: opening it again would only fetch the same details twice)
+    if (hit && rowKey(hit.row) !== state.activeKey) loadDetails(hit.row);
+  });
+  el.addEventListener("change", (e) => {
+    const box = e.target;
+    if (!box.classList || !box.classList.contains("result-select")) return;
+    const hit = _listedRowAt(el, box);
+    if (!hit) return;
+    const key = rowKey(hit.row);
+    if (el.dataset.react) {
+      // React's tick follows the state, and React has already put it back by the time this runs: the click turns it over
+      if (state.selectedKeys.has(key)) state.selectedKeys.delete(key); else state.selectedKeys.add(key);
+      renderRows(); // React draws the tick and the row's colour from the state
+      return;
+    }
+    if (box.checked) state.selectedKeys.add(key); else state.selectedKeys.delete(key);
+    box.closest("tr")?.classList.toggle("tr--selected", box.checked);
+    box.closest(".result-card")?.classList.toggle("result-card--selected", box.checked);
+    updateResultSelectionUI();
+  });
+  el.addEventListener("submit", (e) => {
+    if (e.target.id !== "qsForm") return;
+    e.preventDefault();
+    quickStartSubmit(el);
+  });
+}
+
+// Buyer and supplier links in the results list and the tender details (no inline handlers, so any name opens)
+document.addEventListener("click", (e) => {
+  const t = e.target.closest && e.target.closest("[data-open-buyer], [data-open-supplier], [data-find-suppliers]");
+  if (!t) return;
+  e.stopPropagation();
+  if (t.hasAttribute("data-open-buyer")) window.openBuyerProfileDrawer(t.getAttribute("data-open-buyer"));
+  else if (t.hasAttribute("data-open-supplier")) window.openSupplierIntelligenceModal(t.getAttribute("data-open-supplier"));
+  else window.openSupplierIntelligenceForTender(t.getAttribute("data-find-suppliers"), t.getAttribute("data-tender-title") || "", true);
+});
+
+// React's file has arrived: draw the list, the pager and the possible duplicates with it
+window.addEventListener("tf:react-screens", () => { if ($("resultsBody") || $("resultsCards")) renderRows(); });
 
 function initTableColumnResizing() {
   const table = document.querySelector(".table");

@@ -28,7 +28,9 @@ test("T7: one date format in cards and the detail panel, and a time of day is ke
   assert.equal(ctx.f("2026-10-30 12:00"), "30 Oct 2026 12:00");
   assert.equal(ctx.f("Not stated"), "Not stated");
   assert.equal(ctx.f(""), "");
-  assert.ok(app.includes("esc(noticeDate(published))") && app.includes("esc(noticeDate(deadline))") && app.includes("esc(noticeDate(rawDeadline))"));
+  // the result card keeps the formatted date in its model and the view escapes it (Phase 3 step 8)
+  assert.ok(app.includes("date: noticeDate(published)") && app.includes("date: noticeDate(deadline)")
+    && app.includes("${esc(b.date)}</span>") && app.includes("esc(noticeDate(rawDeadline))"));
 });
 
 test("GS7: a Growth Studio tab never shrinks below its label", () => {

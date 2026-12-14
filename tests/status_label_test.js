@@ -48,14 +48,17 @@ test("other statuses are shown exactly as published", () => {
 
 test("both renderers use it", () => {
   const src = lines.join("\n");
-  assert.ok(src.includes('tdText(statusLabel(row), "col-status td--status")'), "table row prints the raw status again");
-  assert.ok(src.includes("${esc(statusLabel(row))}"), "card prints the raw status again");
+  // the row and card models hold the label; the views (and React's Search.tsx) print the model
+  assert.ok(src.includes("m.status = cell(statusLabel(row))") && src.includes('<td class="col-status td--status">${esc(m.status)}'), "table row prints the raw status again");
+  assert.ok(src.includes('kind: "status", text: String(statusLabel(row) ?? "")'), "card prints the raw status again");
 });
 
 test("supplier and buyer labels on both renderers go through the name formatter", () => {
   const src = lines.join("\n");
-  assert.equal((src.match(/Awarded to \$\{esc\(displayName\((sup|cardSup)\)\)\}/g) || []).length, 3, "an 'Awarded to' label shows the raw capitals again");
-  assert.ok(src.includes("${esc(displayName(authority))}</button>"), "the card's buyer button shows the raw name again");
+  // the models carry display: displayName(...) for every buyer and supplier label; the views print display
+  assert.equal((src.match(/display: displayName\((sup|cardSup)\)/g) || []).length, 3, "an 'Awarded to' label shows the raw capitals again");
+  assert.equal((src.match(/Awarded to \$\{esc\((s|b\.supplier|b)\.display\)\}/g) || []).length, 3, "an 'Awarded to' label prints something other than the formatted name");
+  assert.ok(src.includes('kind: "buyer", name: String(authority), display: displayName(authority)'), "the card's buyer button shows the raw name again");
 });
 
 test("report 6 T1: award notices and no-deadline notices are never open; a future deadline is open", () => {

@@ -46,8 +46,9 @@ function makePage(listFn) {
     updateActiveSearchKeywordBadge() {}, currentPortalList: () => [],
     parseKeywordQuery: () => ({ query: "", scope: "all" }), shouldGroupMatchRoles: () => false, getActiveTableScope: () => "all",
     getRowMatchRole: () => null,
-    buildResultRow: () => { out.drawn += 1; return fakeEl(); },
-    buildResultCard: () => { out.drawn += 1; return fakeEl(); },
+    // the list is drawn from one model of the rows on the page (resultsListModel), by drawResultsList
+    resultsListModel: (rows) => { out.drawn += rows.length; return { items: rows }; },
+    drawResultsList() {}, _listedRows: [],
     renderPagination: (total) => { out.paginationTotal = total; },
   };
   vm.createContext(sandbox);

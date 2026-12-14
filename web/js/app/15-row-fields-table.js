@@ -89,6 +89,9 @@ window.toggleMatchGroupCollapse = function (role) {
     _collapsedMatchGroups.add(role);
   }
   const isCollapsed = _collapsedMatchGroups.has(role);
+  // React draws the fold from the state; the old HTML is changed where it stands
+  const list = state.view === "card" ? $("resultsCards") : $("resultsBody");
+  if (list && list.dataset.react) { renderRows(); return; }
   document.querySelectorAll(`[data-match-group-chevron="${role}"]`).forEach((el) => {
     el.classList.toggle("collapsed", isCollapsed);
   });

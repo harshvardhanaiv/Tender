@@ -144,13 +144,24 @@ function distanceFilterOn() {
 }
 
 function distanceBadgeHtml(row) {
-  if (!row || !row._distance) return "";
+  return distanceBadgeViewHtml(distanceBadgeModel(row));
+}
+
+// The distance badge as data: null, or { unknown, why, text }
+function distanceBadgeModel(row) {
+  if (!row || !row._distance) return null;
   const waiting = !tenderLocator.asked(row);
   const text = waiting ? "Checking distance…" : TenderDistance.label(row._distance);
-  const why = row._distance.state === "unknown"
+  const unknown = row._distance.state === "unknown";
+  const why = unknown
     ? "Nothing in this notice says where the work is, so it is not hidden by your distance limit"
     : "Measured in a straight line from your starting place";
-  return `<span class="distance-badge${row._distance.state === "unknown" ? " distance-badge--unknown" : ""}" title="${esc(why)}">📍 ${esc(text)}</span>`;
+  return { unknown, why, text };
+}
+
+function distanceBadgeViewHtml(m) {
+  if (!m) return "";
+  return `<span class="distance-badge${m.unknown ? " distance-badge--unknown" : ""}" title="${esc(m.why)}">📍 ${esc(m.text)}</span>`;
 }
 
 function redrawForDistance() {

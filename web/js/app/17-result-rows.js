@@ -1,489 +1,262 @@
-function buildResultRow(row) {
+// The results list (Phase 3 step 8): each table row and card is worked out as plain data (resultRowModel /
+// resultCardModel) and drawn from it, by resultRowHtml / resultCardHtml here or by React (src/screens/Search.tsx).
+// Clicks are handled once for the whole list (wireResultsList in 18-results-render.js), by the row's place in it.
+const PORTAL_ISSUE_HTML = `<span class="portal-error-badge" title="Original source portal site error — not TenderFlow">⚠️ Portal Issue</span>`;
+
+function resultTitleModel(row, untitled) {
+  const error = isSourcePortalError(row);
+  return { href: tenderPermalink(row), error, text: String((error ? row.title || "Bad Page parameters" : row.title || untitled) ?? "") };
+}
+
+function resultSelectModel(row) {
+  return { checked: state.selectedKeys.has(rowKey(row)), label: `Select ${row.title || "this tender"} for export` };
+}
+
+// A buyer name as shown in the list: { kind: "chain", display, chain } for a contractor's sub-contract notice (no public
+// award history, so no Buyer intel link), { kind: "link", name, display } for a buyer, or { kind: "na" }
+function buyerCellModel(name) {
+  const supplyChain = typeof SearchStatus !== "undefined" && SearchStatus.supplyChainLabel ? SearchStatus.supplyChainLabel(name) : "";
+  if (name && name !== "Not available" && supplyChain) return { kind: "chain", display: displayName(name), chain: supplyChain };
+  if (name && name !== "Not available") return { kind: "link", name, display: displayName(name) };
+  return { kind: "na" };
+}
+
+function resultRowModel(row, scope) {
   const key = rowKey(row);
-  const urgency = row.deadline_urgency || "unknown";
-  const isCritical = urgency === "critical";
-
-  const tr = document.createElement("tr");
-  if (isCritical) tr.classList.add("tr--critical");
-  if (state.activeKey && key === state.activeKey) tr.classList.add("tr--active");
   const stage = pipelineStageOf(key);
-  if (stage === "watching") tr.classList.add("tr--watchlist");
+  const m = {
+    key, scope: scope === "supplier" || scope === "buyer" ? scope : "all",
+    critical: (row.deadline_urgency || "unknown") === "critical",
+    active: !!(state.activeKey && key === state.activeKey),
+    watchlist: stage === "watching",
+    selected: !!state.selectedKeys?.has(key),
+    select: resultSelectModel(row),
+    watch: watchlistBtnModel(row),
+    source: sourceBadgeModel(row),
+    title: resultTitleModel(row, ""),
+    match: row._match_reason && row._match_reason !== "title" ? String(row._match_reason) : "",
+    alert: _deepAlerts.length ? deepAlertChipModel(rowKey(row)) : null,
+    distance: row._distance ? distanceBadgeModel(row) : null,
+    valueUnstated: !!valueUnstatedInRange(row),
+    edited: !!editedAfterDeadline(row),
+    track: trackBtnModel(row),
+    group: "", hidden: false, // set by the list: the match group the row is in, and whether that group is folded
+  };
+  const cell = (text) => String(text ?? "");
+  if (m.scope === "supplier") {
+    m.buyer = buyerCellModel((getBuyerAuthority(row) || "").trim());
+    m.cells = [cell(getContractValue(row)), cell(getContractDuration(row)), cell(getAwardDate(row)), cell(getProcurementRoute(row))];
+  } else if (m.scope === "buyer") {
+    const supVal = (getAwardedSupplier(row) || "").trim();
+    m.supplier = supVal && supVal !== "Not available" ? { name: supVal } : { find: (row.contracting_authority || "").trim(), title: String(row.title || "") };
+    m.cells = [cell(getContractValue(row)), cell(getContractDuration(row)), cell(getAwardDate(row)), cell(getProcurementRoute(row))];
+  } else {
+    m.fit = fitBarModel(getQuickFit(row), key);
+    const cachedDeep = state.fitCache[key]?.deep;
+    if (cachedDeep) {
+      const deepScore = cachedDeep.score || 0;
+      const band = cachedDeep.band || fitBandFor(deepScore);
+      m.ai = { score: deepScore, color: band === "strong" ? "fit-badge--strong" : band === "possible" ? "fit-badge--possible" : "fit-badge--weak" };
+    } else m.ai = null;
+    const auth = (row.contracting_authority || "").trim();
+    const rawSup = (row.supplier_name || row.awarded_supplier || row.winner || "").trim();
+    const sup = (rawSup && rawSup !== "Not available" && rawSup !== "Not specified") ? rawSup : "";
+    const b = buyerCellModel(auth);
+    if (b.kind === "link") b.supplier = sup ? { name: sup, display: displayName(sup) } : { find: auth, title: String(row.title || "") };
+    else if (b.kind === "na" && sup) Object.assign(b, { kind: "supOnly", supplier: { name: sup, display: displayName(sup) } });
+    m.buyer = b;
+    const placeText = typeof placeLabel === "function" && !(typeof isLocationUnstated === "function" && isLocationUnstated(row)) ? placeLabel(row) : "";
+    // where the notice says the work is, which is what the county filter matched on (client feedback R1.5)
+    m.place = placeText ? { title: `Notice location: ${row.location || placeText}`, text: `📍 ${placeText + (row.location_source ? ` (${row.location_source})` : "")}` } : null;
+    const value = row.estimated_value_eur || row.estimated_value || "";
+    m.value = value ? { text: formatValue(value, row.source), fromDesc: row.value_source === "description", vat: row.value_vat || "" } : { text: "", fromDesc: false, vat: "" };
+    m.procedure = cell(row.procedure || "");
+    let pubDate = row.date_published || "";
+    if (pubDate.includes(" ")) pubDate = pubDate.split(" ")[0];
+    m.published = cell(tableDate(pubDate));
+    let cleanDl = row.submission_deadline || "";
+    if (cleanDl.includes(" ")) cleanDl = cleanDl.split(" ")[0];
+    m.days = daysLeftModel(row);
+    m.deadline = cleanDl ? tableDate(cleanDl) : "";
+    m.status = cell(statusLabel(row));
+    m.corrects = correctsNotice(row);
+  }
+  return m;
+}
 
-  const activeScope = getActiveTableScope();
+const NOT_AVAILABLE_HTML = `<span class="td--not-available">Not available</span>`;
+const _naCell = (cls, text) => `<td class="${cls}">${text === "Not available" ? NOT_AVAILABLE_HTML : esc(text)}</td>`;
 
-  // 0. Tick-box: picks tenders for Export. The star beside it is the watchlist, a different thing.
-  const tdSelect = document.createElement("td");
-  tdSelect.className = "col-select td--select";
-  tdSelect.appendChild(resultSelectBox(row));
-  tdSelect.addEventListener("click", (e) => e.stopPropagation());
-  tr.appendChild(tdSelect);
-  if (state.selectedKeys?.has(key)) tr.classList.add("tr--selected");
+function resultTitleCellHtml(m) {
+  const t = m.title;
+  return `<td class="col-title td--title"><a href="${esc(t.href)}" class="link">${t.error ? PORTAL_ISSUE_HTML : ""}${esc(t.text)}</a>`
+    + (m.match ? `<span class="matched-field-badge" title="Matched via ${esc(m.match)}">Matched: ${esc(m.match)}</span>` : "")
+    + deepAlertChipHtml(m.alert)
+    + distanceBadgeViewHtml(m.distance)
+    + (m.valueUnstated ? valueUnstatedBadgeHtml() : "")
+    + (m.edited ? editedAfterDeadlineBadgeHtml() : "")
+    + `</td>`;
+}
 
-  // 1. Watchlist star
-  const tdWatchlist = document.createElement("td");
-  tdWatchlist.className = "col-watchlist td--watchlist";
-  tdWatchlist.innerHTML = watchlistBtnHtml(row);
-  tdWatchlist.querySelector(".watchlist-btn")?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const isCurrentlyWatching = pipelineStageOf(key) === "watching";
-    if (isCurrentlyWatching) {
-      untrackTender(key);
-    } else {
-      trackTender(row, "watching");
-    }
-  });
-  tr.appendChild(tdWatchlist);
+function resultSelectHtml(s) {
+  return `<input type="checkbox" class="result-select"${s.checked ? " checked" : ""} title="Tick to include in Export" aria-label="${esc(s.label)}">`;
+}
 
-  // 2. Source
-  const tdSource = document.createElement("td");
-  tdSource.className = "col-source";
-  tdSource.appendChild(sourceBadgeEl(row));
-  tr.appendChild(tdSource);
-
-  if (activeScope === "supplier") {
-    // SUPPLIER Scope:
-    // Source | Title | Buyer / Authority | Contract Value | Contract Duration | Award Date | Procurement Route | Pipeline
-
-    // Title
-    const tdTitle = document.createElement("td");
-    tdTitle.className = "col-title td--title";
-    const a = document.createElement("a");
-    a.href = tenderPermalink(row);
-    a.className = "link";
-    if (isSourcePortalError(row)) {
-      a.innerHTML = `<span class="portal-error-badge" title="Original source portal site error — not TenderFlow">⚠️ Portal Issue</span>` + esc(row.title || "Bad Page parameters");
-    } else {
-      a.textContent = row.title || "";
-    }
-    a.addEventListener("click", (e) => {
-      if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return;
-      e.preventDefault();
-      loadDetails(row);
-    });
-    tdTitle.appendChild(a);
-    if (row._match_reason && row._match_reason !== "title") {
-      const matchBadge = document.createElement("span");
-      matchBadge.className = "matched-field-badge";
-      matchBadge.title = `Matched via ${row._match_reason}`;
-      matchBadge.textContent = `Matched: ${row._match_reason}`;
-      tdTitle.appendChild(matchBadge);
-    }
-    if (_deepAlerts.length) tdTitle.insertAdjacentHTML("beforeend", deepAlertChip(rowKey(row)));
-    tr.appendChild(tdTitle);
-
-    // Buyer / Authority
-    const tdAuth = document.createElement("td");
-    tdAuth.className = "col-authority td--authority";
-    const authVal = (getBuyerAuthority(row) || "").trim();
-    const supplyChain = typeof SearchStatus !== "undefined" && SearchStatus.supplyChainLabel ? SearchStatus.supplyChainLabel(authVal) : "";
-    if (authVal && authVal !== "Not available" && supplyChain) {
-      // a contractor advertising a sub-contract package: no public award history, so no Buyer intel link
-      tdAuth.innerHTML = `
+// The buyer cell of the Supplier search table (old markup kept: its indents and line breaks are part of it)
+function supplierScopeBuyerHtml(b) {
+  if (b.kind === "chain") {
+    return `
         <div class="col-authority__wrap">
-          <span class="auth-name-text">${esc(displayName(authVal))}</span>
+          <span class="auth-name-text">${esc(b.display)}</span>
           <div class="col-authority__links">
-            <span class="btn-intel-badge btn-intel-badge--private" title="This notice is placed by a contractor, not a public buyer, so there is no public contract history to show.">${supplyChain}</span>
+            <span class="btn-intel-badge btn-intel-badge--private" title="This notice is placed by a contractor, not a public buyer, so there is no public contract history to show.">${b.chain}</span>
           </div>
         </div>
       `;
-    } else if (authVal && authVal !== "Not available") {
-      tdAuth.innerHTML = `
+  }
+  if (b.kind === "link") {
+    return `
         <div class="col-authority__wrap">
-          <span class="auth-name-link" title="Open Buyer Profile for ${esc(authVal)}" onclick="event.stopPropagation(); window.openBuyerProfileDrawer(${jsArg(authVal)})">${esc(displayName(authVal))}</span>
+          <span class="auth-name-link" title="Open Buyer Profile for ${esc(b.name)}" data-open-buyer="${esc(b.name)}">${esc(b.display)}</span>
           <div class="col-authority__links">
-            <button type="button" class="btn-intel-badge btn-intel-badge--buyer" title="View Buyer Profile for ${esc(authVal)}" onclick="event.stopPropagation(); window.openBuyerProfileDrawer(${jsArg(authVal)})">
+            <button type="button" class="btn-intel-badge btn-intel-badge--buyer" title="View Buyer Profile for ${esc(b.name)}" data-open-buyer="${esc(b.name)}">
               Buyer intel
             </button>
           </div>
         </div>
       `;
-    } else {
-      tdAuth.innerHTML = `<span class="td--not-available">Not available</span>`;
-    }
-    tr.appendChild(tdAuth);
+  }
+  return NOT_AVAILABLE_HTML;
+}
 
-    // Contract Value
-    const tdVal = document.createElement("td");
-    tdVal.className = "col-value td--value";
-    const valText = getContractValue(row);
-    if (valText === "Not available") {
-      tdVal.innerHTML = `<span class="td--not-available">Not available</span>`;
-    } else {
-      tdVal.textContent = valText;
-    }
-    tr.appendChild(tdVal);
+function findSuppliersAttrs(auth, title) {
+  return `data-find-suppliers="${esc(auth)}" data-tender-title="${esc(title)}"`;
+}
 
-    // Contract Duration
-    const tdDur = document.createElement("td");
-    tdDur.className = "col-duration td--duration";
-    const durText = getContractDuration(row);
-    if (durText === "Not available") {
-      tdDur.innerHTML = `<span class="td--not-available">Not available</span>`;
-    } else {
-      tdDur.textContent = durText;
-    }
-    tr.appendChild(tdDur);
-
-    // Award Date
-    const tdAwDate = document.createElement("td");
-    tdAwDate.className = "col-award-date td--award-date";
-    const awDate = getAwardDate(row);
-    if (awDate === "Not available") {
-      tdAwDate.innerHTML = `<span class="td--not-available">Not available</span>`;
-    } else {
-      tdAwDate.textContent = awDate;
-    }
-    tr.appendChild(tdAwDate);
-
-    // Procurement Route
-    const tdRoute = document.createElement("td");
-    tdRoute.className = "col-procurement-route td--procurement-route";
-    const routeText = getProcurementRoute(row);
-    if (routeText === "Not available") {
-      tdRoute.innerHTML = `<span class="td--not-available">Not available</span>`;
-    } else {
-      tdRoute.textContent = routeText;
-    }
-    tr.appendChild(tdRoute);
-
-  } else if (activeScope === "buyer") {
-    // BUYER Scope:
-    // Source | Title | Awarded Supplier | Contract Value | Contract Duration | Award Date | Procurement Route | Pipeline
-
-    // Title
-    const tdTitle = document.createElement("td");
-    tdTitle.className = "col-title td--title";
-    const a = document.createElement("a");
-    a.href = tenderPermalink(row);
-    a.className = "link";
-    if (isSourcePortalError(row)) {
-      a.innerHTML = `<span class="portal-error-badge" title="Original source portal site error — not TenderFlow">⚠️ Portal Issue</span>` + esc(row.title || "Bad Page parameters");
-    } else {
-      a.textContent = row.title || "";
-    }
-    a.addEventListener("click", (e) => {
-      if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return;
-      e.preventDefault();
-      loadDetails(row);
-    });
-    tdTitle.appendChild(a);
-    if (row._match_reason && row._match_reason !== "title") {
-      const matchBadge = document.createElement("span");
-      matchBadge.className = "matched-field-badge";
-      matchBadge.title = `Matched via ${row._match_reason}`;
-      matchBadge.textContent = `Matched: ${row._match_reason}`;
-      tdTitle.appendChild(matchBadge);
-    }
-    if (_deepAlerts.length) tdTitle.insertAdjacentHTML("beforeend", deepAlertChip(rowKey(row)));
-    tr.appendChild(tdTitle);
-
-    // Awarded Supplier
-    const tdSup = document.createElement("td");
-    tdSup.className = "col-supplier td--supplier-cell";
-    const supVal = (getAwardedSupplier(row) || "").trim();
-    if (supVal && supVal !== "Not available") {
-      tdSup.innerHTML = `
-        <div class="col-authority__wrap">
-          <button type="button" class="btn-intel-badge btn-intel-badge--supplier" title="View Supplier Intelligence & BD Playbook for ${esc(supVal)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceModal(${jsArg(supVal)})">
-            ${esc(supVal)}
-          </button>
-        </div>
-      `;
-    } else {
-      const bAuth = (row.contracting_authority || "").trim();
-      tdSup.innerHTML = `
-        <button type="button" class="btn-intel-badge btn-intel-badge--supplier-find" title="Find suppliers who win with ${esc(bAuth)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceForTender(${jsArg(bAuth)}, ${jsArg(row.title || '')}, true)">
-          Search suppliers
-        </button>
-      `;
-    }
-    tr.appendChild(tdSup);
-
-    // Contract Value
-    const tdVal = document.createElement("td");
-    tdVal.className = "col-value td--value";
-    const valText = getContractValue(row);
-    if (valText === "Not available") {
-      tdVal.innerHTML = `<span class="td--not-available">Not available</span>`;
-    } else {
-      tdVal.textContent = valText;
-    }
-    tr.appendChild(tdVal);
-
-    // Contract Duration
-    const tdDur = document.createElement("td");
-    tdDur.className = "col-duration td--duration";
-    const durText = getContractDuration(row);
-    if (durText === "Not available") {
-      tdDur.innerHTML = `<span class="td--not-available">Not available</span>`;
-    } else {
-      tdDur.textContent = durText;
-    }
-    tr.appendChild(tdDur);
-
-    // Award Date
-    const tdAwDate = document.createElement("td");
-    tdAwDate.className = "col-award-date td--award-date";
-    const awDate = getAwardDate(row);
-    if (awDate === "Not available") {
-      tdAwDate.innerHTML = `<span class="td--not-available">Not available</span>`;
-    } else {
-      tdAwDate.textContent = awDate;
-    }
-    tr.appendChild(tdAwDate);
-
-    // Procurement Route
-    const tdRoute = document.createElement("td");
-    tdRoute.className = "col-procurement-route td--procurement-route";
-    const routeText = getProcurementRoute(row);
-    if (routeText === "Not available") {
-      tdRoute.innerHTML = `<span class="td--not-available">Not available</span>`;
-    } else {
-      tdRoute.textContent = routeText;
-    }
-    tr.appendChild(tdRoute);
-
-  } else {
-    // DEFAULT / ALL FIELDS Scope:
-    // Source | FIT | AI Score | Title | Authority | Value | Procedure | Published | Days Left | Status | Pipeline
-
-    // FIT Score Column (Progress Bar)
-    const tdFit = document.createElement("td");
-    tdFit.className = "col-fit";
-    tdFit.innerHTML = fitBarHtml(getQuickFit(row), key);
-    tr.appendChild(tdFit);
-
-    // AI Score Column
-    const tdAi = document.createElement("td");
-    tdAi.className = "col-ai-score";
-    const cachedDeep = state.fitCache[key]?.deep;
-    if (cachedDeep) {
-      const deepScore = cachedDeep.score || 0;
-      const band = cachedDeep.band || fitBandFor(deepScore);
-      let colorClass = "fit-badge--weak";
-      if (band === "strong") colorClass = "fit-badge--strong";
-      else if (band === "possible") colorClass = "fit-badge--possible";
-      
-      tdAi.innerHTML = `<span class="fit-badge ${colorClass}">${deepScore}</span>`;
-    } else {
-      tdAi.innerHTML = `<span class="fit-bar-empty">—</span>`;
-    }
-    tr.appendChild(tdAi);
-
-    const tdTitle = document.createElement("td");
-    tdTitle.className = "col-title td--title";
-    const a = document.createElement("a");
-    a.href = tenderPermalink(row);
-    a.className = "link";
-    if (isSourcePortalError(row)) {
-      a.innerHTML = `<span class="portal-error-badge" title="Original source portal site error — not TenderFlow">⚠️ Portal Issue</span>` + esc(row.title || "Bad Page parameters");
-    } else {
-      a.textContent = row.title || "";
-    }
-    a.addEventListener("click", (e) => {
-      if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return;
-      e.preventDefault();
-      loadDetails(row);
-    });
-    tdTitle.appendChild(a);
-    if (row._match_reason && row._match_reason !== "title") {
-      const matchBadge = document.createElement("span");
-      matchBadge.className = "matched-field-badge";
-      matchBadge.title = `Matched via ${row._match_reason}`;
-      matchBadge.textContent = `Matched: ${row._match_reason}`;
-      tdTitle.appendChild(matchBadge);
-    }
-    if (_deepAlerts.length) tdTitle.insertAdjacentHTML("beforeend", deepAlertChip(rowKey(row)));
-    tr.appendChild(tdTitle);
-
-    const authTd = document.createElement("td");
-    authTd.className = "col-authority td--authority";
-    const auth = (row.contracting_authority || "").trim();
-    const rawSup = (row.supplier_name || row.awarded_supplier || row.winner || "").trim();
-    const sup = (rawSup && rawSup !== "Not available" && rawSup !== "Not specified") ? rawSup : "";
-
-    let cellHtml = `<div class="col-authority__wrap">`;
-    const cardSupplyChain = typeof SearchStatus !== "undefined" && SearchStatus.supplyChainLabel ? SearchStatus.supplyChainLabel(auth) : "";
-    if (auth && auth !== "Not available" && cardSupplyChain) {
-      cellHtml += `
-        <div><span class="auth-name-text">${esc(displayName(auth))}</span></div>
+function allScopeBuyerHtml(m) {
+  const b = m.buyer;
+  let cellHtml = `<div class="col-authority__wrap">`;
+  if (b.kind === "chain") {
+    cellHtml += `
+        <div><span class="auth-name-text">${esc(b.display)}</span></div>
         <div class="col-authority__links">
-          <span class="btn-intel-badge btn-intel-badge--private" title="This notice is placed by a contractor, not a public buyer, so there is no public contract history to show.">${cardSupplyChain}</span>
+          <span class="btn-intel-badge btn-intel-badge--private" title="This notice is placed by a contractor, not a public buyer, so there is no public contract history to show.">${b.chain}</span>
         </div>`;
-    } else if (auth && auth !== "Not available") {
-      cellHtml += `
+  } else if (b.kind === "link") {
+    const s = b.supplier;
+    cellHtml += `
         <div>
-          <span class="auth-name-link" title="Open Buyer Intelligence for ${esc(auth)}" onclick="event.stopPropagation(); window.openBuyerProfileDrawer(${jsArg(auth)})">
-            ${esc(displayName(auth))}
+          <span class="auth-name-link" title="Open Buyer Intelligence for ${esc(b.name)}" data-open-buyer="${esc(b.name)}">
+            ${esc(b.display)}
           </span>
         </div>
         <div class="col-authority__links">
-          <button type="button" class="btn-intel-badge btn-intel-badge--buyer" title="View Buyer Intelligence profile & contract history for ${esc(auth)}" onclick="event.stopPropagation(); window.openBuyerProfileDrawer(${jsArg(auth)})">
+          <button type="button" class="btn-intel-badge btn-intel-badge--buyer" title="View Buyer Intelligence profile & contract history for ${esc(b.name)}" data-open-buyer="${esc(b.name)}">
             Buyer intel
           </button>
-          ${sup ? `
-            <button type="button" class="btn-intel-badge btn-intel-badge--supplier" title="View Supplier Intelligence & BD Playbook for ${esc(sup)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceModal(${jsArg(sup)})">
-              Awarded to ${esc(displayName(sup))}
+          ${s.name ? `
+            <button type="button" class="btn-intel-badge btn-intel-badge--supplier" title="View Supplier Intelligence & BD Playbook for ${esc(s.name)}" data-open-supplier="${esc(s.name)}">
+              Awarded to ${esc(s.display)}
             </button>
           ` : `
-            <button type="button" class="btn-intel-badge btn-intel-badge--supplier-find" title="Find suppliers who win with ${esc(auth)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceForTender(${jsArg(auth)}, ${jsArg(row.title || '')}, true)">
+            <button type="button" class="btn-intel-badge btn-intel-badge--supplier-find" title="Find suppliers who win with ${esc(s.find)}" ${findSuppliersAttrs(s.find, s.title)}>
               Supplier intel
             </button>
           `}
         </div>
       `;
-    } else if (sup) {
-      cellHtml += `
+  } else if (b.kind === "supOnly") {
+    cellHtml += `
         <div class="col-authority__links">
           <span class="td--not-available">Authority not listed</span>
-          <button type="button" class="btn-intel-badge btn-intel-badge--supplier" title="View Supplier Intelligence for ${esc(sup)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceModal(${jsArg(sup)})">
-            Awarded to ${esc(displayName(sup))}
+          <button type="button" class="btn-intel-badge btn-intel-badge--supplier" title="View Supplier Intelligence for ${esc(b.supplier.name)}" data-open-supplier="${esc(b.supplier.name)}">
+            Awarded to ${esc(b.supplier.display)}
           </button>
         </div>
       `;
-    } else {
-      cellHtml += `<span class="td--not-available">Not available</span>`;
-    }
-    const placeText = typeof placeLabel === "function" && !(typeof isLocationUnstated === "function" && isLocationUnstated(row)) ? placeLabel(row) : "";
-    if (placeText) {
-      // where the notice says the work is, which is what the county filter matched on (client feedback R1.5)
-      const from = row.location_source ? ` (${row.location_source})` : "";
-      cellHtml += `<div class="td--place" title="Notice location: ${esc(row.location || placeText)}">📍 ${esc(placeText + from)}</div>`;
-    } else {
-      cellHtml += `<div class="td--place">📍 Location not stated</div>`;
-    }
-    cellHtml += `</div>`;
-    authTd.innerHTML = cellHtml;
-    tr.appendChild(authTd);
-
-    const value = row.estimated_value_eur || row.estimated_value || "";
-    tr.appendChild(tdText(value ? formatValue(value, row.source) : "", "col-value td--value"));
-    if (value && row.value_source === "description") tr.lastElementChild.insertAdjacentHTML("beforeend", VALUE_FROM_DESC_HTML);
-    if (value && row.value_vat) tr.lastElementChild.insertAdjacentHTML("beforeend", valueVatNoteHtml(row.value_vat));
-
-    tr.appendChild(tdText(row.procedure || "", "col-procedure td--procedure"));
-
-    let pubDate = row.date_published || "";
-    if (pubDate.includes(" ")) pubDate = pubDate.split(" ")[0];
-    const tdPublished = tdText(tableDate(pubDate), "col-published td--published");
-    if (editedAfterDeadline(row)) tdPublished.insertAdjacentHTML("beforeend", `<div class="td--deadline-raw">last updated</div>`);
-    tr.appendChild(tdPublished);
-
-    const tdDeadline = document.createElement("td");
-    tdDeadline.className = "col-days td--days";
-    const rawDl = row.submission_deadline || "";
-    let cleanDl = rawDl;
-    if (cleanDl.includes(" ")) cleanDl = cleanDl.split(" ")[0];
-    tdDeadline.innerHTML = formatDaysLeft(row)
-      + (cleanDl ? `<div class="td--deadline-raw">${esc(tableDate(cleanDl))}</div>` : "");
-    tr.appendChild(tdDeadline);
-
-    const tdStatus = tdText(statusLabel(row), "col-status td--status");
-    const correctsHtml = correctsLinkHtml(row);
-    if (correctsHtml) tdStatus.insertAdjacentHTML("beforeend", `<div class="td--corrects">${correctsHtml}</div>`);
-    tr.appendChild(tdStatus);
+  } else {
+    cellHtml += NOT_AVAILABLE_HTML;
   }
-
-  // Pipeline track button cell (always last)
-  const tdTrack = document.createElement("td");
-  tdTrack.className = "col-track td--track";
-  tdTrack.innerHTML = trackBtnHtml(row);
-  tdTrack.querySelector(".track-btn").addEventListener("click", (e) => {
-    e.stopPropagation();
-    showStagePopover(e.currentTarget, row);
-  });
-  tr.appendChild(tdTrack);
-
-  tr.addEventListener("click", (e) => {
-    if (e.target.closest("input, button, a")) return;
-    if (e.ctrlKey || e.metaKey || e.shiftKey) {
-      window.open(tenderPermalink(row), "_blank");
-      return;
-    }
-    loadDetails(row);
-  });
-  tr.addEventListener("dblclick", () => loadDetails(row));
-  if (row._distance) tr.querySelector(".col-title")?.insertAdjacentHTML("beforeend", distanceBadgeHtml(row));
-  if (valueUnstatedInRange(row)) tr.querySelector(".col-title")?.insertAdjacentHTML("beforeend", valueUnstatedBadgeHtml());
-  if (editedAfterDeadline(row)) tr.querySelector(".col-title")?.insertAdjacentHTML("beforeend", editedAfterDeadlineBadgeHtml());
-  return tr;
+  cellHtml += m.place ? `<div class="td--place" title="${esc(m.place.title)}">${esc(m.place.text)}</div>` : `<div class="td--place">📍 Location not stated</div>`;
+  return cellHtml + `</div>`;
 }
 
-function buildResultCard(row) {
-  const key = rowKey(row);
-  const urgency = row.deadline_urgency || "unknown";
+function correctsLinkViewHtml(c) {
+  return `<a class="corrects-link" href="${esc(c.url)}" target="_blank" rel="noreferrer noopener" title="The notice this corrigendum changes">Corrects ${esc(c.id)}</a>`;
+}
 
-  const card = document.createElement("article");
-  card.className = "result-card";
-  if (urgency === "critical") card.classList.add("result-card--critical");
-  if (state.activeKey && key === state.activeKey) card.classList.add("result-card--active");
-  const stage = pipelineStageOf(key);
-  if (stage === "watching") card.classList.add("result-card--watchlist");
-
-  const top = document.createElement("div");
-  top.className = "result-card__top";
-  top.appendChild(resultSelectBox(row));
-  if (state.selectedKeys?.has(key)) card.classList.add("result-card--selected");
-
-  // Watchlist toggle star button in card
-  const watchBtn = document.createElement("button");
-  const isWatching = stage === "watching";
-  watchBtn.className = `watchlist-btn result-card__watchlist-btn${isWatching ? " watchlist-btn--active" : ""}`;
-  watchBtn.title = isWatching ? "Remove from watchlist" : "Add to watchlist";
-  watchBtn.textContent = isWatching ? "★" : "☆";
-  watchBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    if (isWatching) {
-      untrackTender(key);
+function resultRowHtml(m) {
+  const cls = [m.critical && "tr--critical", m.active && "tr--active", m.watchlist && "tr--watchlist", m.selected && "tr--selected"].filter(Boolean).join(" ");
+  let html = `<tr${cls ? ` class="${cls}"` : ""}${m.group ? ` data-match-group-row="${esc(m.group)}"` : ""}${m.hidden ? ` style="display: none;"` : ""}>`
+    + `<td class="col-select td--select">${resultSelectHtml(m.select)}</td>`
+    + `<td class="col-watchlist td--watchlist">${watchlistBtnViewHtml(m.watch)}</td>`
+    + `<td class="col-source">${sourceBadgeHtml(m.source)}</td>`;
+  if (m.scope === "supplier" || m.scope === "buyer") {
+    html += resultTitleCellHtml(m);
+    if (m.scope === "supplier") {
+      html += `<td class="col-authority td--authority">${supplierScopeBuyerHtml(m.buyer)}</td>`;
     } else {
-      trackTender(row, "watching");
+      const s = m.supplier;
+      html += `<td class="col-supplier td--supplier-cell">${s.name ? `
+        <div class="col-authority__wrap">
+          <button type="button" class="btn-intel-badge btn-intel-badge--supplier" title="View Supplier Intelligence & BD Playbook for ${esc(s.name)}" data-open-supplier="${esc(s.name)}">
+            ${esc(s.name)}
+          </button>
+        </div>
+      ` : `
+        <button type="button" class="btn-intel-badge btn-intel-badge--supplier-find" title="Find suppliers who win with ${esc(s.find)}" ${findSuppliersAttrs(s.find, s.title)}>
+          Search suppliers
+        </button>
+      `}</td>`;
     }
-  });
-  top.appendChild(watchBtn);
-
-  top.appendChild(sourceBadgeEl(row));
-
-  if (fitActive()) {
-    const fitWrap = document.createElement("span");
-    fitWrap.className = "result-card__fit";
-    fitWrap.innerHTML = fitBadgeHtml(getRowFit(row));
-    top.appendChild(fitWrap);
-  }
-
-  const spacer = document.createElement("div");
-  spacer.className = "result-card__spacer";
-  top.appendChild(spacer);
-
-  const daysWrap = document.createElement("div");
-  daysWrap.className = "result-card__days";
-  daysWrap.innerHTML = formatDaysLeft(row);
-  top.appendChild(daysWrap);
-  card.appendChild(top);
-
-  const title = document.createElement("a");
-  title.href = tenderPermalink(row);
-  title.className = "result-card__title link";
-  if (isSourcePortalError(row)) {
-    title.innerHTML = `<span class="portal-error-badge" title="Original source portal site error — not TenderFlow">⚠️ Portal Issue</span>` + esc(row.title || "Bad Page parameters");
+    html += _naCell("col-value td--value", m.cells[0]) + _naCell("col-duration td--duration", m.cells[1])
+      + _naCell("col-award-date td--award-date", m.cells[2]) + _naCell("col-procurement-route td--procurement-route", m.cells[3]);
   } else {
-    title.textContent = row.title || "Untitled tender";
+    html += `<td class="col-fit">${fitBarViewHtml(m.fit)}</td>`
+      + `<td class="col-ai-score">${m.ai ? `<span class="fit-badge ${m.ai.color}">${m.ai.score}</span>` : `<span class="fit-bar-empty">—</span>`}</td>`
+      + resultTitleCellHtml(m)
+      + `<td class="col-authority td--authority">${allScopeBuyerHtml(m)}</td>`
+      + `<td class="col-value td--value">${esc(m.value.text)}${m.value.fromDesc ? VALUE_FROM_DESC_HTML : ""}${m.value.vat ? valueVatNoteHtml(m.value.vat) : ""}</td>`
+      + `<td class="col-procedure td--procedure">${esc(m.procedure)}</td>`
+      + `<td class="col-published td--published">${esc(m.published)}${m.edited ? `<div class="td--deadline-raw">last updated</div>` : ""}</td>`
+      + `<td class="col-days td--days">${daysLeftHtml(m.days)}${m.deadline ? `<div class="td--deadline-raw">${esc(m.deadline)}</div>` : ""}</td>`
+      + `<td class="col-status td--status">${esc(m.status)}${m.corrects ? `<div class="td--corrects">${correctsLinkViewHtml(m.corrects)}</div>` : ""}</td>`;
   }
-  if (row._match_reason && row._match_reason !== "title") {
-    const matchBadge = document.createElement("span");
-    matchBadge.className = "matched-field-badge";
-    matchBadge.title = `Matched via ${row._match_reason}`;
-    matchBadge.textContent = `Matched: ${row._match_reason}`;
-    title.appendChild(matchBadge);
-  }
-  title.addEventListener("click", (e) => {
-    if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return;
-    e.preventDefault();
-    loadDetails(row);
-  });
-  card.appendChild(title);
+  // Pipeline track button cell (always last)
+  return html + `<td class="col-track td--track">${trackBtnViewHtml(m.track)}</td></tr>`;
+}
 
-  const meta = document.createElement("div");
-  meta.className = "result-card__meta";
+function _htmlElement(html, parentTag) {
+  const holder = document.createElement(parentTag);
+  holder.innerHTML = html;
+  return holder.firstElementChild;
+}
+
+// The old names still give an element (the list itself is drawn from the models in renderRows)
+function buildResultRow(row) {
+  return _htmlElement(resultRowHtml(resultRowModel(row, getActiveTableScope())), "tbody");
+}
+
+function resultCardModel(row) {
+  const key = rowKey(row);
+  const stage = pipelineStageOf(key);
+  const unstated = !!(row.location_not_stated || (typeof isLocationUnstated === "function" && isLocationUnstated(row)));
+  const m = {
+    key,
+    critical: (row.deadline_urgency || "unknown") === "critical",
+    active: !!(state.activeKey && key === state.activeKey),
+    watchlist: stage === "watching",
+    selected: !!state.selectedKeys?.has(key),
+    select: resultSelectModel(row),
+    source: sourceBadgeModel(row),
+    fit: fitActive() ? { badge: fitBadgeModel(getRowFit(row)) } : null,
+    days: daysLeftModel(row),
+    title: resultTitleModel(row, "Untitled tender"),
+    match: row._match_reason && row._match_reason !== "title" ? String(row._match_reason) : "",
+    meta: [],
+    track: trackBtnModel(row),
+    group: "", hidden: false,
+  };
   const authority = row.contracting_authority || "";
   let value = row.estimated_value_eur || row.estimated_value || "";
   // a dash or "n/a" is no value: omit the row the same way every portal does (Sell2Wales showed "VALUE –")
@@ -491,59 +264,73 @@ function buildResultCard(row) {
   const published = row.date_published || "";
   const deadline = row.submission_deadline || "";
   const cardSup = (row.supplier_name || row.awarded_supplier || row.winner || "").trim();
-  const bits = [];
-  if (authority && authority !== "Not available") {
-    bits.push(`<button type="button" class="result-card__meta-item btn-intel-badge btn-intel-badge--buyer" title="View Buyer Profile for ${esc(authority)}" onclick="event.stopPropagation(); window.openBuyerProfileDrawer(${jsArg(authority)})">${esc(displayName(authority))}</button>`);
-  }
+  const bits = m.meta;
+  if (authority && authority !== "Not available") bits.push({ kind: "buyer", name: String(authority), display: displayName(authority) });
   const _buyerPlace = (/^(?:the\s+)?(?:london borough of\s+|royal borough of\s+|city of\s+)?(.+?)(?:\s+(?:metropolitan|city|borough|county|district|unitary))*\s+council$/i.exec(authority) || [])[1];
-  if ((row.location_not_stated || (typeof isLocationUnstated === "function" && isLocationUnstated(row))) && _buyerPlace && _buyerPlace.length < 40) {
+  if (unstated && _buyerPlace && _buyerPlace.length < 40) {
     // The notice gives no place, but a council's own name does: show it, labelled as the buyer's (re-test T7).
-    bits.push(`<span class="result-card__meta-item badge" style="padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600;" title="The notice does not state where the work is; this is the buyer's area">📍 ${esc(_buyerPlace)} (buyer's area)</span>`);
+    bits.push({ kind: "buyerArea", place: _buyerPlace });
   } else if (row.location_source && row.location) {
-    bits.push(`<span class="result-card__meta-item badge" style="padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600;" title="The notice does not state where the work is; this comes from its ${esc(row.location_source)}">📍 ${esc(typeof itlName === "function" ? itlName(row.location) : row.location)} (${esc(row.location_source)})</span>`);
+    bits.push({ kind: "placeFrom", place: String(typeof itlName === "function" ? itlName(row.location) : row.location), from: String(row.location_source) });
   } else if (typeof placeLabel === "function" && !(typeof isLocationUnstated === "function" && isLocationUnstated(row)) && placeLabel(row)) {
     // the place the county filter matched on, so it is plain why a notice is in the list (client feedback R1.5)
-    bits.push(`<span class="result-card__meta-item result-card__meta-item--place" title="Notice location: ${esc(row.location)}">📍 ${esc(placeLabel(row))}</span>`);
-  } else if (row.location_not_stated || (typeof isLocationUnstated === "function" && isLocationUnstated(row))) {
-    bits.push(`<span class="result-card__meta-item badge badge--unstated-location" style="background:#fff7ed; color:#c2410c; border:1px solid #ffedd5; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600;" title="Notice does not state a specific UK county or region">📍 Location not stated</span>`);
+    bits.push({ kind: "place", location: String(row.location ?? ""), label: String(placeLabel(row)) });
+  } else if (unstated) {
+    bits.push({ kind: "unstated" });
   }
-  if (row._distance) bits.push(distanceBadgeHtml(row));
-  if (valueUnstatedInRange(row)) bits.push(valueUnstatedBadgeHtml());
-  if (cardSup && cardSup !== "Not available") {
-    bits.push(`<button type="button" class="result-card__meta-item btn-intel-badge btn-intel-badge--supplier" title="View Supplier Intelligence for ${esc(cardSup)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceModal(${jsArg(cardSup)})">Awarded to ${esc(displayName(cardSup))}</button>`);
-  } else if (authority && authority !== "Not available") {
-    bits.push(`<button type="button" class="result-card__meta-item btn-intel-badge btn-intel-badge--supplier-find" title="Find suppliers who win with ${esc(authority)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceForTender(${jsArg(authority)}, ${jsArg(row.title || '')}, true)">Supplier intel</button>`);
-  }
-  if (value) bits.push(`<span class="result-card__meta-item" title="Estimated value"><span class="result-card__meta-label">Value</span> ${esc(formatValue(value, row.source))}${row.value_source === "description" ? VALUE_FROM_DESC_HTML : ""}</span>`);
-  if (row.procedure) bits.push(`<span class="result-card__meta-item" title="Procedure"><span class="result-card__meta-label">Procedure</span> ${esc(row.procedure)}</span>`);
+  if (row._distance) bits.push({ kind: "distance", badge: distanceBadgeModel(row) });
+  if (valueUnstatedInRange(row)) bits.push({ kind: "valueUnstated" });
+  if (cardSup && cardSup !== "Not available") bits.push({ kind: "supplier", name: cardSup, display: displayName(cardSup) });
+  else if (authority && authority !== "Not available") bits.push({ kind: "findSuppliers", auth: String(authority), title: String(row.title || "") });
+  if (value) bits.push({ kind: "value", text: String(formatValue(value, row.source)), fromDesc: row.value_source === "description" });
+  if (row.procedure) bits.push({ kind: "procedure", text: String(row.procedure) });
   const publishedName = editedAfterDeadline(row) ? "Last updated" : "Published";
-  if (published) bits.push(`<span class="result-card__meta-item" title="${publishedName}"><span class="result-card__meta-label">${publishedName}</span> ${esc(noticeDate(published))}</span>`);
-  if (deadline) bits.push(`<span class="result-card__meta-item" title="${deadlineName(row)}"><span class="result-card__meta-label">${deadlineName(row)}</span> ${esc(noticeDate(deadline))}</span>`);
-  if (editedAfterDeadline(row)) bits.push(editedAfterDeadlineBadgeHtml());
-  if (row.status) bits.push(`<span class="result-card__meta-item" title="Status"><span class="result-card__meta-label">Status</span> ${esc(statusLabel(row))}${correctsLinkHtml(row) ? ` · ${correctsLinkHtml(row)}` : ""}</span>`);
-  meta.innerHTML = bits.join("");
-  card.appendChild(meta);
+  if (published) bits.push({ kind: "date", name: publishedName, date: noticeDate(published) });
+  if (deadline) bits.push({ kind: "date", name: deadlineName(row), date: noticeDate(deadline) });
+  if (editedAfterDeadline(row)) bits.push({ kind: "edited" });
+  if (row.status) bits.push({ kind: "status", text: String(statusLabel(row) ?? ""), corrects: correctsNotice(row) });
+  return m;
+}
 
-  // Track button on card bottom-right
-  const cardTrackWrap = document.createElement("div");
-  cardTrackWrap.className = "result-card__track";
-  cardTrackWrap.innerHTML = trackBtnHtml(row);
-  cardTrackWrap.querySelector(".track-btn").addEventListener("click", (e) => {
-    e.stopPropagation();
-    showStagePopover(e.currentTarget, row);
-  });
-  card.appendChild(cardTrackWrap);
+const PLACE_BADGE_STYLE = "padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600;";
 
-  card.addEventListener("click", (e) => {
-    if (e.target.closest("input, button, a")) return;
-    if (e.ctrlKey || e.metaKey || e.shiftKey) {
-      window.open(tenderPermalink(row), "_blank");
-      return;
-    }
-    loadDetails(row);
-  });
-  card.addEventListener("dblclick", () => loadDetails(row));
-  return card;
+function resultCardMetaHtml(b) {
+  switch (b.kind) {
+    case "buyer": return `<button type="button" class="result-card__meta-item btn-intel-badge btn-intel-badge--buyer" title="View Buyer Profile for ${esc(b.name)}" data-open-buyer="${esc(b.name)}">${esc(b.display)}</button>`;
+    case "buyerArea": return `<span class="result-card__meta-item badge" style="${PLACE_BADGE_STYLE}" title="The notice does not state where the work is; this is the buyer's area">📍 ${esc(b.place)} (buyer's area)</span>`;
+    case "placeFrom": return `<span class="result-card__meta-item badge" style="${PLACE_BADGE_STYLE}" title="The notice does not state where the work is; this comes from its ${esc(b.from)}">📍 ${esc(b.place)} (${esc(b.from)})</span>`;
+    case "place": return `<span class="result-card__meta-item result-card__meta-item--place" title="Notice location: ${esc(b.location)}">📍 ${esc(b.label)}</span>`;
+    case "unstated": return `<span class="result-card__meta-item badge badge--unstated-location" style="background:#fff7ed; color:#c2410c; border:1px solid #ffedd5; ${PLACE_BADGE_STYLE}" title="Notice does not state a specific UK county or region">📍 Location not stated</span>`;
+    case "distance": return distanceBadgeViewHtml(b.badge);
+    case "valueUnstated": return valueUnstatedBadgeHtml();
+    case "supplier": return `<button type="button" class="result-card__meta-item btn-intel-badge btn-intel-badge--supplier" title="View Supplier Intelligence for ${esc(b.name)}" data-open-supplier="${esc(b.name)}">Awarded to ${esc(b.display)}</button>`;
+    case "findSuppliers": return `<button type="button" class="result-card__meta-item btn-intel-badge btn-intel-badge--supplier-find" title="Find suppliers who win with ${esc(b.auth)}" ${findSuppliersAttrs(b.auth, b.title)}>Supplier intel</button>`;
+    case "value": return `<span class="result-card__meta-item" title="Estimated value"><span class="result-card__meta-label">Value</span> ${esc(b.text)}${b.fromDesc ? VALUE_FROM_DESC_HTML : ""}</span>`;
+    case "procedure": return `<span class="result-card__meta-item" title="Procedure"><span class="result-card__meta-label">Procedure</span> ${esc(b.text)}</span>`;
+    case "date": return `<span class="result-card__meta-item" title="${b.name}"><span class="result-card__meta-label">${b.name}</span> ${esc(b.date)}</span>`;
+    case "edited": return editedAfterDeadlineBadgeHtml();
+    case "status": return `<span class="result-card__meta-item" title="Status"><span class="result-card__meta-label">Status</span> ${esc(b.text)}${b.corrects ? ` · ${correctsLinkViewHtml(b.corrects)}` : ""}</span>`;
+    default: return "";
+  }
+}
+
+function resultCardHtml(m) {
+  const cls = ["result-card", m.critical && "result-card--critical", m.active && "result-card--active", m.watchlist && "result-card--watchlist", m.selected && "result-card--selected"].filter(Boolean).join(" ");
+  const t = m.title;
+  return `<article class="${cls}"${m.group ? ` data-match-group-row="${esc(m.group)}"` : ""}${m.hidden ? ` style="display: none;"` : ""}>`
+    + `<div class="result-card__top">${resultSelectHtml(m.select)}`
+    + `<button class="watchlist-btn result-card__watchlist-btn${m.watchlist ? " watchlist-btn--active" : ""}" title="${m.watchlist ? "Remove from watchlist" : "Add to watchlist"}">${m.watchlist ? "★" : "☆"}</button>`
+    + sourceBadgeHtml(m.source)
+    + (m.fit ? `<span class="result-card__fit">${fitBadgeViewHtml(m.fit.badge)}</span>` : "")
+    + `<div class="result-card__spacer"></div><div class="result-card__days">${daysLeftHtml(m.days)}</div></div>`
+    + `<a href="${esc(t.href)}" class="result-card__title link">${t.error ? PORTAL_ISSUE_HTML : ""}${esc(t.text)}`
+    + (m.match ? `<span class="matched-field-badge" title="Matched via ${esc(m.match)}">Matched: ${esc(m.match)}</span>` : "") + `</a>`
+    + `<div class="result-card__meta">${m.meta.map(resultCardMetaHtml).join("")}</div>`
+    + `<div class="result-card__track">${trackBtnViewHtml(m.track)}</div></article>`;
+}
+
+function buildResultCard(row) {
+  return _htmlElement(resultCardHtml(resultCardModel(row)), "div");
 }
 
 function getSourceCountryCode(row) {
@@ -581,23 +368,17 @@ function getSourceCountryCode(row) {
   return "UK";
 }
 
+// The portal badge (country code and portal name) as data: { code, label }
+function sourceBadgeModel(row) {
+  return { code: getSourceCountryCode(row), label: String(row.source_label || SOURCES_LABEL[row.source] || row.source || "—") };
+}
+
+function sourceBadgeHtml(m) {
+  return `<div class="col-source-container"><span class="source-badge-icon source-badge-icon--${m.code.toLowerCase()}">${m.code}</span><span class="source-badge-text">${esc(m.label)}</span></div>`;
+}
+
 function sourceBadgeEl(row) {
-  const container = document.createElement("div");
-  container.className = "col-source-container";
-
-  const code = getSourceCountryCode(row);
-  const badge = document.createElement("span");
-  badge.className = `source-badge-icon source-badge-icon--${code.toLowerCase()}`;
-  badge.textContent = code;
-
-  const text = document.createElement("span");
-  text.className = "source-badge-text";
-  text.textContent = row.source_label || SOURCES_LABEL[row.source] || row.source || "—";
-
-  container.appendChild(badge);
-  container.appendChild(text);
-
-  return container;
+  return _htmlElement(sourceBadgeHtml(sourceBadgeModel(row)), "div");
 }
 
 // The words a profile uses most, as one-click searches for the empty start page (re-test T8). Pure: no request is made until one is clicked.
@@ -637,6 +418,13 @@ function _searchedThisText() {
 }
 
 function renderEmptyState(container, asCard) {
+  const html = emptyStateHtml(emptyStateModel());
+  container.innerHTML = asCard ? html : `<tr><td colspan="12">${html}</td></tr>`;
+  wireResultsList(container);
+}
+
+// What the empty results list says, as data: { icon, title, msg, actions: [{key, label}], suggest, form }. msg is plain text.
+function emptyStateModel() {
   const loading = state.searchPhase === "loading";
   const hasQuery = Boolean((state.q || "").trim());
   let icon = "🔍";
@@ -646,16 +434,14 @@ function renderEmptyState(container, asCard) {
   // Results are in but the filters hide every one of them: say that, while searching as much as afterwards. The
   // loading text used to read "Results appear as each portal responds" under a bar showing 24 rows had arrived.
   const hidden = hasQuery && state.rows.length > 0 && typeof hiddenByFilters === "function" ? hiddenByFilters() : null;
-  let actionsHtml = "";
+  let actions = [];
 
   if (hidden) {
     const said = SearchCache.hiddenMessage(hidden, loading);
     icon = loading ? "⏳" : "🧹";
     title = said.title;
-    msg = esc(said.msg);
-    actionsHtml = said.actions.length
-      ? `<div style="margin-top:14px">${said.actions.map((a) => `<button type="button" class="btn btn--sm" style="margin:0 4px 6px" data-relax-filter="${esc(a.key)}">${esc(a.label)}</button>`).join("")}</div>`
-      : "";
+    msg = said.msg;
+    actions = said.actions.map((a) => ({ key: String(a.key), label: String(a.label) }));
   } else if (loading) {
     icon = "⏳";
     title = "Searching portals…";
@@ -678,18 +464,18 @@ function renderEmptyState(container, asCard) {
     // Typed but not searched yet (TF-R2, F5): "No tenders found" only once a search for these words has run
     icon = "🔍";
     title = "Press Search to look for these words";
-    msg = `Press Search to look for “${esc(state.q.trim())}”.`;
+    msg = `Press Search to look for “${state.q.trim()}”.`;
   } else if (hasQuery && state.rows.length === 0) {
     icon = "📭";
     title = "No tenders found";
-    msg = `Nothing matched “${esc(state.q)}”. Try a broader keyword or a different portal.`;
+    msg = `Nothing matched “${state.q}”. Try a broader keyword or a different portal.`;
     // Say which portals answered with nothing and which did not answer at all: "no results" is only
     // true of the first kind, and a portal that failed must never be reported as having found nothing.
     const said = typeof SearchStatus !== "undefined" && state.jobId
       ? SearchStatus.emptyState(currentPortalList(), {
         searching: loading, hasQuery, query: state.q, rowsFromServer: state.rows.length,
         hiddenByCounty: state.meta?.county_filter?.hidden_total || 0,
-      }, esc)
+      }, (v) => String(v ?? ""))
       : null;
     if (said) { icon = said.icon; title = said.title; msg = said.msg; }
   } else if (hasQuery && state.rows.length > 0) {
@@ -706,26 +492,43 @@ function renderEmptyState(container, asCard) {
     }
   }
 
-  const showCreateBtn = !loading && !hasQuery && state.profilesLoaded && (!state.companyProfiles || state.companyProfiles.length === 0);
-  const suggested = !loading && !hasQuery && state.activeProfileId ? suggestedSearchTerms(getActiveProfileMeta()) : [];
-  // One click for the whole profile: the top words searched together (a comma means "or"), so a new user gets a result list
-  // from one button instead of having to guess which single word to try first.
-  const allTerms = suggested.slice(0, 3).join(", ");
-  const profileCta = suggested.length > 1
-    ? `<button type="button" class="btn btn--primary" style="margin:16px 0 4px;padding:10px 22px;font-size:14px" data-suggested-search="${esc(allTerms)}" data-profile-name="${esc((getActiveProfile() || {}).name || "")}">${esc(tl("find_tenders_for", { name: (getActiveProfile() || {}).name || "my profile" }))}</button><div style="font-size:12px;color:var(--muted,#64748b)">${esc(tl("find_tenders_note", { terms: allTerms }))}</div>`
+  const form = !loading && !hasQuery && !!state.profilesLoaded && (!state.companyProfiles || state.companyProfiles.length === 0);
+  const words = !loading && !hasQuery && state.activeProfileId ? suggestedSearchTerms(getActiveProfileMeta()) : [];
+  let suggest = null;
+  if (words.length) {
+    const name = String((getActiveProfile() || {}).name || "");
+    // One click for the whole profile: the top words searched together (a comma means "or"), so a new user gets a result list
+    // from one button instead of having to guess which single word to try first.
+    const terms = words.slice(0, 3).join(", ");
+    suggest = {
+      name, words: words.map(String),
+      cta: words.length > 1 ? { terms, label: tl("find_tenders_for", { name: name || "my profile" }), note: tl("find_tenders_note", { terms }) } : null,
+      intro: words.length > 1 ? t("or_try_one_word") : tl("tenders_for_start", { name: name || "your profile" }),
+    };
+  }
+  return { icon, title: String(title ?? ""), msg: String(msg ?? ""), actions, suggest, form };
+}
+
+function emptyStateHtml(m) {
+  const actionsHtml = m.actions.length
+    ? `<div style="margin-top:14px">${m.actions.map((a) => `<button type="button" class="btn btn--sm" style="margin:0 4px 6px" data-relax-filter="${esc(a.key)}">${esc(a.label)}</button>`).join("")}</div>`
     : "";
-  const suggestedHtml = suggested.length
-    ? `${profileCta}<div class="empty-state__suggest" style="margin-top:16px"><div style="font-size:12px;color:var(--muted,#64748b);margin-bottom:8px">${suggested.length > 1 ? esc(t("or_try_one_word")) : esc(tl("tenders_for_start", { name: (getActiveProfile() || {}).name || "your profile" }))}</div>${suggested.map((w) => `<button type="button" class="btn btn--sm" style="margin:0 4px 4px 0" data-suggested-search="${esc(w)}" data-profile-name="${esc((getActiveProfile() || {}).name || "")}">${esc(w)}</button>`).join("")}</div>`
+  const g = m.suggest;
+  const profileCta = g && g.cta
+    ? `<button type="button" class="btn btn--primary" style="margin:16px 0 4px;padding:10px 22px;font-size:14px" data-suggested-search="${esc(g.cta.terms)}" data-profile-name="${esc(g.name)}">${esc(g.cta.label)}</button><div style="font-size:12px;color:var(--muted,#64748b)">${esc(g.cta.note)}</div>`
+    : "";
+  const suggestedHtml = g
+    ? `${profileCta}<div class="empty-state__suggest" style="margin-top:16px"><div style="font-size:12px;color:var(--muted,#64748b);margin-bottom:8px">${esc(g.intro)}</div>${g.words.map((w) => `<button type="button" class="btn btn--sm" style="margin:0 4px 4px 0" data-suggested-search="${esc(w)}" data-profile-name="${esc(g.name)}">${esc(w)}</button>`).join("")}</div>`
     : "";
 
-  const html = `
+  return `
     <div class="empty-state">
-      <div class="empty-state__icon">${icon}</div>
-      <div class="empty-state__title">${esc(title)}</div>
-      <div class="empty-state__msg">${msg}</div>
+      <div class="empty-state__icon">${m.icon}</div>
+      <div class="empty-state__title">${esc(m.title)}</div>
+      <div class="empty-state__msg">${esc(m.msg)}</div>
       ${actionsHtml}
       ${suggestedHtml}
-      ${showCreateBtn ? `
+      ${m.form ? `
         <form id="qsForm" class="qs" style="margin:18px auto 0;max-width:420px;text-align:left;display:grid;gap:10px">
           <label style="font-size:12.5px;font-weight:600">Company name
             <input id="qsName" class="input" style="width:100%;margin-top:4px" maxlength="100" placeholder="e.g. Acme Facilities Ltd" autocomplete="organization" required></label>
@@ -742,20 +545,6 @@ function renderEmptyState(container, asCard) {
         </form>
       ` : ''}
     </div>`;
-
-  if (asCard) {
-    container.innerHTML = html;
-  } else {
-    container.innerHTML = `<tr><td colspan="12">${html}</td></tr>`;
-  }
-
-  if (showCreateBtn) {
-    // This only ever shows when the user has zero profiles yet, so skip the (empty) list
-    // view and go straight to the creation form — openCpModal would otherwise still make
-    // them click "+ New Profile" a second time right after they just clicked this one.
-    container.querySelector("#btnEmptyStateCreateProfile")?.addEventListener("click", openCpModalForOnboarding);
-    container.querySelector("#qsForm")?.addEventListener("submit", (ev) => { ev.preventDefault(); quickStartSubmit(container); });
-  }
 }
 
 // First-run quick start: three answers become a default company profile, then the first search runs on what they sell.
@@ -928,16 +717,31 @@ function renderPossibleDuplicates() {
     return;
   }
   const wasOpen = el.open;
-  el.innerHTML = `<summary>${list.length} possible duplicate${list.length === 1 ? "" : "s"} on other portals (not counted in the results)</summary>`
-    + `<ul>${list.map((r) => {
-      const twin = r.maybe_same_as || {};
-      const url = r.detail_url || r.url || "";
-      const title = url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title);
-      return `<li>${title} <span class="possible-dups__meta">· ${esc(SOURCES_LABEL[r.source] || r.source_label || r.source || "")}`
-        + `${r.contracting_authority ? " · " + esc(r.contracting_authority) : ""}${r.submission_deadline ? " · closes " + esc(String(r.submission_deadline)) : ""}</span>`
-        + `<div class="possible-dups__why">Maybe the same as “${esc(twin.title || "")}” on ${esc(SOURCES_LABEL[twin.source] || twin.source_label || twin.source || "another portal")}: ${esc(twin.why || "")}</div></li>`;
-    }).join("")}</ul>`;
+  const m = possibleDuplicatesModel(list);
+  if (!window.TFDraw || !window.TFDraw("searchDups", el, m)) el.innerHTML = possibleDuplicatesHtml(m);
   el.open = wasOpen;
   el.classList.remove("hidden");
 }
 
+// The possible duplicates as data: { items: [{ title, url, meta, twin: { title, portal, why } }] }
+function possibleDuplicatesModel(list) {
+  return { items: list.map((r) => {
+    const twin = r.maybe_same_as || {};
+    return {
+      title: String(r.title), url: String(r.detail_url || r.url || ""),
+      meta: `· ${SOURCES_LABEL[r.source] || r.source_label || r.source || ""}`
+        + `${r.contracting_authority ? " · " + r.contracting_authority : ""}${r.submission_deadline ? " · closes " + String(r.submission_deadline) : ""}`,
+      twin: { title: String(twin.title || ""), portal: String(SOURCES_LABEL[twin.source] || twin.source_label || twin.source || "another portal"), why: String(twin.why || "") },
+    };
+  }) };
+}
+
+function possibleDuplicatesHtml(m) {
+  const list = m.items;
+  return `<summary>${list.length} possible duplicate${list.length === 1 ? "" : "s"} on other portals (not counted in the results)</summary>`
+    + `<ul>${list.map((r) => {
+      const title = r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title);
+      return `<li>${title} <span class="possible-dups__meta">${esc(r.meta)}</span>`
+        + `<div class="possible-dups__why">Maybe the same as “${esc(r.twin.title)}” on ${esc(r.twin.portal)}: ${esc(r.twin.why)}</div></li>`;
+    }).join("")}</ul>`;
+}

@@ -16,7 +16,8 @@ function cut(first, lastPattern) {
   return lines.slice(start, end + 1).join("\n");
 }
 const ctx = vm.createContext({ esc: (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;") });
-vm.runInContext([cut("function correctsNotice(", /^}/), cut("function correctsLinkHtml(", /^}/), "this.correctsNotice = correctsNotice; this.correctsLinkHtml = correctsLinkHtml;"].join("\n"), ctx);
+vm.runInContext([cut("function correctsNotice(", /^}/), cut("function correctsLinkHtml(", /^}/), cut("function correctsLinkViewHtml(", /^}/),
+  "this.correctsNotice = correctsNotice; this.correctsLinkHtml = correctsLinkHtml; this.correctsLinkViewHtml = correctsLinkViewHtml;"].join("\n"), ctx);
 
 const tests = [];
 const test = (n, f) => tests.push([n, f]);
@@ -46,8 +47,12 @@ test("the link is built from the id, never from the row's own corrects_url", () 
 
 test("the table cell and the card both print it", () => {
   const src = lines.join("\n");
-  assert.ok(src.includes('class="td--corrects"'), "the Status cell does not show the link");
-  assert.ok(src.includes("correctsLinkHtml(row) ? ` · ${correctsLinkHtml(row)}`"), "the result card does not show the link");
+  // both draw the model's corrects (correctsNotice(row)) with correctsLinkViewHtml, React with CorrectsLink (Search.tsx)
+  assert.ok(src.includes("m.corrects = correctsNotice(row)") && src.includes('<div class="td--corrects">${correctsLinkViewHtml(m.corrects)}</div>'), "the Status cell does not show the link");
+  assert.ok(src.includes("corrects: correctsNotice(row)") && src.includes("b.corrects ? ` · ${correctsLinkViewHtml(b.corrects)}`"), "the result card does not show the link");
+  const view = ctx.correctsLinkViewHtml(ctx.correctsNotice({ corrects_notice_id: "025108-2024" }));
+  assert.match(view, /href="https:\/\/www\.find-tender\.service\.gov\.uk\/Notice\/025108-2024"/);
+  assert.match(view, /rel="noreferrer noopener"/);
 });
 
 let failed = 0;

@@ -85,7 +85,7 @@ ok(vctx.formatValue("1.5e+05", "contracts_finder") === "£150,000", "a bare floa
 ok(vctx.formatValue("£500,000", "find_tender") === "£500,000", "an ordinary value is unchanged");
 
 const dctx = vm.createContext({ esc: s => String(s) });
-vm.runInContext([grab("_calendarDate"), grab("parseDate"), grab("formatDaysLeft")].join("\n") + "\nthis.formatDaysLeft = formatDaysLeft;", dctx);
+vm.runInContext([grab("_calendarDate"), grab("parseDate"), grab("daysLeftModel"), grab("daysLeftHtml"), grab("formatDaysLeft")].join("\n") + "\nthis.formatDaysLeft = formatDaysLeft;", dctx);
 const future = new Date(Date.now() + 20 * 86400000);
 const iso = future.toISOString().slice(0, 10);
 ok(/days-badge--soon/.test(dctx.formatDaysLeft({ submission_deadline: iso + "T14:00:00" })) && !/No deadline/.test(dctx.formatDaysLeft({ submission_deadline: iso + "T14:00:00" })),
