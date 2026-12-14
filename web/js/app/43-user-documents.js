@@ -514,7 +514,9 @@ function userDocsListHtml(v) {
 function renderUserDocuments(docs) {
   const list = $("profileDocsList");
   if (!list) return;
-  renderDocExpiryAlertsBanner(state.userDocuments || docs, "userDocsAlertBanner");
+  // Client test 14 Dec: with SPECTRUM picked, the banner listed M A SECURITY's certificates. It warns about the documents
+  // shown, i.e. the company picked (All Documents: every one, each named with its company).
+  renderDocExpiryAlertsBanner(docs, "userDocsAlertBanner");
   let v;
   if (docs.length === 0) {
     v = { others: (state.userDocuments || []).length };

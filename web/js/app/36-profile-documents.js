@@ -158,7 +158,7 @@ function renderDocExpiryAlertsBanner(documents, containerId = "userDocsAlertBann
       ${alerts.map(a => `
         <div class="doc-alert-item doc-alert-item--${a.level}">
           <span class="doc-alert-icon">${a.icon}</span>
-          <span class="doc-alert-text">${a.message}</span>
+          <span class="doc-alert-text">${a.message}${a.doc.type === "profile" && a.doc.company_name ? ` <span class="doc-alert-company">· ${esc(a.doc.company_name)}</span>` : ""}</span>
           <button type="button" class="btn-alert-edit-dates" data-id="${a.doc.id}" data-type="${a.doc.type}" data-profile="${a.doc.profile_id || ''}">📅 Update Dates</button>
         </div>
       `).join("")}

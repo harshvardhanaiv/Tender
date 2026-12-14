@@ -275,6 +275,12 @@
   flex: 1;
 }
 
+.doc-alert-company {
+  color: #64748b;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .btn-alert-edit-dates {
   background: #ffffff;
   border: 1px solid #cbd5e1;

@@ -10849,8 +10849,13 @@ Return ONLY valid JSON with no markdown fences:
                 from tender_app.plain_errors import plain_error
                 yield json.dumps({"status": "error", "error": plain_error(e), "refunded": refunded}) + "\n"
 
-        from flask import stream_with_context
-        return Response(stream_with_context(generate()), mimetype="application/x-ndjson")
+        from flask import stream_with_context, copy_current_request_context
+        from tender_app.stream_keepalive import keepalive
+        # Client review 14 Dec: reading the documents can be silent for minutes and the gateway dropped the response
+        # ("network error"); a ping line every 15 s keeps it open. The page skips lines it does not know.
+        return Response(stream_with_context(keepalive(generate, every=float(os.environ.get("STREAM_PING_SEC", "15")),
+                                                      wrap=copy_current_request_context)),
+                        mimetype="application/x-ndjson", headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"})
 
     _BID_UPLOAD_MAX_FILES = 15
     _BID_UPLOAD_MAX_CHARS = 28_000_000        # base64 text of one file (about 20 MB)
