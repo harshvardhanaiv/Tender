@@ -128,64 +128,119 @@
   }
 
   // ── the strip above both tabs ─────────────────────────────────────────────────────────────────
-  function infoBar(m, which) {
+  /* Each part is a plain model (socialView, callsView and the *Model functions they use) drawn by the *Html functions here
+     or by frontend/src/screens/GrowthChannels.tsx, which draws the same markup. Models hold plain text; only the *Html
+     functions escape. A form's `nonce` changes when the controller puts a value into a box from outside (a new form, a
+     starter idea, a number found on a notice), so React draws that box again; while the user types, the box is left alone. */
+  function infoModel(m, which) {
     const info = m.info || {};
-    const mode = info.mode === "live" ? V.badge("Live key", "warn") : V.badge("Test mode", "good");
-    const credits = info.wallet && info.wallet.credits != null ? ` · ${esc(info.wallet.credits)} credits in Outreach` : "";
     const chans = (info.wallet && info.wallet.social_channels) || [];
-    const live = which === "social"
-      ? (info.mode === "live" ? " Live key: approving a post publishes it." : " Test key: Outreach pretends everything. Nothing is published and nothing is charged.")
-      : (info.mode === "live" ? " Live key: a call really rings the buyer." : " Test key: Outreach pretends everything. Nobody is phoned and nothing is charged.");
+    return {
+      live: info.mode === "live",
+      credits: info.wallet && info.wallet.credits != null ? String(info.wallet.credits) : null,
+      channels: which === "social" && chans.length ? chans.map(chLabel).join(", ") : "",
+      text: which === "social"
+        ? (info.mode === "live" ? " Live key: approving a post publishes it." : " Test key: Outreach pretends everything. Nothing is published and nothing is charged.")
+        : (info.mode === "live" ? " Live key: a call really rings the buyer." : " Test key: Outreach pretends everything. Nobody is phoned and nothing is charged."),
+      box: V.connectBoxModel(info, { mail: false }),
+    };
+  }
+
+  function infoHtml(i) {
     return (
-      `<p class="gs-hint gs-hint--block">${mode} Connected${credits}.` +
-      (which === "social" && chans.length ? ` Social channels: <strong>${esc(chans.map(chLabel).join(", "))}</strong>.` : "") +
-      live + `</p>` + V.outreachConnectBox(info, { mail: false })
+      `<p class="gs-hint gs-hint--block">${i.live ? V.badge("Live key", "warn") : V.badge("Test mode", "good")} Connected${i.credits != null ? ` · ${esc(i.credits)} credits in Outreach` : ""}.` +
+      (i.channels ? ` Social channels: <strong>${esc(i.channels)}</strong>.` : "") +
+      i.text + `</p>` + V.connectBoxHtml(i.box)
     );
   }
 
-  function gate(m, which) {
-    if (!m || m.status === "idle" || (m.status === "loading" && !m.info)) return V.loading("Checking Outreach…");
+  function infoBar(m, which) {
+    return infoHtml(infoModel(m, which));
+  }
+
+  // null when Outreach is ready; else what the tab shows instead
+  function gateModel(m, which) {
+    if (!m || m.status === "idle" || (m.status === "loading" && !m.info)) return { kind: "loading" };
     const info = m.info || {};
-    if (!info.ready) return V.channelConnectNotice(which, m) + V.note(esc(info.problem || m.error || "Outreach is not available."), "bad") + (V.channelConnectNotice(which, m) ? "" : V.outreachConnectBox(info, { mail: false }));
+    if (!info.ready) {
+      const notice = V.channelNoticeModel(which, m);
+      return { kind: "off", notice, problem: String(info.problem || m.error || "Outreach is not available."), box: notice ? null : V.connectBoxModel(info, { mail: false }) };
+    }
     return null;
   }
 
+  function gateHtml(g) {
+    if (g.kind === "loading") return V.loading("Checking Outreach…");
+    return V.channelNoticeHtml(g.notice) + V.note(esc(g.problem), "bad") + (g.box ? V.connectBoxHtml(g.box) : "");
+  }
+
+  function gate(m, which) {
+    const g = gateModel(m, which);
+    return g ? gateHtml(g) : null;
+  }
+
+  const pair = (p) => ({ text: p[0], tone: p[1] });
+  const badgeOf = (b) => V.badge(esc(b.text), b.tone);
+
   // ── social: the post list ─────────────────────────────────────────────────────────────────────
-  function postListItem(p, selected) {
-    const st = label(POST_STATUS, p.status);
-    const channels = (p.channels || []).map(chLabel).join(", ");
+  function postItemModel(p, selected) {
     const text = String(p.caption || p.prompt || "").replace(/\s+/g, " ");
-    const when = whenText(p.publish_at);
+    return {
+      id: String(p.id == null ? "" : p.id), selected: !!selected, status: pair(label(POST_STATUS, p.status)),
+      channels: (p.channels || []).map(chLabel).join(", ") || "No channel", when: whenText(p.publish_at) || "",
+      text: text.slice(0, 110) + (text.length > 110 ? "…" : ""),
+    };
+  }
+
+  function postItemHtml(r) {
     return (
-      `<li class="gs-ch-item gs-sp-item${selected ? " is-selected" : ""}" data-post="${esc(p.id)}">` +
-      `<button type="button" class="gs-sp-pick" data-action="ch-post-select" data-id="${esc(p.id)}" aria-pressed="${selected ? "true" : "false"}">` +
-      `<span class="gs-sp-pick__head">${badge(st)} <strong>${esc(channels || "No channel")}</strong>${when ? ` <span class="gs-hint">· ${esc(when)}</span>` : ""}</span>` +
-      `<span class="gs-sp-pick__text">${esc(text.slice(0, 110))}${text.length > 110 ? "…" : ""}</span></button></li>`
+      `<li class="gs-ch-item gs-sp-item${r.selected ? " is-selected" : ""}" data-post="${esc(r.id)}">` +
+      `<button type="button" class="gs-sp-pick" data-action="ch-post-select" data-id="${esc(r.id)}" aria-pressed="${r.selected ? "true" : "false"}">` +
+      `<span class="gs-sp-pick__head">${badgeOf(r.status)} <strong>${esc(r.channels)}</strong>${r.when ? ` <span class="gs-hint">· ${esc(r.when)}</span>` : ""}</span>` +
+      `<span class="gs-sp-pick__text">${esc(r.text)}</span></button></li>`
     );
   }
 
+  function postListItem(p, selected) {
+    return postItemHtml(postItemModel(p, selected));
+  }
+
   // "Post as": the user's company profiles from TenderFlow, and exactly what the AI is told about the chosen one.
-  function companyField(m) {
+  function companyModel(m) {
     const s = m.social || {};
     const co = s.company || {};
     const f = s.form || {};
     const profiles = co.profiles || [];
-    if (co.status !== "ok") return `<div class="gs-sp-company"><div class="gs-label">Post as</div><p class="gs-hint">Loading your companies…</p></div>`;
-    if (!profiles.length) {
+    if (co.status !== "ok") return { kind: "loading" };
+    if (!profiles.length) return { kind: "none", hint: String((co.hints || [])[0] || "No company is set up yet.") };
+    const b = co.brief;
+    const chosen = !!(f.profileId && b);
+    return {
+      kind: "pick",
+      noneOn: !f.profileId,
+      options: profiles.map((p) => ({ value: String(p.id == null ? "" : p.id), label: String(p.name == null ? "" : p.name) + (p.is_default ? " (default)" : ""), on: String(f.profileId) === String(p.id) })),
+      brief: chosen ? { name: String(b.name == null ? "" : b.name), where: b.where ? String(b.where) : "", about: b.about ? String(b.about) : "", website: b.website ? String(b.website) : "" } : null,
+      hints: chosen ? (co.hints || []).map(String) : [],
+      nonce: f.nonce || 0,
+    };
+  }
+
+  function companyHtml(c) {
+    if (c.kind === "loading") return `<div class="gs-sp-company"><div class="gs-label">Post as</div><p class="gs-hint">Loading your companies…</p></div>`;
+    if (c.kind === "none") {
       return (
         `<div class="gs-sp-company"><div class="gs-label">Post as</div>` +
-        `<p class="gs-hint gs-hint--warn">${esc((co.hints || [])[0] || "No company is set up yet.")}</p>` +
+        `<p class="gs-hint gs-hint--warn">${esc(c.hint)}</p>` +
         `<button type="button" class="gs-btn gs-btn--sm" data-action="ch-open-profiles">Set up your company</button>` +
         `<p class="gs-hint">You can still write a general post below.</p></div>`
       );
     }
-    const opts = profiles.map((p) => `<option value="${esc(p.id)}"${String(f.profileId) === String(p.id) ? " selected" : ""}>${esc(p.name)}${p.is_default ? " (default)" : ""}</option>`).join("");
-    const b = co.brief;
-    const chosen = f.profileId && b;
+    const opts = c.options.map((o) => `<option value="${esc(o.value)}"${o.on ? " selected" : ""}>${esc(o.label)}</option>`).join("");
+    const b = c.brief;
     return (
       `<div class="gs-sp-company"><label class="gs-label" for="gsChCompany">Post as</label>` +
-      `<select id="gsChCompany" class="gs-select gs-select--sm" data-field="ch-company"><option value=""${f.profileId ? "" : " selected"}>No company (a general post)</option>${opts}</select>` +
-      (chosen
+      `<select id="gsChCompany" class="gs-select gs-select--sm" data-field="ch-company"><option value=""${c.noneOn ? " selected" : ""}>No company (a general post)</option>${opts}</select>` +
+      (b
         ? `<details class="gs-notes"><summary>What Outreach is told about ${esc(b.name)}</summary>` +
           `<p class="gs-hint">The AI writes as this company and may only use these facts. Edit them in your company profile.</p>` +
           `<ul class="gs-ch-answers"><li><strong>Name:</strong> ${esc(b.name)}</li>` +
@@ -193,81 +248,129 @@
           (b.about ? `<li><strong>What it does:</strong> ${esc(b.about)}</li>` : "") +
           (b.website ? `<li><strong>Website:</strong> ${esc(b.website)}</li>` : "") + `</ul>` +
           `<button type="button" class="gs-btn gs-btn--sm" data-action="ch-open-profiles">Open Company profiles</button></details>` +
-          (co.hints || []).map((h) => `<p class="gs-hint gs-hint--warn">${esc(h)}</p>`).join("")
+          c.hints.map((h) => `<p class="gs-hint gs-hint--warn">${esc(h)}</p>`).join("")
         : `<p class="gs-hint">Nothing about a company is sent, so the post is general.</p>`) +
       `</div>`
     );
   }
 
-  function socialComposer(m) {
-    const s = m.social || {};
-    const f = s.form || {};
-    const reported = ((m.info && m.info.wallet && m.info.wallet.social_channels) || []).filter(Boolean);
-    const choices = reported.length ? reported : DEFAULT_CHANNELS;
-    const checks = choices.map((c) => `<label class="gs-pick"><input type="checkbox" data-field="ch-channel" value="${esc(c)}"${(f.channels || []).indexOf(c) >= 0 ? " checked" : ""}> ${esc(chLabel(c))}</label>`).join("");
-    const how = howOf(f);
-    const kind = pictureKindOf(f);
-    const radio = (field, value, checked, text) =>
-      `<label class="gs-seg__opt"><input type="radio" name="${field}" data-field="${field}" value="${value}"${checked ? " checked" : ""}> ${text}</label>`;
-    const writing = how === "mine"
-      ? `<label class="gs-label" for="gsChCaption">Your caption</label>` +
-        `<textarea id="gsChCaption" class="gs-textarea gs-textarea--mid" data-field="ch-caption" maxlength="${MAX_DRAFT}" rows="5" placeholder="Write the caption exactly as it should read">${esc(f.caption || "")}</textarea>` +
-        `<p class="gs-hint"><span id="gsChCount">${String(f.caption || "").length}</span> / ${MAX_DRAFT.toLocaleString("en-GB")} characters. X allows 280; LinkedIn and Facebook allow far more.</p>` +
-        `<label class="gs-inline"><input type="checkbox" data-field="ch-polish"${f.polish ? " checked" : ""}> Let the AI polish it (same meaning and facts, nothing added)</label>` +
-        `<p class="gs-hint">${f.polish ? "Outreach's AI improves your wording and you read the result before approving. You can still edit it by hand on the preview."
-          : "Your words are used as written: once Outreach has opened the post, your caption is set on it by hand."}</p>`
-      : `<label class="gs-label" for="gsChStarter">Idea</label>` +
-        `<select id="gsChStarter" class="gs-select gs-select--sm" data-field="ch-starter">${STARTERS.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("")}</select>` +
-        `<label class="gs-label" for="gsChPrompt">What should the post say?</label>` +
-        `<textarea id="gsChPrompt" class="gs-textarea gs-textarea--mid" data-field="ch-prompt" maxlength="1500" rows="4" placeholder="e.g. Announce our new Leeds office opening on 1 November">${esc(f.prompt || "")}</textarea>`;
-    const picture =
-      `<div class="gs-label">Picture</div><div class="gs-seg" role="radiogroup" aria-label="Picture">` +
-      radio("ch-picture-kind", "ai", kind === "ai", "AI picture") + radio("ch-picture-kind", "mine", kind === "mine", "My own picture") + radio("ch-picture-kind", "none", kind === "none", "No picture") + `</div>` +
-      (kind === "ai" ? `<label class="gs-label" for="gsChPic">Picture idea (optional)</label><input id="gsChPic" class="gs-input gs-input--sm" data-field="ch-picture-note" maxlength="300" value="${esc(f.pictureNote || "")}" placeholder="e.g. A bright modern office">` : "") +
-      (kind === "mine" ? pictureChooser(f.pictureData, f.pictureError, "ch-picture-file", "ch-picture-clear") : "");
+  function companyField(m) {
+    return companyHtml(companyModel(m));
+  }
+
+  // Choosing a picture of one's own: the file box, a thumbnail of the one chosen, and why a file was refused.
+  function chooserModel(data, problem, fileField, clearAction) {
+    const src = typeof data === "string" && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(data) ? data : "";
+    return { src, problem: problem ? String(problem) : "", fileField, clearAction };
+  }
+
+  function chooserHtml(c) {
     return (
-      `<div class="gs-card" id="gsChSocial"><div class="gs-card__title">New post</div>` +
-      companyField(m) +
-      `<div class="gs-label">How do you want to write it?</div><div class="gs-seg" role="radiogroup" aria-label="How to write the post">` +
-      radio("ch-how", "ai", how === "ai", "Let the AI write it") + radio("ch-how", "mine", how === "mine", "I'll write the caption") + `</div>` +
-      `<p class="gs-hint gs-hint--block">${how === "mine" ? "Write the caption yourself. " : "Describe the post and Outreach's AI writes the caption. "}<strong>Nothing is published until you read the preview and approve it.</strong> Do not include a buyer's or a customer's confidential details.</p>` +
-      writing +
-      `<div class="gs-label">Post to</div><div class="gs-picks">${checks}</div>` +
-      (reported.length ? "" : `<p class="gs-hint">Outreach did not list your connected channels, so the usual ones are shown. Outreach refuses one that is not connected.</p>`) +
-      `<div class="gs-ch-row"><label class="gs-inline">Publish at <input type="datetime-local" class="gs-input gs-input--sm" data-field="ch-publish" value="${esc(f.publishAt || "")}"></label></div>` +
-      picture +
-      `<p class="gs-hint">You can leave the time empty and set it on the preview. A time needs to be at least 5 minutes ahead so there is time to approve.</p>` +
-      (f.error ? `<p class="gs-hint gs-hint--warn" role="alert">${esc(f.error)}</p>` : "") +
-      `<div class="gs-actions"><button type="button" class="gs-btn gs-btn--primary gs-btn--sm" data-action="ch-post-create"${postReady(f) ? "" : " disabled"}>${f.busy ? (how === "mine" ? "Working…" : "Writing…") : how === "mine" ? (f.polish ? "Polish and create the post" : "Create the post") : "Write the post"}</button></div>` +
+      `<div class="gs-sp-own">` +
+      (c.src ? `<img class="gs-sp-thumb" src="${c.src}" alt="The picture you chose">` : "") +
+      `<label class="gs-btn gs-btn--sm gs-sp-file">${c.src ? "Choose another" : "Choose a picture"}<input type="file" accept="image/png,image/jpeg,image/webp" data-field="${c.fileField}" class="gs-sp-file__input"></label>` +
+      (c.src ? ` <button type="button" class="gs-btn gs-btn--sm" data-action="${c.clearAction}">Remove</button>` : "") +
+      `<p class="gs-hint">PNG, JPG or WebP up to ${MAX_PICTURE_MB} MB. A large picture is scaled down before it is sent. Use only pictures you have the right to post.</p>` +
+      (c.problem ? `<p class="gs-hint gs-hint--warn" role="alert">${esc(c.problem)}</p>` : "") +
       `</div>`
     );
   }
 
-  // Choosing a picture of one's own: the file box, a thumbnail of the one chosen, and why a file was refused.
   function pictureChooser(data, problem, fileField, clearAction) {
-    const src = typeof data === "string" && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(data) ? data : "";
+    return chooserHtml(chooserModel(data, problem, fileField, clearAction));
+  }
+
+  function composerModel(m) {
+    const s = m.social || {};
+    const f = s.form || {};
+    const reported = ((m.info && m.info.wallet && m.info.wallet.social_channels) || []).filter(Boolean);
+    const how = howOf(f);
+    const kind = pictureKindOf(f);
+    return {
+      company: companyModel(m),
+      how,
+      caption: String(f.caption || ""),
+      polish: !!f.polish,
+      prompt: String(f.prompt || ""),
+      channels: (reported.length ? reported : DEFAULT_CHANNELS).map((c) => ({ value: String(c), label: chLabel(c), on: (f.channels || []).indexOf(c) >= 0 })),
+      reported: reported.length > 0,
+      publishAt: String(f.publishAt || ""),
+      picture: kind,
+      pictureNote: String(f.pictureNote || ""),
+      chooser: kind === "mine" ? chooserModel(f.pictureData, f.pictureError, "ch-picture-file", "ch-picture-clear") : null,
+      error: f.error ? String(f.error) : "",
+      ready: postReady(f),
+      button: f.busy ? (how === "mine" ? "Working…" : "Writing…") : how === "mine" ? (f.polish ? "Polish and create the post" : "Create the post") : "Write the post",
+      nonce: f.nonce || 0,
+    };
+  }
+
+  function composerHtml(c) {
+    const checks = c.channels.map((x) => `<label class="gs-pick"><input type="checkbox" data-field="ch-channel" value="${esc(x.value)}"${x.on ? " checked" : ""}> ${esc(x.label)}</label>`).join("");
+    const radio = (field, value, checked, text) =>
+      `<label class="gs-seg__opt"><input type="radio" name="${field}" data-field="${field}" value="${value}"${checked ? " checked" : ""}> ${text}</label>`;
+    const writing = c.how === "mine"
+      ? `<label class="gs-label" for="gsChCaption">Your caption</label>` +
+        `<textarea id="gsChCaption" class="gs-textarea gs-textarea--mid" data-field="ch-caption" maxlength="${MAX_DRAFT}" rows="5" placeholder="Write the caption exactly as it should read">${esc(c.caption)}</textarea>` +
+        `<p class="gs-hint"><span id="gsChCount">${c.caption.length}</span> / ${MAX_DRAFT.toLocaleString("en-GB")} characters. X allows 280; LinkedIn and Facebook allow far more.</p>` +
+        `<label class="gs-inline"><input type="checkbox" data-field="ch-polish"${c.polish ? " checked" : ""}> Let the AI polish it (same meaning and facts, nothing added)</label>` +
+        `<p class="gs-hint">${c.polish ? "Outreach's AI improves your wording and you read the result before approving. You can still edit it by hand on the preview."
+          : "Your words are used as written: once Outreach has opened the post, your caption is set on it by hand."}</p>`
+      : `<label class="gs-label" for="gsChStarter">Idea</label>` +
+        `<select id="gsChStarter" class="gs-select gs-select--sm" data-field="ch-starter">${STARTERS.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("")}</select>` +
+        `<label class="gs-label" for="gsChPrompt">What should the post say?</label>` +
+        `<textarea id="gsChPrompt" class="gs-textarea gs-textarea--mid" data-field="ch-prompt" maxlength="1500" rows="4" placeholder="e.g. Announce our new Leeds office opening on 1 November">${esc(c.prompt)}</textarea>`;
+    const picture =
+      `<div class="gs-label">Picture</div><div class="gs-seg" role="radiogroup" aria-label="Picture">` +
+      radio("ch-picture-kind", "ai", c.picture === "ai", "AI picture") + radio("ch-picture-kind", "mine", c.picture === "mine", "My own picture") + radio("ch-picture-kind", "none", c.picture === "none", "No picture") + `</div>` +
+      (c.picture === "ai" ? `<label class="gs-label" for="gsChPic">Picture idea (optional)</label><input id="gsChPic" class="gs-input gs-input--sm" data-field="ch-picture-note" maxlength="300" value="${esc(c.pictureNote)}" placeholder="e.g. A bright modern office">` : "") +
+      (c.chooser ? chooserHtml(c.chooser) : "");
     return (
-      `<div class="gs-sp-own">` +
-      (src ? `<img class="gs-sp-thumb" src="${src}" alt="The picture you chose">` : "") +
-      `<label class="gs-btn gs-btn--sm gs-sp-file">${src ? "Choose another" : "Choose a picture"}<input type="file" accept="image/png,image/jpeg,image/webp" data-field="${fileField}" class="gs-sp-file__input"></label>` +
-      (src ? ` <button type="button" class="gs-btn gs-btn--sm" data-action="${clearAction}">Remove</button>` : "") +
-      `<p class="gs-hint">PNG, JPG or WebP up to ${MAX_PICTURE_MB} MB. A large picture is scaled down before it is sent. Use only pictures you have the right to post.</p>` +
-      (problem ? `<p class="gs-hint gs-hint--warn" role="alert">${esc(problem)}</p>` : "") +
+      `<div class="gs-card" id="gsChSocial"><div class="gs-card__title">New post</div>` +
+      companyHtml(c.company) +
+      `<div class="gs-label">How do you want to write it?</div><div class="gs-seg" role="radiogroup" aria-label="How to write the post">` +
+      radio("ch-how", "ai", c.how === "ai", "Let the AI write it") + radio("ch-how", "mine", c.how === "mine", "I'll write the caption") + `</div>` +
+      `<p class="gs-hint gs-hint--block">${c.how === "mine" ? "Write the caption yourself. " : "Describe the post and Outreach's AI writes the caption. "}<strong>Nothing is published until you read the preview and approve it.</strong> Do not include a buyer's or a customer's confidential details.</p>` +
+      writing +
+      `<div class="gs-label">Post to</div><div class="gs-picks">${checks}</div>` +
+      (c.reported ? "" : `<p class="gs-hint">Outreach did not list your connected channels, so the usual ones are shown. Outreach refuses one that is not connected.</p>`) +
+      `<div class="gs-ch-row"><label class="gs-inline">Publish at <input type="datetime-local" class="gs-input gs-input--sm" data-field="ch-publish" value="${esc(c.publishAt)}"></label></div>` +
+      picture +
+      `<p class="gs-hint">You can leave the time empty and set it on the preview. A time needs to be at least 5 minutes ahead so there is time to approve.</p>` +
+      (c.error ? `<p class="gs-hint gs-hint--warn" role="alert">${esc(c.error)}</p>` : "") +
+      `<div class="gs-actions"><button type="button" class="gs-btn gs-btn--primary gs-btn--sm" data-action="ch-post-create"${c.ready ? "" : " disabled"}>${c.button}</button></div>` +
+      `</div>`
+    );
+  }
+
+  function socialComposer(m) {
+    return composerHtml(composerModel(m));
+  }
+
+  function historyModel(m) {
+    const s = m.social || {};
+    const posts = s.posts || [];
+    const sel = selectedPost(s);
+    return {
+      refreshing: !!s.refreshing,
+      loading: s.status === "loading" && !posts.length,
+      items: posts.map((p) => postItemModel(p, sel && String(sel.id) === String(p.id))),
+      none: !posts.length && s.status === "ok",
+    };
+  }
+
+  function historyHtml(h) {
+    return (
+      `<div class="gs-card"><div class="gs-card__title">Your posts</div>` +
+      `<div class="gs-actions gs-actions--tight"><button type="button" class="gs-btn gs-btn--sm" data-action="ch-post-refresh"${h.refreshing ? " disabled" : ""}>${h.refreshing ? "Checking…" : "Refresh"}</button></div>` +
+      (h.loading ? V.loading("Loading posts…") : "") +
+      (h.items.length ? `<ul class="gs-ch-list">${h.items.map(postItemHtml).join("")}</ul>` : h.none ? `<p class="gs-hint">No posts yet.</p>` : "") +
       `</div>`
     );
   }
 
   function socialHistory(m) {
-    const s = m.social || {};
-    const posts = s.posts || [];
-    const sel = selectedPost(s);
-    return (
-      `<div class="gs-card"><div class="gs-card__title">Your posts</div>` +
-      `<div class="gs-actions gs-actions--tight"><button type="button" class="gs-btn gs-btn--sm" data-action="ch-post-refresh"${s.refreshing ? " disabled" : ""}>${s.refreshing ? "Checking…" : "Refresh"}</button></div>` +
-      (s.status === "loading" && !posts.length ? V.loading("Loading posts…") : "") +
-      (posts.length ? `<ul class="gs-ch-list">${posts.map((p) => postListItem(p, sel && String(sel.id) === String(p.id))).join("")}</ul>` : s.status === "ok" ? `<p class="gs-hint">No posts yet.</p>` : "") +
-      `</div>`
-    );
+    return historyHtml(historyModel(m));
   }
 
   function selectedPost(s) {
@@ -276,109 +379,94 @@
   }
 
   // ── social: the preview, schedule and approval panel (right-hand side) ────────────────────────
-  function pictureBlock(p, status) {
-    const src = V.safeUrl(p.image_url);
-    if (src && /^https:/i.test(src)) {
-      return `<div class="gs-sp-image"><img src="${esc(src)}" alt="The picture Outreach made for this post" loading="lazy" referrerpolicy="no-referrer"></div>`;
-    }
-    return `<div class="gs-sp-image gs-sp-image--empty">${status === "writing" ? "The AI is writing the post and drawing the picture…" : "No picture for this post."}</div>`;
+  function scheduleModel(p, edit) {
+    return {
+      kind: "time", id: String(p.id == null ? "" : p.id), when: whenText(p.publish_at) || "", live: p.mode === "live",
+      time: String((edit && edit.time) || ""), canChange: timeChanged(p, edit) && !edit.busy, busy: !!(edit && edit.busy === "time"), nonce: (edit && edit.nonce) || 0,
+    };
   }
 
-  function scheduleBlock(p, edit, final, status) {
-    const when = whenText(p.publish_at);
-    const changed = timeChanged(p, edit);
+  function scheduleHtml(t) {
     return (
       `<div class="gs-sp-section"><div class="gs-label">Schedule</div>` +
-      `<p class="gs-sp-when">${when ? `Goes out <strong>${esc(when)}</strong>` : "No publish time set."}${p.mode === "live" ? "" : ` <span class="gs-hint">(test mode: nothing really goes out)</span>`}</p>` +
-      (final ? "" :
-        `<div class="gs-ch-row"><label class="gs-inline">Publish at <input type="datetime-local" class="gs-input gs-input--sm" data-field="ch-edit-time" value="${esc((edit && edit.time) || "")}"></label>` +
-        `<button type="button" class="gs-btn gs-btn--sm" data-action="ch-post-time" data-id="${esc(p.id)}"${changed && !edit.busy ? "" : " disabled"}>${edit && edit.busy === "time" ? "Saving…" : "Change time"}</button></div>` +
-        `<p class="gs-hint">Changing the time sends the post back for approval, so you approve it again at the new time. Approval closes at the publish time.</p>`) +
+      `<p class="gs-sp-when">${t.when ? `Goes out <strong>${esc(t.when)}</strong>` : "No publish time set."}${t.live ? "" : ` <span class="gs-hint">(test mode: nothing really goes out)</span>`}</p>` +
+      `<div class="gs-ch-row"><label class="gs-inline">Publish at <input type="datetime-local" class="gs-input gs-input--sm" data-field="ch-edit-time" value="${esc(t.time)}"></label>` +
+      `<button type="button" class="gs-btn gs-btn--sm" data-action="ch-post-time" data-id="${esc(t.id)}"${t.canChange ? "" : " disabled"}>${t.busy ? "Saving…" : "Change time"}</button></div>` +
+      `<p class="gs-hint">Changing the time sends the post back for approval, so you approve it again at the new time. Approval closes at the publish time.</p>` +
       `</div>`
     );
   }
 
   // Edit the caption by hand, or replace the picture with the user's own. Not while the AI is still writing: it would overwrite the change.
-  function handBlock(p, edit, status) {
-    if (status === "writing") {
+  function handModel(p, edit, status) {
+    if (status === "writing") return { kind: "edit-wait" };
+    const busy = edit && edit.busy;
+    const text = edit && edit.caption != null ? String(edit.caption) : String(p.caption || "");
+    const over = text.length > MAX_EDIT;
+    return {
+      kind: "edit", id: String(p.id == null ? "" : p.id), text, length: text.length.toLocaleString("en-GB"),
+      canSave: captionChanged(p, edit) && !busy && !over, savingCaption: busy === "caption",
+      chooser: chooserModel(edit && edit.pictureData, edit && edit.pictureError, "ch-edit-picture-file", "ch-edit-picture-clear"),
+      usePicture: !!(edit && edit.pictureData), busy: !!busy, sendingPicture: busy === "picture", nonce: (edit && edit.nonce) || 0,
+    };
+  }
+
+  function handViewHtml(h) {
+    if (h.kind === "edit-wait") {
       return `<div class="gs-sp-section"><div class="gs-label">Edit by hand</div><p class="gs-hint">You can change the caption or use your own picture once Outreach has finished writing. Press Refresh in a moment.</p></div>`;
     }
-    const busy = edit && edit.busy;
-    const text = edit && edit.caption != null ? edit.caption : String(p.caption || "");
-    const over = text.length > MAX_EDIT;
     return (
       `<div class="gs-sp-section"><div class="gs-label">Edit by hand</div>` +
       `<label class="gs-label gs-label--sub" for="gsChEditCaption">Caption</label>` +
-      `<textarea id="gsChEditCaption" class="gs-textarea gs-textarea--mid" data-field="ch-edit-caption" maxlength="${MAX_EDIT}" rows="5">${esc(text)}</textarea>` +
-      `<div class="gs-ch-row"><button type="button" class="gs-btn gs-btn--sm" data-action="ch-post-caption" data-id="${esc(p.id)}"${captionChanged(p, edit) && !busy && !over ? "" : " disabled"}>${busy === "caption" ? "Saving…" : "Save my caption"}</button>` +
-      `<span class="gs-hint">${text.length.toLocaleString("en-GB")} / ${MAX_EDIT.toLocaleString("en-GB")}</span></div>` +
+      `<textarea id="gsChEditCaption" class="gs-textarea gs-textarea--mid" data-field="ch-edit-caption" maxlength="${MAX_EDIT}" rows="5">${esc(h.text)}</textarea>` +
+      `<div class="gs-ch-row"><button type="button" class="gs-btn gs-btn--sm" data-action="ch-post-caption" data-id="${esc(h.id)}"${h.canSave ? "" : " disabled"}>${h.savingCaption ? "Saving…" : "Save my caption"}</button>` +
+      `<span class="gs-hint">${h.length} / ${MAX_EDIT.toLocaleString("en-GB")}</span></div>` +
       `<div class="gs-label gs-label--sub">Picture</div>` +
-      pictureChooser(edit && edit.pictureData, edit && edit.pictureError, "ch-edit-picture-file", "ch-edit-picture-clear") +
-      (edit && edit.pictureData ? `<div class="gs-ch-row"><button type="button" class="gs-btn gs-btn--primary gs-btn--sm" data-action="ch-post-picture" data-id="${esc(p.id)}"${busy ? " disabled" : ""}>${busy === "picture" ? "Sending…" : "Use this picture"}</button></div>` : "") +
+      chooserHtml(h.chooser) +
+      (h.usePicture ? `<div class="gs-ch-row"><button type="button" class="gs-btn gs-btn--primary gs-btn--sm" data-action="ch-post-picture" data-id="${esc(h.id)}"${h.busy ? " disabled" : ""}>${h.sendingPicture ? "Sending…" : "Use this picture"}</button></div>` : "") +
       `<p class="gs-hint">A change you make by hand sends the post back for approval. You read it again, then approve.</p></div>`
     );
   }
 
-  function rewriteBlock(p, edit) {
+  function handBlock(p, edit, status) {
+    return handViewHtml(handModel(p, edit, status));
+  }
+
+  function rewriteModel(p, edit) {
+    return {
+      kind: "ai", id: String(p.id == null ? "" : p.id), choice: (edit && edit.kind) || "text", note: String((edit && edit.note) || ""),
+      busy: !!(edit && edit.busy), asking: !!(edit && edit.busy === "rewrite"), nonce: (edit && edit.nonce) || 0,
+    };
+  }
+
+  function rewriteHtml(r) {
     return (
       `<div class="gs-sp-section"><div class="gs-label">Or ask the AI to improve it</div>` +
-      `<div class="gs-ch-row"><select class="gs-select gs-select--sm" data-field="ch-rewrite-kind" aria-label="What to write again">${REWRITE.map(([v, l]) => `<option value="${v}"${((edit && edit.kind) || "text") === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>` +
-      `<input class="gs-input gs-input--sm" data-field="ch-rewrite-note" maxlength="300" value="${esc((edit && edit.note) || "")}" placeholder="e.g. Shorter and friendlier">` +
-      `<button type="button" class="gs-btn gs-btn--sm" data-action="ch-post-rewrite" data-id="${esc(p.id)}"${edit && edit.busy ? " disabled" : ""}>${edit && edit.busy === "rewrite" ? "Asking…" : "Write again"}</button></div>` +
+      `<div class="gs-ch-row"><select class="gs-select gs-select--sm" data-field="ch-rewrite-kind" aria-label="What to write again">${REWRITE.map(([v, l]) => `<option value="${v}"${r.choice === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>` +
+      `<input class="gs-input gs-input--sm" data-field="ch-rewrite-note" maxlength="300" value="${esc(r.note)}" placeholder="e.g. Shorter and friendlier">` +
+      `<button type="button" class="gs-btn gs-btn--sm" data-action="ch-post-rewrite" data-id="${esc(r.id)}"${r.busy ? " disabled" : ""}>${r.asking ? "Asking…" : "Write again"}</button></div>` +
       `<p class="gs-hint">Outreach writes a new version and the post comes back for approval. It never publishes by itself.</p></div>`
     );
   }
 
-  function approvalBlock(p, edit, status, final) {
-    if (final) {
-      return `<div class="gs-sp-section"><div class="gs-label">Approval</div><p class="gs-hint">This post is ${esc((label(POST_STATUS, status)[0] || status).toLowerCase())}. Nothing more can be done with it.</p></div>`;
-    }
+  function approvalModel(p, edit, status) {
     const writing = status === "writing";
     const done = status === "approved" || status === "scheduled";
-    const changed = timeChanged(p, edit);
-    const when = whenText(p.publish_at);
-    return (
-      `<div class="gs-sp-section"><div class="gs-label">Approval</div>` +
-      (done ? `<p class="gs-hint">Approved${when ? `. Outreach publishes it ${esc(when)}` : ""}. You can still cancel it before then.</p>` : "") +
-      (!done && when ? `<p class="gs-sp-when">Will be published <strong>${esc(when)}</strong> once you approve. Change it under Schedule.</p>` : "") +
-      (writing ? `<p class="gs-hint">Approving is possible once Outreach has finished writing. Press Refresh in a moment.</p>` : "") +
-      `<div class="gs-actions">` +
-      (!done && !writing ? `<button type="button" class="gs-btn gs-btn--primary gs-btn--sm" data-action="ch-post-decide" data-id="${esc(p.id)}" data-decision="approve">Approve and publish</button>` : "") +
-      (!done && !writing && changed ? `<button type="button" class="gs-btn gs-btn--primary gs-btn--sm" data-action="ch-post-decide" data-id="${esc(p.id)}" data-decision="approve" data-newtime="1">Approve for the new time</button>` : "") +
-      (!done && !writing ? `<button type="button" class="gs-btn gs-btn--sm" data-action="ch-post-decide" data-id="${esc(p.id)}" data-decision="reject">Reject</button>` : "") +
-      `<button type="button" class="gs-btn gs-btn--sm" data-action="ch-post-decide" data-id="${esc(p.id)}" data-decision="cancel">Cancel post</button></div>` +
-      `<p class="gs-hint">Approving is the only thing that publishes a post, and you are asked to confirm first.</p></div>`
-    );
+    return { kind: "approve", id: String(p.id == null ? "" : p.id), writing, done, changed: timeChanged(p, edit), when: whenText(p.publish_at) || "" };
   }
 
-  function socialPreview(m) {
-    const s = m.social || {};
-    const p = selectedPost(s);
-    if (!p) {
-      return (
-        `<div class="gs-card gs-sp-preview"><div class="gs-card__title">Preview</div>` +
-        `<div class="gs-sp-image gs-sp-image--empty">Your post appears here with its picture, caption and schedule, so you can read it, change it and approve it.</div></div>`
-      );
-    }
-    const status = String(p.status || "").toLowerCase();
-    const final = FINAL_POST.indexOf(status) >= 0;
-    const channels = (p.channels || []).map(chLabel).join(", ");
-    const variants = (p.variants || []).filter((v) => v && v.text);
-    const links = [httpsLink(p.preview_url, "Open Outreach's full preview"), httpsLink(p.published_url, "See the live post")].filter(Boolean).join(" · ");
-    const panel = panelOf(s);
+  function approvalHtml(a) {
     return (
-      `<div class="gs-card gs-sp-preview" data-preview="${esc(p.id)}">` +
-      `<div class="gs-card__title">Preview</div>` +
-      `<div class="gs-ch-item__head">${badge(label(POST_STATUS, status))} <strong>${esc(channels || "No channel")}</strong>${p.company_name ? ` <span class="gs-hint">· as ${esc(p.company_name)}</span>` : ""}</div>` +
-      pictureBlock(p, status) +
-      (p.caption ? `<div class="gs-sp-caption"><p class="gs-ch-caption">${esc(p.caption)}</p></div>` : `<p class="gs-hint">${status === "writing" ? "The caption appears here when Outreach has written it. Press Refresh." : "No caption yet."}</p>`) +
-      (variants.length ? `<details class="gs-notes"><summary>How it reads on each channel</summary>${variants.map((v) => `<div class="gs-sp-variant"><strong>${esc(chLabel(v.channel))}</strong><p class="gs-ch-caption">${esc(v.text)}</p></div>`).join("")}</details>` : "") +
-      (links ? `<p class="gs-hint">${links}</p>` : "") +
-      (p.error ? `<p class="gs-hint gs-hint--warn">${esc(p.error)}</p>` : "") +
-      (final ? finishedBlock(p, status) : panelTabs(panel) + `<div class="gs-sp-panel" role="tabpanel" id="gsChPanel">${panelBody(panel, p, s.edit, status)}</div>`) +
-      ((s.edit && s.edit.error) ? `<p class="gs-hint gs-hint--warn" role="alert">${esc(s.edit.error)}</p>` : "") +
-      `<p class="gs-hint">Your idea: ${esc(String(p.prompt || "").slice(0, 160))}${String(p.prompt || "").length > 160 ? "…" : ""}</p>` +
-      `</div>`
+      `<div class="gs-sp-section"><div class="gs-label">Approval</div>` +
+      (a.done ? `<p class="gs-hint">Approved${a.when ? `. Outreach publishes it ${esc(a.when)}` : ""}. You can still cancel it before then.</p>` : "") +
+      (!a.done && a.when ? `<p class="gs-sp-when">Will be published <strong>${esc(a.when)}</strong> once you approve. Change it under Schedule.</p>` : "") +
+      (a.writing ? `<p class="gs-hint">Approving is possible once Outreach has finished writing. Press Refresh in a moment.</p>` : "") +
+      `<div class="gs-actions">` +
+      (!a.done && !a.writing ? `<button type="button" class="gs-btn gs-btn--primary gs-btn--sm" data-action="ch-post-decide" data-id="${esc(a.id)}" data-decision="approve">Approve and publish</button>` : "") +
+      (!a.done && !a.writing && a.changed ? `<button type="button" class="gs-btn gs-btn--primary gs-btn--sm" data-action="ch-post-decide" data-id="${esc(a.id)}" data-decision="approve" data-newtime="1">Approve for the new time</button>` : "") +
+      (!a.done && !a.writing ? `<button type="button" class="gs-btn gs-btn--sm" data-action="ch-post-decide" data-id="${esc(a.id)}" data-decision="reject">Reject</button>` : "") +
+      `<button type="button" class="gs-btn gs-btn--sm" data-action="ch-post-decide" data-id="${esc(a.id)}" data-decision="cancel">Cancel post</button></div>` +
+      `<p class="gs-hint">Approving is the only thing that publishes a post, and you are asked to confirm first.</p></div>`
     );
   }
 
@@ -392,117 +480,265 @@
       `</div>`
     );
   }
-  function panelBody(panel, p, edit, status) {
-    if (panel === "edit") return handBlock(p, edit, status);
-    if (panel === "ai") return rewriteBlock(p, edit);
-    if (panel === "time") return scheduleBlock(p, edit, false, status);
-    return approvalBlock(p, edit, status, false);
+  function panelModel(panel, p, edit, status) {
+    if (panel === "edit") return handModel(p, edit, status);
+    if (panel === "ai") return rewriteModel(p, edit);
+    if (panel === "time") return scheduleModel(p, edit);
+    return approvalModel(p, edit, status);
   }
+  function panelHtml(b) {
+    if (b.kind === "edit" || b.kind === "edit-wait") return handViewHtml(b);
+    if (b.kind === "ai") return rewriteHtml(b);
+    if (b.kind === "time") return scheduleHtml(b);
+    return approvalHtml(b);
+  }
+
   // A finished post (published, rejected, cancelled, failed, expired) cannot change; its words can start a new one.
-  function finishedBlock(p, status) {
+  function finishedModel(p, status) {
+    const name = label(POST_STATUS, status)[0];
+    return { id: String(p.id == null ? "" : p.id), title: name, state: String(name || status).toLowerCase(), reuse: !!(p.caption || p.prompt) };
+  }
+
+  function finishedHtml(f) {
     return (
-      `<div class="gs-sp-section"><div class="gs-label">${esc(label(POST_STATUS, status)[0])}</div>` +
-      `<p class="gs-hint">This post is ${esc((label(POST_STATUS, status)[0] || status).toLowerCase())}. Nothing more can be done with it.</p>` +
-      (p.caption || p.prompt ? `<p class="gs-hint">To edit this wording or have the AI improve it, start a new post from it.</p>` +
-        `<div class="gs-actions"><button type="button" class="gs-btn gs-btn--primary gs-btn--sm" data-action="ch-post-reuse" data-id="${esc(p.id)}">Start a new post from this</button></div>` : "") +
+      `<div class="gs-sp-section"><div class="gs-label">${esc(f.title)}</div>` +
+      `<p class="gs-hint">This post is ${esc(f.state)}. Nothing more can be done with it.</p>` +
+      (f.reuse ? `<p class="gs-hint">To edit this wording or have the AI improve it, start a new post from it.</p>` +
+        `<div class="gs-actions"><button type="button" class="gs-btn gs-btn--primary gs-btn--sm" data-action="ch-post-reuse" data-id="${esc(f.id)}">Start a new post from this</button></div>` : "") +
       `</div>`
     );
   }
 
-  function socialPane(m) {
-    return gate(m, "social") || (
-      V.channelConnectNotice("social", m) + infoBar(m, "social") +
-      `<div class="gs-sp-grid"><div class="gs-sp-left">${socialComposer(m)}${socialHistory(m)}</div><div class="gs-sp-right">${socialPreview(m)}</div></div>`
+  function finishedBlock(p, status) {
+    return finishedHtml(finishedModel(p, status));
+  }
+
+  function previewModel(m) {
+    const s = m.social || {};
+    const p = selectedPost(s);
+    if (!p) return null;
+    const status = String(p.status || "").toLowerCase();
+    const final = FINAL_POST.indexOf(status) >= 0;
+    const src = V.safeUrl(p.image_url);
+    const panel = panelOf(s);
+    const idea = String(p.prompt || "");
+    return {
+      id: String(p.id == null ? "" : p.id),
+      status: pair(label(POST_STATUS, status)),
+      channels: (p.channels || []).map(chLabel).join(", ") || "No channel",
+      company: p.company_name ? String(p.company_name) : "",
+      image: src && /^https:/i.test(src) ? src : "",
+      noImage: status === "writing" ? "The AI is writing the post and drawing the picture…" : "No picture for this post.",
+      caption: p.caption ? String(p.caption) : "",
+      noCaption: status === "writing" ? "The caption appears here when Outreach has written it. Press Refresh." : "No caption yet.",
+      variants: (p.variants || []).filter((v) => v && v.text).map((v) => ({ channel: chLabel(v.channel), text: String(v.text) })),
+      links: [[p.preview_url, "Open Outreach's full preview"], [p.published_url, "See the live post"]]
+        .map(([u, text]) => { const url = V.safeUrl(u); return url && /^https:/i.test(url) ? { url, text } : null; }).filter(Boolean),
+      error: p.error ? String(p.error) : "",
+      finished: final ? finishedModel(p, status) : null,
+      panel,
+      body: final ? null : panelModel(panel, p, s.edit, status),
+      editError: s.edit && s.edit.error ? String(s.edit.error) : "",
+      idea: idea.slice(0, 160) + (idea.length > 160 ? "…" : ""),
+    };
+  }
+
+  function previewHtml(v) {
+    if (!v) {
+      return (
+        `<div class="gs-card gs-sp-preview"><div class="gs-card__title">Preview</div>` +
+        `<div class="gs-sp-image gs-sp-image--empty">Your post appears here with its picture, caption and schedule, so you can read it, change it and approve it.</div></div>`
+      );
+    }
+    const links = v.links.map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.text)}</a>`).join(" · ");
+    return (
+      `<div class="gs-card gs-sp-preview" data-preview="${esc(v.id)}">` +
+      `<div class="gs-card__title">Preview</div>` +
+      `<div class="gs-ch-item__head">${badgeOf(v.status)} <strong>${esc(v.channels)}</strong>${v.company ? ` <span class="gs-hint">· as ${esc(v.company)}</span>` : ""}</div>` +
+      (v.image
+        ? `<div class="gs-sp-image"><img src="${esc(v.image)}" alt="The picture Outreach made for this post" loading="lazy" referrerpolicy="no-referrer"></div>`
+        : `<div class="gs-sp-image gs-sp-image--empty">${v.noImage}</div>`) +
+      (v.caption ? `<div class="gs-sp-caption"><p class="gs-ch-caption">${esc(v.caption)}</p></div>` : `<p class="gs-hint">${v.noCaption}</p>`) +
+      (v.variants.length ? `<details class="gs-notes"><summary>How it reads on each channel</summary>${v.variants.map((x) => `<div class="gs-sp-variant"><strong>${esc(x.channel)}</strong><p class="gs-ch-caption">${esc(x.text)}</p></div>`).join("")}</details>` : "") +
+      (links ? `<p class="gs-hint">${links}</p>` : "") +
+      (v.error ? `<p class="gs-hint gs-hint--warn">${esc(v.error)}</p>` : "") +
+      (v.finished ? finishedHtml(v.finished) : panelTabs(v.panel) + `<div class="gs-sp-panel" role="tabpanel" id="gsChPanel">${panelHtml(v.body)}</div>`) +
+      (v.editError ? `<p class="gs-hint gs-hint--warn" role="alert">${esc(v.editError)}</p>` : "") +
+      `<p class="gs-hint">Your idea: ${esc(v.idea)}</p>` +
+      `</div>`
     );
   }
 
+  function socialPreview(m) {
+    return previewHtml(previewModel(m));
+  }
+
+  function socialView(m) {
+    const g = gateModel(m, "social");
+    if (g) return g;
+    return { kind: "social", notice: V.channelNoticeModel("social", m), info: infoModel(m, "social"), composer: composerModel(m), history: historyModel(m), preview: previewModel(m) };
+  }
+
+  function socialPaneHtml(v) {
+    if (v.kind !== "social") return gateHtml(v);
+    return (
+      V.channelNoticeHtml(v.notice) + infoHtml(v.info) +
+      `<div class="gs-sp-grid"><div class="gs-sp-left">${composerHtml(v.composer)}${historyHtml(v.history)}</div><div class="gs-sp-right">${previewHtml(v.preview)}</div></div>`
+    );
+  }
+
+  function socialPane(m) {
+    return socialPaneHtml(socialView(m));
+  }
+
   // ── calls ─────────────────────────────────────────────────────────────────────────────────────
-  function answersHtml(d) {
-    if (!d) return "";
-    const answers = (d.answers || []).map((a) => `<li><strong>${esc(a.key.replace(/_/g, " "))}:</strong> ${esc(a.answer)}</li>`).join("");
-    const talk = (d.transcript || []).map((t) => `<li><em>${esc(t.who || "")}</em> ${esc(t.text)}</li>`).join("");
+  function answersModel(d) {
+    if (!d) return null;
+    return {
+      answers: (d.answers || []).map((a) => ({ key: String(a.key).replace(/_/g, " "), answer: String(a.answer == null ? "" : a.answer) })),
+      talk: (d.transcript || []).map((t) => ({ who: String(t.who || ""), text: String(t.text == null ? "" : t.text) })),
+      recording: !!d.has_recording,
+    };
+  }
+
+  function answersViewHtml(a) {
+    if (!a) return "";
+    const answers = a.answers.map((x) => `<li><strong>${esc(x.key)}:</strong> ${esc(x.answer)}</li>`).join("");
+    const talk = a.talk.map((t) => `<li><em>${esc(t.who)}</em> ${esc(t.text)}</li>`).join("");
     if (!answers && !talk) return `<p class="gs-hint">No answers or transcript yet.</p>`;
     return (
       (answers ? `<div class="gs-label">Answers</div><ul class="gs-ch-answers">${answers}</ul>` : "") +
       (talk ? `<details class="gs-notes"><summary>Transcript</summary><ul class="gs-ch-answers">${talk}</ul></details>` : "") +
-      (d.has_recording ? `<p class="gs-hint">A recording is available in Outreach.</p>` : "")
+      (a.recording ? `<p class="gs-hint">A recording is available in Outreach.</p>` : "")
     );
   }
 
-  function callRow(c, detail) {
+  function answersHtml(d) {
+    return answersViewHtml(answersModel(d));
+  }
+
+  function callModel(c, detail) {
     const status = String(c.status || "").toLowerCase();
-    const st = label(CALL_STATUS, status);
-    const live = LIVE_CALL.indexOf(status) >= 0;
-    const secs = c.duration_seconds != null ? ` · ${Math.floor(c.duration_seconds / 60)}m ${String(c.duration_seconds % 60).padStart(2, "0")}s` : "";
+    return {
+      id: String(c.id == null ? "" : c.id), status: pair(label(CALL_STATUS, status)), buyer: String(c.buyer_name == null ? "" : c.buyer_name),
+      line: (c.number_masked ? String(c.number_masked) : "") +
+        (c.duration_seconds != null ? ` · ${Math.floor(c.duration_seconds / 60)}m ${String(c.duration_seconds % 60).padStart(2, "0")}s` : "") +
+        (c.mode === "live" ? "" : " · test mode"),
+      outcome: c.outcome ? String(c.outcome).replace(/_/g, " ") : "", meeting: !!c.meeting_booked,
+      goal: c.goal ? String(c.goal).slice(0, 160) : "", error: c.error ? String(c.error) : "",
+      answers: answersModel(detail), live: LIVE_CALL.indexOf(status) >= 0, detail: !!detail,
+    };
+  }
+
+  function callViewHtml(r) {
     return (
-      `<li class="gs-ch-item" data-call="${esc(c.id)}">` +
-      `<div class="gs-ch-item__head">${badge(st)} <strong>${esc(c.buyer_name)}</strong><span class="gs-hint"> · ${esc(c.number_masked || "")}${secs}${c.mode === "live" ? "" : " · test mode"}</span></div>` +
-      (c.outcome ? `<p class="gs-hint">Outcome: ${esc(String(c.outcome).replace(/_/g, " "))}${c.meeting_booked ? " " + V.badge("Meeting booked", "good") : ""}</p>` : "") +
-      (c.goal ? `<p class="gs-hint">Goal: ${esc(String(c.goal).slice(0, 160))}</p>` : "") +
-      (c.error ? `<p class="gs-hint gs-hint--warn">${esc(c.error)}</p>` : "") +
-      answersHtml(detail) +
+      `<li class="gs-ch-item" data-call="${esc(r.id)}">` +
+      `<div class="gs-ch-item__head">${badgeOf(r.status)} <strong>${esc(r.buyer)}</strong><span class="gs-hint"> · ${esc(r.line)}</span></div>` +
+      (r.outcome ? `<p class="gs-hint">Outcome: ${esc(r.outcome)}${r.meeting ? " " + V.badge("Meeting booked", "good") : ""}</p>` : "") +
+      (r.goal ? `<p class="gs-hint">Goal: ${esc(r.goal)}</p>` : "") +
+      (r.error ? `<p class="gs-hint gs-hint--warn">${esc(r.error)}</p>` : "") +
+      answersViewHtml(r.answers) +
       `<div class="gs-actions">` +
-      (live ? `<button type="button" class="gs-btn gs-btn--sm" data-action="ch-call-end" data-id="${esc(c.id)}">End call</button>` : "") +
-      `<button type="button" class="gs-btn gs-btn--sm" data-action="ch-call-details" data-id="${esc(c.id)}">${detail ? "Reload details" : "What was said"}</button></div>` +
+      (r.live ? `<button type="button" class="gs-btn gs-btn--sm" data-action="ch-call-end" data-id="${esc(r.id)}">End call</button>` : "") +
+      `<button type="button" class="gs-btn gs-btn--sm" data-action="ch-call-details" data-id="${esc(r.id)}">${r.detail ? "Reload details" : "What was said"}</button></div>` +
       `</li>`
     );
   }
 
-  function callForm(m) {
+  function callRow(c, detail) {
+    return callViewHtml(callModel(c, detail));
+  }
+
+  function callFormModel(m) {
     const c = m.calls || {};
     const f = c.form || {};
-    const scripts = c.scripts || [];
-    const phones = m.info && m.info.wallet ? m.info.wallet.phone_numbers : null;
+    return {
+      noPhone: (m.info && m.info.wallet ? m.info.wallet.phone_numbers : null) === 0,
+      buyer: String(f.buyer || ""), lookupOff: !!f.lookupBusy || String(f.buyer || "").trim().length < 3, lookupBusy: !!f.lookupBusy, lookupNote: f.lookupNote ? String(f.lookupNote) : "",
+      number: String(f.number || ""), goal: String(f.goal || ""),
+      scripts: (c.scripts || []).map((x) => ({ value: String(x.id == null ? "" : x.id), label: String(x.name == null ? "" : x.name), on: f.scriptId === x.id })),
+      questions: String(f.questionsText || ""), instructions: String(f.instructions || ""), business: !!f.business, tps: !!f.tps,
+      error: f.error ? String(f.error) : "", ready: callReady(f), busy: !!f.busy, cap: String((m.info && m.info.call_cap) || 20), nonce: f.nonce || 0,
+    };
+  }
+
+  function callFormHtml(f) {
     return (
       `<div class="gs-card" id="gsChCalls"><div class="gs-card__title">New call</div>` +
       `<p class="gs-hint gs-hint--block">Outreach's AI phones <strong>one</strong> number when you press Call. In the UK a marketing call may go to an organisation, not to an individual (most mobiles and sole traders), and never to a number on the TPS or CTPS. Only landlines starting 01, 02 or 03 are accepted here.</p>` +
-      (phones === 0 ? `<p class="gs-hint gs-hint--warn">Your Outreach account has no phone number yet, so the AI has no line to call from. Phone numbers belong to the Outreach account: once it has one, open Connections and press Refresh.</p>` : "") +
+      (f.noPhone ? `<p class="gs-hint gs-hint--warn">Your Outreach account has no phone number yet, so the AI has no line to call from. Phone numbers belong to the Outreach account: once it has one, open Connections and press Refresh.</p>` : "") +
       `<label class="gs-label" for="gsChBuyer">Buyer</label>` +
-      `<div class="gs-ch-row"><input id="gsChBuyer" class="gs-input gs-input--sm" data-field="ch-buyer" maxlength="120" autocomplete="off" value="${esc(f.buyer || "")}" placeholder="e.g. Leeds City Council">` +
-      `<button type="button" class="gs-btn gs-btn--sm" data-action="ch-lookup"${f.lookupBusy || String(f.buyer || "").trim().length < 3 ? " disabled" : ""}>${f.lookupBusy ? "Looking…" : "Find the number on its notices"}</button></div>` +
+      `<div class="gs-ch-row"><input id="gsChBuyer" class="gs-input gs-input--sm" data-field="ch-buyer" maxlength="120" autocomplete="off" value="${esc(f.buyer)}" placeholder="e.g. Leeds City Council">` +
+      `<button type="button" class="gs-btn gs-btn--sm" data-action="ch-lookup"${f.lookupOff ? " disabled" : ""}>${f.lookupBusy ? "Looking…" : "Find the number on its notices"}</button></div>` +
       (f.lookupNote ? `<p class="gs-hint">${esc(f.lookupNote)}</p>` : "") +
       `<label class="gs-label" for="gsChNumber">Phone number</label>` +
-      `<input id="gsChNumber" class="gs-input gs-input--sm" data-field="ch-number" maxlength="25" autocomplete="off" inputmode="tel" value="${esc(f.number || "")}" placeholder="e.g. 0113 496 0000">` +
+      `<input id="gsChNumber" class="gs-input gs-input--sm" data-field="ch-number" maxlength="25" autocomplete="off" inputmode="tel" value="${esc(f.number)}" placeholder="e.g. 0113 496 0000">` +
       `<label class="gs-label" for="gsChGoal">What is the call for?</label>` +
-      `<textarea id="gsChGoal" class="gs-textarea gs-textarea--mid" data-field="ch-goal" maxlength="400" rows="2" placeholder="e.g. Ask who handles gas servicing and when the contract is next reviewed">${esc(f.goal || "")}</textarea>` +
-      (scripts.length
-        ? `<label class="gs-label" for="gsChScript">Or use a saved script</label><select id="gsChScript" class="gs-select gs-select--sm" data-field="ch-script"><option value="">No saved script</option>${scripts.map((s) => `<option value="${esc(s.id)}"${f.scriptId === s.id ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select>`
+      `<textarea id="gsChGoal" class="gs-textarea gs-textarea--mid" data-field="ch-goal" maxlength="400" rows="2" placeholder="e.g. Ask who handles gas servicing and when the contract is next reviewed">${esc(f.goal)}</textarea>` +
+      (f.scripts.length
+        ? `<label class="gs-label" for="gsChScript">Or use a saved script</label><select id="gsChScript" class="gs-select gs-select--sm" data-field="ch-script"><option value="">No saved script</option>${f.scripts.map((s) => `<option value="${esc(s.value)}"${s.on ? " selected" : ""}>${esc(s.label)}</option>`).join("")}</select>`
         : "") +
       `<label class="gs-label" for="gsChQuestions">Questions to ask (one per line, optional)</label>` +
-      `<textarea id="gsChQuestions" class="gs-textarea gs-textarea--mid" data-field="ch-questions" rows="3" placeholder="How many sites do you manage?">${esc(f.questionsText || "")}</textarea>` +
+      `<textarea id="gsChQuestions" class="gs-textarea gs-textarea--mid" data-field="ch-questions" rows="3" placeholder="How many sites do you manage?">${esc(f.questions)}</textarea>` +
       `<label class="gs-label" for="gsChInstr">How should it sound? (optional)</label>` +
-      `<input id="gsChInstr" class="gs-input gs-input--sm" data-field="ch-instructions" maxlength="1000" value="${esc(f.instructions || "")}" placeholder="e.g. Be brief and friendly. Do not talk about pricing.">` +
+      `<input id="gsChInstr" class="gs-input gs-input--sm" data-field="ch-instructions" maxlength="1000" value="${esc(f.instructions)}" placeholder="e.g. Be brief and friendly. Do not talk about pricing.">` +
       `<div class="gs-ch-consent"><label class="gs-inline"><input type="checkbox" data-field="ch-business"${f.business ? " checked" : ""}> This is an organisation's line, not an individual's</label>` +
       `<label class="gs-inline"><input type="checkbox" data-field="ch-tps"${f.tps ? " checked" : ""}> I have checked this number against the TPS / CTPS</label></div>` +
       (f.error ? `<p class="gs-hint gs-hint--warn" role="alert">${esc(f.error)}</p>` : "") +
-      `<div class="gs-actions"><button type="button" class="gs-btn gs-btn--primary gs-btn--sm" data-action="ch-call-make"${callReady(f) ? "" : " disabled"}>${f.busy ? "Calling…" : "Call now"}</button></div>` +
-      `<p class="gs-hint">Limited to ${esc((m.info && m.info.call_cap) || 20)} calls a day. The same number is not called twice in 24 hours unless nobody answered.</p>` +
+      `<div class="gs-actions"><button type="button" class="gs-btn gs-btn--primary gs-btn--sm" data-action="ch-call-make"${f.ready ? "" : " disabled"}>${f.busy ? "Calling…" : "Call now"}</button></div>` +
+      `<p class="gs-hint">Limited to ${esc(f.cap)} calls a day. The same number is not called twice in 24 hours unless nobody answered.</p>` +
+      `</div>`
+    );
+  }
+
+  function callForm(m) {
+    return callFormHtml(callFormModel(m));
+  }
+
+  function callHistoryModel(m) {
+    const c = m.calls || {};
+    const calls = c.list || [];
+    return {
+      refreshing: !!c.refreshing, loading: c.status === "loading" && !calls.length,
+      rows: calls.map((x) => callModel(x, (c.details || {})[x.id])), none: !calls.length && c.status === "ok",
+    };
+  }
+
+  function callHistoryHtml(h) {
+    return (
+      `<div class="gs-card"><div class="gs-card__title">Your calls</div>` +
+      `<div class="gs-actions gs-actions--tight"><button type="button" class="gs-btn gs-btn--sm" data-action="ch-call-refresh"${h.refreshing ? " disabled" : ""}>${h.refreshing ? "Checking…" : "Refresh"}</button></div>` +
+      (h.loading ? V.loading("Loading calls…") : "") +
+      (h.rows.length ? `<ul class="gs-ch-list">${h.rows.map(callViewHtml).join("")}</ul>` : h.none ? `<p class="gs-hint">No calls yet. The outcome, answers and a transcript appear here after each call.</p>` : "") +
       `</div>`
     );
   }
 
   function callHistory(m) {
-    const c = m.calls || {};
-    const calls = c.list || [];
-    return (
-      `<div class="gs-card"><div class="gs-card__title">Your calls</div>` +
-      `<div class="gs-actions gs-actions--tight"><button type="button" class="gs-btn gs-btn--sm" data-action="ch-call-refresh"${c.refreshing ? " disabled" : ""}>${c.refreshing ? "Checking…" : "Refresh"}</button></div>` +
-      (c.status === "loading" && !calls.length ? V.loading("Loading calls…") : "") +
-      (calls.length ? `<ul class="gs-ch-list">${calls.map((x) => callRow(x, (c.details || {})[x.id])).join("")}</ul>` : c.status === "ok" ? `<p class="gs-hint">No calls yet. The outcome, answers and a transcript appear here after each call.</p>` : "") +
-      `</div>`
-    );
+    return callHistoryHtml(callHistoryModel(m));
+  }
+
+  function callsView(m) {
+    const g = gateModel(m, "calls");
+    if (g) return g;
+    return { kind: "calls", notice: V.channelNoticeModel("calls", m), info: infoModel(m, "calls"), form: callFormModel(m), history: callHistoryModel(m) };
+  }
+
+  function callsPaneHtml(v) {
+    if (v.kind !== "calls") return gateHtml(v);
+    return V.channelNoticeHtml(v.notice) + infoHtml(v.info) + `<div class="gs-ch-grid">${callFormHtml(v.form)}${callHistoryHtml(v.history)}</div>`;
   }
 
   function callsPane(m) {
-    return gate(m, "calls") || (
-      V.channelConnectNotice("calls", m) + infoBar(m, "calls") + `<div class="gs-ch-grid">${callForm(m)}${callHistory(m)}</div>`
-    );
+    return callsPaneHtml(callsView(m));
   }
 
   const api = {
     POST_STATUS, CALL_STATUS, STARTER_TEXT, postReady, callReady, publishIso, postBody, callBody, toLocalInput, whenText, timeChanged, selectedPost,
     PANELS, panelOf, panelTabs, finishedBlock, howOf, pictureKindOf, fitSize, captionChanged, pictureChooser, handBlock,
     postListItem, companyField, socialComposer, socialHistory, socialPreview, socialPane, answersHtml, callRow, callForm, callHistory, callsPane, plural,
+    // models and the views that draw them (frontend/src/screens/GrowthChannels.tsx draws the same markup from the same models)
+    socialView, socialPaneHtml, callsView, callsPaneHtml,
   };
   root.GrowthChannels = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
@@ -516,11 +752,13 @@
     (root.crypto || {}).getRandomValues ? root.crypto.getRandomValues(a) : a.forEach((_, i) => (a[i] = Math.floor(Math.random() * 256)));
     return Array.from(a, (b) => b.toString(16).padStart(2, "0")).join("");
   };
-  const freshPostForm = () => ({ how: "ai", prompt: "", caption: "", polish: false, profileId: null, channels: [], publishAt: "", pictureKind: "ai", pictureNote: "",
+  // A form's nonce changes whenever a value is put into its boxes from outside, so React draws those boxes again (see socialView)
+  let seq = 0;
+  const freshPostForm = () => ({ nonce: ++seq, how: "ai", prompt: "", caption: "", polish: false, profileId: null, channels: [], publishAt: "", pictureKind: "ai", pictureNote: "",
     pictureData: null, pictureError: null, attempt: newAttempt(), busy: false, error: null });
-  const freshCallForm = () => ({ buyer: "", number: "", goal: "", scriptId: "", instructions: "", questionsText: "", business: false, tps: false,
+  const freshCallForm = () => ({ nonce: ++seq, buyer: "", number: "", goal: "", scriptId: "", instructions: "", questionsText: "", business: false, tps: false,
     attempt: newAttempt(), busy: false, error: null, lookupBusy: false, lookupNote: "" });
-  const freshEdit = (post) => ({ time: post ? toLocalInput(post.publish_at) : "", kind: "text", note: "", caption: null, pictureData: null, pictureError: null, busy: false, error: null });
+  const freshEdit = (post) => ({ nonce: ++seq, time: post ? toLocalInput(post.publish_at) : "", kind: "text", note: "", caption: null, pictureData: null, pictureError: null, busy: false, error: null });
 
   const model = {
     status: "idle", info: null, error: null, opened: false, open: { social: false, calls: false },
@@ -562,16 +800,26 @@
     return typeof root.showConfirm === "function" ? root.showConfirm(message) : root.confirm(message);
   }
 
+  // React draws the panes in the built app (window.TFDraw); otherwise the HTML here. React keeps the box being typed in;
+  // the HTML is written afresh, so the box with the focus is found again and the caret put back.
   function render() {
-    const panes = [["gsPaneSocial", socialPane], ["gsPaneCalls", callsPane]];
+    const panes = [["gsPaneSocial", "gsSocial", socialView, socialPaneHtml], ["gsPaneCalls", "gsCalls", callsView, callsPaneHtml]];
     const active = document.activeElement;
-    for (const [id, fn] of panes) {
+    for (const [id, name, view, html] of panes) {
       const pane = byId(id);
       if (!pane) continue;
       const mine = active && pane.contains(active);
       const field = mine ? active.getAttribute("data-field") : null;
       const start = field && active.selectionStart != null ? [active.selectionStart, active.selectionEnd] : null;
-      pane.innerHTML = fn(model);
+      const v = view(model);
+      if (root.TFDraw && root.TFDraw(name, pane, v)) {
+        if (mine && !pane.contains(active) && field) {
+          const again = pane.querySelector(`[data-field="${field}"]`);
+          if (again && again.tagName !== "SELECT") again.focus();
+        }
+        continue;
+      }
+      pane.innerHTML = html(v);
       if (field) {
         const again = pane.querySelector(`[data-field="${field}"]`);
         if (again && again.tagName !== "SELECT") {
@@ -583,7 +831,10 @@
   }
 
   // Typing must not rebuild the form (it would lose the caret): only the buttons that depend on it are kept in step.
+  // React redraws only what changed and leaves the boxes alone, so with React the whole pane is simply drawn again.
+  const drawnByReact = () => ["gsPaneSocial", "gsPaneCalls"].some((id) => { const p = byId(id); return p && p.dataset.react; });
   function syncButtons() {
+    if (drawnByReact()) { render(); return; }
     const q = (sel) => document.querySelector(sel);
     const a = q('#gsPaneSocial [data-action="ch-post-create"]');
     const b = q('#gsPaneCalls [data-action="ch-call-make"]');
@@ -652,6 +903,7 @@
     f.polish = false;
     f.channels = (post.channels || []).slice();
     f.error = null;
+    f.nonce = ++seq;
     render();
     const box = byId("gsChCaption");
     if (box) {
@@ -672,7 +924,10 @@
       s.status = "ok";
       const was = s.edit && s.edit.time;
       if (!selectedPost(s) || String(selectedPost(s).id) !== String(s.selectedId)) select(s.posts[0] ? s.posts[0].id : null);
-      else if (!was) s.edit = Object.assign(s.edit, { time: toLocalInput(selectedPost(s).publish_at) });
+      else if (!was) {
+        const time = toLocalInput(selectedPost(s).publish_at);
+        if (time) s.edit = Object.assign(s.edit, { time, nonce: ++seq }); // the post's time goes into the box
+      }
       if (res.stopped) toast(res.stopped, true);
     } catch (e) {
       s.status = "ok";
@@ -708,6 +963,7 @@
           // keep what the user wrote, so it can be sent again with the buttons on the preview
           s.edit.caption = job.caption || s.edit.caption;
           s.edit.pictureData = job.pictureData || s.edit.pictureData;
+          s.edit.nonce = ++seq;
           render();
         }
       }
@@ -887,7 +1143,7 @@
     try {
       const res = await api2("GET", "/api/growth/voice/lookup?buyer=" + encodeURIComponent(f.buyer.trim()));
       if (!res.found) f.lookupNote = "No phone number is published on the notices we hold for this buyer. Type one in.";
-      else if (res.number) { f.number = res.phone; f.lookupNote = `Found on a notice: ${res.phone}. Check it is still right before you call.`; }
+      else if (res.number) { f.number = res.phone; f.nonce = ++seq; f.lookupNote = `Found on a notice: ${res.phone}. Check it is still right before you call.`; }
       else f.lookupNote = `A notice lists ${res.phone}, but it cannot be called from here: ${res.problem}`;
     } catch (e) {
       f.lookupNote = e.message;
@@ -1009,6 +1265,7 @@
         const co = model.social.company.brief;
         s.prompt = STARTER_TEXT[t.value].replace("[company]", s.profileId && co ? co.name : "our company");
       }
+      s.nonce = ++seq; // the idea goes into the box, and the list shows "Start from an idea…" again
       render();
       return;
     }
@@ -1056,6 +1313,8 @@
       else loadCalls(false);
     }
   };
+  // React's file has arrived: draw the panes with it
+  root.addEventListener("tf:react-screens", () => { if (model.opened) render(); });
   // The Connections window was closed after a change: ask again now if social or calls is showing, else the next time it is shown
   document.addEventListener("connections:changed", () => {
     if (!model.opened) return;

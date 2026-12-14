@@ -15,11 +15,11 @@ const s = (v: unknown) => (v == null ? "" : String(v));
 /** The key of a box drawn with a value: a new box (with the new value) only when the value or the nonce changes */
 const k = (value: unknown, nonce: number) => s(value) + "\u0000" + nonce;
 
-function OpenConnections({ which, label, primary, tip }: { which: string; label: string; primary: boolean; tip: string }) {
+export function OpenConnections({ which, label, primary, tip }: { which: string; label: string; primary: boolean; tip: string }) {
   return <button type="button" className={"gs-btn gs-btn--sm" + (primary ? " gs-btn--primary" : "")} data-open-connections={which} data-tip={tip}>{label}</button>;
 }
 
-function EmailConnect() {
+export function EmailConnect() {
   return (
     <section className="gs-card gs-conn-card" aria-label="Email is not connected">
       <div className="gs-conn-card__txt">
@@ -162,9 +162,9 @@ export function PreviewBody({ v, nonce }: { v: Preview; nonce: number }) {
 }
 
 // ── the Send card ───────────────────────────────────────────────────────────────────────────────
-type ConnectBox = { ready: boolean; own: boolean; mail: boolean };
+export type ConnectBox = { ready: boolean; own: boolean; mail: boolean };
 
-function ConnectBoxView({ b }: { b: ConnectBox }) {
+export function ConnectBoxView({ b }: { b: ConnectBox }) {
   if (b.ready) {
     return <div className="gs-actions gs-outreach__connect"><OpenConnections which="outreach" label="Connections" primary={false} tip="Open Connections to see or change your Outreach connection and your email account." /></div>;
   }
