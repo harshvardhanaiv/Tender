@@ -511,19 +511,7 @@ async function loadDetails(row) {
   if (btnTab) { btnTab.href = "#"; btnTab.classList.add("hidden"); }
 
   setDetailsPanelVisible(true);
-  $("details").innerHTML = `
-    <div class="detail-loading">
-      <div class="detail-loading__spinner"></div>
-      <div class="detail-loading__text">Fetching tender details…</div>
-    </div>
-    <div class="detail-skel">
-      <div class="skel-line skel-line--title" style="width:85%;height:14px;margin-bottom:18px"></div>
-      <div class="skel-line" style="width:40%;margin-bottom:10px"></div>
-      <div class="skel-line" style="width:60%;margin-bottom:10px"></div>
-      <div class="skel-line" style="width:50%;margin-bottom:10px"></div>
-      <div class="skel-line" style="width:70%;margin-bottom:10px"></div>
-      <div class="skel-line" style="width:45%;margin-bottom:10px"></div>
-    </div>`;
+  showDetailsPanel(DETAILS_LOADING);
   const btnA = $("btnAnalyse");
   if (btnA) btnA.disabled = true;
   const btnS = $("btnSummary");
@@ -540,15 +528,11 @@ async function loadDetails(row) {
     await hydrateCustomTender(row);
     if (state.activeKey !== key) return;
     window._detailRow = row;
-    $("details").innerHTML = detailsHeroHtml(row) + getDeadlinePassedBannerHtml(row) + fitPanelHtml(row) + trackPanelHtml(row) + renderSnippetDetails(row);
-    bindTrackPanelNotes(row);
+    showDetailsPanel(detailsPanelModel(row, { deadline: true, fit: true, track: true }));
     enableRunButtons();
     syncExpandActionButtons();
     renderRows();
-    if (!$("expandModal")?.classList.contains("hidden")) {
-      const dest = $("expandDetails");
-      if (dest) dest.innerHTML = $("details").innerHTML;
-    }
+    if (!$("expandModal")?.classList.contains("hidden")) copyDetailsToExpand();
     if (state.autoExpandDetails) { state.autoExpandDetails = false; openExpandModal(); }
     return;
   }
@@ -560,7 +544,7 @@ async function loadDetails(row) {
   } else if (rid) {
     url = `/api/tender/${encodeURIComponent(source)}/${encodeURIComponent(rid)}${langParam}`;
   } else {
-    $("details").innerHTML = detailsHeroHtml(row) + renderSnippetDetails(row);
+    showDetailsPanel(detailsPanelModel(row, {}));
     const snippetUrl = row.detail_url || row.tender_url || "";
     if (btnTab && snippetUrl) { btnTab.href = snippetUrl; btnTab.classList.remove("hidden"); }
     if (state.autoExpandDetails) {
@@ -574,8 +558,7 @@ async function loadDetails(row) {
     const res = await fetch(url);
     if (!res.ok) {
       window._detailRow = row;
-      $("details").innerHTML = detailsHeroHtml(row) + getDeadlinePassedBannerHtml(row) + fitPanelHtml(row) + trackPanelHtml(row) + renderSnippetDetails(row);
-      bindTrackPanelNotes(row);
+      showDetailsPanel(detailsPanelModel(row, { deadline: true, fit: true, track: true }));
       const fallbackUrl = row.detail_url || row.tender_url || "";
       if (btnTab && fallbackUrl) {
         btnTab.href = fallbackUrl;
@@ -584,10 +567,7 @@ async function loadDetails(row) {
       enableRunButtons();
       syncExpandActionButtons();
       renderRows();
-      if (!$("expandModal")?.classList.contains("hidden")) {
-        const dest = $("expandDetails");
-        if (dest) dest.innerHTML = $("details").innerHTML;
-      }
+      if (!$("expandModal")?.classList.contains("hidden")) copyDetailsToExpand();
       return;
     }
     const raw = await res.json();
@@ -609,8 +589,7 @@ async function loadDetails(row) {
       state.fitCache[key] = { deep: state.fitCache[key].deep };
     }
     window._detailRow = enrichedRow;
-    $("details").innerHTML = detailsHeroHtml(enrichedRow) + getDeadlinePassedBannerHtml(enrichedRow) + fitPanelHtml(enrichedRow) + trackPanelHtml(enrichedRow) + renderDetailsHtml(data, enrichedRow);
-    bindTrackPanelNotes(enrichedRow);
+    showDetailsPanel(detailsPanelModel(enrichedRow, { deadline: true, fit: true, track: true, notice: data }));
     // Show the new-tab button once we have the external notice URL.
     const tenderUrl = data.detail_url || data.tender_url || enrichedRow.detail_url || enrichedRow.tender_url || "";
     if (btnTab && tenderUrl) {
@@ -628,18 +607,14 @@ async function loadDetails(row) {
     syncExpandActionButtons();
     renderRows();
     window._detailData = data;
-    if (!$("expandModal")?.classList.contains("hidden")) {
-      const dest = $("expandDetails");
-      if (dest) dest.innerHTML = $("details").innerHTML;
-    }
+    if (!$("expandModal")?.classList.contains("hidden")) copyDetailsToExpand();
     if (state.autoExpandDetails) {
       state.autoExpandDetails = false;
       openExpandModal();
     }
   } catch {
     window._detailRow = row;
-    $("details").innerHTML = detailsHeroHtml(row) + getDeadlinePassedBannerHtml(row) + trackPanelHtml(row) + renderSnippetDetails(row);
-    bindTrackPanelNotes(row);
+    showDetailsPanel(detailsPanelModel(row, { deadline: true, track: true }));
     // Still try to surface external link from snippet data.
     const fallbackUrl = row.detail_url || row.tender_url || "";
     if (btnTab && fallbackUrl) {
@@ -647,10 +622,7 @@ async function loadDetails(row) {
       btnTab.classList.remove("hidden");
     }
     syncExpandActionButtons();
-    if (!$("expandModal")?.classList.contains("hidden")) {
-      const dest = $("expandDetails");
-      if (dest) dest.innerHTML = $("details").innerHTML;
-    }
+    if (!$("expandModal")?.classList.contains("hidden")) copyDetailsToExpand();
     if (state.autoExpandDetails) {
       state.autoExpandDetails = false;
       openExpandModal();
@@ -676,29 +648,47 @@ function viewInPipeline(key) {
 }
 window.viewInPipeline = viewInPipeline;
 
+// The track panel in the tender details: drawn from trackPanelModel(row) by trackPanelViewHtml() and by React
 function trackPanelHtml(row) {
+  return trackPanelViewHtml(trackPanelModel(row));
+}
+
+function trackPanelModel(row) {
   const key = rowKey(row);
   const stage = pipelineStageOf(key);
-  const notes = state.pipeline[key]?.notes || "";
-  const stageButtons = PIPELINE_STAGES.map(s =>
-    `<button class="stage-btn ${STAGE_COLOR[s]}${stage === s ? " stage-btn--active" : ""}"
-      onclick="trackTender(window._detailRow,'${s}')">${STAGE_LABEL[s]}</button>`
+  return {
+    key: String(key ?? ""),
+    stage: stage ? String(stage) : "",
+    label: stage ? `Tracking: ${STAGE_LABEL[stage]}` : "Track this tender",
+    stages: PIPELINE_STAGES.map(s => ({ stage: s, color: String(STAGE_COLOR[s]), label: String(STAGE_LABEL[s]), active: stage === s })),
+    notes: String(state.pipeline[key]?.notes || ""),
+  };
+}
+
+function trackPanelViewHtml(m) {
+  const stageButtons = m.stages.map(s =>
+    `<button class="stage-btn ${esc(s.color)}${s.active ? " stage-btn--active" : ""}"
+      data-track-stage="${esc(s.stage)}">${esc(s.label)}</button>`
   ).join("");
   return `
     <div class="track-panel" id="trackPanel">
       <div class="track-panel__head">
-        <span class="track-panel__label">${stage ? `Tracking: ${STAGE_LABEL[stage]}` : "Track this tender"}</span>
+        <span class="track-panel__label">${esc(m.label)}</span>
         <div style="display:flex;align-items:center;gap:6px;">
-          <button type="button" class="track-panel__view-pipeline" onclick="viewInPipeline(${jsArg(key)})" title="View in Pipeline board">📊 View in pipeline</button>
-          ${stage ? `<button class="track-panel__remove" onclick="untrackTender(${jsArg(key)})">Remove</button>` : ""}
+          <button type="button" class="track-panel__view-pipeline" data-view-pipeline="${esc(m.key)}" title="View in Pipeline board">📊 View in pipeline</button>
+          ${m.stage ? `<button class="track-panel__remove" data-untrack="${esc(m.key)}">Remove</button>` : ""}
         </div>
       </div>
       <div class="track-panel__stages">${stageButtons}</div>
-      ${stage ? `<textarea class="track-panel__notes" id="trackNotes" placeholder="Add notes…" rows="2">${esc(notes)}</textarea>` : ""}
+      ${m.stage ? `<textarea class="track-panel__notes" id="trackNotes" placeholder="Add notes…" rows="2">${esc(m.notes)}</textarea>` : ""}
     </div>`;
 }
 
 function refreshTrackPanel(row) {
+  if (detailsPanelIsReact()) {
+    if (_detailsPanel.track) { _detailsPanel = { ..._detailsPanel, track: trackPanelModel(row) }; redrawDetailsPanel(); }
+    return;
+  }
   const panels = document.querySelectorAll("#trackPanel");
   if (!panels.length) return;
   panels.forEach(panel => {
@@ -707,24 +697,120 @@ function refreshTrackPanel(row) {
     const fresh = wrapper.firstElementChild;
     if (fresh) panel.replaceWith(fresh);
   });
-  bindTrackPanelNotes(row);
 }
 
-function bindTrackPanelNotes(row) {
-  const notesElements = document.querySelectorAll("#trackNotes");
-  if (!notesElements.length) return;
-  const key = rowKey(row);
-  notesElements.forEach(el => {
-    let debounce;
-    el.addEventListener("input", () => {
-      clearTimeout(debounce);
-      debounce = setTimeout(() => {
-        savePipelineNotes(key, el.value);
-        document.querySelectorAll("#trackNotes").forEach(other => {
-          if (other !== el) other.value = el.value;
-        });
-      }, 800);
+// The track panel's buttons (in the details panel and in the enlarged window)
+document.addEventListener("click", (e) => {
+  const t = e.target.closest && e.target.closest("#trackPanel [data-track-stage], #trackPanel [data-view-pipeline], #trackPanel [data-untrack]");
+  if (!t) return;
+  if (t.hasAttribute("data-track-stage")) trackTender(window._detailRow, t.getAttribute("data-track-stage"));
+  else if (t.hasAttribute("data-view-pipeline")) viewInPipeline(t.getAttribute("data-view-pipeline"));
+  else untrackTender(t.getAttribute("data-untrack"));
+});
+
+// Notes typed into the track panel are saved 800 ms after the last key, and the other copy of the box (the enlarged
+// window's) shows them too. One listener for every copy, so the enlarged window's box saves as well.
+const _trackNotesTimers = new WeakMap();
+document.addEventListener("input", (e) => {
+  const el = e.target;
+  if (!el || el.id !== "trackNotes") return;
+  const key = el.closest("#trackPanel")?.querySelector("[data-view-pipeline]")?.getAttribute("data-view-pipeline");
+  if (!key) return;
+  clearTimeout(_trackNotesTimers.get(el));
+  _trackNotesTimers.set(el, setTimeout(() => {
+    savePipelineNotes(key, el.value);
+    document.querySelectorAll("#trackNotes").forEach(other => {
+      if (other !== el) other.value = el.value;
     });
-  });
+  }, 800));
+});
+
+// ── The tender details panel (#details; the enlarged window #expandDetails shows the same) ─────────────────────
+// What it shows last is kept, so the fit panel, the track panel or the top can be drawn again on their own.
+// Drawn by detailsPanelHtml() and by React (frontend/src/screens/TenderDetails.tsx).
+const DETAILS_LOADING = { loading: true };
+let _detailsPanel = null;
+let _detailsNonce = 0;
+
+// parts: which pieces under the top (deadline banner, fit panel, track panel) and, with notice, the portal's details
+function detailsPanelModel(row, parts) {
+  return {
+    loading: false,
+    nonce: ++_detailsNonce,   // a newly opened tender: the notes box starts from the saved notes
+    hero: detailsHeroModel(row),
+    deadline: parts.deadline ? deadlineBannerModel(row) : null,
+    fit: parts.fit ? fitPanelModel(row) : null,
+    track: parts.track ? trackPanelModel(row) : null,
+    notice: parts.notice ? noticeDetailsModel(parts.notice, row) : null,
+    snippet: parts.notice ? null : snippetDetailsModel(row),
+  };
 }
+
+function detailsLoadingHtml() {
+  return `
+    <div class="detail-loading">
+      <div class="detail-loading__spinner"></div>
+      <div class="detail-loading__text">Fetching tender details…</div>
+    </div>
+    <div class="detail-skel">
+      <div class="skel-line skel-line--title" style="width:85%;height:14px;margin-bottom:18px"></div>
+      <div class="skel-line" style="width:40%;margin-bottom:10px"></div>
+      <div class="skel-line" style="width:60%;margin-bottom:10px"></div>
+      <div class="skel-line" style="width:50%;margin-bottom:10px"></div>
+      <div class="skel-line" style="width:70%;margin-bottom:10px"></div>
+      <div class="skel-line" style="width:45%;margin-bottom:10px"></div>
+    </div>`;
+}
+
+function detailsPanelHtml(m) {
+  if (m.loading) return detailsLoadingHtml();
+  return (m.hero ? detailsHeroViewHtml(m.hero) : "")
+    + (m.deadline ? deadlineBannerViewHtml(m.deadline) : "")
+    + (m.fit ? fitPanelViewHtml(m.fit) : "")
+    + (m.track ? trackPanelViewHtml(m.track) : "")
+    + (m.notice ? noticeDetailsViewHtml(m.notice) : snippetDetailsViewHtml(m.snippet));
+}
+
+function drawDetailsPanel(el, m) {
+  if (!el) return;
+  if (!(window.TFDraw && window.TFDraw("tenderDetails", el, m))) el.innerHTML = detailsPanelHtml(m);
+}
+
+function showDetailsPanel(m) {
+  _detailsPanel = m;
+  drawDetailsPanel($("details"), m);
+}
+
+// The old code emptied the panel (a new search, the panel closed)
+function clearDetailsPanel() {
+  _detailsPanel = null;
+  const el = $("details");
+  if (el) el.innerHTML = "";
+}
+
+function detailsPanelIsReact() {
+  return !!(_detailsPanel && !_detailsPanel.loading && $("details")?.dataset.react === "tenderDetails");
+}
+
+// The fit panel, track panel or top changed: draw the panel again, and the enlarged window if React drew it
+function redrawDetailsPanel() {
+  drawDetailsPanel($("details"), _detailsPanel);
+  const dest = $("expandDetails");
+  if (dest && dest.dataset.react === "tenderDetails") drawDetailsPanel(dest, _detailsPanel);
+}
+
+// The enlarged window shows what the panel shows
+function copyDetailsToExpand() {
+  const src = $("details"), dest = $("expandDetails");
+  if (!src || !dest) return;
+  if (_detailsPanel && src.dataset.react === "tenderDetails") drawDetailsPanel(dest, _detailsPanel);
+  else dest.innerHTML = src.innerHTML;
+}
+
+// React's file has arrived: draw an open tender again with it
+window.addEventListener("tf:react-screens", () => {
+  if (!_detailsPanel || !$("details") || !$("details").innerHTML) return;
+  showDetailsPanel(_detailsPanel);
+  if (!$("expandModal")?.classList.contains("hidden")) copyDetailsToExpand();
+});
 

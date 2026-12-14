@@ -309,8 +309,17 @@ function isDeadlinePassed(row) {
 }
 
 function getDeadlinePassedBannerHtml(row) {
-  if (!isDeadlinePassed(row)) return "";
-  const dlStr = row?.submission_deadline || row?.deadline_date || row?.deadline || "Closed";
+  const m = deadlineBannerModel(row);
+  return m ? deadlineBannerViewHtml(m) : "";
+}
+
+// Drawn by deadlineBannerViewHtml() and by React (TenderDetails.tsx)
+function deadlineBannerModel(row) {
+  if (!isDeadlinePassed(row)) return null;
+  return { date: String(row?.submission_deadline || row?.deadline_date || row?.deadline || "Closed") };
+}
+
+function deadlineBannerViewHtml(m) {
   return `
     <div class="deadline-passed-banner" style="background: #fef2f2; border: 1px solid #fecaca; border-left: 4px solid #ef4444; color: #991b1b; padding: 10px 12px; border-radius: 8px; margin-bottom: 14px; box-shadow: 0 2px 6px rgba(239,68,68,0.06);">
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 4px;">
@@ -321,7 +330,7 @@ function getDeadlinePassedBannerHtml(row) {
         <span style="background: #ef4444; color: #fff; font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 12px; text-transform: uppercase; letter-spacing: 0.3px; white-space: nowrap;">Closed</span>
       </div>
       <div style="font-size: 11.5px; color: #7f1d1d; line-height: 1.4;">
-        Official Deadline: <strong>${esc(dlStr)}</strong>. Submissions may no longer be accepted.
+        Official Deadline: <strong>${esc(m.date)}</strong>. Submissions may no longer be accepted.
       </div>
     </div>
   `;

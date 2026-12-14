@@ -22,6 +22,7 @@ import { PipelineBoard } from "./PipelineBoard";
 import { PlanningDetail, PlanningList } from "./Planning";
 import { ProfileCountries } from "./Profile";
 import { SearchCards, SearchDups, SearchPager, SearchRows } from "./Search";
+import { TenderDetails } from "./TenderDetails";
 import { TeamComments, TeamInvite, TeamMembers, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
 import { TeamActivity, TeamRoleMembers, TeamRoles } from "./TeamRoles";
 
@@ -117,6 +118,8 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   searchCards: (p) => <SearchCards {...p} />,
   searchPager: (p) => <SearchPager {...p} />,
   searchDups: (p) => <SearchDups {...p} />,
+  // no fresh key: a changed stage or a new fit score redraws only what changed, and the notes box keeps what was typed
+  tenderDetails: (p) => <TenderDetails {...p} />,
 };
 
 /** True if tooltips.js made this change (it moves a button's title into data-tip, names an icon-only button, and points

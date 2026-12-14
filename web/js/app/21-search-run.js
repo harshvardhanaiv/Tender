@@ -101,7 +101,7 @@ async function search() {
   state.activeKey = null;
   state.sort = null;
   setDetailsPanelVisible(false);
-  $("details").innerHTML = "";
+  clearDetailsPanel();
   if (typeof syncSaveSearchButtonStates === "function") syncSaveSearchButtonStates();
   updateSearchPanelSummary();
   

@@ -476,8 +476,7 @@ function setDetailsPanelVisible(visible) {
 function closeDetailsPanel() {
   state.activeKey = null;
   setDetailsPanelVisible(false);
-  const detailsEl = $("details");
-  if (detailsEl) detailsEl.innerHTML = "";
+  clearDetailsPanel();
   const btnA = $("btnAnalyse");
   if (btnA) btnA.disabled = true;
   const btnS = $("btnSummary");

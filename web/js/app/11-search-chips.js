@@ -462,7 +462,7 @@ async function _openCachedSearch(kind, searchId, q, scope) {
   state.activeKey = null;
   state.sort = null;
   setDetailsPanelVisible(false);
-  $("details").innerHTML = "";
+  clearDetailsPanel();
   if (typeof syncSaveSearchButtonStates === "function") syncSaveSearchButtonStates();
 
   state.searchPhase = "loading";

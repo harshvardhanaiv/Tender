@@ -69,7 +69,7 @@ const Edited = () => (
 );
 const FromDescription = () => <>{" "}<span className="value-from-desc" title="The notice gives no value; this figure is from its description">(from description)</span></>;
 
-function VatNote({ vat }: { vat: string }) {
+export function VatNote({ vat }: { vat: string }) {
   if (vat === "excl") return <>{" "}<span className="value-vat" title="The notice gives this figure without VAT">excl. VAT</span></>;
   if (vat === "incl") return <>{" "}<span className="value-vat value-vat--incl" title="The notice gives this figure with VAT included">incl. VAT</span></>;
   return null;
