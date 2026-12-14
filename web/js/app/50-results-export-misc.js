@@ -67,7 +67,10 @@ function updateResultSelectionUI(shownRows) {
   if (all) {
     all.checked = !!shown.length && ticked === shown.length;
     all.indeterminate = ticked > 0 && ticked < shown.length;
-    all.title = all.checked ? "Untick every tender in this list" : `Tick all ${shown.length} tenders in this list (for Export)`;
+    _selectAllTip = all.checked ? "Untick every tender in this list" : `Tick all ${shown.length} tenders in this list (for Export)`;
+    // React's header draws the tip from the model; the old header is changed in place
+    if (tableHeaderIsReact()) drawTableHeader();
+    else all.title = _selectAllTip;
   }
   const btn = $("btnExportResults");
   if (btn) btn.textContent = ticked ? tl("export_selected", { n: ticked }) : t("btn_export");

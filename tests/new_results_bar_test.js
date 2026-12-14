@@ -30,7 +30,8 @@ test("the split keeps the order on screen and moves unseen rows into the pending
 });
 
 test("the header says how many are waiting", () => {
-  assert.ok(/new result\$\{pendingNew === 1 \? "" : "s"\} found/.test(src));
+  assert.ok(/new result\$\{n\.one \? "" : "s"\} found/.test(src), "the view (resultsTotalHtml)");
+  assert.ok(/pendingNew = count\(Array\.isArray\(state\._pendingNew\) \? state\._pendingNew\.length : 0\)/.test(src), "the model (resultsTotalModel)");
 });
 
 (() => {

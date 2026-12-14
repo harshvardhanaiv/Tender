@@ -103,7 +103,14 @@ test("B9: the radar sends its two widening filters and says what it shows", () =
 });
 
 test("T5: the weaker-matches link says whether they are in the count and how many", () => {
-  const f = cut("looseHintHtml");
+  // the link is a model and its view (Phase 3 step 8c); the old name still gives the HTML
+  const app = require("../frontend/joined-files.cjs").readJoined("app.js");
+  const src = ["esc", "looseHintModel", "looseHintViewHtml", "looseHintHtml"].map((n) => {
+    const m = app.match(new RegExp("function " + n + "\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n"));
+    assert.ok(m, n + " exists");
+    return m[0];
+  }).join("\n");
+  const f = new Function(src + "; return looseHintHtml;")();
   assert.equal(f(0, false), "");
   const words = (n, on) => f(n, on).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   assert.match(words(12, false), /12 weaker matches not counted Show them/);
@@ -111,7 +118,7 @@ test("T5: the weaker-matches link says whether they are in the count and how man
   assert.match(words(1, false), /1 weaker match not counted Show it/);
   assert.match(f(1500, true), /1,500 weaker matches/);
   assert.ok(f(3, false).includes('data-toggle-loose="1"'), "the click handler still finds it");
-  assert.ok(require("../frontend/joined-files.cjs").readJoined("app.js").includes("looseHint = looseHintHtml(loose, wasShowing)"));
+  assert.ok(require("../frontend/joined-files.cjs").readJoined("app.js").includes("looseHint = looseHintModel(loose, wasShowing)"));
 });
 
 //__MORE__

@@ -362,11 +362,17 @@ document.addEventListener("click", (e) => {
 });
 
 // React's file has arrived: draw the list, the pager and the possible duplicates with it
-window.addEventListener("tf:react-screens", () => { if ($("resultsBody") || $("resultsCards")) renderRows(); });
+// and the header, which is otherwise built only when its columns change
+window.addEventListener("tf:react-screens", () => {
+  if (!($("resultsBody") || $("resultsCards"))) return;
+  _lastRenderedTableScope = null;
+  renderRows();
+});
 
 function initTableColumnResizing() {
   const table = document.querySelector(".table");
   if (!table) return;
+  if (tableHeaderIsReact()) return; // React's header draws the saved widths and the handles from its model
 
   const ths = table.querySelectorAll("thead th");
   const cols = table.querySelectorAll("colgroup col");
@@ -385,60 +391,81 @@ function initTableColumnResizing() {
       const resizer = document.createElement("div");
       resizer.className = "col-resizer";
       th.appendChild(resizer);
-
-      let startX = 0;
-      let startWidth = 0;
-
-      resizer.addEventListener("mousedown", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-
-        startX = e.pageX;
-        const targetCol = cols[i] || th;
-        startWidth = targetCol.offsetWidth || th.offsetWidth;
-
-        resizer.classList.add("is-resizing");
-        document.body.classList.add("is-col-resizing");
-
-        const minColWidth = storageKeyName === "col-title" ? 240
-          : storageKeyName === "col-authority" ? 150
-          : storageKeyName === "col-supplier" ? 150
-          : storageKeyName === "col-source" ? 110
-          : storageKeyName === "col-value" ? 85
-          : storageKeyName === "col-duration" ? 95
-          : storageKeyName === "col-award-date" ? 90
-          : storageKeyName === "col-procurement-route" ? 100
-          : storageKeyName === "col-procedure" ? 95
-          : storageKeyName === "col-published" ? 90
-          : storageKeyName === "col-days" ? 85
-          : 50;
-
-        const onMouseMove = (moveEvent) => {
-          const deltaX = moveEvent.pageX - startX;
-          const newWidth = Math.max(minColWidth, startWidth + deltaX);
-          if (cols[i]) {
-            cols[i].style.width = newWidth + "px";
-          }
-          th.style.width = newWidth + "px";
-        };
-
-        const onMouseUp = () => {
-          resizer.classList.remove("is-resizing");
-          document.body.classList.remove("is-col-resizing");
-          window.removeEventListener("mousemove", onMouseMove);
-          window.removeEventListener("mouseup", onMouseUp);
-
-          const currentWidths = JSON.parse(localStorage.getItem("tf_column_widths") || "{}");
-          currentWidths[storageKeyName] = cols[i] ? parseInt(cols[i].style.width) : th.offsetWidth;
-          localStorage.setItem("tf_column_widths", JSON.stringify(currentWidths));
-        };
-
-        window.addEventListener("mousemove", onMouseMove);
-        window.addEventListener("mouseup", onMouseUp);
-      });
     }
   });
 }
+
+const COL_MIN_WIDTH = {
+  "col-title": 240, "col-authority": 150, "col-supplier": 150, "col-source": 110, "col-value": 85, "col-duration": 95,
+  "col-award-date": 90, "col-procurement-route": 100, "col-procedure": 95, "col-published": 90, "col-days": 85,
+};
+
+// Dragging a column's handle, for React's header and the old one alike. React's header is redrawn with the width being
+// dragged (_colLive, _thWidths); the old one has its <col> and <th> widths set in place.
+document.addEventListener("mousedown", (e) => {
+  const resizer = e.target.closest && e.target.closest(".table thead .col-resizer");
+  if (!resizer) return;
+  const table = resizer.closest(".table");
+  const th = resizer.closest("th");
+  const ths = [...table.querySelectorAll("thead th")];
+  const i = ths.indexOf(th);
+  const cols = table.querySelectorAll("colgroup col");
+  const colClass = (th.className || "").split(" ").find(c => c.startsWith("col-"));
+  const storageKeyName = colClass || `col_${i}`;
+  const react = tableHeaderIsReact();
+
+  e.preventDefault();
+  e.stopPropagation();
+
+  const startX = e.pageX;
+  const targetCol = cols[i] || th;
+  const startWidth = targetCol.offsetWidth || th.offsetWidth;
+
+  if (react) { _colDragKey = storageKeyName; drawTableHeader(); }
+  else resizer.classList.add("is-resizing");
+  document.body.classList.add("is-col-resizing");
+
+  const minColWidth = COL_MIN_WIDTH[storageKeyName] || 50;
+
+  const onMouseMove = (moveEvent) => {
+    const deltaX = moveEvent.pageX - startX;
+    const newWidth = Math.max(minColWidth, startWidth + deltaX);
+    if (react) {
+      if (cols[i]) _colLive[storageKeyName] = newWidth;
+      _thWidths[storageKeyName] = newWidth;
+      drawTableHeader();
+      return;
+    }
+    if (cols[i]) {
+      cols[i].style.width = newWidth + "px";
+    }
+    th.style.width = newWidth + "px";
+  };
+
+  const onMouseUp = () => {
+    _colJustDragged = true; // the click this mouseup makes is not a sort
+    setTimeout(() => { _colJustDragged = false; }, 0);
+    document.body.classList.remove("is-col-resizing");
+    window.removeEventListener("mousemove", onMouseMove);
+    window.removeEventListener("mouseup", onMouseUp);
+
+    const currentWidths = JSON.parse(localStorage.getItem("tf_column_widths") || "{}");
+    if (react) {
+      currentWidths[storageKeyName] = cols[i] ? parseInt(_colLive[storageKeyName] ?? cols[i].style.width) : th.offsetWidth;
+      localStorage.setItem("tf_column_widths", JSON.stringify(currentWidths));
+      delete _colLive[storageKeyName];
+      _colDragKey = null;
+      drawTableHeader();
+      return;
+    }
+    resizer.classList.remove("is-resizing");
+    currentWidths[storageKeyName] = cols[i] ? parseInt(cols[i].style.width) : th.offsetWidth;
+    localStorage.setItem("tf_column_widths", JSON.stringify(currentWidths));
+  };
+
+  window.addEventListener("mousemove", onMouseMove);
+  window.addEventListener("mouseup", onMouseUp);
+}, true); // on the way down, so stopping it keeps it from the header cell and everything above, as the handle's own listener did
 window.initTableColumnResizing = initTableColumnResizing;
 
 function updateViewToggle() {

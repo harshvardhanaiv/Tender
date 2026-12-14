@@ -617,6 +617,7 @@ function updateFitColumnVisibility() {
   const btn = $("btnSortFit");
   if (btn) btn.classList.toggle("active", on && state.sort === "fit_deep_desc");
 
+  if (tableHeaderIsReact()) { drawTableHeader(null, on); return; }
   const thFit = $("thFit");
   if (thFit) {
     const arrow = !on ? " ↕" : state.sort === "fit_deep_desc" ? " ↓" : state.sort === "fit_deep_asc" ? " ↑" : " ↕";

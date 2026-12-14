@@ -313,8 +313,31 @@ function renderUnstatedHiddenHint(n) {
     });
     anchor.insertAdjacentElement("beforebegin", el);
   }
-  el.innerHTML = `<span><strong>${n.toLocaleString()}</strong> notice${n === 1 ? "" : "s"} with no location stated ${n === 1 ? "is" : "are"} hidden by your county filter</span>`
-    + `<button type="button" class="btn btn--small btn--secondary">Show ${n === 1 ? "it" : "them"}</button>`;
+  drawHiddenHint(el, "unstated", { n: n.toLocaleString(), one: n === 1 });
+}
+
+// The bars above the results that say what a filter hides (Phase 3 step 8c), as data:
+// unstated / value: { n, one }; distance: { unknown: {n, one}|null, partly: {n, one}|null }
+function hiddenHintHtml(kind, m) {
+  const them = (h) => (h.one ? "it" : "them");
+  if (kind === "unstated") {
+    return `<span><strong>${esc(m.n)}</strong> notice${m.one ? "" : "s"} with no location stated ${m.one ? "is" : "are"} hidden by your county filter</span>`
+      + `<button type="button" class="btn btn--small btn--secondary">Show ${them(m)}</button>`;
+  }
+  if (kind === "value") {
+    return `<span><strong>${esc(m.n)}</strong> more tender${m.one ? "" : "s"} above your maximum value</span>`
+      + `<button type="button" class="btn btn--small btn--secondary" data-relax-filter="valuemax">Show ${them(m)}</button>`;
+  }
+  const bits = [];
+  if (m.unknown) bits.push(`<span><strong>${esc(m.unknown.n)}</strong> with no known place</span>`
+    + `<button type="button" class="btn btn--small btn--secondary" data-relax-filter="distance-unknown">Show ${them(m.unknown)}</button>`);
+  if (m.partly) bits.push(`<span><strong>${esc(m.partly.n)}</strong> only partly in range (the area's centre is further away)</span>`
+    + `<button type="button" class="btn btn--small btn--secondary" data-relax-filter="distance-partly">Show ${them(m.partly)}</button>`);
+  return `<span>Hidden by the distance limit:</span> ${bits.join(" ")}`;
+}
+
+function drawHiddenHint(el, kind, m) {
+  if (!(window.TFDraw && window.TFDraw("hiddenHint", el, { kind, m }))) el.innerHTML = hiddenHintHtml(kind, m);
 }
 
 function renderClosedHiddenHint(n) {
@@ -366,8 +389,7 @@ function renderValueHiddenHint(shownCount) {
     const anchor = $("resultsGrid");
     if (anchor) anchor.insertAdjacentElement("beforebegin", el);
   }
-  el.innerHTML = `<span><strong>${hidden.toLocaleString()}</strong> more tender${hidden === 1 ? "" : "s"} above your maximum value</span>`
-    + `<button type="button" class="btn btn--small btn--secondary" data-relax-filter="valuemax">Show ${hidden === 1 ? "it" : "them"}</button>`;
+  drawHiddenHint(el, "value", { n: hidden.toLocaleString(), one: hidden === 1 });
 }
 
 // What the distance limit left out besides the notices beyond it (R2.4): those with no known place, and areas whose centre
@@ -386,13 +408,8 @@ function renderDistanceHiddenHint() {
     const anchor = $("resultsGrid");
     if (anchor) anchor.insertAdjacentElement("beforebegin", el);
   }
-  const n = (k) => k.toLocaleString();
-  const bits = [];
-  if (h.unknown) bits.push(`<span><strong>${n(h.unknown)}</strong> with no known place</span>`
-    + `<button type="button" class="btn btn--small btn--secondary" data-relax-filter="distance-unknown">Show ${h.unknown === 1 ? "it" : "them"}</button>`);
-  if (h.partly) bits.push(`<span><strong>${n(h.partly)}</strong> only partly in range (the area's centre is further away)</span>`
-    + `<button type="button" class="btn btn--small btn--secondary" data-relax-filter="distance-partly">Show ${h.partly === 1 ? "it" : "them"}</button>`);
-  el.innerHTML = `<span>Hidden by the distance limit:</span> ${bits.join(" ")}`;
+  const count = (k) => (k ? { n: k.toLocaleString(), one: k === 1 } : null);
+  drawHiddenHint(el, "distance", { unknown: count(h.unknown), partly: count(h.partly) });
 }
 
 function initStatusPills() {

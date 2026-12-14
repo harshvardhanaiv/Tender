@@ -43,7 +43,7 @@ function makePage(listFn) {
     esc: (s) => String(s),
     updateFitColumnVisibility() {}, renderSkeletonRows() {}, updateViewToggle() {}, renderTableHeader() {}, updateSortHeader() {},
     updateDetailsWatchlistButton() {}, initTableColumnResizing() {}, renderEmptyState() {}, renderPortalsInCountries() {}, renderPortalSummary() {},
-    updateActiveSearchKeywordBadge() {}, currentPortalList: () => [],
+    updateActiveSearchKeywordBadge() {}, currentPortalList: () => [], profileSearchNoteModel: () => null, window: {},
     parseKeywordQuery: () => ({ query: "", scope: "all" }), shouldGroupMatchRoles: () => false, getActiveTableScope: () => "all",
     getRowMatchRole: () => null,
     // the list is drawn from one model of the rows on the page (resultsListModel), by drawResultsList
@@ -52,7 +52,7 @@ function makePage(listFn) {
     renderPagination: (total) => { out.paginationTotal = total; },
   };
   vm.createContext(sandbox);
-  vm.runInContext([cut("function updateResultsTotal("), cut("function renderRows("),
+  vm.runInContext([cut("function updateResultsTotal("), cut("function resultsTotalModel("), cut("function resultsTotalHtml("), cut("function renderRows("),
     "this.updateResultsTotal = updateResultsTotal; this.renderRows = renderRows;"].join("\n"), sandbox);
   return { sandbox, out, resultsTotal };
 }
