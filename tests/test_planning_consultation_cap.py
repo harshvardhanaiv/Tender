@@ -68,9 +68,29 @@ def test_courtesy_and_adjoining_authority_consultations_match_the_rule():
         assert not rx.search(d), d
 
 
+# Draws a lead's detail with planning.js itself (in Node) and prints the HTML. Both the old HTML view and the React view
+# draw from detailModel, so the label in its output is what the page shows.
+DRAW_DETAIL = r"""
+const fs = require("fs"), vm = require("vm");
+const win = { addEventListener() {} };
+vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), { window: win, URL, AbortController,
+  document: { readyState: "complete", getElementById: () => null, addEventListener() {} } });
+const V = win.TFPlanningView;
+const app = { id: "Leeds/1", lead_score: 25, low_value_reason: "consultation",
+  lead_score_breakdown: { size: 30, stage: 25, status: 20, recency: 10, type: 5, cap: -65 } };
+process.stdout.write(V.detailHtml(V.detailModel(app, {})));
+"""
+
+
 def test_the_page_labels_the_consultation_cap():
-    js = (ROOT / "web" / "planning.js").read_text(encoding="utf-8")
-    assert '"consultation" ? "Consultation / screening cap"' in js
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    assert node, "node is needed to draw the planning page"
+    html = subprocess.run([node, "-e", DRAW_DETAIL, str(ROOT / "web" / "planning.js")],
+                          capture_output=True, text=True, check=True, timeout=30).stdout
+    assert "Consultation / screening cap" in html, html
+    assert "-65" in html, html
 
 
 def main():
