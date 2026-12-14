@@ -26,6 +26,30 @@ def fix_mojibake(text):
         return text
 
 
+# Zero-width spaces/joiners, word joiner, byte-order mark and soft hyphen: invisible, but they stop names matching.
+_INVISIBLE = re.compile("[​‌‍⁠﻿­]")
+
+
+def repair_text(text):
+    """fix_mojibake applied until it stops changing (some text was damaged twice: "Ã\\x82Â¿"), then invisible
+    characters removed. Text with nothing to repair comes back unchanged."""
+    if not isinstance(text, str):
+        return text
+    # First as well as last: fix_mojibake gives up on any character outside cp1252, such as a zero-width space.
+    original = text
+    text = _INVISIBLE.sub("", text)
+    for _ in range(3):
+        fixed = fix_mojibake(text)
+        if fixed == text:
+            break
+        text = fixed
+    text = _INVISIBLE.sub("", text)
+    if text != original:
+        # what the damage hid is often a (narrow) no-break space, as in "Modality LLPâ\x80¯"
+        text = re.sub(" {2,}", " ", text.replace(" ", " ").replace(" ", " ")).strip()
+    return text
+
+
 def clean_org_name(name):
     """A supplier or buyer name without the ":" "," ";" a bad scrape leaves on the end ("Gristwood and Toms:"). A final "." is kept: "Ltd." is real."""
     if not isinstance(name, str):

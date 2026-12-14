@@ -885,8 +885,14 @@ function applyBrandingRules(proposal) {
   if (typeof syncBrandStep === "function") syncBrandStep();
 }
 // The per-bid branding choices, sent with every export so the Word file, the PDF and the submission pack agree.
+// 14 Dec: a reopened draft for Clare House downloaded with the selector's AIVHUB id, and its own name came out as a
+// [NEEDS INPUT] tag. An export is for the company the draft on screen was written as.
+function bidExportProfileId() {
+  const own = typeof proposalOnScreenCompanyId === "function" ? proposalOnScreenCompanyId() : "";
+  return own || $("bidCompanyProfileSelect")?.value || "";
+}
 function brandExportFields() {
-  return { profile_id: $("bidCompanyProfileSelect")?.value || "", branding_enabled: $("bidBrandingOn") ? $("bidBrandingOn").checked : true,
+  return { profile_id: bidExportProfileId(), branding_enabled: $("bidBrandingOn") ? $("bidBrandingOn").checked : true,
            anonymise_answers: Boolean($("bidAnonymiseAnswers")?.checked) };
 }
 function rememberBrandPrefs() {

@@ -201,7 +201,7 @@ async function downloadFullProposalDoc(btnElem = null, opts = null) {
           writer_note: _lastProposal?.writer_note || "",
           final_export: finalExport,
           with_pdf: withPdf,
-          profile_id: $("bidCompanyProfileSelect")?.value || "",
+          profile_id: bidExportProfileId(),
           bid_key: _bidRow ? rowKey(_bidRow) : "",
           dissection: _lastProposal?.dissection || null,
           branding_enabled: $("bidBrandingOn") ? $("bidBrandingOn").checked : true,
