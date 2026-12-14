@@ -14,6 +14,7 @@ import { BuyerHistory, BuyerOpps, BuyerRenewals, BuyerSectors, BuyerTopSuppliers
 import { KeyPeople } from "./KeyPeople";
 import { MessageCenter } from "./MessageCenter";
 import { PipelineBoard } from "./PipelineBoard";
+import { PlanningDetail, PlanningList } from "./Planning";
 import { ProfileCountries } from "./Profile";
 import { TeamComments, TeamInvite, TeamMembers, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
 import { TeamActivity, TeamRoleMembers, TeamRoles } from "./TeamRoles";
@@ -83,7 +84,15 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   buyerSectors: (p) => <BuyerSectors key={++fresh} {...p} />,
   buyerRenewals: (p) => <BuyerRenewals key={++fresh} {...p} />,
   buyerHistory: (p) => <BuyerHistory key={++fresh} {...p} />,
+  // no fresh key: choosing a lead, or tracking it, redraws only what changed, so the focused button keeps its focus
+  planningList: (p) => <PlanningList {...p} />,
+  planningDetail: (p) => <PlanningDetail {...p} />,
 };
+
+/** True if the records change what React drew: an attribute on el itself (aria-busy while loading) is not React's */
+function changedInside(el: Element, records: MutationRecord[]): boolean {
+  return records.some((r) => !(r.type === "attributes" && r.target === el));
+}
 
 /** Draw a screen from DRAW into el, at once; false if there is no such screen (the caller draws its own HTML) */
 export function draw(name: string, el: Element, props: unknown): boolean {
@@ -93,14 +102,14 @@ export function draw(name: string, el: Element, props: unknown): boolean {
   // disabled, its HTML after a failure). React cannot work on nodes it did not leave there, so it then starts again on a
   // clean element, as the old innerHTML did every time.
   let mo = watched.get(el);
-  if (mo && (dirty.has(el) || mo.takeRecords().length)) {
+  if (mo && (dirty.has(el) || changedInside(el, mo.takeRecords()))) {
     roots.delete(el);
     el.textContent = "";
   }
   flushSync(() => rootFor(el).render(make(props)));
   (el as HTMLElement).dataset.react = name;
   if (!mo) {
-    mo = new MutationObserver(() => dirty.add(el));
+    mo = new MutationObserver((records) => { if (changedInside(el, records)) dirty.add(el); });
     mo.observe(el, { subtree: true, childList: true, attributes: true, characterData: true });
     watched.set(el, mo);
   }

@@ -98,19 +98,25 @@
     return "planning-tag";
   }
 
-  function tags(row) {
+  // [{cls, text, title}] for a lead's size, decision, type and low-value tags; tagsHtml draws them (as the React view does)
+  function tagsModel(row) {
     const out = [];
     if (row.app_size) {
-      const cls = row.app_size === "Large" ? "planning-tag planning-tag--major" : "planning-tag";
-      out.push(`<span class="${cls}">${esc(SIZE_LABEL[row.app_size] || row.app_size)}</span>`);
+      out.push({ cls: row.app_size === "Large" ? "planning-tag planning-tag--major" : "planning-tag", text: SIZE_LABEL[row.app_size] || String(row.app_size) });
     }
-    if (row.app_state) {
-      out.push(`<span class="${stateTagClass(row.app_state)}">${esc(STATE_LABEL[row.app_state] || row.app_state)}</span>`);
-    }
-    if (row.app_type) out.push(`<span class="planning-tag">${esc(TYPE_LABEL[row.app_type] || row.app_type)}</span>`);
-    if (row.low_value_reason === "minor_works") out.push(`<span class="planning-tag" title="Householder-scale works that PlanIt sized as a larger scheme">Minor works</span>`);
-    else if (row.low_value_reason === "paperwork") out.push(`<span class="planning-tag" title="Follow-up paperwork on an existing scheme">Paperwork</span>`);
-    return out.join("");
+    if (row.app_state) out.push({ cls: stateTagClass(row.app_state), text: STATE_LABEL[row.app_state] || String(row.app_state) });
+    if (row.app_type) out.push({ cls: "planning-tag", text: TYPE_LABEL[row.app_type] || String(row.app_type) });
+    if (row.low_value_reason === "minor_works") out.push({ cls: "planning-tag", text: "Minor works", title: "Householder-scale works that PlanIt sized as a larger scheme" });
+    else if (row.low_value_reason === "paperwork") out.push({ cls: "planning-tag", text: "Paperwork", title: "Follow-up paperwork on an existing scheme" });
+    return out;
+  }
+
+  function tagsHtml(list) {
+    return list.map((t) => `<span class="${t.cls}"${t.title ? ` title="${esc(t.title)}"` : ""}>${esc(t.text)}</span>`).join("");
+  }
+
+  function tags(row) {
+    return tagsHtml(tagsModel(row));
   }
 
   function leadParty(row) {
@@ -250,6 +256,7 @@
 
   // ── Results ─────────────────────────────────────────────────────────────
   function showListMessage(html, isError) {
+    view.listShown = false;
     byId("planningResults").innerHTML = `<div class="planning-alert${isError ? " planning-alert--error" : ""}">${html}</div>`;
     byId("planningPager").classList.add("hidden");
   }
@@ -290,6 +297,49 @@
     return prefix + t;
   }
 
+  // The list as plain data: listHtml (below) and the React view (frontend/src/screens/Planning.tsx) draw the same markup from it.
+  function listModel(rows, selectedId) {
+    return {
+      rows: (rows || []).map((row) => ({
+        id: String(row.id ?? ""),
+        active: row.id === selectedId,
+        score: String(row.lead_score ?? "–"),
+        scoreCls: scoreClass(row.lead_score),
+        tags: tagsModel(row),
+        desc: String(row.description || ""),
+        head: String(leadHeadline(row.description) || row.address || "No description published"),
+        addr: row.address && row.description ? String(row.address) : "",
+        meta: [
+          row.authority,
+          fmtDate(row.start_date) && `Submitted ${fmtDate(row.start_date)}`,
+          row.n_dwellings ? `${fmtInt(row.n_dwellings)} dwellings` : null,
+        ].filter(Boolean).map(String),
+        party: String(leadParty(row) || ""),
+      })),
+    };
+  }
+
+  function listHtml(m) {
+    return m.rows.map((r) => `
+        <button type="button" class="planning-lead${r.active ? " is-active" : ""}" data-id="${esc(r.id)}" aria-pressed="${r.active}">
+          <span class="planning-lead__top">
+            <span class="${r.scoreCls}" title="Lead score out of 100">${esc(r.score)}</span>
+            ${tagsHtml(r.tags)}
+          </span>
+          <span class="planning-lead__desc" title="${esc(r.desc)}">${esc(r.head)}</span>
+          ${r.addr ? `<span class="planning-lead__addr">${esc(r.addr)}</span>` : ""}
+          <span class="planning-lead__meta">${r.meta.map((x) => `<span>${esc(x)}</span>`).join("")}</span>
+          ${r.party ? `<span class="planning-lead__agent">${esc(r.party)}</span>` : ""}
+        </button>`).join("");
+  }
+
+  // React keeps the rows (and the focused one) when only the open lead changes; the old page redraws them.
+  function drawList() {
+    const list = byId("planningResults");
+    const m = listModel(view.rows, view.selectedId);
+    if (!window.TFDraw || !window.TFDraw("planningList", list, m)) list.innerHTML = listHtml(m);
+  }
+
   function renderResults() {
     const list = byId("planningResults");
     const count = byId("planningResultsCount");
@@ -302,26 +352,8 @@
       return;
     }
 
-    list.innerHTML = view.rows.map((row) => {
-      const meta = [
-        row.authority,
-        fmtDate(row.start_date) && `Submitted ${fmtDate(row.start_date)}`,
-        row.n_dwellings ? `${fmtInt(row.n_dwellings)} dwellings` : null,
-      ].filter(Boolean).map((m) => `<span>${esc(m)}</span>`).join("");
-      const party = leadParty(row);
-      const active = row.id === view.selectedId;
-      return `
-        <button type="button" class="planning-lead${active ? " is-active" : ""}" data-id="${esc(row.id)}" aria-pressed="${active}">
-          <span class="planning-lead__top">
-            <span class="${scoreClass(row.lead_score)}" title="Lead score out of 100">${esc(row.lead_score ?? "–")}</span>
-            ${tags(row)}
-          </span>
-          <span class="planning-lead__desc" title="${esc(row.description || "")}">${esc(leadHeadline(row.description) || row.address || "No description published")}</span>
-          ${row.address && row.description ? `<span class="planning-lead__addr">${esc(row.address)}</span>` : ""}
-          <span class="planning-lead__meta">${meta}</span>
-          ${party ? `<span class="planning-lead__agent">${esc(party)}</span>` : ""}
-        </button>`;
-    }).join("");
+    view.listShown = true;
+    drawList();
 
     const pager = byId("planningPager");
     pager.classList.toggle("hidden", view.pages <= 1);
@@ -402,119 +434,179 @@
   }
 
   // ── Detail ──────────────────────────────────────────────────────────────
-  function fact(label, value) {
-    if (value == null || value === "") return "";
-    return `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
+  // [label, value] pairs with a value; an empty one is left out (as the old fact() did)
+  function facts(pairs) {
+    return pairs.filter(([, v]) => v != null && v !== "").map(([k, v]) => [k, String(v)]);
   }
 
-  function renderScore(app) {
+  const CAP_LABEL = { minor_works: "Minor works cap", paperwork: "Paperwork cap", consultation: "Consultation / screening cap" };
+
+  /* The open lead as plain data. ui holds what the page changes after drawing: tracked and trackBusy (the Track lead
+     button), findBusy and findNote (Find the applicant). detailHtml and the React view draw the same markup from it. */
+  function detailModel(app, ui) {
+    ui = ui || {};
     const b = app.lead_score_breakdown || {};
-    const rows = SCORE_PARTS.map(([key, label, max]) => {
-      const pts = b[key] || 0;
-      const pct = Math.max(0, Math.min(100, (pts / max) * 100));
-      return `
+    const description = String(app.description || "No description published");
+    const location = [app.address, app.postcode && !String(app.address || "").includes(app.postcode) ? app.postcode : null]
+      .filter(Boolean).join(", ");
+    const people = facts([
+      ["Agent", app.agent_company],
+      ["Agent contact", app.agent_name],
+      ["Agent address", app.agent_address],
+      ["Applicant", app.applicant_company
+        ? app.applicant_company + (app.applicant_source === "description" ? " (named in the application's description)" : "")
+        : app.applicant_name || (app.agent_company || app.agent_name ? "Not published: only the agent is named" : "")],
+      ["Case officer", app.case_officer],
+    ]);
+    const cap = Number(b.cap) || 0;
+    return {
+      id: String(app.id ?? ""),
+      title: description,
+      score: String(app.lead_score ?? "–"),
+      scoreCls: scoreClass(app.lead_score),
+      tags: tagsModel(app),
+      links: [
+        [safeUrl(app.detail_url), "View on council portal", true],
+        [safeUrl(app.docs_url), "Documents", false],
+        [safeUrl(app.planit_url), "PlanIt record", false],
+      ].filter(([href]) => href).map(([href, label, primary]) => ({ href, label, primary })),
+      tracked: Boolean(ui.tracked),
+      trackBusy: Boolean(ui.trackBusy),
+      trackNote: ui.tracked ? TRACK_NOTE : "",
+      // Proposals run to hundreds of words. The heading is clamped to three lines; when it would be cut, the full text follows as ordinary body copy.
+      proposal: description.length > 220 ? description : "",
+      scheme: facts([
+        ["Location", location],
+        ["Planning authority", app.authority],
+        ["Nation", app.country],
+        ["Ward", app.ward_name],
+        ["Dwellings", fmtInt(app.n_dwellings)],
+        ["Council reference", app.uid],
+        ["Planning Portal reference", app.planning_portal_id],
+        ["Decision", app.decision],
+      ]),
+      timeline: facts([
+        ["Submitted", fmtDate(app.start_date)],
+        ["Consultation ends", fmtDate(app.consultation_end_date)],
+        ["Target decision", fmtDate(app.target_decision_date)],
+        ["Decided", fmtDate(app.decided_date)],
+      ]),
+      people,
+      askApplicant: !(app.applicant_company || app.applicant_name),
+      findBusy: Boolean(ui.findBusy),
+      findNote: ui.findNote == null ? "Asks the council's own page who the applicant is. Many councils show only the agent." : String(ui.findNote),
+      leadScore: String(app.lead_score ?? ""),
+      scoreRows: SCORE_PARTS.map(([key, label, max]) => {
+        const pts = Number(b[key]) || 0;
+        return { label, pts, pct: Math.max(0, Math.min(100, (pts / max) * 100)) };
+      }),
+      cap: cap ? { label: CAP_LABEL[app.low_value_reason] || "Capped at 100", pts: cap } : null,
+      nearby: (app.nearby || []).map((n) => ({
+        id: String(n.id ?? ""),
+        dist: (n.distance_km / 1.609344).toFixed(1),
+        desc: String(n.description || "No description"),
+      })),
+    };
+  }
+
+  function factsHtml(list) {
+    return list.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("");
+  }
+
+  function scoreHtml(m) {
+    const rows = m.scoreRows.map((r) => `
         <div class="planning-score-row">
-          <span class="planning-score-row__label">${esc(label)}</span>
-          <span class="planning-score-row__bar" aria-hidden="true"><span class="planning-score-row__fill" style="width:${pct}%"></span></span>
-          <span class="planning-score-row__pts">${pts}</span>
-        </div>`;
-    });
-    if (b.cap) {
-      const capLabel = app.low_value_reason === "minor_works" ? "Minor works cap"
-        : app.low_value_reason === "paperwork" ? "Paperwork cap"
-        : app.low_value_reason === "consultation" ? "Consultation / screening cap"
-        : "Capped at 100";
+          <span class="planning-score-row__label">${esc(r.label)}</span>
+          <span class="planning-score-row__bar" aria-hidden="true"><span class="planning-score-row__fill" style="width:${r.pct}%"></span></span>
+          <span class="planning-score-row__pts">${r.pts}</span>
+        </div>`);
+    if (m.cap) {
       rows.push(`
         <div class="planning-score-row planning-score-row--cap">
-          <span class="planning-score-row__label">${capLabel}</span>
+          <span class="planning-score-row__label">${esc(m.cap.label)}</span>
           <span></span>
-          <span class="planning-score-row__pts">${b.cap}</span>
+          <span class="planning-score-row__pts">${m.cap.pts}</span>
         </div>`);
     }
     return `
       <section class="planning-section">
-        <h4>Lead score: ${esc(app.lead_score)} / 100</h4>
+        <h4>Lead score: ${esc(m.leadScore)} / 100</h4>
         <div class="planning-score-rows">${rows.join("")}</div>
         <p class="planning-score-note">A ranking, not a value estimate. Larger, approved, early-stage and recent schemes rank higher. Householder-scale works and follow-up paperwork such as discharge of conditions are capped at 30; screening, scoping and Habitats Regulations consultations at 25.</p>
       </section>`;
   }
 
-  function renderDetail(app) {
-    const links = [
-      [safeUrl(app.detail_url), "View on council portal", true],
-      [safeUrl(app.docs_url), "Documents", false],
-      [safeUrl(app.planit_url), "PlanIt record", false],
-    ].filter(([href]) => href).map(([href, label, primary]) =>
-      `<a class="planning-link${primary ? " planning-link--primary" : ""}" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)} ↗</a>`
+  function detailHtml(m) {
+    const links = m.links.map((l) =>
+      `<a class="planning-link${l.primary ? " planning-link--primary" : ""}" href="${esc(l.href)}" target="_blank" rel="noopener noreferrer">${esc(l.label)} ↗</a>`
     ).join("");
-
-    const location = [app.address, app.postcode && !String(app.address || "").includes(app.postcode) ? app.postcode : null]
-      .filter(Boolean).join(", ");
-    const people = [
-      fact("Agent", app.agent_company),
-      fact("Agent contact", app.agent_name),
-      fact("Agent address", app.agent_address),
-      fact("Applicant", app.applicant_company
-        ? app.applicant_company + (app.applicant_source === "description" ? " (named in the application's description)" : "")
-        : app.applicant_name || (app.agent_company || app.agent_name ? "Not published: only the agent is named" : "")),
-      fact("Case officer", app.case_officer),
-    ].join("");
-
-    const nearby = (app.nearby || []).map((n) => `
+    const nearby = m.nearby.map((n) => `
       <li><button type="button" data-id="${esc(n.id)}">
-        <span class="planning-nearby__dist">${esc((n.distance_km / 1.609344).toFixed(1))} mi</span>
-        <span class="planning-nearby__desc">${esc(n.description || "No description")}</span>
+        <span class="planning-nearby__dist">${esc(n.dist)} mi</span>
+        <span class="planning-nearby__desc">${esc(n.desc)}</span>
       </button></li>`).join("");
-
-    // Proposals run to hundreds of words. The heading is clamped to three lines; when it
-    // would be cut, the full text follows as ordinary body copy.
-    const description = app.description || "No description published";
-    const proposal = description.length > 220
-      ? `<section class="planning-section"><h4>Proposal</h4><p class="planning-proposal">${esc(description)}</p></section>`
-      : "";
-
-    byId("planningDetail").innerHTML = `
-      <h3 class="planning-detail__title">${esc(description)}</h3>
+    return `
+      <h3 class="planning-detail__title">${esc(m.title)}</h3>
       <div class="planning-detail__tags">
-        <span class="${scoreClass(app.lead_score)}" title="Lead score out of 100">${esc(app.lead_score ?? "–")}</span>
-        ${tags(app)}
+        <span class="${m.scoreCls}" title="Lead score out of 100">${esc(m.score)}</span>
+        ${tagsHtml(m.tags)}
       </div>
-      <div class="planning-detail__actions">${links}<button type="button" class="planning-link" data-planning-action="track" data-id="${esc(app.id)}" aria-pressed="false">Track lead</button></div>
-      <p class="planning-track-note hidden" id="planningTrackNote"></p>
-      ${proposal}
+      <div class="planning-detail__actions">${links}<button type="button" class="planning-link" data-planning-action="track" data-id="${esc(m.id)}" aria-pressed="${m.tracked}"${m.trackBusy ? " disabled" : ""}>${m.tracked ? "Tracking ✓ (stop)" : "Track lead"}</button></div>
+      <p class="planning-track-note${m.tracked ? "" : " hidden"}" id="planningTrackNote">${esc(m.trackNote)}</p>
+      ${m.proposal ? `<section class="planning-section"><h4>Proposal</h4><p class="planning-proposal">${esc(m.proposal)}</p></section>` : ""}
 
       <section class="planning-section">
         <h4>Scheme</h4>
-        <dl class="planning-facts">
-          ${fact("Location", location)}
-          ${fact("Planning authority", app.authority)}
-          ${fact("Nation", app.country)}
-          ${fact("Ward", app.ward_name)}
-          ${fact("Dwellings", fmtInt(app.n_dwellings))}
-          ${fact("Council reference", app.uid)}
-          ${fact("Planning Portal reference", app.planning_portal_id)}
-          ${fact("Decision", app.decision)}
-        </dl>
+        <dl class="planning-facts">${factsHtml(m.scheme)}</dl>
       </section>
 
       <section class="planning-section">
         <h4>Timeline</h4>
-        <dl class="planning-facts">
-          ${fact("Submitted", fmtDate(app.start_date))}
-          ${fact("Consultation ends", fmtDate(app.consultation_end_date))}
-          ${fact("Target decision", fmtDate(app.target_decision_date))}
-          ${fact("Decided", fmtDate(app.decided_date))}
-        </dl>
+        <dl class="planning-facts">${factsHtml(m.timeline)}</dl>
       </section>
 
-      ${people ? `<section class="planning-section"><h4>Who is involved</h4><dl class="planning-facts">${people}</dl>${
-        app.applicant_company || app.applicant_name ? "" :
-        `<p class="planning-track-note"><button type="button" class="planning-link" data-planning-action="find-applicant" data-id="${esc(app.id)}">Find the applicant</button> <span id="planningFindNote">Asks the council's own page who the applicant is. Many councils show only the agent.</span></p>`}</section>` : ""}
-      ${renderScore(app)}
-      ${nearby ? `<section class="planning-section"><h4>Other schemes within 1.2 mi</h4><ul class="planning-nearby">${nearby}</ul></section>` : ""}
+      ${m.people.length ? `<section class="planning-section"><h4>Who is involved</h4><dl class="planning-facts">${factsHtml(m.people)}</dl>${
+        m.askApplicant ? `<p class="planning-track-note"><button type="button" class="planning-link" data-planning-action="find-applicant" data-id="${esc(m.id)}"${m.findBusy ? " disabled" : ""}>Find the applicant</button> <span id="planningFindNote">${esc(m.findNote)}</span></p>` : ""}</section>` : ""}
+      ${scoreHtml(m)}
+      ${m.nearby.length ? `<section class="planning-section"><h4>Other schemes within 1.2 mi</h4><ul class="planning-nearby">${nearby}</ul></section>` : ""}
 
       <p class="planning-source">Source: UK PlanIt, from the council's public planning register. Planning registers do not publish contract values, so none is shown or estimated. Check the council portal before relying on any detail.</p>`;
+  }
+
+  /* Draws the open lead (view.detail) with its current ui state. React redraws only what changed, so a focused button keeps
+     its focus. Without React a new lead is written as HTML, and a ui change (patch) updates just those buttons and notes. */
+  function drawDetail(patch) {
+    const panel = byId("planningDetail");
+    if (!view.detail) return;
+    const m = detailModel(view.detail, view.detailUi);
+    if (window.TFDraw && window.TFDraw("planningDetail", panel, m)) return;
+    if (!patch) { panel.innerHTML = detailHtml(m); return; }
+    const track = panel.querySelector('[data-planning-action="track"]');
+    if (track) {
+      track.textContent = m.tracked ? "Tracking ✓ (stop)" : "Track lead";
+      track.setAttribute("aria-pressed", String(m.tracked));
+      track.disabled = m.trackBusy;
+    }
+    const note = byId("planningTrackNote");
+    if (note) { note.textContent = m.trackNote; note.classList.toggle("hidden", !m.tracked); }
+    const find = panel.querySelector('[data-planning-action="find-applicant"]');
+    if (find) find.disabled = m.findBusy;
+    const findNote = byId("planningFindNote");
+    if (findNote) findNote.textContent = m.findNote;
+  }
+
+  function renderDetail(app) {
+    view.detail = app;
+    view.detailUi = {};
+    drawDetail();
     byId("planningDetail").scrollTop = 0;
+  }
+
+  // a change to the open lead's buttons or notes (id: only if that lead is still the one open)
+  function setDetailUi(id, patch) {
+    if (!view.detail || String(view.detail.id) !== String(id) || view.selectedId !== id) return;
+    Object.assign(view.detailUi, patch);
+    drawDetail(true);
   }
 
   // ── Track lead: into Pipeline, with an alert at each later stage (re-test 3 PN3) ─────────────────
@@ -522,56 +614,41 @@
   async function findApplicant(btn) {
     if (!btn || btn.disabled) return;
     const id = btn.dataset.id;
-    const note = byId("planningFindNote");
-    btn.disabled = true;
-    if (note) note.textContent = "Asking the council's page…";
+    const failed = "Could not look this up just now. Open the council's record from the link above.";
+    setDetailUi(id, { findBusy: true, findNote: "Asking the council's page…" });
     try {
       const res = await fetch(`/api/planning/application/${id.split("/").map(encodeURIComponent).join("/")}/find-applicant`, { method: "POST" });
       const data = res.ok ? await res.json() : null;
-      if (!data) { if (note) note.textContent = "Could not look this up just now. Open the council's record from the link above."; btn.disabled = false; return; }
+      if (!data) { setDetailUi(id, { findBusy: false, findNote: failed }); return; }
       if (data.applicant) {
-        if (note) note.textContent = "";
+        setDetailUi(id, { findNote: "" });
         if (view.selectedId === id) showDetail(id);
-      } else if (note) {
-        note.textContent = data.reason || "No applicant is published.";
+      } else {
+        setDetailUi(id, { findNote: data.reason || "No applicant is published." });
       }
     } catch (err) {
-      if (note) note.textContent = "Could not look this up just now. Open the council's record from the link above.";
-      btn.disabled = false;
+      setDetailUi(id, { findBusy: false, findNote: failed });
     }
   }
 
   const trackPath = (id) => `/api/planning/track/${id.split("/").map(encodeURIComponent).join("/")}`;
   const TRACK_NOTE = "In your Pipeline. You will be alerted when it is decided, when its conditions are discharged and when work starts on site (the last two are read from other applications at the same address, as the register has no field for them).";
 
-  function paintTrack(tracked) {
-    const btn = byId("planningDetail").querySelector('[data-planning-action="track"]');
-    const note = byId("planningTrackNote");
-    if (btn) {
-      btn.textContent = tracked ? "Tracking ✓ (stop)" : "Track lead";
-      btn.setAttribute("aria-pressed", String(tracked));
-    }
-    if (note) {
-      note.textContent = tracked ? TRACK_NOTE : "";
-      note.classList.toggle("hidden", !tracked);
-    }
-  }
-
   async function loadTrackState(id) {
     try {
       const res = await fetch(trackPath(id));
-      if (res.ok && view.selectedId === id) paintTrack(Boolean((await res.json()).tracked));
+      if (res.ok && view.selectedId === id) setDetailUi(id, { tracked: Boolean((await res.json()).tracked) });
     } catch (_) { /* the button still works */ }
   }
 
   async function toggleTrack(btn) {
     const id = btn.dataset.id;
     const on = btn.getAttribute("aria-pressed") !== "true";
-    btn.disabled = true;
+    setDetailUi(id, { trackBusy: true });
     try {
       const res = await fetch(trackPath(id), { method: on ? "POST" : "DELETE" });
       if (res.ok) {
-        paintTrack(on);
+        setDetailUi(id, { tracked: on });
         if (on) window.showToast?.("Added to your Pipeline. You will be alerted at each stage.");
         else window.showToast?.("Removed from your Pipeline.");
         if (typeof window.loadPipeline === "function") window.loadPipeline();
@@ -581,7 +658,7 @@
     } catch (_) {
       window.showToast?.("Could not reach TenderFlow. Check your connection.");
     } finally {
-      btn.disabled = false;
+      setDetailUi(id, { trackBusy: false });
     }
   }
 
@@ -600,6 +677,7 @@
 
   function clearDetail() {
     view.selectedId = null;
+    view.detail = null;
     syncUrl();
     view.detailController?.abort();
     const panel = byId("planningDetail");
@@ -611,11 +689,14 @@
   async function showDetail(id) {
     view.selectedId = id;
     syncUrl();
-    byId("planningResults").querySelectorAll(".planning-lead").forEach((el) => {
-      const active = el.dataset.id === id;
-      el.classList.toggle("is-active", active);
-      el.setAttribute("aria-pressed", String(active));
-    });
+    const list = byId("planningResults");
+    if (!(view.listShown && window.TFDraw && window.TFDraw("planningList", list, listModel(view.rows, id)))) {
+      list.querySelectorAll(".planning-lead").forEach((el) => {
+        const active = el.dataset.id === id;
+        el.classList.toggle("is-active", active);
+        el.setAttribute("aria-pressed", String(active));
+      });
+    }
 
     view.detailController?.abort();
     const controller = new AbortController();
@@ -629,6 +710,7 @@
       const res = await fetch(`/api/planning/application/${path}`, { signal: controller.signal });
       if (controller !== view.detailController) return;
       if (!res.ok) {
+        view.detail = null;
         panel.innerHTML = `<div class="planning-alert planning-alert--error">${res.status === 404
           ? "This application is no longer available."
           : await errorMessage(res)}</div>`;
@@ -640,6 +722,7 @@
       if (window.matchMedia("(max-width: 760px)").matches) panel.scrollIntoView({ block: "start", behavior: "smooth" });
     } catch (err) {
       if (err.name !== "AbortError") {
+        view.detail = null;
         panel.innerHTML = `<div class="planning-alert planning-alert--error">Could not load this application. Check your connection.</div>`;
       }
     } finally {
@@ -1119,6 +1202,14 @@
 
   window.openPlanningLeads = openPlanningLeads;
   window.closePlanningLeads = closePlanningLeads;
+  // the pure model and view functions, for the tests (frontend/test/planning.test.tsx)
+  window.TFPlanningView = { listModel, listHtml, detailModel, detailHtml, tagsModel, leadHeadline };
+
+  // React's file arrives after the first draw: draw the list and the open lead again with it
+  window.addEventListener("tf:react-screens", () => {
+    if (view.listShown) drawList();
+    if (view.detail) drawDetail(false);
+  });
 
   function init() {
     if (!byId("planningLeadsModal")) return;

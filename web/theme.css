@@ -2295,6 +2295,8 @@ body.tf-shell #planningFilterBar select.tf-chip--select { flex: none; width: aut
 .planning-nearby button:hover .planning-nearby__desc { text-decoration: underline; }
 .planning-nearby__dist { flex: none; width: 56px; color: var(--mute); font-variant-numeric: tabular-nums; }
 .planning-source { margin: 0; color: var(--mute); font-size: 11.5px; line-height: 1.5; }
+.planning-track-note { margin: 0 0 14px; color: var(--mute); font-size: 12px; line-height: 1.5; }
+.planning-section .planning-track-note { margin: 10px 0 0; }
 
 @media (max-width: 760px) {
   .planning-workspace { flex-direction: column; overflow-y: auto; padding: 10px; }
