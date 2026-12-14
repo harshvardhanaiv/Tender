@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CampaignsPane, ConnChips, PerformancePane, SignalsPane } from "../src/screens/Growth";
+import { BuilderPane, PreviewBody } from "../src/screens/GrowthBuilder";
 import { sameHtml } from "./htmlsame";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -77,4 +78,31 @@ test("nothing from the data becomes markup, a handler or a script link", () => {
   assert.ok(!html.includes("<img") && !html.includes("<script"));
   assert.ok(!/\son[a-z]+="/.test(html));
   assert.ok(!html.includes("javascript:"));
+});
+
+// ── the campaign builder ────────────────────────────────────────────────────────────────────────
+const B: any = require(path.join(here, "..", "..", "frontend", "test", "growth-builder.fixtures.cjs"));
+// growth-view.js writes the apostrophes of its own fixed text as &#39;; React writes them as '. Browsers read both the same.
+const apos = (h: string) => h.split("&#39;").join("'");
+
+test("the campaign builder is drawn exactly as growth-view.js draws it", () => {
+  for (const [i, m] of B.M.entries()) {
+    const v = V.builderView(m);
+    sameHtml(apos(renderToStaticMarkup(<BuilderPane {...v} />)), apos(V.builderPaneHtml(v)), `builder ${i}`, { space: true });
+  }
+});
+
+test("the builder preview is drawn exactly as growth-view.js draws it", () => {
+  for (const [label, p, ts, sel, err] of [["none", null, [], 0, null], ["loading", null, B.targets, 2, null], ["mail", B.preview, B.targets, 5, null],
+    ["plain", { ...B.preview, html: "", to: "" }, B.targets.slice(0, 1), 0, null], ["error", null, B.targets, 0, "Could not " + B.EVIL]] as any[]) {
+    const v = V.previewModel(p, ts, sel, err);
+    sameHtml(apos(renderToStaticMarkup(<PreviewBody v={v} nonce={0} />)), apos(V.previewViewHtml(v)), `preview ${label}`, { space: true });
+  }
+});
+
+test("nothing a buyer, a campaign or Outreach sends becomes markup in the builder", () => {
+  for (const m of B.M) {
+    const html = renderToStaticMarkup(<BuilderPane {...V.builderView(m)} />);
+    assert.ok(!/<img|<script/i.test(html), "no markup from the data");
+  }
 });

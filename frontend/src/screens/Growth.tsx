@@ -8,19 +8,19 @@ import { Fragment, type ReactNode } from "react";
 const s = (v: unknown) => (v == null ? "" : String(v));
 const noop = () => {};
 
-function Badge({ tone, children }: { tone?: string; children: ReactNode }) {
+export function Badge({ tone, children }: { tone?: string; children: ReactNode }) {
   return <span className={"gs-badge" + (tone ? " gs-badge--" + tone : "")}>{children}</span>;
 }
 
-function Note({ tone, children }: { tone?: string; children: ReactNode }) {
+export function Note({ tone, children }: { tone?: string; children: ReactNode }) {
   return <div className={"gs-note" + (tone ? " gs-note--" + tone : "")}>{children}</div>;
 }
 
-function Loading({ text }: { text: string }) {
+export function Loading({ text }: { text: string }) {
   return <div className="gs-loading" role="status">{s(text || "Loading…")}</div>;
 }
 
-function ErrorNote({ message, retry }: { message: string; retry: string }) {
+export function ErrorNote({ message, retry }: { message: string; retry: string }) {
   return <Note tone="bad">{s(message) + " "}<button type="button" className="gs-link" data-action={s(retry)}>Try again</button></Note>;
 }
 
@@ -36,7 +36,7 @@ function Chips({ chips }: { chips: Chip[] }) {
   );
 }
 
-function Empty({ title, text, chips }: { title: string; text?: string; chips?: Chip[] }) {
+export function Empty({ title, text, chips }: { title: string; text?: string; chips?: Chip[] }) {
   return <div className="gs-empty"><strong>{s(title)}</strong>{text ? <p>{s(text)}</p> : null}{chips ? <Chips chips={chips} /> : null}</div>;
 }
 

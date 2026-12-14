@@ -2,17 +2,19 @@
 // draws exactly the markup of supplierListHtml() / buyerFeedHtml() / buyerRadarHtml() in js/app/41-profile-page.js, from the
 // same plain model; the old code still loads the data, builds the model and handles the clicks (delegated on the lists).
 import { css } from "../format";
+import { keepOut } from "./foreign";
 
 const s = (v: unknown) => (v == null ? "" : String(v));
 
-/** A watchlist button: TFWatch.modelHtml() in web/watchlist.js. watchlist.js keeps it in step with the list afterwards. */
+/** A watchlist button: TFWatch.modelHtml() in web/watchlist.js (with its label unless label is false). watchlist.js keeps it
+ *  in step with the list afterwards, so React leaves it to watchlist.js once drawn. */
 export type Watch = { kind: string; key: string; name: string; from: string; on: boolean };
-export function WatchButton({ w }: { w: Watch | null }) {
+export function WatchButton({ w, label = true }: { w: Watch | null; label?: boolean }) {
   if (!w) return null;
   return (
-    <button type="button" className={"tf-watch" + (w.on ? " is-on" : "")} data-watch="1" data-kind={s(w.kind)} data-key={s(w.key)}
+    <button ref={keepOut} type="button" className={"tf-watch" + (w.on ? " is-on" : "")} data-watch="1" data-kind={s(w.kind)} data-key={s(w.key)}
       data-name={s(w.name)} data-from={s(w.from)} aria-pressed={w.on ? "true" : "false"} title={w.on ? "On your watchlist. Click to remove" : "Add to your watchlist"}>
-      <span className="tf-watch__star" aria-hidden="true">{w.on ? "★" : "☆"}</span><span className="tf-watch__label">{w.on ? "Watching" : "Watch"}</span>
+      <span className="tf-watch__star" aria-hidden="true">{w.on ? "★" : "☆"}</span>{label ? <span className="tf-watch__label">{w.on ? "Watching" : "Watch"}</span> : null}
     </button>
   );
 }

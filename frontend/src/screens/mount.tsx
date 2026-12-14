@@ -10,6 +10,8 @@ import { CreditHistory } from "./CreditHistory";
 import { DocChips, UserDocs } from "./Documents";
 import { FundingChips, FundingDetail, FundingEmpty, FundingList, FundingPager } from "./Funding";
 import { CampaignsPane, ConnChips, PerformancePane, SignalsPane } from "./Growth";
+import { BuilderPane } from "./GrowthBuilder";
+import { insideForeign } from "./foreign";
 import { HistoryList, RecentViews } from "./History";
 import { BuyerFeed, BuyerRadar, SupplierList } from "./Intelligence";
 import { BuyerHistory, BuyerOpps, BuyerRenewals, BuyerSectors, BuyerTopSuppliers, GrantsSlot, SupplierPanel } from "./IntelProfiles";
@@ -100,16 +102,19 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   gsCampaigns: (p) => <CampaignsPane {...p} />,
   gsPerformance: (p) => <PerformancePane {...p} />,
   gsConn: (p) => <ConnChips {...p} />,
+  // a campaign is drawn afresh only when another one is opened; within one, only what changed is redrawn
+  gsBuilder: (p) => <BuilderPane key={p.kind + ":" + (p.campaignId || "")} {...p} />,
 };
 
-/** True if tooltips.js made this change (it moves a button's title into data-tip, and names an icon-only button), or the
- *  reader did by opening a <details> */
+/** True if tooltips.js made this change (it moves a button's title into data-tip, and names an icon-only button),
+ *  responsive-fixes.js did (it names a control that has none), or the reader did by opening a <details> */
 function ignoredChange(r: MutationRecord): boolean {
   const t = r.target as Element;
   if (r.attributeName === "data-tip" || r.attributeName === "data-tip-auto") return true;
   if (r.attributeName === "title") return !t.hasAttribute("title");
   if (r.attributeName === "open" && t.tagName === "DETAILS") return true; // the reader opened or closed a <details>
-  return r.attributeName === "aria-label" && r.oldValue == null && t.hasAttribute("data-tip");
+  // tooltips.js names an icon-only button from its tip, responsive-fixes.js any control that has no name
+  return r.attributeName === "aria-label" && r.oldValue == null;
 }
 
 /** True if the records change what React drew. Not counted: an attribute on el itself (aria-busy while loading), and
@@ -125,6 +130,7 @@ function changedInside(el: Element, records: MutationRecord[]): boolean {
     if (!m.has(r.attributeName)) m.set(r.attributeName, r.oldValue);
   }
   return records.some((r) => {
+    if (insideForeign(r.target)) return false; // the old code owns this element's insides (foreign.ts)
     if (r.type !== "attributes" || !r.attributeName) return true;
     if (r.target === el || ignoredChange(r)) return false;
     return before.get(r.target)?.get(r.attributeName) !== (r.target as Element).getAttribute(r.attributeName);

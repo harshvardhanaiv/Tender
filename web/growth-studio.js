@@ -18,6 +18,11 @@
     return {
       status: "idle", id: null, detail: null, draft: null, dirty: false, preview: null, previewTarget: null, previewSeq: 0,
       warnings: null, drafting: false, error: null, lastField: "body", aiNote: "",
+      previewError: null, // why the last preview failed, shown in its place until one succeeds
+      mcText: null, // the Mailchimp message shown for copying by hand when the browser would not copy it
+      // React draws a box with what the user typed only once: draftVersion is bumped when the message is replaced from outside
+      // (opened, saved, redrafted), resetNonce when every box must show the server's values again (a change was refused)
+      draftVersion: 0, resetNonce: 0,
       rightTab: "preview", buyerFilter: "all", // which tab of the side card is open, and the All / Ready / Needs address filter
       lookups: {}, // target id -> "looking" | "found" | "not_found" | "personal_only": buyer contact lookups
       suggest: {}, // target id -> {email, source, url}: a named person's address the notice gives, offered but never filled in
@@ -224,16 +229,24 @@
   function renderBuilder() {
     const b = state.builder;
     if (b.detail && b.detail.targets) b.detail.targets.forEach(withLookup);
-    const typing = document.activeElement && document.activeElement.id === "gsBodyRich";
+    const editor = byId("gsBodyRich");
+    const typing = editor && document.activeElement === editor;
     keepFocus(() => {
-      byId(PANES.builder).innerHTML = V.builderPane({
+      paint("gsBuilder", byId(PANES.builder), V.builderView({
         status: b.status, error: b.error, detail: b.detail, draft: b.draft, dirty: b.dirty, preview: b.preview, previewTarget: b.previewTarget,
         warnings: b.warnings, drafting: b.drafting, options: state.options, aiNote: b.aiNote, outreach: b.outreach, profiles: state.profiles, filterCategory: state.categoryLabel,
-        rightTab: b.rightTab, buyerFilter: b.buyerFilter,
-      });
+        rightTab: b.rightTab, buyerFilter: b.buyerFilter, previewError: b.previewError, mcText: b.mcText, draftVersion: b.draftVersion, resetNonce: b.resetNonce,
+      }), V.builderPaneHtml);
       V.fillRich(byId(PANES.builder));
     });
-    if (typing) caretToEnd(byId("gsBodyRich")); // the editor was replaced while the user was in it: put the cursor back at the end
+    // the editor was replaced while the user was in it: put the cursor back at the end (React keeps it unless the message was replaced)
+    if (typing && byId("gsBodyRich") !== editor) caretToEnd(byId("gsBodyRich"));
+  }
+
+  // True if React draws the builder: a change is then shown by drawing the model again, else by patching the HTML in place.
+  function reactBuilder() {
+    const pane = byId(PANES.builder);
+    return !!(window.TFDraw && pane && pane.dataset.react === "gsBuilder");
   }
 
   // The connection chips to the right of the tabs (Email, Calls, Social: connected or not)
@@ -556,6 +569,7 @@
     b.status = "ok";
     if (reset || !b.dirty || !b.draft) {
       b.draft = { subject: detail.campaign.subject, body: detail.campaign.body, html: detail.campaign.body_html || "" };
+      b.draftVersion++;
       b.dirty = false;
     }
     b.previewTarget = pickPreviewTarget(detail, b.previewTarget);
@@ -670,20 +684,26 @@
   function showBuilderTab(tab) {
     const b = state.builder;
     b.rightTab = tab === "message" ? "message" : "preview";
-    document.querySelectorAll("#gsPaneBuilder .gs-tabbtn").forEach((x) => {
-      x.classList.toggle("is-on", x.dataset.tab === b.rightTab);
-      x.setAttribute("aria-selected", String(x.dataset.tab === b.rightTab));
-    });
-    document.querySelectorAll("#gsPaneBuilder .gs-tabpanel").forEach((p) => { p.hidden = p.dataset.panel !== b.rightTab; });
+    if (reactBuilder()) renderBuilder();
+    else {
+      document.querySelectorAll("#gsPaneBuilder .gs-tabbtn").forEach((x) => {
+        x.classList.toggle("is-on", x.dataset.tab === b.rightTab);
+        x.setAttribute("aria-selected", String(x.dataset.tab === b.rightTab));
+      });
+      document.querySelectorAll("#gsPaneBuilder .gs-tabpanel").forEach((p) => { p.hidden = p.dataset.panel !== b.rightTab; });
+    }
     if (b.rightTab === "preview") refreshPreview();
   }
 
   function setPreviewTarget(id) {
     const b = state.builder;
     b.previewTarget = id;
-    document.querySelectorAll("#gsPaneBuilder .gs-target").forEach((row) => row.classList.toggle("is-previewing", Number(row.dataset.id) === id));
-    const sel = byId("gsPreviewTarget");
-    if (sel) sel.value = String(id);
+    if (reactBuilder()) renderBuilder();
+    else {
+      document.querySelectorAll("#gsPaneBuilder .gs-target").forEach((row) => row.classList.toggle("is-previewing", Number(row.dataset.id) === id));
+      const sel = byId("gsPreviewTarget");
+      if (sel) sel.value = String(id);
+    }
     refreshPreview.flush();
   }
 
@@ -697,11 +717,16 @@
       b.preview = p;
       b.previewTarget = p.target_id;
       b.warnings = p.warnings;
+      b.previewError = null;
+      if (reactBuilder()) return renderBuilder();
       byId("gsPreview").innerHTML = V.previewHtml(p, b.detail.targets, b.previewTarget);
       V.fillRich(byId("gsPreview"));
       byId("gsWarnings").innerHTML = V.warningsHtml(p.warnings);
     } catch (err) {
-      if (seq === b.previewSeq && byId("gsPreview")) byId("gsPreview").innerHTML = `<p class="gs-hint gs-hint--warn">${V.esc(err.message)}</p>`;
+      if (seq !== b.previewSeq || !byId("gsPreview")) return;
+      b.previewError = err.message;
+      if (reactBuilder()) renderBuilder();
+      else byId("gsPreview").innerHTML = `<p class="gs-hint gs-hint--warn">${V.esc(err.message)}</p>`;
     }
   }, 350);
 
@@ -790,6 +815,7 @@
     const b = state.builder;
     if (b.dirty) return;
     b.dirty = true;
+    if (reactBuilder()) return renderBuilder();
     const save = document.querySelector('#gsPaneBuilder [data-action="save-message"]');
     if (save) save.disabled = false;
     const title = document.querySelector('#gsPaneBuilder .gs-card[aria-label="Message"] .gs-card__title');
@@ -809,6 +835,7 @@
     try {
       applyDetail(await api("PATCH", `/api/growth/campaigns/${b.id}/targets/${id}`, fields), false);
     } catch (err) {
+      b.resetNonce++;
       renderBuilder(); // put the control back to what the server has
       throw err;
     }
@@ -825,9 +852,11 @@
       b.detail = res;
       const target = targetId && res.targets.find((t) => t.id === targetId);
       const row = target && document.querySelector(`#gsPaneBuilder .gs-target[data-id="${targetId}"]`);
-      if (row && target) row.outerHTML = V.targetRow(withLookup(target));
+      if (reactBuilder()) renderBuilder();
+      else if (row && target) row.outerHTML = V.targetRow(withLookup(target));
       refreshPreview();
     } catch (err) {
+      b.resetNonce++;
       renderBuilder(); // put the control back to what the server has
       throw err;
     }
@@ -841,6 +870,7 @@
     try {
       res = await api("PATCH", `/api/growth/campaigns/${b.id}`, { profile_id: value ? Number(value) : null });
     } catch (err) {
+      b.resetNonce++;
       renderBuilder(); // put the control back to what the server has
       throw err;
     }
@@ -867,6 +897,7 @@
       if (mode === "ai" && b.aiNote.trim()) body.instructions = b.aiNote.trim();
       const res = await api("POST", `/api/growth/campaigns/${b.id}/draft`, body);
       b.draft = { subject: res.subject, body: res.body, html: "" };
+      b.draftVersion++;
       b.dirty = false;
       markDirty();
       toast(mode === "ai" ? "AI draft ready. Read it, edit it and save it: nothing is saved until you do." : "Template draft ready. Edit it and save it.");
@@ -912,10 +943,12 @@
       toast("Copied. Paste it into your Mailchimp campaign: the merge tags match the audience columns.");
       return;
     }
+    b.mcText = text;
     const box = byId("gsMcBox");
-    if (box) {
-      box.innerHTML = V.mailchimpBox(text);
-      const area = byId("gsMcText");
+    if (reactBuilder()) renderBuilder();
+    else if (box) box.innerHTML = V.mailchimpBox(text);
+    const area = byId("gsMcText");
+    if (area) {
       area.focus();
       area.select();
     }
@@ -1060,6 +1093,7 @@
     "buyer-filter": (a) => {
       const b = state.builder;
       b.buyerFilter = a.dataset.filter;
+      if (reactBuilder()) return renderBuilder();
       document.querySelectorAll("#gsPaneBuilder .gs-chipbtn").forEach((x) => {
         x.classList.toggle("is-on", x.dataset.filter === b.buyerFilter);
         x.setAttribute("aria-pressed", String(x.dataset.filter === b.buyerFilter));
@@ -1217,8 +1251,7 @@
       case "gsAddTo":
         return void run(() => addToCampaign(t.value));
       case "gsPreviewTarget":
-        state.builder.previewTarget = Number(t.value);
-        return refreshPreview.flush();
+        return setPreviewTarget(Number(t.value)); // the buyer's row is marked too
       case "gsAttachInput": {
         const chosen = Array.from(t.files || []);
         t.value = ""; // the same file can be chosen again
@@ -1367,12 +1400,13 @@
   window.openGrowthStudio = openGrowthStudio;
   window.closeGrowthStudio = closeGrowthStudio;
 
-  // React's file arrived after the panes were drawn as HTML: draw them again through it (not the builder, which is still HTML)
+  // React's file arrived after the panes were drawn as HTML: draw them again through it
   window.addEventListener("tf:react-screens", () => {
     if (!state.ready) return;
     renderSignals();
     renderCampaigns();
     renderPerformance();
+    renderBuilder();
     if (state.conn.status !== "idle") renderConn();
   });
 
