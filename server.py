@@ -2663,14 +2663,21 @@ def scrape_tender_url_text(url: str, max_chars: int = 8000) -> str:
 _STAND_IN_TITLE_RE = re.compile(r"^(?:Find a Tender Notice|Contracts Finder Notice|ProContract Opportunity|Tender) #\S+$", re.I)
 
 
-def is_stand_in_title(title) -> bool:
+# Live test 14 Dec: a reopened bid was headed with the bare notice ID ("ocds-h6vhtk-0571d2", "041234-2026"). A single
+# word with digits in it is an ID, not a tender's name.
+_BARE_NOTICE_ID_RE = re.compile(r"^(?=\S*\d{3})[A-Za-z0-9][\w./:-]*$")
+
+
+def is_stand_in_title(title, resource_id=None) -> bool:
     text = str(title or "").strip()
-    return not text or bool(_STAND_IN_TITLE_RE.match(text))
+    if not text or _STAND_IN_TITLE_RE.match(text) or _BARE_NOTICE_ID_RE.match(text):
+        return True
+    return bool(resource_id) and text.lower() == str(resource_id).strip().lower()
 
 
 def real_tender_title(source, resource_id, title, ask_portal: bool = True) -> str:
     """`title`, or, when it is empty or a stand-in, the notice's real title: the stored row first, then the portal."""
-    if not is_stand_in_title(title) or not resource_id:
+    if not is_stand_in_title(title, resource_id) or not resource_id:
         return title
     try:
         row = _find_tender_in_cache(str(source or ""), str(resource_id))
@@ -7042,6 +7049,34 @@ Include every question, in the form's order."""
         except Exception as e:
             return jsonify({"ok": False, "error": str(e)}), 500
 
+    def _reopened_title(username, source, resource_id, title):
+        """The title a reopened History item is shown under. A stand-in or bare notice ID is replaced by the stored row's
+        title, else the portal's (given a few seconds), and the better title is saved so the next open is instant."""
+        if not is_stand_in_title(title, resource_id):
+            return clean_history_title(title, HISTORY_TITLE_FALLBACK)
+        better = real_tender_title(source, resource_id, title, ask_portal=False)
+        if is_stand_in_title(better, resource_id) and source in SOURCES:
+            found = {}
+            t = threading.Thread(target=lambda: found.update(v=real_tender_title(source, resource_id, title)), daemon=True)
+            t.start()
+            t.join(6)
+            better = found.get("v") or better
+        if is_stand_in_title(better, resource_id):
+            return clean_history_title(title, HISTORY_TITLE_FALLBACK)
+        better = clean_history_title(better, HISTORY_TITLE_FALLBACK)
+        try:
+            conn = get_db_connection()
+            try:
+                cur = conn.cursor()
+                cur.execute("UPDATE analyses SET tender_title = %s WHERE username = %s AND source = %s AND resource_id = %s "
+                            "AND (tender_title IS NULL OR tender_title = %s)", (better, username, source, resource_id, title))
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception as exc:  # noqa: BLE001  the title is a nicety: never fail an open for it
+            print(f"[title] could not save the real title for {source}:{resource_id}: {exc}")
+        return better
+
     @app.get("/api/analyses/<int:analysis_id>")
     def get_analysis_detail(analysis_id):
         username = session.get("username", "admin")
@@ -7058,14 +7093,15 @@ Include every question, in the form's order."""
             
             if not row:
                 return jsonify({"ok": False, "error": "Analysis not found"}), 404
-                
+
             return jsonify({
                 "ok": True,
                 "analysis": {
                     "id": row[0],
                     "source": row[1],
                     "resource_id": row[2],
-                    "tender_title": row[3],
+                    # Live test 14 Dec: the list showed a tidy title but the reopened item its raw stand-in or notice ID
+                    "tender_title": _reopened_title(username, row[1], row[2], row[3]),
                     "company": row[4],
                     "files_json": json.loads(row[5]) if row[5] else [],
                     "type": row[6],
