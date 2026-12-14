@@ -8,6 +8,7 @@ import { CompanyLookupResults, CompanyProfiles } from "./CompanyProfiles";
 import { Connections } from "./Connections";
 import { CreditHistory } from "./CreditHistory";
 import { DocChips, UserDocs } from "./Documents";
+import { FundingChips, FundingDetail, FundingEmpty, FundingList, FundingPager } from "./Funding";
 import { HistoryList, RecentViews } from "./History";
 import { BuyerFeed, BuyerRadar, SupplierList } from "./Intelligence";
 import { BuyerHistory, BuyerOpps, BuyerRenewals, BuyerSectors, BuyerTopSuppliers, GrantsSlot, SupplierPanel } from "./IntelProfiles";
@@ -87,11 +88,26 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   // no fresh key: choosing a lead, or tracking it, redraws only what changed, so the focused button keeps its focus
   planningList: (p) => <PlanningList {...p} />,
   planningDetail: (p) => <PlanningDetail {...p} />,
+  // no fresh key either: saving a grant redraws only its Save buttons, which keep their focus
+  fundingList: (p) => <FundingList {...p} />,
+  fundingDetail: (p) => <FundingDetail {...p} />,
+  fundingPager: (p) => <FundingPager key={++fresh} {...p} />,
+  fundingChips: (p) => <FundingChips key={++fresh} {...p} />,
+  fundingEmpty: (p) => <FundingEmpty key={++fresh} {...p} />,
 };
 
-/** True if the records change what React drew: an attribute on el itself (aria-busy while loading) is not React's */
+/** True if tooltips.js made this change: it moves a button's title into data-tip (and names an icon-only button) */
+function tooltipChange(r: MutationRecord): boolean {
+  const t = r.target as Element;
+  if (r.attributeName === "data-tip" || r.attributeName === "data-tip-auto") return true;
+  if (r.attributeName === "title") return !t.hasAttribute("title");
+  return r.attributeName === "aria-label" && r.oldValue == null && t.hasAttribute("data-tip");
+}
+
+/** True if the records change what React drew. Not counted: an attribute on el itself (aria-busy while loading), and
+ *  tooltips.js's changes, which React need not know about (it sets a title again only if the title itself changes). */
 function changedInside(el: Element, records: MutationRecord[]): boolean {
-  return records.some((r) => !(r.type === "attributes" && r.target === el));
+  return records.some((r) => !(r.type === "attributes" && (r.target === el || tooltipChange(r))));
 }
 
 /** Draw a screen from DRAW into el, at once; false if there is no such screen (the caller draws its own HTML) */
@@ -110,7 +126,7 @@ export function draw(name: string, el: Element, props: unknown): boolean {
   (el as HTMLElement).dataset.react = name;
   if (!mo) {
     mo = new MutationObserver((records) => { if (changedInside(el, records)) dirty.add(el); });
-    mo.observe(el, { subtree: true, childList: true, attributes: true, characterData: true });
+    mo.observe(el, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true });
     watched.set(el, mo);
   }
   mo.takeRecords(); // React's own changes
