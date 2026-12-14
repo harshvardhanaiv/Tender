@@ -54,96 +54,10 @@ function renderRows() {
   const activeTableScope = getActiveTableScope();
   renderTableHeader(activeTableScope);
 
-  const groupTotalCounts = {};
-  if (isGrouping) {
-    for (const r of allRows) {
-      const role = getRowMatchRole(r);
-      if (role) {
-        groupTotalCounts[role] = (groupTotalCounts[role] || 0) + 1;
-      }
-    }
-  }
-
-  if (isCard && cardsWrap) {
-    cardsWrap.innerHTML = "";
-    if (!rows.length) {
-      renderEmptyState(cardsWrap, true);
-    } else {
-      const frag = document.createDocumentFragment();
-      let lastRole = null;
-      for (const row of rows) {
-        const role = isGrouping ? getRowMatchRole(row) : null;
-        if (isGrouping && role && role !== lastRole) {
-          lastRole = role;
-          const roleMeta = MATCH_ROLES[role];
-          if (roleMeta) {
-            const cardHeader = document.createElement("div");
-            cardHeader.className = "match-group-header-card";
-            cardHeader.setAttribute("data-match-group-header", role);
-            const isCollapsed = _collapsedMatchGroups.has(role);
-            cardHeader.innerHTML = `
-              <span class="match-group-chevron ${isCollapsed ? 'collapsed' : ''}" data-match-group-chevron="${role}">▼</span>
-              <span>${roleMeta.icon} ${esc(roleMeta.label)}</span>
-              <span class="match-group-count">${groupTotalCounts[role] || 0}</span>
-            `;
-            cardHeader.onclick = () => window.toggleMatchGroupCollapse(role);
-            frag.appendChild(cardHeader);
-          }
-        }
-        const cardEl = buildResultCard(row);
-        if (isGrouping && role) {
-          cardEl.setAttribute("data-match-group-row", role);
-          if (_collapsedMatchGroups.has(role)) {
-            cardEl.style.display = "none";
-          }
-        }
-        frag.appendChild(cardEl);
-      }
-      cardsWrap.appendChild(frag);
-    }
-  } else if (body) {
-    body.innerHTML = "";
-    if (!rows.length) {
-      renderEmptyState(body, false);
-    } else {
-      const frag = document.createDocumentFragment();
-      let lastRole = null;
-      const colsCount = (TABLE_COLUMNS[activeTableScope] || TABLE_COLUMNS.all).length;
-      for (const row of rows) {
-        const role = isGrouping ? getRowMatchRole(row) : null;
-        if (isGrouping && role && role !== lastRole) {
-          lastRole = role;
-          const roleMeta = MATCH_ROLES[role];
-          if (roleMeta) {
-            const trHeader = document.createElement("tr");
-            trHeader.className = "match-group-header-row";
-            trHeader.setAttribute("data-match-group-header", role);
-            const isCollapsed = _collapsedMatchGroups.has(role);
-            trHeader.innerHTML = `
-              <td colspan="${colsCount}">
-                <div class="match-group-header-content">
-                  <span class="match-group-chevron ${isCollapsed ? 'collapsed' : ''}" data-match-group-chevron="${role}">▼</span>
-                  <span>${roleMeta.icon} ${esc(roleMeta.label)}</span>
-                  <span class="match-group-count">${groupTotalCounts[role] || 0}</span>
-                </div>
-              </td>
-            `;
-            trHeader.onclick = () => window.toggleMatchGroupCollapse(role);
-            frag.appendChild(trHeader);
-          }
-        }
-        const trRow = buildResultRow(row);
-        if (isGrouping && role) {
-          trRow.setAttribute("data-match-group-row", role);
-          if (_collapsedMatchGroups.has(role)) {
-            trRow.style.display = "none";
-          }
-        }
-        frag.appendChild(trRow);
-      }
-      body.appendChild(frag);
-    }
-  }
+  const list = resultsListModel(rows, allRows, isGrouping, activeTableScope, isCard);
+  _listedRows = rows;
+  if (isCard && cardsWrap) drawResultsList(cardsWrap, "searchCards", list);
+  else if (body) drawResultsList(body, "searchRows", list);
 
   if (wrap && scrollTop) wrap.scrollTop = scrollTop;
   updateSortHeader();
@@ -170,8 +84,10 @@ function renderPagination(totalCount, startItem, endItem, totalPages) {
     }
   }
   if (!container) return;
+  wirePagination(container);
 
   if (totalCount === 0) {
+    _pager = null;
     container.innerHTML = "";
     container.style.display = "none";
     return;
@@ -179,142 +95,284 @@ function renderPagination(totalCount, startItem, endItem, totalPages) {
 
   container.style.display = "flex";
   container.style.flexShrink = "0";
+  _pager = paginationModel(totalCount, startItem, endItem, totalPages);
+  if (!window.TFDraw || !window.TFDraw("searchPager", container, _pager)) container.innerHTML = paginationHtml(_pager);
+}
 
-  const currPage = state.currentPage || 1;
-  const ps = state.pageSize || 25;
+let _pager = null;
 
-  let pageButtonsHtml = "";
+// The pager under the results as data: { total, start, end, totalPages, cur, size, pages: [page number, or 0 for "…"] }
+function paginationModel(totalCount, startItem, endItem, totalPages) {
+  const cur = state.currentPage || 1;
   const maxButtons = 5;
-  let startPage = Math.max(1, currPage - 2);
+  let startPage = Math.max(1, cur - 2);
   let endPage = Math.min(totalPages, startPage + maxButtons - 1);
   if (endPage - startPage < maxButtons - 1) {
     startPage = Math.max(1, endPage - maxButtons + 1);
   }
-
+  const pages = [];
   if (startPage > 1) {
-    pageButtonsHtml += `<button type="button" class="pg-btn" data-page="1">1</button>`;
-    if (startPage > 2) {
-      pageButtonsHtml += `<span class="pg-dots">…</span>`;
-    }
+    pages.push(1);
+    if (startPage > 2) pages.push(0);
   }
-
-  for (let p = startPage; p <= endPage; p++) {
-    const activeClass = p === currPage ? " pg-btn--active" : "";
-    pageButtonsHtml += `<button type="button" class="pg-btn${activeClass}" data-page="${p}">${p}</button>`;
-  }
-
+  for (let p = startPage; p <= endPage; p++) pages.push(p);
   if (endPage < totalPages) {
-    if (endPage < totalPages - 1) {
-      pageButtonsHtml += `<span class="pg-dots">…</span>`;
-    }
-    pageButtonsHtml += `<button type="button" class="pg-btn" data-page="${totalPages}">${totalPages}</button>`;
+    if (endPage < totalPages - 1) pages.push(0);
+    pages.push(totalPages);
   }
+  return {
+    total: totalCount.toLocaleString(), start: (totalCount === 0 ? 0 : startItem).toLocaleString(), end: (totalCount === 0 ? 0 : endItem).toLocaleString(),
+    totalPages, cur, size: String(state.pageSize || 25), pages,
+  };
+}
 
-  const startText = totalCount === 0 ? 0 : startItem;
-  const endText = totalCount === 0 ? 0 : endItem;
-
-  container.innerHTML = `
+function paginationHtml(m) {
+  const pageButtonsHtml = m.pages.map((p) => p === 0 ? `<span class="pg-dots">…</span>`
+    : `<button type="button" class="pg-btn${p === m.cur ? " pg-btn--active" : ""}" data-page="${p}">${p}</button>`).join("");
+  return `
     <div class="pg-info">
-      Showing <strong>${startText.toLocaleString()}–${endText.toLocaleString()}</strong> of <strong>${totalCount.toLocaleString()}</strong> tenders
+      Showing <strong>${m.start}–${m.end}</strong> of <strong>${m.total}</strong> tenders
     </div>
 
     <div class="pg-controls">
       <div class="pg-size-wrap">
         <label for="pgPageSizeSelect" class="pg-label">Per page:</label>
         <select id="pgPageSizeSelect" class="pg-select">
-          <option value="25" ${ps == 25 ? 'selected' : ''}>25</option>
-          <option value="50" ${ps == 50 ? 'selected' : ''}>50</option>
-          <option value="100" ${ps == 100 ? 'selected' : ''}>100</option>
-          <option value="all" ${ps == 'all' ? 'selected' : ''}>All</option>
+          <option value="25" ${m.size === "25" ? 'selected' : ''}>25</option>
+          <option value="50" ${m.size === "50" ? 'selected' : ''}>50</option>
+          <option value="100" ${m.size === "100" ? 'selected' : ''}>100</option>
+          <option value="all" ${m.size === "all" ? 'selected' : ''}>All</option>
         </select>
       </div>
 
       <div class="pg-nav">
-        <button type="button" class="pg-nav-btn" id="pgFirst" ${currPage <= 1 ? 'disabled' : ''} title="First page">« First</button>
-        <button type="button" class="pg-nav-btn" id="pgPrev" ${currPage <= 1 ? 'disabled' : ''} title="Previous page">‹ Prev</button>
+        <button type="button" class="pg-nav-btn" id="pgFirst" ${m.cur <= 1 ? 'disabled' : ''} title="First page">« First</button>
+        <button type="button" class="pg-nav-btn" id="pgPrev" ${m.cur <= 1 ? 'disabled' : ''} title="Previous page">‹ Prev</button>
 
         <div class="pg-numbers">
           ${pageButtonsHtml}
         </div>
 
-        <button type="button" class="pg-nav-btn" id="pgNext" ${currPage >= totalPages ? 'disabled' : ''} title="Next page">Next ›</button>
-        <button type="button" class="pg-nav-btn" id="pgLast" ${currPage >= totalPages ? 'disabled' : ''} title="Last page">Last »</button>
+        <button type="button" class="pg-nav-btn" id="pgNext" ${m.cur >= m.totalPages ? 'disabled' : ''} title="Next page">Next ›</button>
+        <button type="button" class="pg-nav-btn" id="pgLast" ${m.cur >= m.totalPages ? 'disabled' : ''} title="Last page">Last »</button>
       </div>
 
       <div class="pg-jump-wrap">
         <span class="pg-label">Page</span>
-        <input type="number" id="pgJumpInput" class="pg-jump-input" min="1" max="${totalPages}" value="${currPage}" />
-        <span class="pg-label">of ${totalPages}</span>
+        <input type="number" id="pgJumpInput" class="pg-jump-input" min="1" max="${m.totalPages}" value="${m.cur}" />
+        <span class="pg-label">of ${m.totalPages}</span>
       </div>
     </div>
   `;
+}
 
-  container.querySelector("#pgPageSizeSelect")?.addEventListener("change", (e) => {
+// The pager's buttons, page size and page box, handled once for the bar (it is drawn again on every change)
+function wirePagination(container) {
+  if (container._tfWired) return;
+  container._tfWired = true;
+  const goTo = (p) => {
+    if (!_pager) return;
+    p = Math.min(Math.max(p, 1), _pager.totalPages);
+    if (p !== state.currentPage) {
+      state.currentPage = p;
+      renderRows();
+    }
+  };
+  container.addEventListener("click", (e) => {
+    const btn = e.target.closest && e.target.closest("button");
+    if (!btn || btn.disabled || !_pager) return;
+    if (btn.id === "pgFirst") goTo(1);
+    else if (btn.id === "pgPrev") goTo((state.currentPage || 1) - 1);
+    else if (btn.id === "pgNext") goTo((state.currentPage || 1) + 1);
+    else if (btn.id === "pgLast") goTo(_pager.totalPages);
+    else if (btn.matches(".pg-btn[data-page]")) {
+      const p = parseInt(btn.getAttribute("data-page"), 10);
+      if (p) goTo(p);
+    }
+  });
+  container.addEventListener("change", (e) => {
+    if (e.target.id !== "pgPageSizeSelect") return;
     state.pageSize = e.target.value;
     state.currentPage = 1;
     renderRows();
   });
-
-  container.querySelector("#pgFirst")?.addEventListener("click", () => {
-    if (state.currentPage > 1) {
-      state.currentPage = 1;
-      renderRows();
-    }
-  });
-
-  container.querySelector("#pgPrev")?.addEventListener("click", () => {
-    if (state.currentPage > 1) {
-      state.currentPage--;
-      renderRows();
-    }
-  });
-
-  container.querySelector("#pgNext")?.addEventListener("click", () => {
-    if (state.currentPage < totalPages) {
-      state.currentPage++;
-      renderRows();
-    }
-  });
-
-  container.querySelector("#pgLast")?.addEventListener("click", () => {
-    if (state.currentPage < totalPages) {
-      state.currentPage = totalPages;
-      renderRows();
-    }
-  });
-
-  container.querySelectorAll(".pg-btn[data-page]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const p = parseInt(btn.getAttribute("data-page"), 10);
-      if (p && p !== state.currentPage) {
-        state.currentPage = p;
-        renderRows();
-      }
-    });
-  });
-
-  const jumpInput = container.querySelector("#pgJumpInput");
-  if (jumpInput) {
-    const handleJump = () => {
-      let p = parseInt(jumpInput.value, 10);
-      if (isNaN(p)) return;
-      if (p < 1) p = 1;
-      if (p > totalPages) p = totalPages;
-      if (p !== state.currentPage) {
-        state.currentPage = p;
-        renderRows();
-      }
-    };
-    jumpInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") handleJump();
-    });
-    jumpInput.addEventListener("blur", handleJump);
-  }
+  const jump = (input) => {
+    const p = parseInt(input.value, 10);
+    if (!isNaN(p)) goTo(p);
+  };
+  container.addEventListener("keydown", (e) => { if (e.target.id === "pgJumpInput" && e.key === "Enter") jump(e.target); });
+  container.addEventListener("focusout", (e) => { if (e.target.id === "pgJumpInput") jump(e.target); });
 }
+
+// ---- The results list (Phase 3 step 8) ----
+
+let _listedRows = []; // the rows drawn on this page of the list, in order: a click finds its row by its place
+
+// The page of results as data: { view, cols, items: [{ group } | { row }], empty }
+function resultsListModel(rows, allRows, isGrouping, scope, isCard) {
+  const counts = {};
+  if (isGrouping) {
+    for (const r of allRows) {
+      const role = getRowMatchRole(r);
+      if (role) counts[role] = (counts[role] || 0) + 1;
+    }
+  }
+  const items = [];
+  let lastRole = null;
+  for (const row of rows) {
+    const role = isGrouping ? getRowMatchRole(row) : null;
+    if (isGrouping && role && role !== lastRole) {
+      lastRole = role;
+      const meta = MATCH_ROLES[role];
+      if (meta) items.push({ group: { role, icon: meta.icon, label: meta.label, count: counts[role] || 0, collapsed: _collapsedMatchGroups.has(role) } });
+    }
+    const m = isCard ? resultCardModel(row) : resultRowModel(row, scope);
+    if (isGrouping && role) { m.group = role; m.hidden = _collapsedMatchGroups.has(role); }
+    items.push({ row: m });
+  }
+  return { view: isCard ? "card" : "table", cols: (TABLE_COLUMNS[scope] || TABLE_COLUMNS.all).length, items, empty: rows.length ? null : emptyStateModel() };
+}
+
+function matchGroupHeaderHtml(g, cols, isCard) {
+  const inner = isCard ? `
+              <span class="match-group-chevron ${g.collapsed ? 'collapsed' : ''}" data-match-group-chevron="${g.role}">▼</span>
+              <span>${g.icon} ${esc(g.label)}</span>
+              <span class="match-group-count">${g.count}</span>
+            ` : `
+              <td colspan="${cols}">
+                <div class="match-group-header-content">
+                  <span class="match-group-chevron ${g.collapsed ? 'collapsed' : ''}" data-match-group-chevron="${g.role}">▼</span>
+                  <span>${g.icon} ${esc(g.label)}</span>
+                  <span class="match-group-count">${g.count}</span>
+                </div>
+              </td>
+            `;
+  return isCard ? `<div class="match-group-header-card" data-match-group-header="${g.role}">${inner}</div>`
+    : `<tr class="match-group-header-row" data-match-group-header="${g.role}">${inner}</tr>`;
+}
+
+function resultsListHtml(m) {
+  const isCard = m.view === "card";
+  if (m.empty) return isCard ? emptyStateHtml(m.empty) : `<tr><td colspan="12">${emptyStateHtml(m.empty)}</td></tr>`;
+  return m.items.map((it) => it.group ? matchGroupHeaderHtml(it.group, m.cols, isCard)
+    : isCard ? resultCardHtml(it.row) : resultRowHtml(it.row)).join("");
+}
+
+function drawResultsList(el, name, m) {
+  wireResultsList(el);
+  if (!window.TFDraw || !window.TFDraw(name, el, m)) el.innerHTML = resultsListHtml(m);
+}
+
+// The row (or card) a click landed in, and the tender it shows; null for a group header, the empty state or loading rows
+function _listedRowAt(el, target) {
+  const item = target.closest("tr, article.result-card");
+  if (!item || item.parentNode !== el || !item.querySelector(".track-btn")) return null;
+  const items = [...el.children].filter((c) => !c.hasAttribute("data-match-group-header"));
+  const row = _listedRows[items.indexOf(item)];
+  return row ? { item, row } : null;
+}
+
+// Clicks in the results list, handled once for the table body and once for the cards (both are drawn again on every change)
+function wireResultsList(el) {
+  if (!el || el._tfWired) return;
+  el._tfWired = true;
+  el.addEventListener("click", (e) => {
+    const t = e.target;
+    if (!t.closest) return;
+    if (t.closest("#btnEmptyStateCreateProfile")) {
+      // This only ever shows when the user has zero profiles yet, so skip the (empty) list
+      // view and go straight to the creation form — openCpModal would otherwise still make
+      // them click "+ New Profile" a second time right after they just clicked this one.
+      openCpModalForOnboarding();
+      return;
+    }
+    const header = t.closest("[data-match-group-header]");
+    if (header && header.parentNode === el) { window.toggleMatchGroupCollapse(header.getAttribute("data-match-group-header")); return; }
+    const hit = _listedRowAt(el, t);
+    if (!hit) return;
+    const { row } = hit;
+    if (t.closest(".result-select") || t.closest(".td--select")) { e.stopPropagation(); return; }
+    // a buyer or supplier link: opened by the page-wide listener (openIntelFromList)
+    if (t.closest("[data-open-buyer], [data-open-supplier], [data-find-suppliers]")) return;
+    if (t.closest(".watchlist-btn")) {
+      e.stopPropagation();
+      const key = rowKey(row);
+      if (pipelineStageOf(key) === "watching") untrackTender(key);
+      else trackTender(row, "watching");
+      return;
+    }
+    const track = t.closest(".track-btn");
+    if (track) {
+      e.stopPropagation();
+      showStagePopover(track, row);
+      return;
+    }
+    const title = t.closest("a.link");
+    if (title && !title.classList.contains("corrects-link")) {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return;
+      e.preventDefault();
+      loadDetails(row);
+      return;
+    }
+    if (t.closest("input, button, a")) return;
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      window.open(tenderPermalink(row), "_blank");
+      return;
+    }
+    loadDetails(row);
+  });
+  el.addEventListener("dblclick", (e) => {
+    const hit = e.target.closest && _listedRowAt(el, e.target);
+    // the first click of a double click has opened it already (the old list was drawn again by that click, so its
+    // double click never fired: opening it again would only fetch the same details twice)
+    if (hit && rowKey(hit.row) !== state.activeKey) loadDetails(hit.row);
+  });
+  el.addEventListener("change", (e) => {
+    const box = e.target;
+    if (!box.classList || !box.classList.contains("result-select")) return;
+    const hit = _listedRowAt(el, box);
+    if (!hit) return;
+    const key = rowKey(hit.row);
+    if (el.dataset.react) {
+      // React's tick follows the state, and React has already put it back by the time this runs: the click turns it over
+      if (state.selectedKeys.has(key)) state.selectedKeys.delete(key); else state.selectedKeys.add(key);
+      renderRows(); // React draws the tick and the row's colour from the state
+      return;
+    }
+    if (box.checked) state.selectedKeys.add(key); else state.selectedKeys.delete(key);
+    box.closest("tr")?.classList.toggle("tr--selected", box.checked);
+    box.closest(".result-card")?.classList.toggle("result-card--selected", box.checked);
+    updateResultSelectionUI();
+  });
+  el.addEventListener("submit", (e) => {
+    if (e.target.id !== "qsForm") return;
+    e.preventDefault();
+    quickStartSubmit(el);
+  });
+}
+
+// Buyer and supplier links in the results list and the tender details (no inline handlers, so any name opens)
+document.addEventListener("click", (e) => {
+  const t = e.target.closest && e.target.closest("[data-open-buyer], [data-open-supplier], [data-find-suppliers]");
+  if (!t) return;
+  e.stopPropagation();
+  if (t.hasAttribute("data-open-buyer")) window.openBuyerProfileDrawer(t.getAttribute("data-open-buyer"));
+  else if (t.hasAttribute("data-open-supplier")) window.openSupplierIntelligenceModal(t.getAttribute("data-open-supplier"));
+  else window.openSupplierIntelligenceForTender(t.getAttribute("data-find-suppliers"), t.getAttribute("data-tender-title") || "", true);
+});
+
+// React's file has arrived: draw the list, the pager and the possible duplicates with it
+// and the header, which is otherwise built only when its columns change
+window.addEventListener("tf:react-screens", () => {
+  if (!($("resultsBody") || $("resultsCards"))) return;
+  _lastRenderedTableScope = null;
+  renderRows();
+});
 
 function initTableColumnResizing() {
   const table = document.querySelector(".table");
   if (!table) return;
+  if (tableHeaderIsReact()) return; // React's header draws the saved widths and the handles from its model
 
   const ths = table.querySelectorAll("thead th");
   const cols = table.querySelectorAll("colgroup col");
@@ -333,60 +391,81 @@ function initTableColumnResizing() {
       const resizer = document.createElement("div");
       resizer.className = "col-resizer";
       th.appendChild(resizer);
-
-      let startX = 0;
-      let startWidth = 0;
-
-      resizer.addEventListener("mousedown", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-
-        startX = e.pageX;
-        const targetCol = cols[i] || th;
-        startWidth = targetCol.offsetWidth || th.offsetWidth;
-
-        resizer.classList.add("is-resizing");
-        document.body.classList.add("is-col-resizing");
-
-        const minColWidth = storageKeyName === "col-title" ? 240
-          : storageKeyName === "col-authority" ? 150
-          : storageKeyName === "col-supplier" ? 150
-          : storageKeyName === "col-source" ? 110
-          : storageKeyName === "col-value" ? 85
-          : storageKeyName === "col-duration" ? 95
-          : storageKeyName === "col-award-date" ? 90
-          : storageKeyName === "col-procurement-route" ? 100
-          : storageKeyName === "col-procedure" ? 95
-          : storageKeyName === "col-published" ? 90
-          : storageKeyName === "col-days" ? 85
-          : 50;
-
-        const onMouseMove = (moveEvent) => {
-          const deltaX = moveEvent.pageX - startX;
-          const newWidth = Math.max(minColWidth, startWidth + deltaX);
-          if (cols[i]) {
-            cols[i].style.width = newWidth + "px";
-          }
-          th.style.width = newWidth + "px";
-        };
-
-        const onMouseUp = () => {
-          resizer.classList.remove("is-resizing");
-          document.body.classList.remove("is-col-resizing");
-          window.removeEventListener("mousemove", onMouseMove);
-          window.removeEventListener("mouseup", onMouseUp);
-
-          const currentWidths = JSON.parse(localStorage.getItem("tf_column_widths") || "{}");
-          currentWidths[storageKeyName] = cols[i] ? parseInt(cols[i].style.width) : th.offsetWidth;
-          localStorage.setItem("tf_column_widths", JSON.stringify(currentWidths));
-        };
-
-        window.addEventListener("mousemove", onMouseMove);
-        window.addEventListener("mouseup", onMouseUp);
-      });
     }
   });
 }
+
+const COL_MIN_WIDTH = {
+  "col-title": 240, "col-authority": 150, "col-supplier": 150, "col-source": 110, "col-value": 85, "col-duration": 95,
+  "col-award-date": 90, "col-procurement-route": 100, "col-procedure": 95, "col-published": 90, "col-days": 85,
+};
+
+// Dragging a column's handle, for React's header and the old one alike. React's header is redrawn with the width being
+// dragged (_colLive, _thWidths); the old one has its <col> and <th> widths set in place.
+document.addEventListener("mousedown", (e) => {
+  const resizer = e.target.closest && e.target.closest(".table thead .col-resizer");
+  if (!resizer) return;
+  const table = resizer.closest(".table");
+  const th = resizer.closest("th");
+  const ths = [...table.querySelectorAll("thead th")];
+  const i = ths.indexOf(th);
+  const cols = table.querySelectorAll("colgroup col");
+  const colClass = (th.className || "").split(" ").find(c => c.startsWith("col-"));
+  const storageKeyName = colClass || `col_${i}`;
+  const react = tableHeaderIsReact();
+
+  e.preventDefault();
+  e.stopPropagation();
+
+  const startX = e.pageX;
+  const targetCol = cols[i] || th;
+  const startWidth = targetCol.offsetWidth || th.offsetWidth;
+
+  if (react) { _colDragKey = storageKeyName; drawTableHeader(); }
+  else resizer.classList.add("is-resizing");
+  document.body.classList.add("is-col-resizing");
+
+  const minColWidth = COL_MIN_WIDTH[storageKeyName] || 50;
+
+  const onMouseMove = (moveEvent) => {
+    const deltaX = moveEvent.pageX - startX;
+    const newWidth = Math.max(minColWidth, startWidth + deltaX);
+    if (react) {
+      if (cols[i]) _colLive[storageKeyName] = newWidth;
+      _thWidths[storageKeyName] = newWidth;
+      drawTableHeader();
+      return;
+    }
+    if (cols[i]) {
+      cols[i].style.width = newWidth + "px";
+    }
+    th.style.width = newWidth + "px";
+  };
+
+  const onMouseUp = () => {
+    _colJustDragged = true; // the click this mouseup makes is not a sort
+    setTimeout(() => { _colJustDragged = false; }, 0);
+    document.body.classList.remove("is-col-resizing");
+    window.removeEventListener("mousemove", onMouseMove);
+    window.removeEventListener("mouseup", onMouseUp);
+
+    const currentWidths = JSON.parse(localStorage.getItem("tf_column_widths") || "{}");
+    if (react) {
+      currentWidths[storageKeyName] = cols[i] ? parseInt(_colLive[storageKeyName] ?? cols[i].style.width) : th.offsetWidth;
+      localStorage.setItem("tf_column_widths", JSON.stringify(currentWidths));
+      delete _colLive[storageKeyName];
+      _colDragKey = null;
+      drawTableHeader();
+      return;
+    }
+    resizer.classList.remove("is-resizing");
+    currentWidths[storageKeyName] = cols[i] ? parseInt(cols[i].style.width) : th.offsetWidth;
+    localStorage.setItem("tf_column_widths", JSON.stringify(currentWidths));
+  };
+
+  window.addEventListener("mousemove", onMouseMove);
+  window.addEventListener("mouseup", onMouseUp);
+}, true); // on the way down, so stopping it keeps it from the header cell and everything above, as the handle's own listener did
 window.initTableColumnResizing = initTableColumnResizing;
 
 function updateViewToggle() {
@@ -459,19 +538,7 @@ async function loadDetails(row) {
   if (btnTab) { btnTab.href = "#"; btnTab.classList.add("hidden"); }
 
   setDetailsPanelVisible(true);
-  $("details").innerHTML = `
-    <div class="detail-loading">
-      <div class="detail-loading__spinner"></div>
-      <div class="detail-loading__text">Fetching tender details…</div>
-    </div>
-    <div class="detail-skel">
-      <div class="skel-line skel-line--title" style="width:85%;height:14px;margin-bottom:18px"></div>
-      <div class="skel-line" style="width:40%;margin-bottom:10px"></div>
-      <div class="skel-line" style="width:60%;margin-bottom:10px"></div>
-      <div class="skel-line" style="width:50%;margin-bottom:10px"></div>
-      <div class="skel-line" style="width:70%;margin-bottom:10px"></div>
-      <div class="skel-line" style="width:45%;margin-bottom:10px"></div>
-    </div>`;
+  showDetailsPanel(DETAILS_LOADING);
   const btnA = $("btnAnalyse");
   if (btnA) btnA.disabled = true;
   const btnS = $("btnSummary");
@@ -488,15 +555,11 @@ async function loadDetails(row) {
     await hydrateCustomTender(row);
     if (state.activeKey !== key) return;
     window._detailRow = row;
-    $("details").innerHTML = detailsHeroHtml(row) + getDeadlinePassedBannerHtml(row) + fitPanelHtml(row) + trackPanelHtml(row) + renderSnippetDetails(row);
-    bindTrackPanelNotes(row);
+    showDetailsPanel(detailsPanelModel(row, { deadline: true, fit: true, track: true }));
     enableRunButtons();
     syncExpandActionButtons();
     renderRows();
-    if (!$("expandModal")?.classList.contains("hidden")) {
-      const dest = $("expandDetails");
-      if (dest) dest.innerHTML = $("details").innerHTML;
-    }
+    if (!$("expandModal")?.classList.contains("hidden")) copyDetailsToExpand();
     if (state.autoExpandDetails) { state.autoExpandDetails = false; openExpandModal(); }
     return;
   }
@@ -508,7 +571,7 @@ async function loadDetails(row) {
   } else if (rid) {
     url = `/api/tender/${encodeURIComponent(source)}/${encodeURIComponent(rid)}${langParam}`;
   } else {
-    $("details").innerHTML = detailsHeroHtml(row) + renderSnippetDetails(row);
+    showDetailsPanel(detailsPanelModel(row, {}));
     const snippetUrl = row.detail_url || row.tender_url || "";
     if (btnTab && snippetUrl) { btnTab.href = snippetUrl; btnTab.classList.remove("hidden"); }
     if (state.autoExpandDetails) {
@@ -522,8 +585,7 @@ async function loadDetails(row) {
     const res = await fetch(url);
     if (!res.ok) {
       window._detailRow = row;
-      $("details").innerHTML = detailsHeroHtml(row) + getDeadlinePassedBannerHtml(row) + fitPanelHtml(row) + trackPanelHtml(row) + renderSnippetDetails(row);
-      bindTrackPanelNotes(row);
+      showDetailsPanel(detailsPanelModel(row, { deadline: true, fit: true, track: true }));
       const fallbackUrl = row.detail_url || row.tender_url || "";
       if (btnTab && fallbackUrl) {
         btnTab.href = fallbackUrl;
@@ -532,10 +594,7 @@ async function loadDetails(row) {
       enableRunButtons();
       syncExpandActionButtons();
       renderRows();
-      if (!$("expandModal")?.classList.contains("hidden")) {
-        const dest = $("expandDetails");
-        if (dest) dest.innerHTML = $("details").innerHTML;
-      }
+      if (!$("expandModal")?.classList.contains("hidden")) copyDetailsToExpand();
       return;
     }
     const raw = await res.json();
@@ -557,8 +616,7 @@ async function loadDetails(row) {
       state.fitCache[key] = { deep: state.fitCache[key].deep };
     }
     window._detailRow = enrichedRow;
-    $("details").innerHTML = detailsHeroHtml(enrichedRow) + getDeadlinePassedBannerHtml(enrichedRow) + fitPanelHtml(enrichedRow) + trackPanelHtml(enrichedRow) + renderDetailsHtml(data, enrichedRow);
-    bindTrackPanelNotes(enrichedRow);
+    showDetailsPanel(detailsPanelModel(enrichedRow, { deadline: true, fit: true, track: true, notice: data }));
     // Show the new-tab button once we have the external notice URL.
     const tenderUrl = data.detail_url || data.tender_url || enrichedRow.detail_url || enrichedRow.tender_url || "";
     if (btnTab && tenderUrl) {
@@ -576,18 +634,14 @@ async function loadDetails(row) {
     syncExpandActionButtons();
     renderRows();
     window._detailData = data;
-    if (!$("expandModal")?.classList.contains("hidden")) {
-      const dest = $("expandDetails");
-      if (dest) dest.innerHTML = $("details").innerHTML;
-    }
+    if (!$("expandModal")?.classList.contains("hidden")) copyDetailsToExpand();
     if (state.autoExpandDetails) {
       state.autoExpandDetails = false;
       openExpandModal();
     }
   } catch {
     window._detailRow = row;
-    $("details").innerHTML = detailsHeroHtml(row) + getDeadlinePassedBannerHtml(row) + trackPanelHtml(row) + renderSnippetDetails(row);
-    bindTrackPanelNotes(row);
+    showDetailsPanel(detailsPanelModel(row, { deadline: true, track: true }));
     // Still try to surface external link from snippet data.
     const fallbackUrl = row.detail_url || row.tender_url || "";
     if (btnTab && fallbackUrl) {
@@ -595,10 +649,7 @@ async function loadDetails(row) {
       btnTab.classList.remove("hidden");
     }
     syncExpandActionButtons();
-    if (!$("expandModal")?.classList.contains("hidden")) {
-      const dest = $("expandDetails");
-      if (dest) dest.innerHTML = $("details").innerHTML;
-    }
+    if (!$("expandModal")?.classList.contains("hidden")) copyDetailsToExpand();
     if (state.autoExpandDetails) {
       state.autoExpandDetails = false;
       openExpandModal();
@@ -624,29 +675,47 @@ function viewInPipeline(key) {
 }
 window.viewInPipeline = viewInPipeline;
 
+// The track panel in the tender details: drawn from trackPanelModel(row) by trackPanelViewHtml() and by React
 function trackPanelHtml(row) {
+  return trackPanelViewHtml(trackPanelModel(row));
+}
+
+function trackPanelModel(row) {
   const key = rowKey(row);
   const stage = pipelineStageOf(key);
-  const notes = state.pipeline[key]?.notes || "";
-  const stageButtons = PIPELINE_STAGES.map(s =>
-    `<button class="stage-btn ${STAGE_COLOR[s]}${stage === s ? " stage-btn--active" : ""}"
-      onclick="trackTender(window._detailRow,'${s}')">${STAGE_LABEL[s]}</button>`
+  return {
+    key: String(key ?? ""),
+    stage: stage ? String(stage) : "",
+    label: stage ? `Tracking: ${STAGE_LABEL[stage]}` : "Track this tender",
+    stages: PIPELINE_STAGES.map(s => ({ stage: s, color: String(STAGE_COLOR[s]), label: String(STAGE_LABEL[s]), active: stage === s })),
+    notes: String(state.pipeline[key]?.notes || ""),
+  };
+}
+
+function trackPanelViewHtml(m) {
+  const stageButtons = m.stages.map(s =>
+    `<button class="stage-btn ${esc(s.color)}${s.active ? " stage-btn--active" : ""}"
+      data-track-stage="${esc(s.stage)}">${esc(s.label)}</button>`
   ).join("");
   return `
     <div class="track-panel" id="trackPanel">
       <div class="track-panel__head">
-        <span class="track-panel__label">${stage ? `Tracking: ${STAGE_LABEL[stage]}` : "Track this tender"}</span>
+        <span class="track-panel__label">${esc(m.label)}</span>
         <div style="display:flex;align-items:center;gap:6px;">
-          <button type="button" class="track-panel__view-pipeline" onclick="viewInPipeline(${jsArg(key)})" title="View in Pipeline board">📊 View in pipeline</button>
-          ${stage ? `<button class="track-panel__remove" onclick="untrackTender(${jsArg(key)})">Remove</button>` : ""}
+          <button type="button" class="track-panel__view-pipeline" data-view-pipeline="${esc(m.key)}" title="View in Pipeline board">📊 View in pipeline</button>
+          ${m.stage ? `<button class="track-panel__remove" data-untrack="${esc(m.key)}">Remove</button>` : ""}
         </div>
       </div>
       <div class="track-panel__stages">${stageButtons}</div>
-      ${stage ? `<textarea class="track-panel__notes" id="trackNotes" placeholder="Add notes…" rows="2">${esc(notes)}</textarea>` : ""}
+      ${m.stage ? `<textarea class="track-panel__notes" id="trackNotes" placeholder="Add notes…" rows="2">${esc(m.notes)}</textarea>` : ""}
     </div>`;
 }
 
 function refreshTrackPanel(row) {
+  if (detailsPanelIsReact()) {
+    if (_detailsPanel.track) { _detailsPanel = { ..._detailsPanel, track: trackPanelModel(row) }; redrawDetailsPanel(); }
+    return;
+  }
   const panels = document.querySelectorAll("#trackPanel");
   if (!panels.length) return;
   panels.forEach(panel => {
@@ -655,24 +724,120 @@ function refreshTrackPanel(row) {
     const fresh = wrapper.firstElementChild;
     if (fresh) panel.replaceWith(fresh);
   });
-  bindTrackPanelNotes(row);
 }
 
-function bindTrackPanelNotes(row) {
-  const notesElements = document.querySelectorAll("#trackNotes");
-  if (!notesElements.length) return;
-  const key = rowKey(row);
-  notesElements.forEach(el => {
-    let debounce;
-    el.addEventListener("input", () => {
-      clearTimeout(debounce);
-      debounce = setTimeout(() => {
-        savePipelineNotes(key, el.value);
-        document.querySelectorAll("#trackNotes").forEach(other => {
-          if (other !== el) other.value = el.value;
-        });
-      }, 800);
+// The track panel's buttons (in the details panel and in the enlarged window)
+document.addEventListener("click", (e) => {
+  const t = e.target.closest && e.target.closest("#trackPanel [data-track-stage], #trackPanel [data-view-pipeline], #trackPanel [data-untrack]");
+  if (!t) return;
+  if (t.hasAttribute("data-track-stage")) trackTender(window._detailRow, t.getAttribute("data-track-stage"));
+  else if (t.hasAttribute("data-view-pipeline")) viewInPipeline(t.getAttribute("data-view-pipeline"));
+  else untrackTender(t.getAttribute("data-untrack"));
+});
+
+// Notes typed into the track panel are saved 800 ms after the last key, and the other copy of the box (the enlarged
+// window's) shows them too. One listener for every copy, so the enlarged window's box saves as well.
+const _trackNotesTimers = new WeakMap();
+document.addEventListener("input", (e) => {
+  const el = e.target;
+  if (!el || el.id !== "trackNotes") return;
+  const key = el.closest("#trackPanel")?.querySelector("[data-view-pipeline]")?.getAttribute("data-view-pipeline");
+  if (!key) return;
+  clearTimeout(_trackNotesTimers.get(el));
+  _trackNotesTimers.set(el, setTimeout(() => {
+    savePipelineNotes(key, el.value);
+    document.querySelectorAll("#trackNotes").forEach(other => {
+      if (other !== el) other.value = el.value;
     });
-  });
+  }, 800));
+});
+
+// ── The tender details panel (#details; the enlarged window #expandDetails shows the same) ─────────────────────
+// What it shows last is kept, so the fit panel, the track panel or the top can be drawn again on their own.
+// Drawn by detailsPanelHtml() and by React (frontend/src/screens/TenderDetails.tsx).
+const DETAILS_LOADING = { loading: true };
+let _detailsPanel = null;
+let _detailsNonce = 0;
+
+// parts: which pieces under the top (deadline banner, fit panel, track panel) and, with notice, the portal's details
+function detailsPanelModel(row, parts) {
+  return {
+    loading: false,
+    nonce: ++_detailsNonce,   // a newly opened tender: the notes box starts from the saved notes
+    hero: detailsHeroModel(row),
+    deadline: parts.deadline ? deadlineBannerModel(row) : null,
+    fit: parts.fit ? fitPanelModel(row) : null,
+    track: parts.track ? trackPanelModel(row) : null,
+    notice: parts.notice ? noticeDetailsModel(parts.notice, row) : null,
+    snippet: parts.notice ? null : snippetDetailsModel(row),
+  };
 }
+
+function detailsLoadingHtml() {
+  return `
+    <div class="detail-loading">
+      <div class="detail-loading__spinner"></div>
+      <div class="detail-loading__text">Fetching tender details…</div>
+    </div>
+    <div class="detail-skel">
+      <div class="skel-line skel-line--title" style="width:85%;height:14px;margin-bottom:18px"></div>
+      <div class="skel-line" style="width:40%;margin-bottom:10px"></div>
+      <div class="skel-line" style="width:60%;margin-bottom:10px"></div>
+      <div class="skel-line" style="width:50%;margin-bottom:10px"></div>
+      <div class="skel-line" style="width:70%;margin-bottom:10px"></div>
+      <div class="skel-line" style="width:45%;margin-bottom:10px"></div>
+    </div>`;
+}
+
+function detailsPanelHtml(m) {
+  if (m.loading) return detailsLoadingHtml();
+  return (m.hero ? detailsHeroViewHtml(m.hero) : "")
+    + (m.deadline ? deadlineBannerViewHtml(m.deadline) : "")
+    + (m.fit ? fitPanelViewHtml(m.fit) : "")
+    + (m.track ? trackPanelViewHtml(m.track) : "")
+    + (m.notice ? noticeDetailsViewHtml(m.notice) : snippetDetailsViewHtml(m.snippet));
+}
+
+function drawDetailsPanel(el, m) {
+  if (!el) return;
+  if (!(window.TFDraw && window.TFDraw("tenderDetails", el, m))) el.innerHTML = detailsPanelHtml(m);
+}
+
+function showDetailsPanel(m) {
+  _detailsPanel = m;
+  drawDetailsPanel($("details"), m);
+}
+
+// The old code emptied the panel (a new search, the panel closed)
+function clearDetailsPanel() {
+  _detailsPanel = null;
+  const el = $("details");
+  if (el) el.innerHTML = "";
+}
+
+function detailsPanelIsReact() {
+  return !!(_detailsPanel && !_detailsPanel.loading && $("details")?.dataset.react === "tenderDetails");
+}
+
+// The fit panel, track panel or top changed: draw the panel again, and the enlarged window if React drew it
+function redrawDetailsPanel() {
+  drawDetailsPanel($("details"), _detailsPanel);
+  const dest = $("expandDetails");
+  if (dest && dest.dataset.react === "tenderDetails") drawDetailsPanel(dest, _detailsPanel);
+}
+
+// The enlarged window shows what the panel shows
+function copyDetailsToExpand() {
+  const src = $("details"), dest = $("expandDetails");
+  if (!src || !dest) return;
+  if (_detailsPanel && src.dataset.react === "tenderDetails") drawDetailsPanel(dest, _detailsPanel);
+  else dest.innerHTML = src.innerHTML;
+}
+
+// React's file has arrived: draw an open tender again with it
+window.addEventListener("tf:react-screens", () => {
+  if (!_detailsPanel || !$("details") || !$("details").innerHTML) return;
+  showDetailsPanel(_detailsPanel);
+  if (!$("expandModal")?.classList.contains("hidden")) copyDetailsToExpand();
+});
 

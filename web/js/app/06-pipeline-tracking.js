@@ -116,11 +116,20 @@ function deepAlertStripView(groups) {
 }
 
 function deepAlertChip(key) {
+  return deepAlertChipHtml(deepAlertChipModel(key));
+}
+
+// The alert chip beside a tracked tender's title as data: null, or { red, tip, text }
+function deepAlertChipModel(key) {
   const list = deepAlertsFor(key);
-  if (!list.length) return "";
-  const red = list.some(a => a.severity === "red");
-  const tip = list.map(a => a.message).join(" ");
-  return `<span class="deep-alert-chip${red ? " deep-alert-chip--red" : ""}" title="${esc(tip)}">⚠ ${list.some(a => a.kind === "form_due") ? "Form due" : "Changed"}</span>`;
+  if (!list.length) return null;
+  return { red: list.some(a => a.severity === "red"), tip: list.map(a => a.message).join(" "),
+    text: list.some(a => a.kind === "form_due") ? "Form due" : "Changed" };
+}
+
+function deepAlertChipHtml(m) {
+  if (!m) return "";
+  return `<span class="deep-alert-chip${m.red ? " deep-alert-chip--red" : ""}" title="${esc(m.tip)}">⚠ ${m.text}</span>`;
 }
 
 // A readable name for a tracked tender in an alert: never a URL, a raw "pcs:SEP564280" key or link text
@@ -322,6 +331,11 @@ function pipelineStageOf(key) {
 
 // HTML for the track/stage button used in rows and cards
 function trackBtnHtml(row) {
+  return trackBtnViewHtml(trackBtnModel(row));
+}
+
+// The Track button as data: { key, stage, label, color } (stage "" when not tracked)
+function trackBtnModel(row) {
   let key = rowKey(row);
   let stage = pipelineStageOf(key);
   if (!stage && Array.isArray(row && row.linked_notices)) {
@@ -329,18 +343,29 @@ function trackBtnHtml(row) {
     const other = row.linked_notices.find((l) => l && l.tender_key && pipelineStageOf(l.tender_key));
     if (other) { key = other.tender_key; stage = pipelineStageOf(key); }
   }
-  if (stage) {
-    return `<button class="track-btn track-btn--active ${STAGE_COLOR[stage]}" data-key="${esc(key)}"
-      title="Change stage or remove">${STAGE_LABEL[stage]}</button>`;
+  return stage ? { key, stage: String(stage), label: String(STAGE_LABEL[stage]), color: String(STAGE_COLOR[stage]) } : { key, stage: "", label: "", color: "" };
+}
+
+function trackBtnViewHtml(m) {
+  if (m.stage) {
+    return `<button class="track-btn track-btn--active ${m.color}" data-key="${esc(m.key)}"
+      title="Change stage or remove">${m.label}</button>`;
   }
-  return `<button class="track-btn" data-key="${esc(key)}" title="Track this tender">＋ Track</button>`;
+  return `<button class="track-btn" data-key="${esc(m.key)}" title="Track this tender">＋ Track</button>`;
 }
 
 function watchlistBtnHtml(row) {
+  return watchlistBtnViewHtml(watchlistBtnModel(row));
+}
+
+// The watchlist star as data: { key, on }
+function watchlistBtnModel(row) {
   const key = rowKey(row);
-  const stage = pipelineStageOf(key);
-  const isWatching = stage === "watching";
-  return `<button class="watchlist-btn${isWatching ? " watchlist-btn--active" : ""}" data-key="${esc(key)}" title="${isWatching ? "Remove from watchlist" : "Add to watchlist"}">${isWatching ? "★" : "☆"}</button>`;
+  return { key, on: pipelineStageOf(key) === "watching" };
+}
+
+function watchlistBtnViewHtml(m) {
+  return `<button class="watchlist-btn${m.on ? " watchlist-btn--active" : ""}" data-key="${esc(m.key)}" title="${m.on ? "Remove from watchlist" : "Add to watchlist"}">${m.on ? "★" : "☆"}</button>`;
 }
 
 // Show a popover to pick stage or remove

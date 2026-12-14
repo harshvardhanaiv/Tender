@@ -41,9 +41,21 @@ for (const f of partFiles("app.js")) {
     assert.ok(!/on[a-z]+="[^"]*'\$\{(esc|escapeHtml)\(/.test(line), `${path.basename(f)}:${i + 1} passes a name as '\${esc(...)}' in an inline handler; use \${jsArg(...)}`);
   });
 }
-// ...including the Tender search buttons that open a buyer, a supplier or "find suppliers"
+// The Tender search buttons that open a buyer, a supplier or "find suppliers" have no inline handler at all now (Phase 3
+// step 8: React cannot draw one): the name is an escaped data attribute, which the browser gives back unchanged, and one
+// page-wide listener opens it
 const rows = fs.readFileSync(path.join(__dirname, "..", "web", "js", "app", "17-result-rows.js"), "utf8");
-assert.match(rows, /openBuyerProfileDrawer\(\$\{jsArg\(authVal\)\}\)/);
-assert.match(rows, /openSupplierIntelligenceForTender\(\$\{jsArg\(auth\)\}, \$\{jsArg\(row\.title \|\| ''\)\}, true\)/);
+assert.ok(!/onclick=/.test(rows), "17-result-rows.js still has an inline handler");
+assert.match(rows, /data-open-buyer="\$\{esc\(b\.name\)\}"/);
+assert.match(rows, /data-open-supplier="\$\{esc\(s\.name\)\}"/);
+assert.match(rows, /data-find-suppliers="\$\{esc\(auth\)\}" data-tender-title="\$\{esc\(title\)\}"/);
+const render = fs.readFileSync(path.join(__dirname, "..", "web", "js", "app", "18-results-render.js"), "utf8");
+assert.match(render, /window\.openBuyerProfileDrawer\(t\.getAttribute\("data-open-buyer"\)\)/);
+for (const name of names) {
+  const html = `<button data-open-buyer="${esc(name)}">x</button>`;
+  const m = /^<button data-open-buyer="([^"]*)">x<\/button>$/.exec(html);
+  assert.ok(m && !/[<>]/.test(m[1]), `attribute stays whole for ${JSON.stringify(name)}`);
+  assert.equal(decodeAttr(m[1]), name, `the attribute gives back ${JSON.stringify(name)} unchanged`);
+}
 
 console.log("inline_handler_args_test: ok");

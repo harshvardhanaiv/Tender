@@ -66,7 +66,8 @@ check("recent searches: one per word, newest first, a repeat moves to the top, a
 });
 
 check("the Awarded hint names open tenders and closed ones with no award apart", () => {
-  const f = new Function(fn("hiddenStatusHtml") + "; return hiddenStatusHtml;")();
+  // the hint is a model and its view (Phase 3 step 8c); the old name still gives the HTML
+  const f = new Function(["esc", "hiddenStatusModel", "hiddenStatusViewHtml", "hiddenStatusHtml"].map((n) => fn(n)).join("\n") + "; return hiddenStatusHtml;")();
   assert.match(f(280, "awards", 105), /280 tenders \(105 still open, 175 closed with no award notice\) not shown/);
   assert.match(f(105, "awards", 105), /105 still open tenders not shown/);
   assert.match(f(40, "opportunities"), /40 closed or awarded tenders not shown/);

@@ -21,6 +21,9 @@ import { MessageCenter } from "./MessageCenter";
 import { PipelineBoard } from "./PipelineBoard";
 import { PlanningDetail, PlanningList } from "./Planning";
 import { ProfileCountries } from "./Profile";
+import { SearchCards, SearchDups, SearchPager, SearchRows } from "./Search";
+import { HiddenHint, ResultsTotal, SearchWait, TableCols, TableHead } from "./SearchFrame";
+import { TenderDetails } from "./TenderDetails";
 import { TeamComments, TeamInvite, TeamMembers, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
 import { TeamActivity, TeamRoleMembers, TeamRoles } from "./TeamRoles";
 
@@ -111,6 +114,20 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   gsInbox: (p) => <InboxPane {...p} />,
   gsServicesList: (p) => <ServicesList {...p} />,
   gsServicesCpv: (p) => <ServicesCpv {...p} />,
+  // no fresh key: ticking a row, opening a tender or watching it redraws only what changed (rows are keyed by tender)
+  searchRows: (p) => <SearchRows {...p} />,
+  searchCards: (p) => <SearchCards {...p} />,
+  searchPager: (p) => <SearchPager {...p} />,
+  searchDups: (p) => <SearchDups {...p} />,
+  // no fresh key: the header cells, the "tick all" box and the term chips stay while they are redrawn (a column being
+  // dragged is redrawn on each move; the line above the results keeps its sideways scroll)
+  searchWait: (p) => <SearchWait {...p} />,
+  tableHead: (p) => <TableHead {...p} />,
+  tableCols: (p) => <TableCols {...p} />,
+  resultsTotal: (p) => <ResultsTotal {...p} />,
+  hiddenHint: (p) => <HiddenHint {...p} />,
+  // no fresh key: a changed stage or a new fit score redraws only what changed, and the notes box keeps what was typed
+  tenderDetails: (p) => <TenderDetails {...p} />,
 };
 
 /** True if tooltips.js made this change (it moves a button's title into data-tip, names an icon-only button, and points

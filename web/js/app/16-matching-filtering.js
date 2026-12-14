@@ -665,6 +665,7 @@ function _filteredAndSortedRows() {
 function updateSortHeader() {
   const thead = $("resultsHead");
   if (!thead) return;
+  if (tableHeaderIsReact()) { drawTableHeader(); return; }
 
   const activeScope = getActiveTableScope();
   const ths = thead.querySelectorAll("th.th--sortable");

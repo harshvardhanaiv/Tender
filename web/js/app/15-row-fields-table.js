@@ -89,6 +89,9 @@ window.toggleMatchGroupCollapse = function (role) {
     _collapsedMatchGroups.add(role);
   }
   const isCollapsed = _collapsedMatchGroups.has(role);
+  // React draws the fold from the state; the old HTML is changed where it stands
+  const list = state.view === "card" ? $("resultsCards") : $("resultsBody");
+  if (list && list.dataset.react) { renderRows(); return; }
   document.querySelectorAll(`[data-match-group-chevron="${role}"]`).forEach((el) => {
     el.classList.toggle("collapsed", isCollapsed);
   });
@@ -287,81 +290,162 @@ window.TABLE_COLUMNS = TABLE_COLUMNS;
 
 let _lastRenderedTableScope = null;
 
+// ── The table header as data (Phase 3 step 8c) ─────────────────────────────────────────────────────────────────
+// One model for what renderTableHeader(), updateSortHeader(), updateFitColumnVisibility(), initTableColumnResizing() and
+// updateResultSelectionUI() each used to write into the header: labels, sort arrows, widths, the resize handles and the
+// "tick all" box's tip. React draws it whole (tableHead / tableCols); without React the header is built from
+// tableHeadHtml() when the columns change and those functions keep changing it in place, as before.
+const _colLive = {};    // widths of a column being dragged, by column key (saved when the mouse is let go)
+let _thWidths = {};     // header cells dragged since the columns were last built: the old header kept their width
+let _colDragKey = null; // the column whose handle is being dragged
+let _selectAllTip = null; // the "tick all" box's tip, from updateResultSelectionUI()
+
+function tableColumnKey(c, i) {
+  return (c.className || "").split(" ").find((x) => x.startsWith("col-")) || `col_${i}`;
+}
+
+// The label a sortable column shows before its arrow (updateSortHeader)
+function sortHeaderBase(colId, scope, label) {
+  return colId === "fit" ? t("th_ai_fit")
+    : colId === "value" ? (scope === "all" ? t("th_value") : "Contract Value")
+    : colId === "award_date" ? "Award Date"
+    : colId === "duration" ? "Contract Duration"
+    : colId === "title" ? t("th_title")
+    : colId === "supplier" ? "Awarded Supplier"
+    : colId === "authority" ? (scope === "all" ? t("th_authority") : "Buyer / Authority")
+    : colId === "published" ? t("th_published")
+    : label;
+}
+
+// fitOn: given only by updateFitColumnVisibility(), which draws the fit column from whether a company is chosen (while a
+// search is still loading the header is not otherwise redrawn)
+// labelScope: the scope the sort labels are worded for (the search box's, which can be ahead of the columns drawn)
+function tableHeaderModel(scope, fitOn, labelScope = scope) {
+  const cols = TABLE_COLUMNS[scope] || TABLE_COLUMNS.all;
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem("tf_column_widths") || "{}") || {}; } catch (_) { saved = {}; }
+  return {
+    cols: cols.map((c, i) => {
+      const key = tableColumnKey(c, i);
+      const label = c.labelKey ? t(c.labelKey) : c.label;
+      let text = String(label);
+      let sorted = false;
+      if (c.sortable) {
+        const clean = String(sortHeaderBase(c.id, labelScope, label)).replace(/\s*[↑↓↕]+\s*$/g, "").trim();
+        let arrow = " ↕";
+        if (c.id === "fit") {
+          const fitSorted = state.sort === "fit_deep_desc" || state.sort === "fit_deep_asc";
+          if (fitOn === undefined) {
+            sorted = fitSorted;
+            arrow = state.sort === "fit_deep_asc" ? " ↑" : fitSorted ? " ↓" : " ↕";
+            text = clean + arrow;
+          } else {
+            sorted = fitOn && fitSorted;
+            arrow = !fitOn ? " ↕" : state.sort === "fit_deep_desc" ? " ↓" : state.sort === "fit_deep_asc" ? " ↑" : " ↕";
+            text = `${t("th_ai_fit")}${arrow}`;
+          }
+        } else {
+          if (state.sort === `${c.id}_asc`) { sorted = true; arrow = " ↑"; }
+          else if (state.sort === `${c.id}_desc`) { sorted = true; arrow = " ↓"; }
+          text = clean + arrow;
+        }
+      }
+      const live = _colLive[key];
+      return {
+        id: c.id, cls: c.className, key, sortable: !!c.sortable, sorted, label: String(label), text,
+        colWidth: live ? `${live}px` : saved[key] ? `${saved[key]}px` : c.width,
+        thWidth: _thWidths[key] ? `${_thWidths[key]}px` : "",
+        thId: c.id === "fit" ? "thFit" : c.id === "value" ? "thValue" : c.sortable && c.id !== "select" ? `th_${c.id}` : "",
+        resizer: i < cols.length - 1, resizing: _colDragKey === key,
+        tip: c.id === "select" ? (_selectAllTip || "Tick every tender in this list (for Export)") : "",
+      };
+    }),
+  };
+}
+
+function tableColsHtml(m) {
+  return m.cols.map((c) => `<col class="${esc(c.cls)}" style="width: ${esc(c.colWidth)};">`).join("");
+}
+
+function tableHeadHtml(m) {
+  return "<tr>" + m.cols.map((c) => {
+    const cls = c.cls + (c.sortable ? " th--sortable" : "") + (c.sorted ? " th--sorted" : "");
+    const style = (c.sortable ? "cursor: pointer;" : "") + (c.thWidth ? ` width: ${c.thWidth};` : "");
+    const inner = c.id === "select"
+      ? `<input type="checkbox" id="chkSelectAllResults" title="${esc(c.tip)}" aria-label="Select all tenders in this list">`
+      : c.id === "watchlist" ? ""
+      : c.id === "fit" ? `<span class="fit-sort-label">${esc(c.text)}</span>`
+      : c.sortable ? `<span class="sort-label">${esc(c.text)}</span>`
+      : `<span>${esc(c.text)}</span>`;
+    return `<th class="${esc(cls)}" data-col="${esc(c.id)}"`
+      + (style ? ` style="${style.trim()}"` : "")
+      + (c.sortable ? ` title="${esc(`Click to sort by ${c.label}`)}"` : "")
+      + (c.thId ? ` id="${esc(c.thId)}"` : "")
+      + `>${inner}`
+      + (c.resizer ? `<div class="col-resizer${c.resizing ? " is-resizing" : ""}"></div>` : "")
+      + `</th>`;
+  }).join("") + "</tr>";
+}
+
+function tableHeaderIsReact() {
+  const thead = $("resultsHead");
+  return !!thead && thead.dataset.react === "tableHead";
+}
+
+// React draws the header whole from the model; false when React has not loaded (the caller changes the header in place).
+// With no scope: the columns drawn last, worded for the search box's scope (what updateSortHeader() did in place).
+function drawTableHeader(scope, fitOn) {
+  const thead = $("resultsHead");
+  const colgroup = $("resultsColgroup");
+  if (!thead || !colgroup || !window.TFDraw) return false;
+  const m = scope ? tableHeaderModel(scope, fitOn) : tableHeaderModel(_lastRenderedTableScope || "all", fitOn, getActiveTableScope());
+  if (!window.TFDraw("tableHead", thead, m)) return false;
+  window.TFDraw("tableCols", colgroup, m);
+  return true;
+}
+
 function renderTableHeader(activeScope) {
   const table = document.querySelector(".table");
   if (!table) return;
 
-  const cols = TABLE_COLUMNS[activeScope] || TABLE_COLUMNS.all;
   const colgroup = $("resultsColgroup") || table.querySelector("colgroup");
   const thead = $("resultsHead") || table.querySelector("thead");
 
   if (_lastRenderedTableScope !== activeScope) {
     _lastRenderedTableScope = activeScope;
+    _thWidths = {}; // new header cells: no dragged widths yet
 
-    if (colgroup) {
-      colgroup.innerHTML = "";
-      for (const c of cols) {
-        const colEl = document.createElement("col");
-        colEl.className = c.className;
-        colEl.style.width = c.width;
-        colgroup.appendChild(colEl);
-      }
-    }
-
-    if (thead) {
-      thead.innerHTML = "";
-      const tr = document.createElement("tr");
-
-      for (const c of cols) {
-        const th = document.createElement("th");
-        const label = c.labelKey ? t(c.labelKey) : c.label;
-        th.className = c.className;
-        th.setAttribute("data-col", c.id);
-        if (c.sortable) {
-          th.classList.add("th--sortable");
-          th.style.cursor = "pointer";
-          th.title = `Click to sort by ${label}`;
-        }
-        if (c.id === "select") {
-          th.innerHTML = `<input type="checkbox" id="chkSelectAllResults" title="Tick every tender in this list (for Export)" aria-label="Select all tenders in this list">`;
-          th.querySelector("input").addEventListener("change", (e) => selectAllResults(e.target.checked));
-        } else if (c.id === "watchlist") {
-          // Empty watchlist col header
-        } else if (c.id === "fit") {
-          th.id = "thFit";
-          th.innerHTML = `<span class="fit-sort-label">${esc(label)} ↕</span>`;
-        } else if (c.id === "value") {
-          th.id = "thValue";
-          th.innerHTML = `<span class="sort-label">${esc(String(label).replace(/\s*[↑↓↕]+\s*$/, ""))} ↕</span>`;
-        } else if (c.sortable) {
-          th.id = `th_${c.id}`;
-          th.innerHTML = `<span class="sort-label">${esc(label)} ↕</span>`;
-        } else {
-          const span = document.createElement("span");
-          span.textContent = label;
-          th.appendChild(span);
-        }
-
-        if (c.sortable) {
-          th.addEventListener("click", () => {
-            if (!state.rows || !state.rows.length) return;
-            handleTableColumnSort(c.id);
-          });
-        }
-
-        tr.appendChild(th);
-      }
-
-      thead.appendChild(tr);
+    if (!drawTableHeader(activeScope)) {
+      const m = tableHeaderModel(activeScope);
+      if (colgroup) colgroup.innerHTML = tableColsHtml(m);
+      if (thead) thead.innerHTML = tableHeadHtml(m);
     }
 
     if (typeof initTableColumnResizing === "function") {
       initTableColumnResizing();
     }
+  } else if (tableHeaderIsReact()) {
+    drawTableHeader(activeScope);
+    return;
   }
 
   updateSortHeader();
 }
+
+let _colJustDragged = false; // set by a drag of a column's handle (18-results-render.js) until its click has passed
+
+// The header's clicks, for React's header and the old one alike: sort, tick all. A click on a column's resize handle, or
+// the click that ends a drag of it, is not a sort (each used to sort the column as well).
+document.addEventListener("click", (e) => {
+  const th = e.target.closest && e.target.closest("#resultsHead th.th--sortable[data-col]");
+  if (!th) return;
+  if (_colJustDragged || e.target.closest(".col-resizer")) return;
+  if (!state.rows || !state.rows.length) return;
+  handleTableColumnSort(th.getAttribute("data-col"));
+});
+document.addEventListener("change", (e) => {
+  if (e.target && e.target.id === "chkSelectAllResults") selectAllResults(e.target.checked);
+});
 
 function handleTableColumnSort(colId) {
   const wrap = document.querySelector(".table-wrap");

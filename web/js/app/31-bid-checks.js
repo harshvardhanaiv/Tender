@@ -389,12 +389,7 @@ function applyKeptDeadline(row, dl) {
     state.pipeline[key].submission_deadline = dl.value;
     if (typeof renderPipelineBoard === "function") renderPipelineBoard();
   }
-  const hero = document.querySelector("#details .td-hero");
-  if (hero && window._detailRow && rowKey(window._detailRow) === key) {
-    const tmp = document.createElement("div");
-    tmp.innerHTML = detailsHeroHtml(window._detailRow);
-    if (tmp.firstElementChild) hero.replaceWith(tmp.firstElementChild);
-  }
+  if (window._detailRow && rowKey(window._detailRow) === key) refreshDetailsHero(window._detailRow);
   if ($("modalTitle")) $("modalTitle").textContent = $("modalTitle").textContent; // redraws the page header
 }
 function rememberDeadlineZone(row, proposal) {

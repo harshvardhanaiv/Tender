@@ -241,8 +241,13 @@ function getQuickFit(row) {
 }
 
 function fitBarHtml(fit, key) {
-  if (!fitActive()) return `<span class="fit-bar-empty" title="Select a profile to calculate fit score">—</span>`;
-  if (!fit) return `<span class="fit-bar-empty">—</span>`;
+  return fitBarViewHtml(fitBarModel(fit, key));
+}
+
+// The fit bar in the results table as data: { kind: "off" | "none" } or { kind: "bar", score, color, star, tip }
+function fitBarModel(fit, key) {
+  if (!fitActive()) return { kind: "off" };
+  if (!fit) return { kind: "none" };
 
   const score = fit.score || 0;
   const band = fit.band || fitBandFor(score);
@@ -263,12 +268,17 @@ function fitBarHtml(fit, key) {
   // so that change reads as "more data arrived," not as the score being unstable.
   const dataNote = isDeep ? "" : "\n\n(Based on the summary shown in this list — opening the tender re-checks this against its full description.)";
   const tip = `${labelPrefix}: ${score}/100\n${reasons ? '\nReasons:\n' + reasons : ''}${gaps ? '\nGaps:\n' + gaps : ''}${dataNote}`;
+  return { kind: "bar", score, color: colorClass, star, tip };
+}
 
+function fitBarViewHtml(m) {
+  if (m.kind === "off") return `<span class="fit-bar-empty" title="Select a profile to calculate fit score">—</span>`;
+  if (m.kind === "none") return `<span class="fit-bar-empty">—</span>`;
   return `
-    <div class="fit-bar-cell" title="${esc(tip)}">
-      <span class="fit-bar-score ${colorClass}-text" style="font-weight:700;">${star}${score}</span>
+    <div class="fit-bar-cell" title="${esc(m.tip)}">
+      <span class="fit-bar-score ${m.color}-text" style="font-weight:700;">${m.star}${m.score}</span>
       <div class="fit-bar-track">
-        <div class="fit-bar-fill ${colorClass}" style="width: ${score}%"></div>
+        <div class="fit-bar-fill ${m.color}" style="width: ${m.score}%"></div>
       </div>
     </div>
   `;
@@ -303,19 +313,30 @@ function fitDeepHtml(fit, key) {
 }
 
 function fitBadgeHtml(fit) {
-  if (!fit) return "";
-  const dot = fit.band === "strong" ? "🟢" : fit.band === "possible" ? "🟡" : "🔴";
+  return fitBadgeViewHtml(fitBadgeModel(fit));
+}
+
+// A fit badge as data: null, or { band, deep, score, tip }
+function fitBadgeModel(fit) {
+  if (!fit) return null;
   const label = fit.band === "strong" ? "Strong" : fit.band === "possible" ? "Possible" : "Weak";
-  const tierMark = fit.tier === "deep" ? "★" : "";
   const tip = [
     `${label} fit — ${fit.score}/100 (${fit.tier === "deep" ? "AI deep score" : "quick estimate"})`,
     ...(fit.reasons || []).map((r) => `+ ${r}`),
     ...(fit.gaps || []).map((g) => `– ${g}`),
   ].join("\n");
-  const tierClass = fit.tier === "deep" ? "fit-badge--deep" : "fit-badge--quick";
-  return `<span class="fit-badge fit-badge--${fit.band} ${tierClass}" title="${esc(tip)}">`
+  // as the text the old badge printed (a score saved without a band read "fit-badge--undefined")
+  return { band: String(fit.band), deep: fit.tier === "deep", score: String(fit.score), tip };
+}
+
+function fitBadgeViewHtml(m) {
+  if (!m) return "";
+  const dot = m.band === "strong" ? "🟢" : m.band === "possible" ? "🟡" : "🔴";
+  const tierMark = m.deep ? "★" : "";
+  const tierClass = m.deep ? "fit-badge--deep" : "fit-badge--quick";
+  return `<span class="fit-badge fit-badge--${m.band} ${tierClass}" title="${esc(m.tip)}">`
     + `<span class="fit-badge__dot">${dot}</span>`
-    + `<span class="fit-badge__score">${fit.score}${tierMark}</span></span>`;
+    + `<span class="fit-badge__score">${m.score}${tierMark}</span></span>`;
 }
 
 function fitActive() {

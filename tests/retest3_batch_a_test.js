@@ -28,7 +28,10 @@ test("T7: one date format in cards and the detail panel, and a time of day is ke
   assert.equal(ctx.f("2026-10-30 12:00"), "30 Oct 2026 12:00");
   assert.equal(ctx.f("Not stated"), "Not stated");
   assert.equal(ctx.f(""), "");
-  assert.ok(app.includes("esc(noticeDate(published))") && app.includes("esc(noticeDate(deadline))") && app.includes("esc(noticeDate(rawDeadline))"));
+  // the result card and the details panel keep the formatted date in their models and the views escape it (Phase 3 step 8)
+  assert.ok(app.includes("date: noticeDate(published)") && app.includes("date: noticeDate(deadline)")
+    && app.includes("${esc(b.date)}</span>") && app.includes("deadline: rawDeadline ? String(noticeDate(rawDeadline)")
+    && app.includes('<span class="detail-deadline-raw"> — ${esc(m.deadline)}</span>'));
 });
 
 test("GS7: a Growth Studio tab never shrinks below its label", () => {
@@ -100,7 +103,14 @@ test("B9: the radar sends its two widening filters and says what it shows", () =
 });
 
 test("T5: the weaker-matches link says whether they are in the count and how many", () => {
-  const f = cut("looseHintHtml");
+  // the link is a model and its view (Phase 3 step 8c); the old name still gives the HTML
+  const app = require("../frontend/joined-files.cjs").readJoined("app.js");
+  const src = ["esc", "looseHintModel", "looseHintViewHtml", "looseHintHtml"].map((n) => {
+    const m = app.match(new RegExp("function " + n + "\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n"));
+    assert.ok(m, n + " exists");
+    return m[0];
+  }).join("\n");
+  const f = new Function(src + "; return looseHintHtml;")();
   assert.equal(f(0, false), "");
   const words = (n, on) => f(n, on).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   assert.match(words(12, false), /12 weaker matches not counted Show them/);
@@ -108,7 +118,7 @@ test("T5: the weaker-matches link says whether they are in the count and how man
   assert.match(words(1, false), /1 weaker match not counted Show it/);
   assert.match(f(1500, true), /1,500 weaker matches/);
   assert.ok(f(3, false).includes('data-toggle-loose="1"'), "the click handler still finds it");
-  assert.ok(require("../frontend/joined-files.cjs").readJoined("app.js").includes("looseHint = looseHintHtml(loose, wasShowing)"));
+  assert.ok(require("../frontend/joined-files.cjs").readJoined("app.js").includes("looseHint = looseHintModel(loose, wasShowing)"));
 });
 
 //__MORE__

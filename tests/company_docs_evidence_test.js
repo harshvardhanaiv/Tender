@@ -49,5 +49,5 @@ assert.match(fb, /return fallback;/);
 
 // A reload says "Loading your companies…" until they are read, never the first-run Welcome form
 assert.match(app, /!hasQuery && !state\.profilesLoaded/);
-assert.match(app, /showCreateBtn = !loading && !hasQuery && state\.profilesLoaded/);
+assert.match(app, /form = !loading && !hasQuery && !!state\.profilesLoaded/);
 console.log("company_docs_evidence_test: ok");

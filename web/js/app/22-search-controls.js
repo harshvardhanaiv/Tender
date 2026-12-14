@@ -34,8 +34,8 @@ function openExpandModal() {
   const dest = $("expandDetails");
   const modal = $("expandModal");
   if (!src || !dest || !modal) return;
-  // Clone the rendered details (including fit panel) into the modal.
-  dest.innerHTML = src.innerHTML;
+  // The modal shows the rendered details (including fit panel).
+  copyDetailsToExpand();
   syncExpandActionButtons();
   modal.classList.remove("hidden");
   document.body.classList.add("modal-open");

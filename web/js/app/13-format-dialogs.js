@@ -177,6 +177,15 @@ function formatDeadline(row) {
 }
 
 function formatDaysLeft(row) {
+  return daysLeftHtml(daysLeftModel(row));
+}
+
+// The days-left badge as data: { cls, title, text } (drawn by daysLeftHtml here and by React's DaysBadge)
+function daysLeftHtml(m) {
+  return `<span class="days-badge ${m.cls}" title="${esc(m.title)}">${esc(m.text)}</span>`;
+}
+
+function daysLeftModel(row) {
   let days = row.days_until_deadline;
   let urgency = row.deadline_urgency || "unknown";
   const deadline = row.submission_deadline || "";
@@ -224,17 +233,18 @@ function formatDaysLeft(row) {
     // A framework or agreement that is still active has no closing date by nature: say so instead of "No deadline" (re-test 4)
     const isOpenFramework = /framework|dynamic purchasing|agreement/i.test(`${row.title || ""} ${row.notice_type || ""} ${row.procedure || ""}`)
       && /^(active|open)$/i.test(String(row.status || "").trim());
-    return `<span class="days-badge days-badge--unknown" title="${esc((deadline || "No deadline stated") + pubText)}">${isOpenFramework ? "Open framework, no deadline published" : (/^(closed|expired|awarded|complete[d]?|cancelled)$/i.test(String(row.status || "").trim()) ? "Closed" : "No deadline")}</span>`;
+    return { cls: "days-badge--unknown", title: (deadline || "No deadline stated") + pubText,
+      text: isOpenFramework ? "Open framework, no deadline published" : (/^(closed|expired|awarded|complete[d]?|cancelled)$/i.test(String(row.status || "").trim()) ? "Closed" : "No deadline") };
   }
   if (urgency === "past") {
-    return `<span class="days-badge days-badge--past" title="Deadline: ${esc(deadline)}">Closed</span>`;
+    return { cls: "days-badge--past", title: `Deadline: ${deadline}`, text: "Closed" };
   }
 
   const label = days === 0 ? "Today" : days === 1 ? "1 day" : `${days} days`;
   const cls = urgency === "critical" ? "days-badge--critical"
     : urgency === "soon" ? "days-badge--soon"
       : "days-badge--normal";
-  return `<span class="days-badge ${cls}" title="Deadline: ${esc(deadline)}">${esc(label)}</span>`;
+  return { cls, title: `Deadline: ${deadline}`, text: label };
 }
 
 // A calendar date built from year / month / day, or null when the combination does not exist. `new Date(2026, 24, 3)`
@@ -299,8 +309,17 @@ function isDeadlinePassed(row) {
 }
 
 function getDeadlinePassedBannerHtml(row) {
-  if (!isDeadlinePassed(row)) return "";
-  const dlStr = row?.submission_deadline || row?.deadline_date || row?.deadline || "Closed";
+  const m = deadlineBannerModel(row);
+  return m ? deadlineBannerViewHtml(m) : "";
+}
+
+// Drawn by deadlineBannerViewHtml() and by React (TenderDetails.tsx)
+function deadlineBannerModel(row) {
+  if (!isDeadlinePassed(row)) return null;
+  return { date: String(row?.submission_deadline || row?.deadline_date || row?.deadline || "Closed") };
+}
+
+function deadlineBannerViewHtml(m) {
   return `
     <div class="deadline-passed-banner" style="background: #fef2f2; border: 1px solid #fecaca; border-left: 4px solid #ef4444; color: #991b1b; padding: 10px 12px; border-radius: 8px; margin-bottom: 14px; box-shadow: 0 2px 6px rgba(239,68,68,0.06);">
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 4px;">
@@ -311,7 +330,7 @@ function getDeadlinePassedBannerHtml(row) {
         <span style="background: #ef4444; color: #fff; font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 12px; text-transform: uppercase; letter-spacing: 0.3px; white-space: nowrap;">Closed</span>
       </div>
       <div style="font-size: 11.5px; color: #7f1d1d; line-height: 1.4;">
-        Official Deadline: <strong>${esc(dlStr)}</strong>. Submissions may no longer be accepted.
+        Official Deadline: <strong>${esc(m.date)}</strong>. Submissions may no longer be accepted.
       </div>
     </div>
   `;

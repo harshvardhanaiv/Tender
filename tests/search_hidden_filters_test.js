@@ -91,7 +91,8 @@ test("a value range keeps notices with no stated value unless the box is unticke
   const app = require("../frontend/joined-files.cjs").readJoined("app.js");
   assert.match(app, /valueIncludeUnstated: true/, "ticked to begin with");
   assert.match(app, /if \(n === -1\) return state\.valueIncludeUnstated !== false;/);
-  assert.match(app, /bits\.push\(valueUnstatedBadgeHtml\(\)\)/);
+  assert.match(app, /bits\.push\(\{ kind: "valueUnstated" \}\)/);
+  assert.match(app, /case "valueUnstated": return valueUnstatedBadgeHtml\(\);/);
   assert.match(app, /state\.valueIncludeUnstated = true;/, "clear all ticks it again");
   const html = require("fs").readFileSync(require("path").join(__dirname, "..", "web", "index.html"), "utf8");
   assert.match(html, /id="rmValueUnstated" checked/);

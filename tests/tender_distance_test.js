@@ -67,7 +67,9 @@ test("the search screen filters, labels, relaxes and clears by distance", () => 
   assert.match(app, /filters\.push\(\{ key: "distance", off: \{ distanceMiles: 0 \} \}\)/);
   assert.match(app, /keys\.includes\("distance"\)\) resetDistanceFilter\(\)/);
   assert.strictEqual((app.match(/resetDistanceFilter\(\);/g) || []).length >= 2, true, "clear all resets it");
-  assert.match(app, /querySelector\("\.col-title"\)\?\.insertAdjacentHTML\("beforeend", distanceBadgeHtml\(row\)\)/);
+  // the row model carries the badge and the title cell draws it (Phase 3 step 8)
+  assert.match(app, /distance: row\._distance \? distanceBadgeModel\(row\) : null/);
+  assert.match(app, /\+ distanceBadgeViewHtml\(m\.distance\)/);
   const html = read("index.html");
   for (const id of ["chipDistance", "popDistance", "rmDistanceFrom", "rmDistanceMiles", "rmDistanceStatus"]) assert.ok(html.includes(`id="${id}"`), id);
   assert.ok(html.indexOf("/tender-distance.js") < html.indexOf("/app.js?"), "loaded before app.js");
