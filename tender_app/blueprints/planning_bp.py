@@ -109,7 +109,8 @@ def _with_breakdown(row: dict[str, Any]) -> dict[str, Any]:
 # The pattern is written once with \y (Postgres word boundary) so the database can sort and filter on the same rule
 # the display applies; Python reads \y as \b.
 _CONSULTATION_PATTERN = (
-    r"(screening|scoping)\s+(opinion|request|direction)|\y(eia|environmental impact assessment)\s+(screening|scoping)"
+    # "screen" as well as "screening": "EIA screen opinion" scored 63 uncapped (live test 2026-12-14)
+    r"(screen(ing)?|scoping)\s+(opinion|request|direction)|\y(eia|environmental impact assessment)\)?\s*[-:]?\s*(screen(ing)?|scoping)\y"
     r"|scoping\s+(for|of)\s+pre[- ]?app|habitats?\s+regulations?(\s+assessment)?|regulation\s+(63|68)\y"
     r"|\yhra\y\s+(consultation|screening)"
     # a neighbouring authority asking this council for its view ("Consultation from Central Bedfordshire Council on application ...")

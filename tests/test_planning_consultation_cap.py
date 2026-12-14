@@ -68,6 +68,22 @@ def test_courtesy_and_adjoining_authority_consultations_match_the_rule():
         assert not rx.search(d), d
 
 
+def test_an_eia_screen_opinion_is_capped_like_a_screening_opinion():
+    """Live test 2026-12-14: "EIA screen opinion" scored 63 because the rule only knew "screening"."""
+    from tender_app.blueprints.planning_bp import _CONSULTATION_RE as rx
+    from tender_app.growth_studio import is_screening_opinion
+    r = _mark_consultation(row(description="EIA screen opinion", lead_score=63))
+    assert r["lead_score"] == 25 and r["is_consultation"] is True and r["app_state"] == "Consultation"
+    for d in ("EIA Screen Opinion for a solar farm", "Screen opinion request - battery storage", "EIA screen",
+              "Environmental Impact Assessment (EIA) - Screening", "EIA: Scoping", "Request for an EIA screening opinion"):
+        assert rx.search(d), d
+        assert is_screening_opinion(d), d
+    for d in ("Installation of privacy screen to balcony", "Erection of acoustic screen fence", "Screening of bin store",
+              "Media screen installation request", "Outline application for 300 homes"):
+        assert not rx.search(d), d
+        assert not is_screening_opinion(d), d
+
+
 # Draws a lead's detail with planning.js itself (in Node) and prints the HTML. Both the old HTML view and the React view
 # draw from detailModel, so the label in its output is what the page shows.
 DRAW_DETAIL = r"""
