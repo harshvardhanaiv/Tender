@@ -74,8 +74,10 @@
     return (rows || []).map((r) => ({ label: String(r.label == null ? "" : r.label), cpv: String(r.cpv == null ? "" : r.cpv), awards: Number(r.awards).toLocaleString() }));
   }
 
-  function cpvHtml(rows) {
+  // Live test 14 Dec: "No CPV description matches" showed for 3-5 s while the search was still running.
+  function cpvHtml(rows, searching) {
     if (!rows) return "";
+    if (searching) return '<div class="gs-hint">Searching the contracts data…</div>';
     return rows.length
       ? '<div class="gs-svc__ghead">From the contracts data (any CPV branch)</div>' + rows.map((r) =>
         `<div class="gs-svc__row"><span>${esc(r.label)} <em class="gs-svc__tag">CPV ${esc(r.cpv)} · ${r.awards} awards</em></span><button type="button" class="gs-btn gs-btn--ghost gs-btn--sm" data-addcpv="${esc(r.cpv)}" data-name="${esc(r.label)}">Add</button></div>`).join("")
@@ -87,7 +89,7 @@
     const $ = (id) => document.getElementById(id);
     const btn = $("gsServicesBtn"), pop = $("gsServicesPop");
     if (!btn || !pop) return null;
-    const st = { services: [], query: "", cpv: [], loaded: false };
+    const st = { services: [], query: "", cpv: [], cpvFor: "", loaded: false };
 
     const items = () => catalogue(ctx.options().presets, st.services);
     const max = () => ctx.options().max_services || 12;
@@ -98,7 +100,9 @@
       $("gsServicesText").textContent = customActive && !ids.length ? "Custom category" : summary(ids, items());
       btn.classList.toggle("is-set", ids.length > 0 || customActive);
       paint("gsServicesList", $("gsServicesList"), { groups: listModel(ids, items(), st.query) }, (v) => listHtml(v.groups));
-      paint("gsServicesCpv", $("gsServicesCpv"), { rows: cpvModel(st.query, st.cpv) }, (v) => cpvHtml(v.rows));
+      // the rows belong to the words typed only once their answer is back; until then it is still searching
+      const searching = st.query.trim().length >= 3 && st.cpvFor !== st.query.trim();
+      paint("gsServicesCpv", $("gsServicesCpv"), { rows: cpvModel(st.query, st.cpv), searching }, (v) => cpvHtml(v.rows, v.searching));
       $("gsServicesCount").textContent = ids.length ? `${ids.length} of ${max()} selected` : "";
     }
 
@@ -117,9 +121,12 @@
     function searchCpv() {
       clearTimeout(searchTimer);
       const q = st.query.trim();
-      if (q.length < 3) { st.cpv = []; render(); return; }
+      if (q.length < 3) { st.cpv = []; st.cpvFor = ""; render(); return; }
       searchTimer = setTimeout(async () => {
-        try { const r = await ctx.api("GET", "/api/growth/services/search?q=" + encodeURIComponent(q)); st.cpv = r.results || []; } catch (e) { st.cpv = []; }
+        let rows = [];
+        try { const r = await ctx.api("GET", "/api/growth/services/search?q=" + encodeURIComponent(q)); rows = r.results || []; } catch (e) { rows = []; }
+        if (st.query.trim() !== q) return;   // an earlier search answering late: the newer one draws
+        st.cpv = rows; st.cpvFor = q;
         render();
       }, 300);
     }
