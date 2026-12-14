@@ -1,7 +1,13 @@
 /** A server time ("2026-12-10 09:30:00", stored in UTC when it has no zone) as a local date and time */
+export function serverDate(t: unknown): Date {
+  if (t instanceof Date || typeof t === "number") return new Date(t);
+  const s = String(t ?? "").trim().replace(" ", "T");
+  return new Date(/^\d{4}-\d{2}-\d{2}T/.test(s) && !/([zZ]|[+-]\d\d:?\d\d)$/.test(s) ? s + "Z" : s);
+}
+
 export function formatWhen(t: unknown): string {
   const s = String(t ?? "");
-  const d = new Date(s.replace(" ", "T") + (/[zZ+]/.test(s.slice(10)) ? "" : "Z"));
+  const d = serverDate(s);
   if (isNaN(d.getTime())) return s;
   return d.toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }

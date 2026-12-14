@@ -1,4 +1,11 @@
 // History Modal UI & operations
+// Live test 14 Dec: the server sends saved times in UTC without a zone ("2026-12-14T10:30:00"), which the browser read as
+// local time, so History showed UTC while Billing showed local time. A time with no zone is UTC.
+function serverDate(v) {
+  if (v instanceof Date || typeof v === "number") return new Date(v);
+  const s = String(v || "").trim().replace(" ", "T");
+  return new Date(/^\d{4}-\d{2}-\d{2}T/.test(s) && !/([zZ]|[+-]\d\d:?\d\d)$/.test(s) ? s + "Z" : s);
+}
 function openHistoryModal() {
   if ($("historySearchInput")) $("historySearchInput").value = "";
   $("historyModal").classList.remove("hidden");
@@ -297,13 +304,13 @@ function renderHistoryList() {
 function historyListHtml(list) {
   // Day, then tender, then one row per kind of output (latest run first), so related outputs stay together
   const TYPE_ROW = { proposal: ["Proposal", "Bid proposal draft"], analysis: ["Analysis", "Tender analysis"], summary: ["Summary", "Tender summary"], deep: ["Deep", "Deep analysis"] };
-  const dayStart = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime(); };
+  const dayStart = (d) => { const x = serverDate(d); x.setHours(0, 0, 0, 0); return x.getTime(); };
   const todayMs = dayStart(new Date(list.now));
   const dayLabel = (iso) => {
     const diff = Math.round((todayMs - dayStart(iso)) / 86400000);
     if (diff === 0) return "Today";
     if (diff === 1) return "Yesterday";
-    return new Date(iso).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: diff > 300 ? "numeric" : undefined });
+    return serverDate(iso).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: diff > 300 ? "numeric" : undefined });
   };
   const titleKey = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const days = new Map();
@@ -319,7 +326,7 @@ function historyListHtml(list) {
     tender.rows.push(group);
   });
 
-  const timeOf = (iso) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const timeOf = (iso) => serverDate(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   let html = "";
   days.forEach(day => {
     html += `<div class="hs-day"><div class="hs-day__label">${esc(day.label)}</div>`;
@@ -337,7 +344,7 @@ function historyListHtml(list) {
           <div class="hs-row__main">
             <div class="hs-row__title">${esc(label)}${item.company ? ` <span class="hs-row__company" title="Made for this company">· ${esc(item.company)}</span>` : ""}${item.doc_count ? ` <span class="hs-row__docs" title="Documents this run read">📄 ${item.doc_count} document${item.doc_count === 1 ? "" : "s"}</span>` : ""}</div>
             <div class="hs-row__time">${esc(timeOf(item.created_at))}${earlier.length ? ` <button type="button" class="history-card__runs" data-runs-toggle="${item.id}" aria-expanded="false">${group.runs.length} runs</button>` : ""}</div>
-            ${earlier.length ? `<div class="history-card__earlier hidden" data-runs-for="${item.id}">${earlier.map(r => `<div class="history-card__earlier-row"><span>${esc(new Date(r.created_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</span> <button type="button" class="btn-history-view" data-id="${r.id}">Open</button></div>`).join("")}</div>` : ""}
+            ${earlier.length ? `<div class="history-card__earlier hidden" data-runs-for="${item.id}">${earlier.map(r => `<div class="history-card__earlier-row"><span>${esc(serverDate(r.created_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}</span> <button type="button" class="btn-history-view" data-id="${r.id}">Open</button></div>`).join("")}</div>` : ""}
           </div>
           <div class="hs-row__act">
             <button type="button" class="btn-history-view" data-id="${item.id}">Open</button>
@@ -396,7 +403,7 @@ async function downloadHistoryItem(id, title, type) {
       }).join("");
       return `${pad}${v}\n`;
     };
-    const body = `# ${title}\n\n_${type || "history"} · ${new Date(data.analysis.created_at || Date.now()).toLocaleString("en-GB")}_\n\n${toMd(data.analysis.analysis_json, 0)}`;
+    const body = `# ${title}\n\n_${type || "history"} · ${serverDate(data.analysis.created_at || Date.now()).toLocaleString("en-GB")}_\n\n${toMd(data.analysis.analysis_json, 0)}`;
     const blob = new Blob([body], { type: "text/markdown" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");

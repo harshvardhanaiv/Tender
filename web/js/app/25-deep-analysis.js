@@ -86,7 +86,7 @@ let _deepRow = null;
 function showDeepResult(data, row, refresh, savedAt) {
   _deepData = data;
   _deepRow = row;
-  const when = savedAt ? new Date(String(savedAt).replace(" ", "T")) : null;
+  const when = savedAt ? (typeof serverDate === "function" ? serverDate(savedAt) : new Date(String(savedAt).replace(" ", "T"))) : null;
   const savedNote = when && !isNaN(when.getTime())
     ? `<div class="notice notice--info" style="margin:0 0 10px;padding:8px 12px;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px">Saved deep analysis from ${esc(when.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }))}, kept in History. Use Refresh to crawl the tender again.</div>`
     : "";
