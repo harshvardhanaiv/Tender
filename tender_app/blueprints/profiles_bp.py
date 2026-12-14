@@ -2089,6 +2089,110 @@ def _missing_file_response():
     return jsonify({"error": "File not found on disk", "message": message}), 404
 
 
+# ---- Issue and expiry dates of a document (14 Dec: the Dates dialog posted to routes that did not exist, so saving and
+# "Auto-Detect from File" both failed with a 405 page) ------------------------------------------------------------------
+
+_ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _doc_dates_from_body() -> tuple[str, str, str]:
+    """(issue_date, expiry_date, error) from the JSON body: each a YYYY-MM-DD day or empty."""
+    body = request.get_json(silent=True) or {}
+    out = []
+    for key in ("issue_date", "expiry_date"):
+        v = str(body.get(key) or "").strip()
+        if v:
+            try:
+                from datetime import date as _date
+                if not _ISO_DAY.match(v):
+                    raise ValueError
+                _date.fromisoformat(v)
+            except ValueError:
+                return "", "", f"{key.replace('_', ' ').capitalize()} must be a date (YYYY-MM-DD)."
+        out.append(v)
+    if out[0] and out[1] and out[1] < out[0]:
+        return "", "", "The expiry date is before the issue date."
+    return out[0], out[1], ""
+
+
+def _doc_row(table: str, doc_id: int, username: str, profile_id: int | None):
+    """(conn, cursor, file_path) for the user's own document, or (None, None, None)."""
+    conn = _get_db()
+    cur = conn.cursor()
+    if table == "company_profile_documents":
+        cur.execute("SELECT file_path FROM company_profile_documents WHERE id = %s AND profile_id = %s AND username = %s",
+                    (doc_id, profile_id, username))
+    else:
+        cur.execute("SELECT file_path FROM user_documents WHERE id = %s AND username = %s", (doc_id, username))
+    row = cur.fetchone()
+    if not row:
+        cur.close()
+        conn.close()
+        return None, None, None
+    return conn, cur, row[0]
+
+
+def _save_doc_dates(table: str, doc_id: int, profile_id: int | None = None):
+    username = session.get("username", "admin")
+    issue_date, expiry_date, err = _doc_dates_from_body()
+    if err:
+        return jsonify({"ok": False, "error": err}), 400
+    try:
+        conn, cur, _path = _doc_row(table, doc_id, username, profile_id)
+        if conn is None:
+            return jsonify({"ok": False, "error": "Document not found or access denied"}), 404
+        try:
+            cur.execute(f"UPDATE {table} SET issue_date = %s, expiry_date = %s WHERE id = %s AND username = %s",
+                        (issue_date, expiry_date, doc_id, username))
+            conn.commit()
+        finally:
+            cur.close()
+            conn.close()
+        return jsonify({"ok": True, "issue_date": issue_date, "expiry_date": expiry_date})
+    except Exception as e:  # noqa: BLE001
+        print("Failed to save document dates:", e)
+        return jsonify({"ok": False, "error": "Could not save the dates."}), 500
+
+
+def _auto_doc_dates(table: str, doc_id: int, profile_id: int | None = None):
+    """The dates read from the stored file. Nothing is saved: the dialog shows them and the user saves."""
+    username = session.get("username", "admin")
+    try:
+        conn, cur, file_path = _doc_row(table, doc_id, username, profile_id)
+        if conn is None:
+            return jsonify({"ok": False, "error": "Document not found or access denied"}), 404
+        cur.close()
+        conn.close()
+        if not file_path or not os.path.exists(file_path):
+            return jsonify({"ok": False, "error": "The file is no longer on the server. Upload it again."}), 404
+        from tender_app.doc_date_extractor import auto_extract_document_dates
+        issue_date, expiry_date = auto_extract_document_dates(file_path)
+        return jsonify({"ok": True, "issue_date": issue_date or "", "expiry_date": expiry_date or ""})
+    except Exception as e:  # noqa: BLE001
+        print("Auto-date extraction failed:", e)
+        return jsonify({"ok": False, "error": "Could not read dates from this file."}), 500
+
+
+@profiles_bp.post("/api/company-profiles/<int:profile_id>/documents/<int:doc_id>/dates")
+def api_profile_document_dates(profile_id: int, doc_id: int):
+    return _save_doc_dates("company_profile_documents", doc_id, profile_id)
+
+
+@profiles_bp.post("/api/company-profiles/<int:profile_id>/documents/<int:doc_id>/auto-dates")
+def api_profile_document_auto_dates(profile_id: int, doc_id: int):
+    return _auto_doc_dates("company_profile_documents", doc_id, profile_id)
+
+
+@profiles_bp.post("/api/user-documents/<int:doc_id>/dates")
+def api_user_document_dates(doc_id: int):
+    return _save_doc_dates("user_documents", doc_id)
+
+
+@profiles_bp.post("/api/user-documents/<int:doc_id>/auto-dates")
+def api_user_document_auto_dates(doc_id: int):
+    return _auto_doc_dates("user_documents", doc_id)
+
+
 @profiles_bp.get("/api/company-profiles/<int:profile_id>/documents/<int:doc_id>/download")
 def api_download_profile_document(profile_id: int, doc_id: int):
     username = session.get("username", "admin")

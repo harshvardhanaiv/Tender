@@ -32,7 +32,8 @@ function _fetchShared(url, opts) {
   if (typeof url !== "string" || !url.startsWith("/api/")) return originalFetch(url, opts);
   const method = String((opts && opts.method) || "GET").toUpperCase();
   if (method !== "GET") { _sharedGets.clear(); return originalFetch(url, opts); }
-  if (!_SHARED_GET_PATHS.includes(url.split("?")[0]) || (opts && opts.signal)) return originalFetch(url, opts);
+  // cache: "no-store" asks for a fresh answer (the credit badge after a refund, 14 Dec)
+  if (!_SHARED_GET_PATHS.includes(url.split("?")[0]) || (opts && (opts.signal || opts.cache === "no-store"))) return originalFetch(url, opts);
   const hit = _sharedGets.get(url);
   if (hit && Date.now() - hit.at < _SHARED_GET_TTL_MS) return hit.promise.then((r) => r.clone());
   const promise = originalFetch(url, opts);

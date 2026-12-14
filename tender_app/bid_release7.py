@@ -202,6 +202,33 @@ _CERT_NEG = re.compile(r"\b(not held|not hold|do not hold|does not hold|no (?:cu
                        r"must hold|required|require[sd]?|if you|partner|equivalent)\b|\[CONFIRM|\[NEEDS INPUT", re.I)
 
 
+_CERT_DOC = re.compile(r"this is to certify|certificate (?:no\b|no\.|number|of registration|of approval)|registration certificate|"
+                       r"certification valid (?:until|to)|date of (?:initial |original )?certification|"
+                       r"(?:re-?)?certification (?:audit|date)", re.I)
+_DOC_SPLIT = re.compile(r"\n=== [^\n]*===\n")
+
+
+def certificate_on_file(cert: str, evidence: str, reach: int = 1200) -> bool:
+    """True when one of the company's documents is the certificate for `cert`: the standard is named on a line that is
+    not about a policy or an aim ("working towards"), with a certificate's own wording (certificate number, "this is to
+    certify", validity dates) within `reach` characters in the same document."""
+    if not cert or not evidence:
+        return False
+    name = re.compile(re.escape(cert).replace(r"\ ", r"\s?"), re.I)
+    for doc in _DOC_SPLIT.split(evidence):
+        if not _CERT_DOC.search(doc):
+            continue
+        for m in name.finditer(doc):
+            start = doc.rfind("\n", 0, m.start()) + 1
+            end = doc.find("\n", m.end())
+            line = doc[start:end if end >= 0 else len(doc)]
+            if re.search(r"polic(?:y|ies)|working towards|will obtain|aim to|plan to|not (?:yet )?(?:held|certified)", line, re.I):
+                continue
+            if _CERT_DOC.search(doc[max(0, m.start() - reach):m.end() + reach]):
+                return True
+    return False
+
+
 def confirm_certifications(text: str, evidence: str) -> tuple[str, int]:
     """A sentence that says the bidder holds a certification is marked [CONFIRM] unless the company's own records
     contain a certificate for it. A policy PDF is not a certificate (NHS Wales and Oldham stated ISO 27001 plainly)."""
@@ -222,6 +249,10 @@ def confirm_certifications(text: str, evidence: str) -> tuple[str, int]:
         ev = re.escape(cert).replace(r"\ ", r"\s?")
         # The proof must sit in the same sentence as the certificate's name, not anywhere within a few lines.
         if re.search(rf"{ev}[^.\n]{{0,80}}{_CERT_PROOF}|{_CERT_PROOF}[^.\n]{{0,80}}{ev}", evidence or "", re.I | re.S):
+            return s
+        # ...or the certificate itself is on file: a certificate lays its number, dates and standard out on separate lines
+        # (14 Dec: AIVHUB's ISO 9001 PDF was called "only a policy or nothing on file").
+        if certificate_on_file(cert, evidence):
             return s
         count += 1
         tag = f" [CONFIRM: {cert} - only a policy or nothing is on file, not a certificate; check you hold it]"
