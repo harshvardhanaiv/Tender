@@ -464,7 +464,16 @@ function renderSummary(s, row) {
   // 8 Dec UI refresh: the same layout as Clarifications. The key facts and the overview first, then the detail.
   let html = getDeadlinePassedBannerHtml(row);
   const kd = s.key_deadlines || {};
-  const kv = (k, v) => `<div class="ws-kv"><div class="ws-kv__k">${k}</div><div class="ws-kv__v">${esc(v || "—")}</div></div>`;
+  // Live test 14 Dec: a tender reopened from History has no deadline on its row, so the page header said "No deadline
+  // stated" under a Summary showing 15 January 2027. The Summary's date fills a row that has none, and the header redraws.
+  const blankDate = v => /^[-–—.\s]*$|^(unknown|not stated|not specified|n\/a|none)/i.test(String(v == null ? "" : v).trim());
+  if (row && !blankDate(kd.submission) && blankDate(row.submission_deadline)) {
+    row.submission_deadline = String(kd.submission).trim();
+    row.deadline_source = "summary";
+    delete row.form_deadline;
+    setTimeout(() => { const t = $("modalTitle"); if (t) t.textContent = t.textContent; }, 0);  // the header listens to the title
+  }
+  const kv =(k, v) => `<div class="ws-kv"><div class="ws-kv__k">${k}</div><div class="ws-kv__v">${esc(v || "—")}</div></div>`;
   html += `<div class="ws-overview">
     <div class="ws-overview__grid">
       ${kv("Tender deadline", readableDeadline(kd.submission || (row && row.submission_deadline) || ""))}
