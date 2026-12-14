@@ -245,5 +245,6 @@ function clearUserBrowserData() {
     doomed.forEach((k) => localStorage.removeItem(k));
   } catch (e) { /* storage blocked: nothing to clear */ }
   try { if (typeof SearchCache !== "undefined") SearchCache.clear(); } catch (e) { /* best effort */ }
+  try { sessionStorage.removeItem(storageKey("visit_company")); } catch (e) { /* storage blocked */ }
 }
 

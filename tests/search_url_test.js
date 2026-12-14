@@ -56,7 +56,7 @@ test("the link carries counties, date, value, distance and company, and they com
   // the saved tab and counties are read after the link once the account is known: the link must still win
   const prefs = app.slice(app.indexOf("function loadPrefs("), app.indexOf("function loadPrefs(") + 6000);
   assert.ok(prefs.includes("state.statusFilter = SearchUrl.fromSearch(location.search).mode"), "a shared tab wins over the saved one");
-  assert.ok(prefs.includes("if (!state.profileChosenThisVisit) state.activeProfileId"), "a linked company is not replaced by the saved one");
+  assert.ok(/if \(!state\.profileChosenThisVisit\) \{\s*const kept = visitCompanyGet\(\);[\s\S]{0,200}else state\.activeProfileId = lsGet\(LS_PROFILE/.test(prefs), "a linked company is not replaced by the saved one");
 });
 console.log(`\n${passed} of ${passed + failed} passed`);
 process.exit(failed ? 1 : 0);

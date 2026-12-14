@@ -37,6 +37,17 @@ function lsGet(key, fallback) {
   }
 }
 
+// The company picked in the search bar during this visit (this tab, until sign-out), so a reload keeps it.
+function visitCompanyGet() {
+  try { return String(sessionStorage.getItem(storageKey("visit_company")) || ""); } catch { return ""; }
+}
+function visitCompanySet(id) {
+  try {
+    if (id) sessionStorage.setItem(storageKey("visit_company"), String(id));
+    else sessionStorage.removeItem(storageKey("visit_company"));
+  } catch { /* storage blocked: the visit starts with the default again */ }
+}
+
 function lsSet(key, value) {
   try {
     localStorage.setItem(storageKey(key), JSON.stringify(value));
@@ -149,8 +160,14 @@ function loadPrefs() {
   } else {
     state.view = v === "card" ? "card" : "table";
   }
-  // a company already picked on this visit (or by a shared link, re-test C3) is not replaced by the saved one
-  if (!state.profileChosenThisVisit) state.activeProfileId = lsGet(LS_PROFILE, "") || "";
+  // a company already picked on this visit (or by a shared link, re-test C3) is not replaced by the saved one.
+  // 14 Dec live test: a reload is the same visit, so the company picked in the search bar of this tab comes back
+  // (it used to fall back to the default). A new tab or a new sign-in still starts with the default.
+  if (!state.profileChosenThisVisit) {
+    const kept = visitCompanyGet();
+    if (kept) { state.profileChosenThisVisit = true; state.activeProfileId = kept; }
+    else state.activeProfileId = lsGet(LS_PROFILE, "") || "";
+  }
 
   const cachedBalance = lsGet("tf_credit_balance", null);
   if (cachedBalance != null) {

@@ -165,6 +165,16 @@ test("changing the search company updates the page and the shared store", async 
     assert.equal(after.store, other, "the React store follows the app");
     assert.equal(after.storeName, after.pill, "store and company pill name the same company");
   }
+  // a reload is the same visit: the company picked in the search bar stays (14 Dec live test: it went back to the default)
+  await page.reload();
+  await page.waitForFunction(() => window.state && state.profilesLoaded && state.username, null, { timeout: 15000 });
+  await page.waitForTimeout(1500);
+  const reloaded = await page.evaluate(() => ({
+    published: window.tfCompany && window.tfCompany.activeId,
+    picker: document.getElementById("fitProfileSelect")?.value,
+  }));
+  assert.equal(reloaded.published, other, "the picked company is still the active one after a reload");
+  assert.equal(reloaded.picker, other, "and the company picker shows it");
   if (start) await pick(start); // leave the test user as it was
   await page.waitForTimeout(500);
   noNewErrors(from, "changing the company");

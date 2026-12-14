@@ -64,7 +64,8 @@ let _lastAppliedRegionPortalIds;
 var _lastPortalAllowKey = "\u0000";
 const renderPortalsInCountries = () => {};
 const state = { selectedUkCounties: [], userPrefs: {}, companyProfiles: [], activeProfileId: "" };
-const log = { prefs: [], ls: [], fetches: [], toasts: [], modalOpened: 0, scopeHints: 0 };
+const log = { prefs: [], ls: [], visit: [], fetches: [], toasts: [], modalOpened: 0, scopeHints: 0 };
+const visitCompanySet = (id) => { log.visit.push(id); };
 const savePrefsToServer = (prefs) => { log.prefs.push(prefs); };
 const lsSet = (key, value) => { log.ls.push([key, value]); };
 const syncNativeScope = () => {};
@@ -244,8 +245,20 @@ test("with no default, the first profile is used; with no profiles, nothing is s
   page.run("populateFitProfileSelect()");
   assert.equal(page.activeProfile(), "1");
   page.setProfiles([], "9");
-  page.run("populateFitProfileSelect()");
+  page.run("state.profilesLoaded = true; populateFitProfileSelect()");
   assert.equal(page.activeProfile(), "");
+});
+
+// 14 Dec live test: the account loaded before the company list and the pickers were filled with no companies yet, which
+// cleared the company picked earlier in the visit, so a reload showed the default again.
+test("before the company list has loaded, the company in use is kept", () => {
+  const page = newPage();
+  page.setProfiles([], "3");
+  page.run("state.profileChosenThisVisit = true; populateFitProfileSelect()");
+  assert.equal(page.activeProfile(), "3", "nothing to check it against yet");
+  page.setProfiles(PROFILES(), "3");
+  page.run("state.profilesLoaded = true; populateFitProfileSelect()");
+  assert.equal(page.activeProfile(), "3", "and it stands once the list is in");
 });
 
 test("the picker inside another screen changes the profile for this visit only", () => {
@@ -256,6 +269,7 @@ test("the picker inside another screen changes the profile for this visit only",
   assert.equal(page.activeProfile(), "2");
   assert.deepEqual(page.log("prefs"), [], "no preference saved");
   assert.deepEqual(page.log("ls"), [], "nothing remembered in the browser");
+  assert.deepEqual(page.log("visit"), [], "nor kept for a reload");
   assert.deepEqual(page.log("fetches"), [], "the account default is not touched on the server");
   assert.deepEqual(page.defaults(), ["1"], "Civenta is still the default");
   assert.equal(page.select("fitProfileSelect").value, "2", "the filter-bar picker follows");
@@ -274,6 +288,7 @@ test("the filter-bar picker changes the profile in use, not the account default"
   assert.equal(page.activeProfile(), "3");
   assert.deepEqual(page.log("prefs"), [{ active_profile: "3" }]);
   assert.deepEqual(page.log("ls"), [["tf_active_profile", "3"]]);
+  assert.deepEqual(page.log("visit"), ["3"], "kept for this visit, so a reload keeps it");
   assert.deepEqual(page.log("fetches"), []);
   assert.deepEqual(page.defaults(), before);
   assert.ok(optionLabels(page).length > 0);
@@ -321,6 +336,8 @@ test("every picker outside the filter bar asks for makeDefault: false", () => {
       'handleCompanyProfileSelectionChange(next);',
       // 10 Dec live: "Set as default" on Company profiles changes the default and the company in use the same way
       'handleCompanyProfileSelectionChange(String(id), { makeDefault: true, setAccountDefault: true, serverDone: true, quiet: true });',
+      // 14 Dec live test: after a reload, the search-bar company kept for this visit is applied again once loaded
+      'handleCompanyProfileSelectionChange(kept, { quiet: true });',
     ].sort(),
     "only the autoSelect helper, the two filter-bar pickers and Set as default may change the account default; got:\n" + keepsDefault.map((c) => `  line ${c.n}: ${c.line}`).join("\n"),
   );

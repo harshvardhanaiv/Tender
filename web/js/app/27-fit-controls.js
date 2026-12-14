@@ -37,7 +37,9 @@ function populateFitProfileSelect() {
     state.activeProfileId = defaultId;
     selects.forEach(s => s.value = defaultId);
   } else {
-    state.activeProfileId = "";
+    // before the company list has arrived there is nothing to check the choice against: keep it (14 Dec, a reload lost
+    // the company picked in this visit when the account loaded before the list)
+    if (state.profilesLoaded) state.activeProfileId = "";
     selects.forEach(s => s.value = "");
   }
   updateFitControlsVisibility();
@@ -127,6 +129,15 @@ function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccou
   }, 0);
   if (makeDefault) {
     lsSet(LS_PROFILE, idStr);
+    visitCompanySet(idStr);
+    // a company= left in the address by an opened link would win over this pick on the next reload
+    try {
+      const u = new URL(location.href);
+      if (u.searchParams.has("company") && u.searchParams.get("company") !== idStr) {
+        if (idStr) u.searchParams.set("company", idStr); else u.searchParams.delete("company");
+        history.replaceState(history.state, "", u.pathname + u.search + u.hash);
+      }
+    } catch (_) { /* no history */ }
     savePrefsToServer({ active_profile: idStr });
   }
 
@@ -408,6 +419,13 @@ initCollapsiblePanels();
 // Load company profiles and pipeline in parallel with user identity resolution.
 // loadCurrentUser() also fetches saved + recent searches from server after username is set.
 Promise.all([loadCompanyProfiles(), loadPipeline(), loadCurrentUser()]).then(() => {
+  // A company picked earlier in this visit (before a reload) is applied everywhere once the account and the company
+  // list are both in, as picking it does (History, Documents and Answer Bank filters, distances), without the toast.
+  // Not when a link named another company.
+  const kept = typeof visitCompanyGet === "function" ? visitCompanyGet() : "";
+  if (kept && String(state.activeProfileId) === kept && (state.companyProfiles || []).some((p) => String(p.id) === kept)) {
+    handleCompanyProfileSelectionChange(kept, { quiet: true });
+  }
   renderRows();
   if (typeof maybeShowWelcomeDashboard === "function") {
     maybeShowWelcomeDashboard();
