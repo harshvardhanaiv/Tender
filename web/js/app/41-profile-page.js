@@ -660,6 +660,9 @@ const SECTION_ROUTES = [
   { path: "/connections", title: "Connected apps · TenderFlow", modal: "connectionsModal", button: "btnConnectionsNav" },
   { path: "/aiv", title: "AIV Dashboard · TenderFlow", modal: "aivDashboardModal", button: "btnAivDashboard" },
   { path: "/saved-searches", title: "Saved searches · TenderFlow", modal: "savedSearchesModal", button: "btnManageSavedSearches" },
+  // Live test 14 Dec: Team had no address, so a reload reopened the page behind it (Pipeline). team.js builds these on first open.
+  { path: "/team", title: "Team · TenderFlow", modal: "teamModal", button: "btnTeam" },
+  { path: "/integrations", title: "Integrations · TenderFlow", modal: "integrationsModal", button: "btnIntegrations" },
 ];
 // Section tab titles in the page's language (re-test 9 Dec: "Pipeline · TenderFlow", "History · TenderFlow" stayed English
 // on the French page). English keeps the titles exactly as they were.
@@ -667,6 +670,7 @@ const SECTION_TITLE_KEYS = {
   "/growth": "nav_growth_studio", "/answers": "nav_answer_bank", "/documents": "nav_documents", "/history": "menu_history",
   "/pipeline": "nav_pipeline", "/profiles": "nav_company_profiles", "/account": "menu_profile", "/billing": "nav_billing",
   "/connections": "nav_connected_apps", "/aiv": "nav_aiv_dashboard", "/saved-searches": "saved_searches",
+  "/team": "nav_team", "/integrations": "nav_integrations",
 };
 function localTitle(enTitle, key) {
   if (!key || !state || !state.lang || state.lang === "en" || typeof t !== "function") return enTitle;
@@ -678,7 +682,7 @@ SECTION_ROUTES.forEach((r) => {
   const en = r.title;
   Object.defineProperty(r, "title", { get: () => localTitle(en, SECTION_TITLE_KEYS[r.path]), enumerable: true });
 });
-const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|documents|history|pipeline|profiles|account|billing|connections|aiv|saved-searches|buyer-workspace)(\/|$)/;
+const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|documents|history|pipeline|profiles|account|billing|connections|aiv|saved-searches|buyer-workspace|team|integrations)(\/|$)/;
 (function wireSectionRoutes() {
   let prevTitle = "";
   const start = () => {

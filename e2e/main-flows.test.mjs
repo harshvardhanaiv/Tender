@@ -190,6 +190,25 @@ test("History opens and lists saved work", async () => {
   await closeDialogs();
 });
 
+test("a reload on Team stays on Team, not the page that was open behind it", async () => {
+  const from = errors.length;
+  await closeDialogs();
+  await page.evaluate(() => document.getElementById("btnDashboard").click());
+  await page.waitForTimeout(1200);
+  await page.evaluate(() => document.getElementById("btnTeam").click());
+  await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate(() => location.pathname), "/team");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => !!document.querySelector("#teamModal:not(.hidden)"), null, { timeout: 15000 });
+  const after = await page.evaluate(() => ({ path: location.pathname, pipeline: !!document.querySelector("#dashboardModal:not(.hidden)") }));
+  assert.deepEqual(after, { path: "/team", pipeline: false });
+  await page.evaluate(() => document.getElementById("walkthroughOverlay")?.remove());
+  await closeDialogs();
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => location.pathname), "/", "closing Team releases the address");
+  noNewErrors(from, "reloading Team");
+});
+
 test("the buyer map draws", async () => {
   const from = errors.length;
   await page.evaluate(() => document.getElementById("btnBuyerIntelligence").click());
