@@ -366,7 +366,7 @@ function renderSnippetDetails(row) {
         <div class="k">Contracting Authority</div>
         <div class="v" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
           <span style="font-weight:600;">${esc(snippetAuth)}</span>
-          <button type="button" class="btn-intel-badge btn-intel-badge--buyer" onclick="window.openBuyerProfileDrawer('${esc(snippetAuth)}')" title="View Buyer Profile & Win History">
+          <button type="button" class="btn-intel-badge btn-intel-badge--buyer" onclick="window.openBuyerProfileDrawer(${jsArg(snippetAuth)})" title="View Buyer Profile & Win History">
             🏛️ View Buyer Profile
           </button>
         </div>
@@ -380,7 +380,7 @@ function renderSnippetDetails(row) {
         <div class="k">Awarded Supplier</div>
         <div class="v" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
           <span style="color:#d97706; font-weight:700;">🏆 ${esc(snippetSup)}</span>
-          <button type="button" class="btn-intel-badge btn-intel-badge--supplier" onclick="window.openSupplierIntelligenceModal('${esc(snippetSup)}')" title="View Supplier Intelligence & BD Playbook">
+          <button type="button" class="btn-intel-badge btn-intel-badge--supplier" onclick="window.openSupplierIntelligenceModal(${jsArg(snippetSup)})" title="View Supplier Intelligence & BD Playbook">
             🏆 View Supplier Playbook
           </button>
         </div>
@@ -391,7 +391,7 @@ function renderSnippetDetails(row) {
       <div class="item">
         <div class="k">Supplier Intelligence</div>
         <div class="v">
-          <button type="button" class="btn-intel-badge btn-intel-badge--supplier-find" onclick="window.openSupplierIntelligenceForTender('${esc(snippetAuth)}', '${esc(row.title || '')}', true)" title="Search suppliers who win with ${esc(snippetAuth)}">
+          <button type="button" class="btn-intel-badge btn-intel-badge--supplier-find" onclick="window.openSupplierIntelligenceForTender(${jsArg(snippetAuth)}, ${jsArg(row.title || '')}, true)" title="Search suppliers who win with ${esc(snippetAuth)}">
             🏆 Search Competitors & Suppliers in this Domain
           </button>
         </div>
@@ -511,7 +511,7 @@ function renderDetailsHtml(d, row) {
       rendered = `
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
           <span style="font-weight:600;">${esc(vs)}</span>
-          <button type="button" class="btn-intel-badge btn-intel-badge--buyer" onclick="window.openBuyerProfileDrawer('${esc(vs)}')" title="View Buyer Profile & Win History">
+          <button type="button" class="btn-intel-badge btn-intel-badge--buyer" onclick="window.openBuyerProfileDrawer(${jsArg(vs)})" title="View Buyer Profile & Win History">
             🏛️ View Buyer Profile
           </button>
         </div>
@@ -520,7 +520,7 @@ function renderDetailsHtml(d, row) {
       rendered = `
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
           <span style="font-weight:700; color:#d97706;">🏆 ${esc(vs)}</span>
-          <button type="button" class="btn-intel-badge btn-intel-badge--supplier" onclick="window.openSupplierIntelligenceModal('${esc(vs)}')" title="View Supplier Intelligence & BD Playbook">
+          <button type="button" class="btn-intel-badge btn-intel-badge--supplier" onclick="window.openSupplierIntelligenceModal(${jsArg(vs)})" title="View Supplier Intelligence & BD Playbook">
             🏆 View Supplier Playbook
           </button>
         </div>

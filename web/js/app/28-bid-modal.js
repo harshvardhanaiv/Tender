@@ -429,8 +429,8 @@ function updateActiveModalProgress(task) {
         <span id="bidLoadingTimerText">Time elapsed: ${task.elapsedSeconds.toFixed(1)}s ${task.isPaused ? '(Paused)' : ''}</span>
         <div style="display: flex; gap: 8px; margin-top: 5px;">
           <button type="button" class="btn btn--small" onclick="closeBidModal()">Run in Background</button>
-          <button type="button" class="bid-btn-pause ${task.isPaused ? 'is-paused' : ''}" onclick="togglePauseTask('${esc(task.id)}')"><span class="pause-icon">${task.isPaused ? '▶' : '⏸'}</span> ${task.isPaused ? 'Resume' : 'Pause'}</button>
-          <button type="button" class="bid-btn-stop" onclick="stopTask('${esc(task.id)}')"><span class="stop-sq">⏹</span> Stop Generation</button>
+          <button type="button" class="bid-btn-pause ${task.isPaused ? 'is-paused' : ''}" onclick="togglePauseTask(${jsArg(task.id)})"><span class="pause-icon">${task.isPaused ? '▶' : '⏸'}</span> ${task.isPaused ? 'Resume' : 'Pause'}</button>
+          <button type="button" class="bid-btn-stop" onclick="stopTask(${jsArg(task.id)})"><span class="stop-sq">⏹</span> Stop Generation</button>
         </div>
       </div>
     </div>

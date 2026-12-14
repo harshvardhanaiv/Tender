@@ -884,15 +884,6 @@ function formatCurrencyVal(amount, currency = "GBP") {
 // Shared by loadSupplierDetail's awards table and showSupplierSummaryModal's AI summary —
 // must stay at module scope so both can call it (previously nested inside one map() callback,
 // which left it undefined and crashed the other caller with a ReferenceError).
-function buildSupplierNoticeHtml(awardObj, isSummary) {
-  const nUrl = awardObj.notice_url;
-  if (!nUrl) return '';
-  const label = isSummary ? 'View Official Award Notice ↗' : 'View Notice ↗';
-  const mainStyle = isSummary
-    ? 'color: #2563eb; font-weight: 700; font-size: 11px; text-decoration: underline; cursor: pointer;'
-    : 'font-size: 11px; color: var(--primary, #2563eb); font-weight: 700; text-decoration: underline; cursor: pointer;';
-  return `<a href="${esc(nUrl)}" onclick="window.openNoticeUrl(event, '${esc(nUrl)}', '${esc(awardObj.tender_title || '')}')" target="_blank" rel="noopener noreferrer" style="${mainStyle}">${label}</a>`;
-}
 
 // Newest request wins: a slow response to an earlier query must never overwrite a later one.
 let _supplierListToken = 0;
@@ -1018,6 +1009,69 @@ async function fetchAndRenderSuppliersList(query = "", options = {}) {
   }
 }
 
+// A watchlist button as a plain model (null when watchlist.js is not on the page), and its HTML.
+function watchModel(kind, key, name, from) { return window.TFWatch && window.TFWatch.buttonModel ? window.TFWatch.buttonModel(kind, key, name, from) : null; }
+function watchBtnHtml(w) { return w ? window.TFWatch.modelHtml(w, { label: true }) : ""; }
+
+// The supplier list as a plain model: one row per supplier (a table), or the empty state. React (src/screens/Intelligence.tsx)
+// and supplierListHtml() draw it the same way.
+function supplierListModel(suppliers, query, selectedId) {
+  if (!suppliers.length) return { empty: true, q: String(query || "") };
+  const wonOf = (s) => Number(s.direct_awards !== undefined ? s.direct_awards : s.total_awards) || 0;
+  // The bar shows the supplier's contracts won against the busiest supplier on this page (Re-test 8 redesign).
+  const maxWon = Math.max(1, ...suppliers.map(wonOf));
+  return { rows: suppliers.map((s) => {
+    const won = wonOf(s);
+    const hasReg = s.company_number && s.company_number !== "Not available" && !String(s.company_number).startsWith("NO_REG_");
+    return {
+      id: String(s.id ?? ""), active: s.id === selectedId, name: String(s.name ?? ""), display: displayName(s.name),
+      reg: hasReg ? "#" + s.company_number : "Reg: not available", region: String(s.region || "UK"),
+      size: s.sme_status === "SME" ? "sme" : (s.sme_status === "Non-SME Enterprise" || s.sme_status === "Non-SME") ? "large" : "",
+      vcse: s.vcse_status === "VCSE", won, pct: Math.max(3, Math.round(won / maxWon * 100)), value: formatCurrencyVal(s.total_value),
+      fw: s.framework_appointments_count > 0 ? String(s.framework_appointments_count) : "–",
+      watch: watchModel("supplier", s.id, s.name, "supplier_intelligence"),
+    };
+  }) };
+}
+
+function supplierListHtml(m) {
+  if (m.empty) {
+    const qEsc = esc(m.q);
+    return `
+      <div style="padding: 24px 16px; text-align: center; color: var(--muted, #64748b); font-size: 12px; line-height: 1.5;">
+        <div style="font-size: 28px; margin-bottom: 8px;">🔍</div>
+        <div style="font-weight: 700; font-size: 13px; color: var(--text, #0f172a); margin-bottom: 4px;">No matching suppliers found</div>
+        <div>${qEsc ? `Nothing matches "${qEsc}"` : "No suppliers match the filters you set"} in the tracked database.</div>
+        <div style="font-size: 11px; margin-top: 10px; color: var(--muted, #64748b); background: var(--surface-2, #f1f5f9); padding: 10px; border-radius: 6px; border: 1px solid var(--border, #cbd5e1); text-align: left;">
+          💡 <strong>Growing Database:</strong> This is a <strong>tracked subset</strong> of suppliers with public awards. Try broader search terms or click <strong>Sync More Awards</strong> to expand coverage.
+        </div>
+      </div>`;
+  }
+  const head = `<div class="sp-head" role="row"><span>Supplier</span><span>Region</span><span>Size</span><span>Contracts won</span><span class="sp-val">Total value</span><span class="sp-fw">Frameworks</span><span class="sp-track">Watch</span></div>`;
+  return head + m.rows.map((r) => {
+    const sizeBadge = r.size === "sme" ? '<span class="sp-badge sp-badge--sme" title="Small or medium enterprise">SME</span>'
+      : r.size === "large" ? '<span class="sp-badge" title="Large corporation">Large corp</span>' : '<span class="sp-faint">–</span>';
+    const vcseBadge = r.vcse ? '<span class="sp-badge sp-badge--vcse" title="Voluntary, community or social enterprise">VCSE</span>' : "";
+    return `
+      <div class="supplier-item-card sp-row ${r.active ? "active" : ""}" role="row" data-supplier-id="${esc(r.id)}">
+        <div class="sp-name"><b title="${esc(r.name)}">${esc(r.display)}</b><small>${esc(r.reg)}</small></div>
+        <div class="sp-region">${esc(r.region)}</div>
+        <div class="sp-size">${sizeBadge}${vcseBadge}</div>
+        <div class="sp-won" title="Wins of direct contracts. A notice shared by several suppliers is counted once."><b>${r.won}</b><i class="sp-bar"><i style="width:${r.pct}%"></i></i></div>
+        <div class="sp-val" title="Published value of direct contracts; framework ceilings are shown separately.">${esc(r.value)}</div>
+        <div class="sp-fw" title="Frameworks the supplier is appointed to">${esc(r.fw)}</div>
+        <div class="sp-track">${watchBtnHtml(r.watch)}</div>
+      </div>
+    `;
+  }).join("");
+}
+
+let _supplierListModel = null;
+function drawSupplierList(container, m) {
+  _supplierListModel = m;
+  if (!window.TFDraw || !window.TFDraw("supplierList", container, m)) container.innerHTML = supplierListHtml(m);
+}
+
 function renderSupplierListData(data, query) {
   const container = $("supplierListContainer");
   if (!container) return;
@@ -1067,46 +1121,14 @@ function renderSupplierListData(data, query) {
         </div>`;
     }
     
-    container.innerHTML = `
-      <div style="padding: 24px 16px; text-align: center; color: var(--muted, #64748b); font-size: 12px; line-height: 1.5;">
-        <div style="font-size: 28px; margin-bottom: 8px;">🔍</div>
-        <div style="font-weight: 700; font-size: 13px; color: var(--text, #0f172a); margin-bottom: 4px;">No matching suppliers found</div>
-        <div>${qEsc ? `Nothing matches "${qEsc}"` : "No suppliers match the filters you set"} in the tracked database.</div>
-        <div style="font-size: 11px; margin-top: 10px; color: var(--muted, #64748b); background: var(--surface-2, #f1f5f9); padding: 10px; border-radius: 6px; border: 1px solid var(--border, #cbd5e1); text-align: left;">
-          💡 <strong>Growing Database:</strong> This is a <strong>tracked subset</strong> of suppliers with public awards. Try broader search terms or click <strong>Sync More Awards</strong> to expand coverage.
-        </div>
-      </div>`;
-    
+    drawSupplierList(container, supplierListModel([], query, null));
+
     // Hide pagination when no results
     renderSupplierPagination();
     return;
   }
 
-  // A table: one row per supplier, the bar showing its contracts won against the busiest supplier on this page (Re-test 8 redesign).
-  const maxWon = Math.max(1, ...suppliers.map((s) => Number(s.direct_awards !== undefined ? s.direct_awards : s.total_awards) || 0));
-  const head = `<div class="sp-head" role="row"><span>Supplier</span><span>Region</span><span>Size</span><span>Contracts won</span><span class="sp-val">Total value</span><span class="sp-fw">Frameworks</span><span class="sp-track">Watch</span></div>`;
-  container.innerHTML = head + suppliers.map(s => {
-    const isActive = s.id === _selectedSupplierId ? "active" : "";
-    const isSme = s.sme_status === "SME";
-    const isLarge = s.sme_status === "Non-SME Enterprise" || s.sme_status === "Non-SME";
-    const sizeBadge = isSme ? '<span class="sp-badge sp-badge--sme" title="Small or medium enterprise">SME</span>'
-      : isLarge ? '<span class="sp-badge" title="Large corporation">Large corp</span>' : '<span class="sp-faint">–</span>';
-    const vcseBadge = s.vcse_status === "VCSE" ? '<span class="sp-badge sp-badge--vcse" title="Voluntary, community or social enterprise">VCSE</span>' : "";
-    const won = Number(s.direct_awards !== undefined ? s.direct_awards : s.total_awards) || 0;
-    const reg = (s.company_number && s.company_number !== "Not available" && !String(s.company_number).startsWith("NO_REG_")) ? "#" + esc(s.company_number) : "Reg: not available";
-    const watch = window.TFWatch ? window.TFWatch.buttonHtml("supplier", s.id, s.name, "supplier_intelligence", { label: true }) : "";
-    return `
-      <div class="supplier-item-card sp-row ${isActive}" role="row" data-supplier-id="${s.id}" onclick="if (event.target.closest('[data-watch]')) return; window.loadSupplierDetail && window.loadSupplierDetail(${s.id})">
-        <div class="sp-name"><b title="${esc(s.name)}">${esc(displayName(s.name))}</b><small>${reg}</small></div>
-        <div class="sp-region">${esc(s.region || "UK")}</div>
-        <div class="sp-size">${sizeBadge}${vcseBadge}</div>
-        <div class="sp-won" title="Wins of direct contracts. A notice shared by several suppliers is counted once."><b>${won}</b><i class="sp-bar"><i style="width:${Math.max(3, Math.round(won / maxWon * 100))}%"></i></i></div>
-        <div class="sp-val" title="Published value of direct contracts; framework ceilings are shown separately.">${formatCurrencyVal(s.total_value)}</div>
-        <div class="sp-fw" title="Frameworks the supplier is appointed to">${s.framework_appointments_count > 0 ? s.framework_appointments_count : "–"}</div>
-        <div class="sp-track">${watch}</div>
-      </div>
-    `;
-  }).join("");
+  drawSupplierList(container, supplierListModel(suppliers, query, _selectedSupplierId));
 
   // Render pagination controls
   renderSupplierPagination();
@@ -1481,52 +1503,6 @@ function queueContactLookup(supplierId) {
     .catch(() => { /* optional */ });
 }
 
-function supplierContactDisplays(s, opts = {}) {
-  const usable = (v) => (v && !/not available|n\/a/i.test(String(v)) ? String(v) : "");
-  const fc = s.found_contacts || null;
-  const found = fc && (fc.status === "found" || fc.status === "partial") ? fc : null;
-  const lookingUp = !fc;
-  const underline = opts.underline ? " text-decoration:underline;" : "";
-  const link = `color:var(--primary, #2563eb); font-weight:700;${underline}`;
-  const muted = (text, title) => `<span style="color:var(--muted,#94a3b8); font-weight:normal;" title="${esc(title)}">${text}</span>`;
-  const fromSite = ' <span style="color:var(--muted,#94a3b8); font-size:10px; font-weight:600;" title="Found on the company\'s own website">· from website</span>';
-  const pending = s.id ? `<button type="button" class="fai-link" data-find-contacts="${esc(s.id)}" title="Looks the company up on Companies House and its own website. Runs only when you ask.">Find contact details</button>` : muted("Not found", "Not on the tender notice");
-  const missing = muted("Not found", "Not on the tender notice or on the company's website");
-
-  const list = (values, render) => {
-    const [first, ...rest] = values;
-    return render(first) + (rest.length ? ` <span style="color:var(--muted,#94a3b8); font-size:10px;" title="${esc(rest.join(", "))}">+${rest.length}</span>` : "") + fromSite;
-  };
-
-  const noticeEmail = usable(s.email);
-  const emails = found ? (found.emails || []) : [];
-  const email = noticeEmail
-    ? `<a href="mailto:${esc(noticeEmail)}" style="${link}">${esc(noticeEmail)}</a>`
-    : emails.length ? list(emails, (e) => `<a href="mailto:${esc(e)}" style="${link}">${esc(e)}</a>`) : (lookingUp ? pending : missing);
-
-  const noticePhone = usable(s.phone);
-  const phones = found ? (found.phones || []) : [];
-  const phone = noticePhone
-    ? `<a href="tel:${esc(noticePhone)}" style="${link}">${esc(noticePhone)}</a>`
-    : phones.length ? list(phones, (p) => `<a href="tel:${esc(p.replace(/\s+/g, ""))}" style="${link}">${esc(p)}</a>`) : (lookingUp ? pending : missing);
-
-  const noticeSite = usable(s.website);
-  const siteUrl = noticeSite ? (noticeSite.startsWith("http") ? noticeSite : "https://" + noticeSite) : (found && found.website) || "";
-  let website;
-  if (siteUrl) {
-    const shown = (noticeSite || found.website).replace(/^https?:\/\//, "").replace(/\/$/, "");
-    website = `<a href="${esc(siteUrl)}" target="_blank" rel="noopener noreferrer" style="${link}">${esc(shown)} ↗</a>${noticeSite ? "" : fromSite}`;
-  } else if (lookingUp) {
-    website = pending;
-  } else {
-    const q = `https://www.google.com/search?q=${encodeURIComponent((s.name || "") + " UK website")}`;
-    website = `<a href="${esc(q)}" target="_blank" rel="noopener noreferrer" style="color:var(--primary, #2563eb); font-size:11px; text-decoration:underline;" title="Not found automatically: search for it">🔍 Find Website ↗</a>`;
-  }
-
-  const exactLinkedin = found && found.social && found.social.linkedin;
-  const linkedinUrl = exactLinkedin || `https://www.linkedin.com/search/results/companies/?keywords=${encodeURIComponent(s.name || "")}`;
-  return { email, phone, website, linkedinUrl, linkedinExact: !!exactLinkedin, lookingUp };
-}
 
 // The supplier profile slides in over the table from the right; the table itself is never replaced.
 function openSupplierDrawer() {
@@ -1599,261 +1575,12 @@ async function loadSupplierDetail(supplierId) {
     // "Find contact details" button), not on every profile that is opened. The server remembers what it found.
 
     const s = data.supplier;
-    const m = data.metrics;
-    const awards = data.awards || [];
     if (window.RecentViews && s && s.name) window.RecentViews.record("supplier", String(supplierId), s.name, s.location || s.company_number || "");
 
-    const smeBadge = s.sme_status === "SME"
-      ? '<span class="badge-sme" title="🌱 Small &amp; Medium Enterprise (SME): Business verified with <250 employees and turnover ≤ €50M.">🌱 SME Verified</span>'
-      : (s.sme_status === "Unclassified" || !s.sme_status)
-        ? '<span class="badge-unclassified" style="background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600;" title="❓ Unclassified: Size criteria pending verification against Companies House">❓ Size Unclassified</span>'
-        : '<span class="badge-non-sme" title="🏢 Non-SME Enterprise: Large corporation with ≥250 employees or turnover > €50M.">🏢 Non-SME Enterprise</span>';
-    const vcseBadge = s.vcse_status === "VCSE"
-      ? '<span class="badge-vcse" title="🤝 Voluntary, Community &amp; Social Enterprise (VCSE): Non-profit organisation, registered charity, or social enterprise.">🤝 VCSE Sector</span>'
-      : '';
-
-    const dateRangeLabel = _currentSupplierDateRange && _currentSupplierDateRange !== "all"
-      ? `<span style="background:#eff6ff; color:#1e40af; border:1px solid #bfdbfe; padding:2px 8px; border-radius:6px; font-size:11px; font-weight:700;">📅 Date Filter: ${_currentSupplierDateRange.toUpperCase()} (showing awards signed since ${esc(data.start_date || '')})</span>`
-      : `<span style="background:var(--surface-2,#f1f5f9); color:var(--muted,#64748b); border:1px solid var(--border,#cbd5e1); padding:2px 8px; border-radius:6px; font-size:11px; font-weight:600;">📅 Date Filter: All Time</span>`;
-
-    const downloadUrl = `/api/suppliers/${supplierId}/download${_currentSupplierDateRange && _currentSupplierDateRange !== 'all' ? '?date_range=' + encodeURIComponent(_currentSupplierDateRange) : ''}`;
-
-    const nonCompWarning = m.non_competitive_awards > 0
-      ? `<div style="margin-top:12px; padding:10px 14px; background:#fffbe8; border:1px solid #fde68a; border-radius:8px; font-size:12px; color:#92400e; display:flex; align-items:center; gap:8px;">
-          <span style="font-size:16px;">⚠️</span>
-          <div><strong>Non-Competitive Win Intelligence:</strong> This supplier has won <strong>${m.non_competitive_awards}</strong> of <strong>${m.known_route_awards ?? 0}</strong> contracts with a stated route without open competition (${m.non_competitive_ratio}%).${m.unknown_route_awards ? ` ${m.unknown_route_awards} more do not state a route.` : ""}</div>
-         </div>`
-      : '';
-
-    const topAuthHtml = (m.top_authorities || []).map(a => `
-      <div style="padding:10px 0; border-bottom:1px solid var(--border,#e2e8f0); font-size:12px;">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
-          <div style="font-weight:700; font-size:12.5px;">🏛️ <a href="${esc(buyerDeepLinkUrl(a.authority_name))}" data-authority-name="${esc(a.authority_name)}" onclick="event.preventDefault(); openBuyerProfileDrawer(this.dataset.authorityName);" title="Open Buyer Profile for ${esc(a.authority_name)}" style="color:var(--text, #0f172a); text-decoration:none;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">${esc(a.authority_name)} <span style="font-size:10px; opacity:.7;">↗</span></a></div>
-          <div style="text-align:right; flex-shrink:0;">
-            <span style="font-weight:800; color:var(--primary, #2563eb);">${a.count} won</span>
-            <span style="color:#059669; font-weight:700; font-size:11.5px; margin-left:6px;">(${formatCurrencyVal(a.total_value)})</span>
-          </div>
-        </div>
-        <div style="font-size:11px; color:var(--muted, #64748b); margin-top:3px; display:flex; gap:10px; flex-wrap:wrap;">
-          <span>Avg contract size: <strong>${formatCurrencyVal(a.count > 0 ? a.total_value / a.count : 0)}</strong></span>
-        </div>
-      </div>
-    `).join("") || '<div style="font-size:12px; color:var(--muted, #64748b);">No authority stats available</div>';
-
-    const cpvHtml = (m.cpv_sectors || []).map(c => `
-      <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid var(--border,#e2e8f0); font-size:12px;">
-        <div>
-          <span style="font-weight:700; color:var(--text, #0f172a); font-family:monospace;">[${esc(c.cpv_code)}]</span>
-          <span style="color:var(--muted, #64748b); margin-left:4px;">${esc(c.cpv_description)}</span>
-        </div>
-        <span style="font-weight:700; color:var(--text, #0f172a);">${c.count} award${c.count === 1 ? "" : "s"}</span>
-      </div>
-    `).join("") || '<div style="font-size:12px; color:var(--muted, #64748b);">No CPV stats available</div>';
-
-    const awardsRowsHtml = awards.map(a => {
-      // is_competitive is null when the notice does not state the route; never label that "without competition".
-      const procBadge = a.is_competitive == null
-        ? `<span class="badge-proc-open" style="opacity:.75">${esc(a.procurement_type || 'Route not stated')}</span>`
-        : a.is_competitive
-          ? `<span class="badge-proc-open">${esc(a.procurement_type || 'Open Competition')}</span>`
-          : `<span class="badge-proc-direct">⚠️ ${esc(a.procurement_type || 'Without Competition')}</span>`;
-
-      const cpvInfo = a.cpv_code ? `<span style="margin-right:8px;">🏷️ <strong>CPV ${esc(a.cpv_code)}</strong> ${esc(a.cpv_description ? '– ' + a.cpv_description : '')}</span>` : '';
-      const durInfo = a.contract_duration ? `<span>⏱️ <strong>Duration:</strong> ${esc(a.contract_duration)}</span>` : '';
-      const noticeTypeInfo = a.notice_type ? `<span style="margin-left:8px; background:var(--surface-2,#f1f5f9); padding:1px 5px; border-radius:4px; border:1px solid var(--border,#cbd5e1); font-size:10px;">📋 ${esc(a.notice_type)}</span>` : '';
-      const noticeLink = buildSupplierNoticeHtml(a, false);
-
-      return `
-        <tr style="border-bottom:1px solid var(--border,#e2e8f0); font-size:12px;">
-          <td style="padding:12px;">
-            <div style="font-weight:700; color:var(--text, #0f172a); font-size:13px; line-height:1.3;">${esc(a.tender_title)}</div>
-            <div style="font-size:11px; color:var(--muted, #64748b); margin-top:4px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-              <span>🏛️ <strong>${esc(a.authority_name)}</strong></span>
-              <span>·</span>
-              <span>📍 Source: <strong>${esc(a.source_portal)}</strong></span>
-              ${noticeTypeInfo}
-            </div>
-            <div style="font-size:11px; color:var(--muted, #475569); margin-top:4px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-              ${cpvInfo}
-              ${durInfo}
-            </div>
-          </td>
-          <td style="padding:12px; font-weight:800; color:#059669; font-size:13px; white-space:nowrap; vertical-align:top;">
-            ${a.ceiling_copy ? `<span style="color:var(--muted, #64748b); font-weight:700;">Not published</span><div title="${esc(a.value_note || "")}" style="font-size:10px; color:#92400e; background:#fffbeb; border:1px solid #fde68a; padding:1px 5px; border-radius:4px; font-weight:700; margin-top:3px; display:inline-block;">Shared value, not counted</div>` : formatCurrencyVal(a.contract_value, a.currency)}
-            ${a.over_ceiling ? `<div title="${esc(a.value_note || "")}" style="font-size:10px; color:#92400e; background:#fffbeb; border:1px solid #fde68a; padding:1px 5px; border-radius:4px; font-weight:700; margin-top:3px; display:inline-block;">Not counted: too large to trust</div>` : ''}
-            ${a.is_framework ? `<div title="${esc(a.value_note || "")}" style="font-size:10px; color:#1e40af; background:#eff6ff; border:1px solid #bfdbfe; padding:1px 5px; border-radius:4px; font-weight:700; margin-top:3px; display:inline-block;">🏛️ Framework Ceiling (Shared)</div>` : ''}
-          </td>
-          <td style="padding:12px; white-space:nowrap; color:var(--muted, #64748b); vertical-align:top; font-weight:600;">
-            ${esc(a.date_signed || '—')}
-          </td>
-          <td style="padding:12px; vertical-align:top;">
-            ${procBadge}
-            ${noticeLink ? `<div style="margin-top:6px;">${noticeLink}</div>` : ''}
-            <button type="button"
-                    title="Generate BD Playbook for this specific contract win"
-                    style="margin-top:6px; display:inline-flex; align-items:center; gap:5px; padding:4px 10px; background:linear-gradient(135deg,#7c3aed,#9333ea); color:#fff; border:none; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer;"
-                    onclick="window.showBDPlaybookModal &amp;&amp; window.showBDPlaybookModal(${s.id}, ${a.id})">
-              ✨ BD Playbook
-            </button>
-          </td>
-        </tr>
-      `;
-    }).join("");
-
-    const hasValidChNumber = s.company_number && !s.company_number.toLowerCase().includes('not available') && !s.company_number.toLowerCase().includes('n/a');
-    const chUrl = s.ch_profile_url || (hasValidChNumber && !s.company_number.startsWith('CF') ? `https://find-and-update.company-information.service.gov.uk/company/${encodeURIComponent(s.company_number)}` : null);
-    const chDisplay = hasValidChNumber
-      ? (chUrl ? `<a href="${esc(chUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--primary, #2563eb); font-weight:700; text-decoration:underline;">#${esc(s.company_number)} ↗</a>` : `#${esc(s.company_number)}`)
-      : '<span style="color:var(--muted,#94a3b8);">Not available</span>';
-
-    const _c = supplierContactDisplays(s);
-    const emailDisplay = _c.email;
-    const phoneDisplay = _c.phone;
-    const websiteDisplay = _c.website;
-    const linkedinDisplay = `<a href="${esc(_c.linkedinUrl)}" target="_blank" rel="noopener noreferrer" style="color:#0a66c2; font-weight:700; text-decoration:underline;">${_c.linkedinExact ? "Company page" : "Search Company"} ↗</a>`;
-
-    panel.innerHTML = `
-      <!-- Supplier Header Card -->
-      <div style="background:var(--surface,#ffffff); border:1px solid var(--border,#e2e8f0); border-radius:12px; padding:20px; box-shadow:0 2px 8px rgba(0,0,0,0.04); margin-bottom:20px;">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap;">
-          <div>
-            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-              <h2 style="margin:0; font-size:1.35rem; font-weight:800; color:var(--text, #0f172a);">${esc(displayName(s.name))}${window.TFWatch ? " " + window.TFWatch.buttonHtml("supplier", s.id != null ? s.id : supplierId, s.name, "supplier_intelligence", { label: true }) : ""}</h2>
-              ${smeBadge}
-              ${vcseBadge}
-              ${dateRangeLabel}
-            </div>
-            <div style="font-size:12px; color:var(--muted, #64748b); margin-top:8px; display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
-              <span>🏢 <strong>Companies House:</strong> ${chDisplay}</span>
-              <span>📍 <strong>Region:</strong> ${esc(s.region || 'UK')}</span>
-              <span>📧 <strong>Email:</strong> ${emailDisplay}</span>
-              <span>📞 <strong>Phone:</strong> ${phoneDisplay}</span>
-              <span>🌐 <strong>Website:</strong> ${websiteDisplay}</span>
-              <span>💼 <strong>LinkedIn:</strong> ${linkedinDisplay}</span>
-            </div>
-            ${s.address ? `<div style="font-size:11.5px; color:var(--muted, #475569); margin-top:6px;">🏠 <strong>Registered Address:</strong> ${esc(s.address)}</div>` : ''}
-            ${charityLineHtml(s.charity)}
-          </div>
-          <!-- Action Buttons: BD Playbook, AI Summary & Download -->
-          <div class="supplier-detail-actions" style="display:flex; gap:8px; align-items:flex-start; flex-wrap:wrap; min-width:0; max-width:100%;">
-            <button type="button"
-                    id="btnGenerateBDPlaybook"
-                    title="Generate strategic Business Development Playbook (uses 3 credits)"
-                    style="display:inline-flex; align-items:center; gap:7px; padding:9px 18px; background:linear-gradient(135deg,#7c3aed,#9333ea); color:#fff; border:none; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; transition:all 0.18s ease; white-space:nowrap; box-shadow:0 2px 8px rgba(147,51,234,0.35);"
-                    onmouseover="this.style.transform='translateY(-1px)'; this.style.boxShadow='0 4px 14px rgba(147,51,234,0.5)';"
-                    onmouseout="this.style.transform=''; this.style.boxShadow='0 2px 8px rgba(147,51,234,0.35)';"
-                    onclick="window.showBDPlaybookModal &amp;&amp; window.showBDPlaybookModal(${s.id})">
-              ✨ Generate BD Playbook <small style="opacity:.75;font-weight:500">· 3 credits</small>
-            </button>
-            <button type="button"
-                    id="btnSupplierSummary"
-                    title="Extract structured executive summary and key contract insights (uses 1 credit)"
-                    style="display:inline-flex; align-items:center; gap:7px; padding:9px 18px; background:linear-gradient(135deg,#4f46e5,#6366f1); color:#fff; border:none; border-radius:8px; font-size:12px; font-weight:700; text-decoration:none; cursor:pointer; transition:all 0.18s ease; white-space:nowrap; box-shadow:0 2px 8px rgba(99,102,241,0.35);"
-                    onmouseover="this.style.transform='translateY(-1px)'; this.style.boxShadow='0 4px 14px rgba(99,102,241,0.5)';"
-                    onmouseout="this.style.transform=''; this.style.boxShadow='0 2px 8px rgba(99,102,241,0.35)';"
-                    onclick="window.showSupplierSummaryModal &amp;&amp; window.showSupplierSummaryModal(${s.id})">
-              ⚡ AI Summary <small style="opacity:.75;font-weight:500">· 1 credit</small>
-            </button>
-            <button type="button"
-                    id="btnDownloadSupplierDocx"
-                    title="Download complete supplier intelligence report as Word document"
-                    style="display:inline-flex; align-items:center; gap:7px; padding:9px 18px; background:linear-gradient(135deg,#1e3a8a,#2563eb); color:#fff; border:none; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; transition:all 0.18s ease; white-space:nowrap; box-shadow:0 2px 8px rgba(37,99,235,0.3);"
-                    onmouseover="this.style.transform='translateY(-1px)'; this.style.boxShadow='0 4px 14px rgba(37,99,235,0.45)';"
-                    onmouseout="this.style.transform=''; this.style.boxShadow='0 2px 8px rgba(37,99,235,0.3)';"
-                    onclick="if (typeof window.downloadSupplierReportDocx === 'function') { window.downloadSupplierReportDocx(${s.id}, this); } else { (window.showToastError || alert)('Download failed to start — please reload the page and try again.'); }">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
-              </svg>
-              Download Report (.docx) <small style="opacity:.75;font-weight:500">· no credits</small>
-            </button>
-            <button type="button"
-                    id="btnInviteSubcontractors"
-                    title="Show suppliers that have won similar work, registered and not registered, and draft an invitation to take part as a subcontractor"
-                    style="display:inline-flex; align-items:center; gap:7px; padding:9px 18px; background:linear-gradient(135deg,#047857,#059669); color:#fff; border:none; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; transition:all 0.18s ease; white-space:nowrap; box-shadow:0 2px 8px rgba(5,150,105,0.35);"
-                    onclick="window.openSubcontractorInvite &amp;&amp; window.openSubcontractorInvite(${s.id})">
-              🤝 Invite subcontractors
-            </button>
-          </div>
-        </div>
-        ${nonCompWarning}
-        <div id="supplierGroupBox" data-supplier-id="${s.id}"></div>
-      </div>
-
-      <!-- KPI Summary Cards Grid -->
-      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:14px; margin-bottom:24px;">
-        <div class="supplier-kpi-card">
-          <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:var(--muted, #64748b); letter-spacing:0.05em;">Contracts won</div>
-          <div style="font-size:24px; font-weight:800; color:var(--text, #0f172a); margin-top:4px;">${m.direct_awards !== undefined ? m.direct_awards : m.total_awards}</div>
-          <div style="font-size:11px; color:var(--muted, #64748b); margin-top:2px;">Not counting framework places · ${m.valued_direct_awards ?? 0} have a value of their own</div>
-        </div>
-
-        <div class="supplier-kpi-card supplier-kpi-card--accent">
-          <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:var(--muted, #64748b); letter-spacing:0.05em;">Value won</div>
-          <div style="font-size:24px; font-weight:800; color:#059669; margin-top:4px;">${formatCurrencyVal(m.total_value)}</div>
-          <div style="font-size:11px; color:var(--muted, #64748b); margin-top:2px;">Sum of those ${m.valued_direct_awards ?? 0} contracts. A call-off that carries its framework's value is left out</div>
-        </div>
-
-        <div class="supplier-kpi-card">
-          <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:var(--muted, #64748b); letter-spacing:0.05em;">Average contract value</div>
-          <div style="font-size:24px; font-weight:800; color:var(--text, #0f172a); margin-top:4px;">${formatCurrencyVal(m.avg_value)}</div>
-          <div style="font-size:11px; color:var(--muted, #64748b); margin-top:2px;">Average of the ${m.valued_direct_awards ?? 0} contracts with a value</div>
-        </div>
-
-        ${m.framework_appointments > 0 ? `
-        <div class="supplier-kpi-card" style="background:#f8fafc; border:1px solid #bfdbfe;">
-          <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:#1e40af; letter-spacing:0.05em;">Framework places</div>
-          <div style="font-size:24px; font-weight:800; color:#1d4ed8; margin-top:4px;">${m.framework_places ?? m.framework_appointments}</div>
-          <div style="font-size:11px; color:#3b82f6; margin-top:2px; font-weight:600;">Largest ceiling ${formatCurrencyVal(m.framework_largest_ceiling || 0)}, shared with the other suppliers on it. Not added to value won</div>
-        </div>
-        ` : ''}
-
-        <div class="supplier-kpi-card ${m.non_competitive_awards > 0 ? 'supplier-kpi-card--warning' : ''}">
-          <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:var(--muted, #64748b); letter-spacing:0.05em;">Won without open competition</div>
-          <div style="font-size:24px; font-weight:800; color:${m.non_competitive_awards > 0 ? '#b45309' : 'var(--text, #0f172a)'}; margin-top:4px;">${(m.known_route_awards ?? 0) > 0 ? m.non_competitive_ratio + "%" : "n/a"}</div>
-          <div style="font-size:11px; color:var(--muted, #64748b); margin-top:2px;">${m.non_competitive_awards} of ${m.known_route_awards ?? 0} with a stated route${m.unknown_route_awards ? " · " + m.unknown_route_awards + " not stated" : ""}</div>
-        </div>
-      </div>
-
-      <!-- Authorities & CPV Breakdown Grid -->
-      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:20px; margin-bottom:24px;">
-        <div style="background:var(--surface,#ffffff); border:1px solid var(--border,#e2e8f0); border-radius:10px; padding:16px;">
-          <h4 style="margin:0 0 12px; font-size:14px; font-weight:700; color:var(--text, #0f172a);">🏛️ Incumbent Authorities Won From</h4>
-          ${topAuthHtml}
-        </div>
-
-        <div style="background:var(--surface,#ffffff); border:1px solid var(--border,#e2e8f0); border-radius:10px; padding:16px;">
-          <h4 style="margin:0 0 12px; font-size:14px; font-weight:700; color:var(--text, #0f172a);">🏷️ Primary Sectors &amp; CPV Codes</h4>
-          ${cpvHtml}
-        </div>
-      </div>
-
-      <!-- Contract Awards History Table -->
-      <div style="background:var(--surface,#ffffff); border:1px solid var(--border,#e2e8f0); border-radius:10px; padding:16px; overflow:hidden;">
-        <h4 style="margin:0 0 14px; font-size:14px; font-weight:700; color:var(--text, #0f172a);">📜 Individual Contract Award Notices History (${awards.length})</h4>
-        <div style="overflow-x:auto;">
-          <table style="width:100%; border-collapse:collapse; text-align:left;">
-            <thead>
-              <tr style="border-bottom:2px solid var(--border,#e2e8f0); font-size:11px; text-transform:uppercase; color:var(--muted, #64748b); letter-spacing:0.05em;">
-                <th style="padding:10px 12px;">Tender Title &amp; Details</th>
-                <th style="padding:10px 12px;">Value</th>
-                <th style="padding:10px 12px;">Date Signed</th>
-                <th style="padding:10px 12px;">Procurement Route</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${awardsRowsHtml || '<tr><td colspan="4" style="padding:16px; text-align:center; color:var(--muted);">No contract award notices recorded for this date filter.</td></tr>'}
-            </tbody>
-          </table>
-        </div>
-      </div>
-      ${grantsPanelHtml(data.grants, "supplier")}
-    `;
-    loadSupplierGroup(supplierId);
     // A card that combines several records says which names it combines, so a changed total can be explained (SN4).
-    const _names = card && Array.isArray(card.merged_names) ? card.merged_names.filter((n) => n && n !== s.name) : [];
-    if (_names.length) {
-      panel.insertAdjacentHTML("afterbegin", `<div class="supplier-also-as" style="font-size:12px; color:var(--muted,#64748b); padding:8px 12px 0;">Also published as: ${_names.map((n) => esc(n)).join(" · ")}</div>`);
-    }
+    const alsoAs = card && Array.isArray(card.merged_names) ? card.merged_names.filter((n) => n && n !== s.name) : [];
+    drawSupplierPanel(panel, supplierPanelModel(data, supplierId, _currentSupplierDateRange, alsoAs));
+    loadSupplierGroup(supplierId);
     if (!panel.dataset.contactsWired) {  // one listener for "Find contact details", however many profiles are opened
       panel.dataset.contactsWired = "1";
       panel.addEventListener("click", (ev) => {
@@ -1872,50 +1599,6 @@ async function loadSupplierDetail(supplierId) {
     _supplierDetailInflight = "";
     panel.innerHTML = `<div style="padding:20px; color:var(--critical-text, #ef4444);">Error loading supplier profile: ${esc(err.message)}</div>`;
   }
-}
-
-// Grants (UKRI Gateway to Research) are shown beside a supplier's contracts and on the funder's profile, but they
-// are never part of the contract figures: the server keeps them in their own table.
-// A supplier that is on the Charity Commission register: its charity number, latest income and the charity's own
-// contact details. Everything here comes from the public register, so it says so.
-function charityLineHtml(c) {
-  if (!c || !c.charity_number) return "";
-  const link = safeHttpUrl(c.url) ? `<a href="${esc(safeHttpUrl(c.url))}" target="_blank" rel="noopener noreferrer" style="color:var(--primary,#2563eb); font-weight:700; text-decoration:underline;">#${esc(c.charity_number)} ↗</a>` : `#${esc(c.charity_number)}`;
-  const income = c.income != null ? ` · latest income <strong>${esc(formatCurrencyVal(c.income))}</strong>${c.year_end ? ` (year to ${esc(c.year_end)})` : ""}` : "";
-  const site = safeHttpUrl(c.website) ? `<a href="${esc(safeHttpUrl(c.website))}" target="_blank" rel="noopener noreferrer">${esc(c.website.replace(/^https?:\/\//i, ""))}</a>` : "";
-  const contact = [site, c.email ? esc(c.email) : "", c.phone ? esc(c.phone) : ""].filter(Boolean).join(" · ");
-  const about = c.activities ? `<div style="margin-top:4px;">${esc(String(c.activities).slice(0, 260))}${String(c.activities).length > 260 ? "…" : ""}</div>` : "";
-  return `<div class="charity-line" style="font-size:11.5px; color:var(--muted,#475569); margin-top:6px;">🎗️ <strong>Registered charity</strong> ${link}${income}${contact ? `<div>Contact on the register: ${contact}</div>` : ""}${about}</div>`;
-}
-
-function grantsPanelHtml(g, mode) {
-  if (!g || !g.count) return "";
-  const money = (v) => (v == null ? "Value not stated" : formatCurrencyVal(v));
-  const when = (x) => esc(x.start_date || "") + (x.end_date ? " to " + esc(x.end_date) : "");
-  const rows = (g.items || []).map(x => {
-    const funder = mode === "supplier"
-      ? `<a href="#" data-authority-name="${esc(x.funder)}" onclick="event.preventDefault(); openBuyerProfileDrawer(this.dataset.authorityName);" title="Open the buyer profile for ${esc(x.funder)}">${esc(x.funder)}</a>`
-      : `<strong>${esc(x.supplier_name)}</strong>`;
-    const link = safeHttpUrl(x.url) ? `<a href="${esc(safeHttpUrl(x.url))}" target="_blank" rel="noopener noreferrer">${esc(x.title)} ↗</a>` : esc(x.title);
-    return `<div style="padding:10px 0; border-bottom:1px solid var(--border,#e2e8f0); font-size:12px;">
-      <div style="display:flex; justify-content:space-between; gap:12px; align-items:flex-start;">
-        <div style="font-weight:700; line-height:1.3;">${link}</div>
-        <div style="font-weight:800; color:#059669; white-space:nowrap;">${money(x.value_gbp)}</div>
-      </div>
-      <div style="color:var(--muted,#64748b); margin-top:3px; display:flex; gap:10px; flex-wrap:wrap;">
-        <span>${funder}</span><span>${esc(x.programme || "")}</span><span>${when(x)}</span>${x.status ? `<span>${esc(x.status)}</span>` : ""}
-      </div></div>`;
-  }).join("");
-  const more = g.count > (g.items || []).length ? `<div style="font-size:11px; color:var(--muted,#64748b); margin-top:8px;">Showing the newest ${(g.items || []).length} of ${g.count} grants.</div>` : "";
-  const headline = mode === "supplier"
-    ? `${g.count} grant${g.count === 1 ? "" : "s"} · ${formatCurrencyVal(g.total_value)} awarded`
-    : `${g.count} grants to ${g.recipients} organisations · ${formatCurrencyVal(g.total_value)} awarded`;
-  const top = mode === "funder" && (g.top_recipients || []).length
-    ? `<div style="font-size:11.5px; margin:8px 0 4px;"><strong>Largest recipients:</strong> ${g.top_recipients.slice(0, 5).map(r => `${esc(r.supplier_name)} (${formatCurrencyVal(r.total_value)})`).join(" · ")}</div>` : "";
-  return `<div class="grants-panel" style="background:var(--surface,#ffffff); border:1px solid var(--border,#e2e8f0); border-radius:10px; padding:16px; margin-top:20px;">
-    <h4 style="margin:0 0 4px; font-size:14px; font-weight:700;">🔬 Grant funding <span style="font-weight:600; color:var(--muted,#64748b);">${headline}</span></h4>
-    <div style="font-size:11px; color:var(--muted,#64748b);">Innovate UK grants from UKRI Gateway to Research. Grants are not contracts and are not counted in the contract totals${mode === "supplier" ? " or the date filter" : ""}.</div>
-    ${top}${rows}${more}</div>`;
 }
 
 // ── Invite subcontractors (Supplier Intelligence) ───────────────────────────────────────────────
@@ -3861,31 +3544,7 @@ function renderBuyerOpenOpportunities(opps) {
   const count = $("drawerOpenOppsCount");
   if (count) count.textContent = _drawerOpenOpps.length ? `(${_drawerOpenOpps.length})` : "";
 
-  if (_drawerOpenOpps.length === 0) {
-    list.innerHTML = `<div style="font-size:11px; color:var(--muted);">No open tenders from this buyer found in TenderFlow right now. Run a tender search to surface more.</div>`;
-    return;
-  }
-
-  list.innerHTML = _drawerOpenOpps.map((o, i) => {
-    const days = o.days_until_deadline;
-    const deadlineColor = o.deadline_urgency === "critical" ? "#dc2626" : (o.deadline_urgency === "soon" ? "#d97706" : "var(--muted)");
-    const deadlineLabel = days == null ? "Deadline not listed"
-      : (days === 0 ? "Closes today" : `Closes ${escapeHtml(o.deadline_date)} (${days}d left)`);
-    const rawValue = o.estimated_value_eur || o.estimated_value || o.value || "";
-    const valueLabel = rawValue ? formatValue(rawValue, o.source) : "";
-    const noticeUrl = safeHttpUrl(o.detail_url || o.tender_url || o.url || o.link);
-    return `
-      <div style="background:var(--surface-2,#f8fafc); border:1px solid var(--border,#e2e8f0); border-radius:6px; padding:8px 10px; font-size:11px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
-        <div style="min-width:0;">
-          <a href="${escapeHtml(tenderPermalink(o))}" data-opp-idx="${i}" title="Open this tender in TenderFlow" style="font-weight:700; color:var(--primary,#2563eb); text-decoration:none;">${escapeHtml(o.title || "Untitled tender")}</a>
-          <div style="font-size:10px; color:var(--muted);">${escapeHtml(o.source_label || SOURCES_LABEL[o.source] || o.source || "")}${valueLabel ? ` · ${escapeHtml(valueLabel)}` : ""}</div>
-        </div>
-        <div style="text-align:right; flex-shrink:0;">
-          <div style="font-size:10px; font-weight:700; color:${deadlineColor};">${deadlineLabel}</div>
-          ${noticeUrl ? `<a href="${escapeHtml(noticeUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:10px; color:var(--muted);">Source notice ↗</a>` : ""}
-        </div>
-      </div>`;
-  }).join("");
+  intelDraw("buyerOpps", list, buyerOppsModel(_drawerOpenOpps), buyerOppsHtml);
 
   list.onclick = (e) => {
     const a = e.target.closest("a[data-opp-idx]");
@@ -3906,16 +3565,16 @@ function openBuyerOpportunity(row) {
 }
 
 function populateBuyerProfileDrawer(data) {
+  _lastBuyerDrawerData = data;
   $("buyerDrawerLoading")?.classList.add("hidden");
   const grantsSlot = $("drawerGrantsPanel");
-  if (grantsSlot) grantsSlot.innerHTML = grantsPanelHtml(data.grants, "funder");
+  if (grantsSlot) intelDraw("grants", grantsSlot, grantsModel(data.grants, "funder"), grantsHtml);
   $("drawerBuyerName").textContent = displayName(data.authority_name) || "Buyer Profile";
   $("drawerBuyerTypePill").textContent = data.buyer_type || "Public Sector";
   $("drawerBuyerRegion").textContent = data.stats?.region || "UK Public Sector Authority";
 
   const stats = data.stats || {};
   const fmtMoney = fmtBuyerMoney;
-  const floatVal = (v) => parseFloat(v || 0);
 
   $("drawerTotalSpend").textContent = fmtMoney(stats.total_spend || 0);
   $("drawerTotalContracts").textContent = (stats.total_contracts || 0).toLocaleString();
@@ -3928,106 +3587,17 @@ function populateBuyerProfileDrawer(data) {
 
   renderBuyerOpenOpportunities(data.open_opportunities);
 
-  // Top suppliers table
-  const supBody = $("drawerTopSuppliersBody");
-  if (supBody) {
-    if (!data.top_suppliers || data.top_suppliers.length === 0) {
-      supBody.innerHTML = `<tr><td colspan="3" style="padding:10px; text-align:center; color:var(--muted);">No supplier details recorded yet.</td></tr>`;
-    } else {
-      supBody.innerHTML = data.top_suppliers.map(s => {
-        // A supplier can win zero direct-value contracts and only hold framework
-        // appointments — the framework's ceiling is shared across every appointed
-        // supplier, so it's never this supplier's own spend (see the backend query).
-        // Say so plainly instead of showing a bare, confusing "£0".
-        const directValue = floatVal(s.total_value);
-        const frameworkCount = parseInt(s.framework_appointments || 0, 10);
-        const spendCell = directValue > 0
-          ? fmtMoney(directValue)
-          : (frameworkCount > 0
-              ? `<span style="font-weight:400; color:var(--muted); font-size:11px;" title="Shared framework ceiling — not this supplier's own spend">Framework ceiling ${fmtMoney(floatVal(s.framework_total_ceiling))}</span>`
-              : fmtMoney(0));
-        return `
-        <tr style="border-bottom:1px solid var(--border,#e2e8f0);">
-          <td style="padding:6px 10px; font-weight:600;">
-            <a href="${escapeHtml(supplierDeepLinkUrl(s.supplier_name))}" data-supplier-name="${escapeHtml(s.supplier_name)}" onclick="event.preventDefault(); openSupplierIntelligenceForTender(this.dataset.supplierName);" title="Open Supplier Profile for ${escapeHtml(s.supplier_name)}" style="color:var(--text); text-decoration:none;" onmouseover="this.style.textDecoration='underline'" onmouseout="this.style.textDecoration='none'">${escapeHtml(s.supplier_name)} <span style="font-size:10px; opacity:.7;">↗</span></a>
-          </td>
-          <td style="padding:6px 10px; text-align:center; color:var(--muted);">${s.contracts_won || 1}</td>
-          <td style="padding:6px 10px; text-align:right; font-weight:700; color:var(--primary);">${spendCell}</td>
-        </tr>
-      `;
-      }).join("");
-    }
-  }
-
-  // Sector breakdown bars
-  const sectorWrap = $("drawerSectorBreakdown");
-  if (sectorWrap) {
-    if (!data.cpv_breakdown || data.cpv_breakdown.length === 0) {
-      sectorWrap.innerHTML = `<div style="font-size:11px; color:var(--muted);">No CPV sector data available.</div>`;
-    } else {
-      const maxCount = Math.max(...data.cpv_breakdown.map(c => c.count || 1));
-      sectorWrap.innerHTML = data.cpv_breakdown.map(c => {
-        const pct = Math.round(((c.count || 1) / maxCount) * 100);
-        return `
-          <div style="display:flex; flex-direction:column; gap:2px; font-size:11px;">
-            <div style="display:flex; justify-content:space-between; font-weight:600;">
-              <span>${escapeHtml(c.cpv_description || c.cpv_code)}</span>
-              <span style="color:var(--muted);">${c.count} award${c.count === 1 ? "" : "s"} (${moneyOrNotPublished(floatVal(c.total_value), fmtMoney)})</span>
-            </div>
-            <div style="background:var(--surface-2,#f1f5f9); height:5px; border-radius:3px; overflow:hidden;">
-              <div style="background:var(--primary,#2563eb); width:${pct}%; height:100%; border-radius:3px;"></div>
-            </div>
-          </div>
-        `;
-      }).join("");
-    }
-  }
-
-  // Upcoming renewals list
-  const renewalsList = $("drawerUpcomingRenewalsList");
-  if (renewalsList) {
-    if (!data.upcoming_renewals || data.upcoming_renewals.length === 0) {
-      renewalsList.innerHTML = `<div style="font-size:11px; color:var(--muted);">No upcoming contract expirations tracked.</div>`;
-    } else {
-      renewalsList.innerHTML = data.upcoming_renewals.map(r => {
-        const noticeUrl = safeHttpUrl(r.notice_url);
-        const titleHtml = noticeUrl
-          ? `<a href="${escapeHtml(noticeUrl)}" target="_blank" rel="noopener noreferrer" title="View the original contract notice" style="color:var(--primary,#2563eb); text-decoration:none;">${escapeHtml(r.tender_title)} ↗</a>`
-          : escapeHtml(r.tender_title);
-        return `
-        <div style="background:var(--surface-2,#f8fafc); border:1px solid var(--border,#e2e8f0); border-radius:6px; padding:8px 10px; font-size:11px; display:flex; justify-content:space-between; align-items:center;">
-          <div>
-            <div style="font-weight:700; color:var(--text);">${titleHtml}</div>
-            <div style="font-size:10px; color:var(--muted);">Incumbent: <strong>${escapeHtml(r.supplier_name || "Not listed")}</strong></div>
-          </div>
-          <div style="text-align:right;">
-            <div style="font-weight:700; color:var(--primary);">${moneyOrNotPublished(floatVal(r.contract_value), fmtMoney)}</div>
-            <div style="font-size:10px; color:#d97706; font-weight:700;">Ends ${ukDay(r.contract_end_date)} (${dayWords(r.days_left)})</div>
-          </div>
-        </div>
-      `;
-      }).join("");
-    }
-  }
-
-  // Contract history: what the buyer awarded most recently, newest first, with the notice behind each
-  const historyList = $("drawerContractHistoryList");
-  if (historyList) {
-    const hist = data.contract_history || [];
-    const histCount = $("drawerHistoryCount");
-    if (histCount) histCount.textContent = hist.length ? `(latest ${Math.min(15, hist.length)})` : "";
-    historyList.innerHTML = hist.length ? hist.slice(0, 15).map(h => {
-      const noticeUrl = safeHttpUrl(h.notice_url);
-      const title = escapeHtml(h.tender_title || "Public Sector Contract");
-      const titleHtml = noticeUrl ? `<a href="${escapeHtml(noticeUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--primary,#2563eb); text-decoration:none;">${title} ↗</a>` : title;
-      const signed = h.date_signed ? new Date(`${String(h.date_signed).slice(0, 10)}T12:00:00`) : null;
-      const when = signed && !isNaN(signed) ? signed.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "date not recorded";
-      return `<div style="background:var(--surface-2,#f8fafc); border:1px solid var(--border,#e2e8f0); border-radius:6px; padding:8px 10px; font-size:11px; display:flex; justify-content:space-between; gap:10px;">
-        <div><div style="font-weight:700; color:var(--text);">${titleHtml}</div>
-        <div style="font-size:10px; color:var(--muted);">${escapeHtml(h.supplier_name || "Supplier not listed")} · ${escapeHtml(when)}${h.is_framework ? " · framework" : ""}</div></div>
-        <div style="font-weight:700; color:var(--primary); white-space:nowrap;">${moneyOrNotPublished(floatVal(h.contract_value), fmtMoney)}</div></div>`;
-    }).join("") : `<div style="font-size:11px; color:var(--muted);">No past contracts recorded for this buyer yet.</div>`;
-  }
+  // Top suppliers, sectors, renewals coming up and the latest contracts: each list is a plain model (buyerDrawerModels)
+  const lists = buyerDrawerModels(data);
+  const histCount = $("drawerHistoryCount");
+  if (histCount) histCount.textContent = lists.history.rows.length ? `(latest ${lists.history.rows.length})` : "";
+  [["buyerTopSuppliers", "drawerTopSuppliersBody", lists.suppliers, buyerTopSuppliersHtml],
+    ["buyerSectors", "drawerSectorBreakdown", lists.sectors, buyerSectorsHtml],
+    ["buyerRenewals", "drawerUpcomingRenewalsList", lists.renewals, buyerRenewalsHtml],
+    ["buyerHistory", "drawerContractHistoryList", lists.history, buyerHistoryHtml]].forEach(([name, id, m, html]) => {
+    const el = $(id);
+    if (el) intelDraw(name, el, m, html);
+  });
 
   // Contact info
   const cInfo = data.contact_info || {};
@@ -4280,59 +3850,78 @@ function renderOpportunityFeed(data) {
   if (_activeBuyerTab === "map") renderBuyerMap(cards);
 
   if (!cardsList) return;
-  if (cards.length === 0) {
-    const searchTerm = (_buyerFilterState.search || "").trim();
-    const emptySubtext = searchTerm
-      ? `No buyers found matching '<strong>${escapeHtml(searchTerm)}</strong>' — try a different buyer name, CPV code, or clear your search.`
-      : `No matching buyers found. Try widening the filters above or choose All Recommendations.`;
+  _lastBuyerFeedData = data;
+  const m = buyerFeedModel(data, _buyerFilterState.search);
+  if (!window.TFDraw || !window.TFDraw("buyerFeed", cardsList, m)) cardsList.innerHTML = buyerFeedHtml(m);
+}
 
-    const suggestion = data.did_you_mean && data.did_you_mean.name
-      ? `<div style="margin-top:10px;font-size:12px;">Did you mean <a href="#" data-buyer-suggest="${escapeHtml(data.did_you_mean.name)}">${escapeHtml(data.did_you_mean.name)}</a>?</div>` : "";
-    cardsList.innerHTML = `
+let _lastBuyerFeedData = null, _lastBuyerRadarData = null;
+
+// The React screens arrive after the first draw: draw the Buyer and Supplier intelligence lists again with them if open.
+window.addEventListener("tf:react-screens", () => {
+  const sup = $("supplierListContainer");
+  if (_supplierListModel && sup?.offsetParent) drawSupplierList(sup, _supplierListModel);
+  if (_lastBuyerFeedData && $("feedCardsList")?.offsetParent) renderOpportunityFeed(_lastBuyerFeedData);
+  if (_lastBuyerRadarData && $("radarTableBody")?.offsetParent) renderOpportunityRadar(_lastBuyerRadarData);
+});
+
+// What a buyer's tag means and its colours.
+function buyerTagModel(t) {
+  t = String(t ?? "");
+  if (t.includes("Renewal")) return { text: t, bg: "rgba(217,119,6,0.1)", color: "#d97706", title: "Contract expiring within 180 days — prime target for proactive early engagement before recompete tenders are published" };
+  if (t.includes("Open")) return { text: t, bg: "rgba(16,185,129,0.1)", color: "#10b981", title: "Low repeat-supplier rate (<35%) across awards — buyer actively awards contracts to new and challenger suppliers" };
+  if (t.includes("Near")) return { text: t, bg: "rgba(13,148,136,0.1)", color: "#0d9488", title: "Located close to your company operational territory" };
+  return { text: t, bg: "rgba(37,99,235,0.08)", color: "var(--primary,#2563eb)", title: t.includes("Similar") ? "Procures in CPV sectors and trade codes matching your company profile and pipeline wins" : "" };
+}
+
+// The opportunity feed as a plain model: the buyer cards, or the empty state. React (src/screens/Intelligence.tsx) and
+// buyerFeedHtml() draw it the same way.
+function buyerFeedModel(data, search) {
+  const cards = data.cards || [];
+  if (!cards.length) {
+    return { empty: true, search: String(search || "").trim(), suggest: data.did_you_mean && data.did_you_mean.name ? String(data.did_you_mean.name) : "" };
+  }
+  return { cards: cards.map((c) => ({
+    name: String(c.authority_name ?? ""), display: displayName(c.authority_name), type: String(c.buyer_type ?? ""),
+    watch: watchModel("buyer", c.authority_name, c.authority_name, "buyer_intelligence"),
+    tags: (c.category_tags || []).map(buyerTagModel),
+    dist: c.distance_km != null && c.distance_km < 9999 ? { approx: !!c.distance_approximate, miles: kmToMiles(c.distance_km) } : null,
+    matchColor: c.match_score >= 80 ? "#10b981" : (c.match_score >= 65 ? "#2563eb" : "#d97706"),
+    fit: { match_score: c.match_score, fit_factors: c.fit_factors || [], engagement: c.engagement || null, why_seeing_this: c.why_seeing_this || "" },
+    spend: fmtBuyerMoney(c.total_spend || 0), contracts: c.total_contracts || 0, repeat: String(c.repeat_supplier_display ?? ""),
+    renewal: c.next_renewal_date !== "None scheduled" ? String(ukDay(c.next_renewal_date)) : "None scheduled",
+    vendors: (c.top_suppliers || []).map((v) => String(v)),
+  })) };
+}
+
+function buyerFeedHtml(m) {
+  if (m.empty) {
+    const emptySubtext = m.search
+      ? `No buyers found matching '<strong>${escapeHtml(m.search)}</strong>' — try a different buyer name, CPV code, or clear your search.`
+      : `No matching buyers found. Try widening the filters above or choose All Recommendations.`;
+    const suggestion = m.suggest
+      ? `<div style="margin-top:10px;font-size:12px;">Did you mean <a href="#" data-buyer-suggest="${escapeHtml(m.suggest)}">${escapeHtml(m.suggest)}</a>?</div>` : "";
+    return `
       <div style="padding:32px 20px; text-align:center; background:var(--surface-2,#f8fafc); border-radius:8px; border:1px solid var(--border,#e2e8f0);">
         <i class="ti ti-search-off" style="font-size:32px; color:var(--muted,#94a3b8); margin-bottom:8px; display:inline-block;"></i>
         <div style="font-weight:700; color:var(--text,#0f172a); margin-bottom:6px; font-size:14px;">No matching buyers</div>
         <div style="font-size:12px; color:var(--muted,#64748b); max-width:460px; margin:0 auto; line-height:1.5;">${emptySubtext}</div>${suggestion}
       </div>
     `;
-    return;
   }
-
-  const fmtMoney = fmtBuyerMoney;
-
-  cardsList.innerHTML = cards.map(c => {
-    const tagsHtml = (c.category_tags || []).map(t => {
-      let bg = "rgba(37,99,235,0.08)", color = "var(--primary,#2563eb)";
-      let tagTitle = "";
-      if (t.includes("Renewal")) {
-        bg = "rgba(217,119,6,0.1)"; color = "#d97706";
-        tagTitle = "Contract expiring within 180 days — prime target for proactive early engagement before recompete tenders are published";
-      } else if (t.includes("Open")) {
-        bg = "rgba(16,185,129,0.1)"; color = "#10b981";
-        tagTitle = "Low repeat-supplier rate (<35%) across awards — buyer actively awards contracts to new and challenger suppliers";
-      } else if (t.includes("Near")) {
-        bg = "rgba(13,148,136,0.1)"; color = "#0d9488";
-        tagTitle = "Located close to your company operational territory";
-      } else if (t.includes("Similar")) {
-        tagTitle = "Procures in CPV sectors and trade codes matching your company profile and pipeline wins";
-      }
-      return `<span title="${escapeHtml(tagTitle)}" style="background:${bg}; color:${color}; font-size:10px; font-weight:700; padding:2px 7px; border-radius:10px; cursor:help;">${escapeHtml(t)}</span>`;
-    }).join(" ");
-
-    const distPillHtml = (c.distance_km !== null && c.distance_km !== undefined && c.distance_km < 9999)
-      ? `<span style="background:rgba(37,99,235,0.08); color:var(--primary,#2563eb); font-size:10px; font-weight:700; padding:2px 7px; border-radius:10px; display:inline-flex; align-items:center; gap:2px; cursor:help;" title="${c.distance_approximate ? "Estimated travel distance from your location to this authority" : "Calculated from the authority recorded address"}"><i class="ti ti-map-pin" style="font-size:10px;"></i>${c.distance_approximate ? "~" : ""}${kmToMiles(c.distance_km)} mi away${c.distance_approximate ? " (approx.)" : ""}</span>`
+  return m.cards.map((c) => {
+    const tagsHtml = c.tags.map((t) => `<span title="${escapeHtml(t.title)}" style="background:${t.bg}; color:${t.color}; font-size:10px; font-weight:700; padding:2px 7px; border-radius:10px; cursor:help;">${escapeHtml(t.text)}</span>`).join(" ");
+    const distPillHtml = c.dist
+      ? `<span style="background:rgba(37,99,235,0.08); color:var(--primary,#2563eb); font-size:10px; font-weight:700; padding:2px 7px; border-radius:10px; display:inline-flex; align-items:center; gap:2px; cursor:help;" title="${c.dist.approx ? "Estimated travel distance from your location to this authority" : "Calculated from the authority recorded address"}"><i class="ti ti-map-pin" style="font-size:10px;"></i>${c.dist.approx ? "~" : ""}${c.dist.miles} mi away${c.dist.approx ? " (approx.)" : ""}</span>`
       : "";
-
-    const matchColor = c.match_score >= 80 ? "#10b981" : (c.match_score >= 65 ? "#2563eb" : "#d97706");
-
     return `
       <div class="feed-card" style="background:var(--surface,#fff); border:1px solid var(--border,#e2e8f0); border-radius:8px; padding:14px; transition:all 0.15s ease; box-shadow:0 1px 2px rgba(0,0,0,0.03);">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:8px;">
           <div>
             <div style="display:flex; align-items:center; gap:8px; margin-bottom:4px;">
-              <h4 style="margin:0; font-size:14px; font-weight:700; color:var(--text,#0f172a); cursor:pointer;" onclick="openBuyerProfileDrawer('${escapeHtml(c.authority_name)}')" title="Click to view comprehensive buyer spending profile and supplier analytics">${escapeHtml(displayName(c.authority_name))}</h4>
-              ${window.TFWatch ? window.TFWatch.buttonHtml("buyer", c.authority_name, c.authority_name, "buyer_intelligence", { label: true }) : ""}
-              <span style="background:var(--surface-2,#f1f5f9); color:var(--muted,#64748b); font-size:10px; font-weight:700; padding:2px 6px; border-radius:4px;" title="Public sector classification">${escapeHtml(c.buyer_type)}</span>
+              <h4 style="margin:0; font-size:14px; font-weight:700; color:var(--text,#0f172a); cursor:pointer;" data-buyer-open="${escapeHtml(c.name)}" title="Click to view comprehensive buyer spending profile and supplier analytics">${escapeHtml(c.display)}</h4>
+              ${watchBtnHtml(c.watch)}
+              <span style="background:var(--surface-2,#f1f5f9); color:var(--muted,#64748b); font-size:10px; font-weight:700; padding:2px 6px; border-radius:4px;" title="Public sector classification">${escapeHtml(c.type)}</span>
             </div>
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
               ${tagsHtml}
@@ -4340,34 +3929,34 @@ function renderOpportunityFeed(data) {
             </div>
           </div>
           <div style="text-align:right;">
-            ${buyerFitPopoverHtml(c, matchColor)}
+            ${buyerFitPopoverHtml(c.fit, c.matchColor)}
           </div>
         </div>
 
         <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:8px; background:var(--surface-2,#f8fafc); border:1px solid var(--border,#e2e8f0); border-radius:6px; padding:8px; margin-bottom:10px; font-size:11px;">
           <div title="Published value of direct (non-framework) contracts. A notice shared by several suppliers is counted once. Framework and call-off ceilings are not included." style="cursor:help;">
             <span style="color:var(--muted); font-weight:600;">Direct contract value</span>
-            <div style="font-weight:800; color:var(--text); font-size:12px; margin-top:2px;">${fmtMoney(c.total_spend || 0)}</div>
+            <div style="font-weight:800; color:var(--text); font-size:12px; margin-top:2px;">${escapeHtml(c.spend)}</div>
           </div>
           <div title="Total number of published public contract awards tracked for this buyer" style="cursor:help;">
             <span style="color:var(--muted); font-weight:600;">Tracked Awards</span>
-            <div style="font-weight:800; color:var(--text); font-size:12px; margin-top:2px;">${c.total_contracts || 0}</div>
+            <div style="font-weight:800; color:var(--text); font-size:12px; margin-top:2px;">${escapeHtml(c.contracts)}</div>
           </div>
           <div title="Proportion of contracts re-awarded to previous incumbent vendors. A lower percentage (&lt;35%) indicates strong openness to new/challenger vendors." style="cursor:help;">
             <span style="color:var(--muted); font-weight:600;">Repeat Supplier Rate</span>
-            <div style="font-weight:800; color:var(--primary); font-size:12px; margin-top:2px;">${c.repeat_supplier_display}</div>
+            <div style="font-weight:800; color:var(--primary); font-size:12px; margin-top:2px;">${escapeHtml(c.repeat)}</div>
           </div>
           <div title="Expected contract expiration date for this buyer's upcoming recompete opportunity" style="cursor:help;">
             <span style="color:var(--muted); font-weight:600;">Next Renewal</span>
-            <div style="font-weight:800; color:#d97706; font-size:12px; margin-top:2px;">${c.next_renewal_date !== "None scheduled" ? ukDay(c.next_renewal_date) : "None scheduled"}</div>
+            <div style="font-weight:800; color:#d97706; font-size:12px; margin-top:2px;">${escapeHtml(c.renewal)}</div>
           </div>
         </div>
 
-        ${buyerFitSummaryHtml(c)}
+        ${buyerFitSummaryHtml(c.fit)}
 
         <div style="display:flex; justify-content:space-between; align-items:center;">
-          <span style="font-size:10px; color:var(--muted);">Top Vendors: <strong>${(c.top_suppliers && c.top_suppliers.length > 0) ? c.top_suppliers.map(s => escapeHtml(s)).join(", ") : "Not available"}</strong></span>
-          <button type="button" class="btn btn--secondary" style="font-size:10px; padding:3px 8px;" onclick="openBuyerProfileDrawer('${escapeHtml(c.authority_name)}')">
+          <span style="font-size:10px; color:var(--muted);">Top Vendors: <strong>${c.vendors.length > 0 ? c.vendors.map((v) => escapeHtml(v)).join(", ") : "Not available"}</strong></span>
+          <button type="button" class="btn btn--secondary" style="font-size:10px; padding:3px 8px;" data-buyer-open="${escapeHtml(c.name)}">
             View Full Profile →
           </button>
         </div>
@@ -4424,54 +4013,66 @@ function renderOpportunityRadar(data) {
   if (!tbody) return;
   tbody.closest("table")?.removeAttribute("aria-busy");
 
+  _lastBuyerRadarData = data;
   const renewals = data.renewals || [];
-  if (renewals.length === 0) {
-    const searchTerm = (_buyerFilterState.search || "").trim();
-    const emptySubtext = searchTerm
-      ? `No contract renewals found matching '<strong>${escapeHtml(searchTerm)}</strong>' — try a different search term or clear filters.`
-      : `No upcoming contract renewals matching current filter parameters.`;
-    tbody.innerHTML = `<tr><td colspan="6" style="padding:28px 16px; text-align:center; color:var(--muted,#64748b); font-size:13px;">${emptySubtext}</td></tr>`;
-    return;
-  }
-
-  const fmtMoney = fmtBuyerMoney;
-
-  tbody.innerHTML = renewals.map(r => {
-    const daysColor = r.days_left <= 180 ? "#dc2626" : (r.days_left <= 365 ? "#d97706" : "var(--text)");
-    return `
-      <tr style="border-bottom:1px solid var(--border,#e2e8f0); transition:background 0.15s ease;" onmouseover="this.style.background='var(--surface-2,#f8fafc)'" onmouseout="this.style.background='transparent'">
-        <td style="padding:8px 10px; font-weight:700; color:var(--text); cursor:pointer;" onclick="openBuyerProfileDrawer('${escapeHtml(r.authority_name)}')">
-          <div>${escapeHtml(r.authority_name)}</div>
-          <span style="font-size:10px; color:var(--muted); font-weight:600;">${escapeHtml(r.buyer_type)}</span>
-          ${r.distance_km != null ? `<span style="font-size:10px; color:var(--primary,#2563eb); font-weight:600; margin-left:4px;" title="${r.distance_approximate ? "Estimated from the buyer name, not a geocoded address" : "Based on the buyer recorded location"}">• ${r.distance_approximate ? "~" : ""}${kmToMiles(r.distance_km)} mi${r.distance_approximate ? " approx." : ""}</span>` : ""}
-        </td>
-        <td style="padding:8px 10px; color:var(--text); max-width:240px;">
-          <div style="font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(r.tender_title)}">${escapeHtml(r.tender_title)}</div>
-          <span style="font-size:10px; color:var(--muted);">${escapeHtml(r.cpv_description || r.cpv_code)}</span>
-        </td>
-        <td style="padding:8px 10px; font-weight:600; color:var(--muted);">${escapeHtml(r.current_supplier)}</td>
-        <td style="padding:8px 10px; font-weight:700; color:var(--primary);">${r.value_published === false ? '<span style="color:var(--muted);font-weight:600" title="The notice states no value of its own for this contract">not published</span>' : fmtMoney(r.contract_value)}</td>
-        <td style="padding:8px 10px; font-weight:700; color:${daysColor};">
-          <div>${ukDay(r.contract_end_date)}</div>
-          <span style="font-size:10px; font-weight:600;">(${dayWords(r.days_left)})</span>
-        </td>
-        <td style="padding:8px 10px; text-align:center;">
-          <button type="button" class="btn btn--secondary" style="font-size:10px; padding:3px 7px;" onclick="openBuyerProfileDrawer('${escapeHtml(r.authority_name)}')">
-            Profile
-          </button>
-          <button type="button" class="btn btn--secondary" style="font-size:10px; padding:3px 7px; margin-top:3px;" data-radar-track="${escapeHtml(String(r.id ?? ""))}" title="Add this renewal to your Pipeline as a watched opportunity">
-            Add to Pipeline
-          </button>
-        </td>
-      </tr>
-    `;
-  }).join("");
+  const m = buyerRadarModel(renewals, _buyerFilterState.search);
+  if (!window.TFDraw || !window.TFDraw("buyerRadar", tbody, m)) tbody.innerHTML = buyerRadarHtml(m);
   tbody.querySelectorAll("[data-radar-track]").forEach((btn) => {
     const r = renewals.find((x) => String(x.id ?? "") === btn.dataset.radarTrack);
     if (!r) return;
     if (state.pipeline[`renewal:${r.id}`]) { btn.textContent = "In Pipeline"; btn.disabled = true; return; }
     btn.addEventListener("click", () => trackRadarRenewal(r, btn));
   });
+}
+
+// The renewals table as a plain model: one row per contract ending, or the empty row. React (src/screens/Intelligence.tsx)
+// and buyerRadarHtml() draw it the same way.
+function buyerRadarModel(renewals, search) {
+  if (!renewals.length) return { empty: true, search: String(search || "").trim() };
+  return { rows: renewals.map((r) => ({
+    id: String(r.id ?? ""), name: String(r.authority_name ?? ""), type: String(r.buyer_type ?? ""),
+    dist: r.distance_km != null ? { approx: !!r.distance_approximate, miles: kmToMiles(r.distance_km) } : null,
+    title: String(r.tender_title ?? ""), cpv: String(r.cpv_description || r.cpv_code || ""), supplier: String(r.current_supplier ?? ""),
+    value: r.value_published === false ? null : fmtBuyerMoney(r.contract_value),
+    end: String(ukDay(r.contract_end_date)), days: dayWords(r.days_left),
+    daysColor: r.days_left <= 180 ? "#dc2626" : (r.days_left <= 365 ? "#d97706" : "var(--text)"),
+  })) };
+}
+
+function buyerRadarHtml(m) {
+  if (m.empty) {
+    const emptySubtext = m.search
+      ? `No contract renewals found matching '<strong>${escapeHtml(m.search)}</strong>' — try a different search term or clear filters.`
+      : `No upcoming contract renewals matching current filter parameters.`;
+    return `<tr><td colspan="6" style="padding:28px 16px; text-align:center; color:var(--muted,#64748b); font-size:13px;">${emptySubtext}</td></tr>`;
+  }
+  return m.rows.map((r) => `
+      <tr class="radar-row" style="border-bottom:1px solid var(--border,#e2e8f0); transition:background 0.15s ease;">
+        <td style="padding:8px 10px; font-weight:700; color:var(--text); cursor:pointer;" data-buyer-open="${escapeHtml(r.name)}">
+          <div>${escapeHtml(r.name)}</div>
+          <span style="font-size:10px; color:var(--muted); font-weight:600;">${escapeHtml(r.type)}</span>
+          ${r.dist ? `<span style="font-size:10px; color:var(--primary,#2563eb); font-weight:600; margin-left:4px;" title="${r.dist.approx ? "Estimated from the buyer name, not a geocoded address" : "Based on the buyer recorded location"}">• ${r.dist.approx ? "~" : ""}${r.dist.miles} mi${r.dist.approx ? " approx." : ""}</span>` : ""}
+        </td>
+        <td style="padding:8px 10px; color:var(--text); max-width:240px;">
+          <div style="font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(r.title)}">${escapeHtml(r.title)}</div>
+          <span style="font-size:10px; color:var(--muted);">${escapeHtml(r.cpv)}</span>
+        </td>
+        <td style="padding:8px 10px; font-weight:600; color:var(--muted);">${escapeHtml(r.supplier)}</td>
+        <td style="padding:8px 10px; font-weight:700; color:var(--primary);">${r.value === null ? '<span style="color:var(--muted);font-weight:600" title="The notice states no value of its own for this contract">not published</span>' : escapeHtml(r.value)}</td>
+        <td style="padding:8px 10px; font-weight:700; color:${r.daysColor};">
+          <div>${escapeHtml(r.end)}</div>
+          <span style="font-size:10px; font-weight:600;">(${escapeHtml(r.days)})</span>
+        </td>
+        <td style="padding:8px 10px; text-align:center;">
+          <button type="button" class="btn btn--secondary" style="font-size:10px; padding:3px 7px;" data-buyer-open="${escapeHtml(r.name)}">
+            Profile
+          </button>
+          <button type="button" class="btn btn--secondary" style="font-size:10px; padding:3px 7px; margin-top:3px;" data-radar-track="${escapeHtml(r.id)}" title="Add this renewal to your Pipeline as a watched opportunity">
+            Add to Pipeline
+          </button>
+        </td>
+      </tr>
+    `).join("");
 }
 
 // A contract that ends soon is an opportunity to watch: it goes to the Pipeline as "watching", with the end date as its deadline.
@@ -4681,6 +4282,14 @@ function initBuyerIntelligenceEvents() {
     if (box) box.value = sug.getAttribute("data-buyer-suggest");
     refreshBuyerIntelligenceView();
   });
+  // A buyer's name or Profile button in the feed cards and the renewals table opens its profile. The name travels in a
+  // data attribute, so names with an apostrophe ("St John's") open too.
+  const openBuyerFrom = (e) => {
+    const el = e.target.closest("[data-buyer-open]");
+    if (el) openBuyerProfileDrawer(el.getAttribute("data-buyer-open"));
+  };
+  $("feedCardsList")?.addEventListener("click", openBuyerFrom);
+  $("radarTableBody")?.addEventListener("click", openBuyerFrom);
   $("selBuyerTypeFilter")?.addEventListener("change", refreshBuyerIntelligenceView);
   $("rngMinSpendFilter")?.addEventListener("input", () => {
     updateSliderLabels();
@@ -4866,5 +4475,514 @@ function initBuyerIntelligenceEvents() {
     }, false);
   }
   profileBindUploadTriggers();
+
+
+// ── Buyer and Supplier profiles as plain models (Phase 3 step 14) ─────────────────────────────────────────────────
+// Each part of the supplier profile panel and of the buyer drawer is worked out into a plain model here; React
+// (frontend/src/screens/IntelProfiles.tsx) draws it, or, when React is not loaded, the *Html() function next to it draws
+// exactly the same markup. Links and buttons carry what they open in data attributes, handled by one listener below
+// (no inline handlers, so names with an apostrophe or a quote work).
+
+function intelDraw(name, el, m, html) {
+  if (!window.TFDraw || !window.TFDraw(name, el, m)) el.innerHTML = html(m);
 }
 
+document.addEventListener("click", (e) => {
+  const t = e.target.closest && e.target.closest("a[data-open-notice], a[data-authority-name], a[data-supplier-name], [data-sd-action]");
+  if (!t) return;
+  if (t.hasAttribute("data-open-notice")) { openNoticeUrl(e, t.getAttribute("href"), t.getAttribute("data-open-notice")); return; }
+  if (t.hasAttribute("data-authority-name")) { e.preventDefault(); openBuyerProfileDrawer(t.getAttribute("data-authority-name")); return; }
+  if (t.hasAttribute("data-supplier-name")) { e.preventDefault(); openSupplierIntelligenceForTender(t.getAttribute("data-supplier-name")); return; }
+  const id = Number(t.getAttribute("data-supplier-id"));
+  const act = t.getAttribute("data-sd-action");
+  if (act === "playbook") { const award = t.getAttribute("data-award-id"); if (window.showBDPlaybookModal) window.showBDPlaybookModal(id, award ? Number(award) : undefined); }
+  else if (act === "summary") { if (window.showSupplierSummaryModal) window.showSupplierSummaryModal(id); }
+  else if (act === "invite") { if (window.openSubcontractorInvite) window.openSubcontractorInvite(id); }
+  else if (act === "download") {
+    if (typeof window.downloadSupplierReportDocx === "function") window.downloadSupplierReportDocx(id, t);
+    else (window.showToastError || alert)("Download failed to start — please reload the page and try again.");
+  }
+});
+
+// The link to an award's own notice (opened through openNoticeUrl, which finds old Find a Tender notices by title)
+function supplierNoticeModel(a, isSummary) {
+  return a && a.notice_url ? { url: String(a.notice_url), title: String(a.tender_title || ""), summary: !!isSummary } : null;
+}
+function supplierNoticeHtml(n) {
+  if (!n) return "";
+  const style = n.summary
+    ? "color: #2563eb; font-weight: 700; font-size: 11px; text-decoration: underline; cursor: pointer;"
+    : "font-size: 11px; color: var(--primary, #2563eb); font-weight: 700; text-decoration: underline; cursor: pointer;";
+  return `<a href="${esc(n.url)}" data-open-notice="${esc(n.title)}" target="_blank" rel="noopener noreferrer" style="${style}">${n.summary ? "View Official Award Notice ↗" : "View Notice ↗"}</a>`;
+}
+function buildSupplierNoticeHtml(a, isSummary) { return supplierNoticeHtml(supplierNoticeModel(a, isSummary)); }
+
+// A supplier's email, phone and website: from the notice, else what the contact lookup found on its own website, else a
+// "Find contact details" button (the lookup runs only when asked). Each is one item: a link, the button, "Not found" or
+// (website only) a search link.
+function supplierContactModel(s) {
+  const usable = (v) => (v && !/not available|n\/a/i.test(String(v)) ? String(v) : "");
+  const fc = s.found_contacts || null;
+  const found = fc && (fc.status === "found" || fc.status === "partial") ? fc : null;
+  const lookingUp = !fc;
+  const pending = s.id ? { t: "pending", id: String(s.id) } : { t: "muted", text: "Not found", title: "Not on the tender notice" };
+  const missing = { t: "muted", text: "Not found", title: "Not on the tender notice or on the company's website" };
+  const fromList = (values, href) => ({ t: "a", href: href(values[0]), text: String(values[0]), more: values.slice(1).map(String), site: true, blank: false });
+
+  const noticeEmail = usable(s.email);
+  const emails = found ? (found.emails || []) : [];
+  const email = noticeEmail ? { t: "a", href: "mailto:" + noticeEmail, text: noticeEmail, more: [], site: false, blank: false }
+    : emails.length ? fromList(emails, (e) => "mailto:" + e) : (lookingUp ? pending : missing);
+
+  const noticePhone = usable(s.phone);
+  const phones = found ? (found.phones || []) : [];
+  const phone = noticePhone ? { t: "a", href: "tel:" + noticePhone, text: noticePhone, more: [], site: false, blank: false }
+    : phones.length ? fromList(phones, (p) => "tel:" + String(p).replace(/\s+/g, "")) : (lookingUp ? pending : missing);
+
+  const noticeSite = usable(s.website);
+  const siteUrl = noticeSite ? (noticeSite.startsWith("http") ? noticeSite : "https://" + noticeSite) : (found && found.website) || "";
+  let website;
+  if (siteUrl) {
+    const shown = (noticeSite || found.website).replace(/^https?:\/\//, "").replace(/\/$/, "");
+    website = { t: "a", href: siteUrl, text: shown + " ↗", more: [], site: !noticeSite, blank: true };
+  } else if (lookingUp) {
+    website = pending;
+  } else {
+    website = { t: "search", href: `https://www.google.com/search?q=${encodeURIComponent((s.name || "") + " UK website")}` };
+  }
+  const exactLinkedin = found && found.social && found.social.linkedin;
+  const linkedinUrl = exactLinkedin || `https://www.linkedin.com/search/results/companies/?keywords=${encodeURIComponent(s.name || "")}`;
+  return { email, phone, website, linkedinUrl: String(linkedinUrl), linkedinExact: !!exactLinkedin, lookingUp };
+}
+function contactItemHtml(it, underline) {
+  if (it.t === "pending") return `<button type="button" class="fai-link" data-find-contacts="${esc(it.id)}" title="Looks the company up on Companies House and its own website. Runs only when you ask.">Find contact details</button>`;
+  if (it.t === "muted") return `<span style="color:var(--muted,#94a3b8); font-weight:normal;" title="${esc(it.title)}">${esc(it.text)}</span>`;
+  if (it.t === "search") return `<a href="${esc(it.href)}" target="_blank" rel="noopener noreferrer" style="color:var(--primary, #2563eb); font-size:11px; text-decoration:underline;" title="Not found automatically: search for it">🔍 Find Website ↗</a>`;
+  const style = `color:var(--primary, #2563eb); font-weight:700;${underline ? " text-decoration:underline;" : ""}`;
+  return `<a href="${esc(it.href)}"${it.blank ? ' target="_blank" rel="noopener noreferrer"' : ""} style="${style}">${esc(it.text)}</a>`
+    + (it.more.length ? ` <span style="color:var(--muted,#94a3b8); font-size:10px;" title="${esc(it.more.join(", "))}">+${it.more.length}</span>` : "")
+    + (it.site ? ' <span style="color:var(--muted,#94a3b8); font-size:10px; font-weight:600;" title="Found on the company\'s own website">· from website</span>' : "");
+}
+// The same as HTML, for the AI Summary and BD Playbook windows
+function supplierContactDisplays(s, opts = {}) {
+  const m = supplierContactModel(s);
+  const u = !!opts.underline;
+  return { email: contactItemHtml(m.email, u), phone: contactItemHtml(m.phone, u), website: contactItemHtml(m.website, u),
+    linkedinUrl: m.linkedinUrl, linkedinExact: m.linkedinExact, lookingUp: m.lookingUp };
+}
+
+// A supplier that is on the Charity Commission register: its charity number, latest income and the charity's own
+// contact details. Everything here comes from the public register, so it says so.
+function charityModel(c) {
+  if (!c || !c.charity_number) return null;
+  const site = safeHttpUrl(c.website);
+  const about = c.activities ? String(c.activities) : "";
+  return { number: String(c.charity_number), url: safeHttpUrl(c.url), income: c.income != null ? formatCurrencyVal(c.income) : null,
+    yearEnd: c.year_end ? String(c.year_end) : "", site: site ? { href: site, text: String(c.website).replace(/^https?:\/\//i, "") } : null,
+    email: c.email ? String(c.email) : "", phone: c.phone ? String(c.phone) : "", about: about ? about.slice(0, 260) + (about.length > 260 ? "…" : "") : "" };
+}
+function charityHtml(m) {
+  if (!m) return "";
+  const link = m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--primary,#2563eb); font-weight:700; text-decoration:underline;">#${esc(m.number)} ↗</a>` : `#${esc(m.number)}`;
+  const income = m.income != null ? ` · latest income <strong>${esc(m.income)}</strong>${m.yearEnd ? ` (year to ${esc(m.yearEnd)})` : ""}` : "";
+  const site = m.site ? `<a href="${esc(m.site.href)}" target="_blank" rel="noopener noreferrer">${esc(m.site.text)}</a>` : "";
+  const contact = [site, esc(m.email), esc(m.phone)].filter(Boolean).join(" · ");
+  const about = m.about ? `<div style="margin-top:4px;">${esc(m.about)}</div>` : "";
+  return `<div class="charity-line" style="font-size:11.5px; color:var(--muted,#475569); margin-top:6px;">🎗️ <strong>Registered charity</strong> ${link}${income}${contact ? `<div>Contact on the register: ${contact}</div>` : ""}${about}</div>`;
+}
+function charityLineHtml(c) { return charityHtml(charityModel(c)); }
+
+// Grants (UKRI Gateway to Research) are shown beside a supplier's contracts and on the funder's profile, but they
+// are never part of the contract figures: the server keeps them in their own table.
+function grantsModel(g, mode) {
+  if (!g || !g.count) return null;
+  const items = g.items || [];
+  return {
+    mode,
+    headline: mode === "supplier"
+      ? `${g.count} grant${g.count === 1 ? "" : "s"} · ${formatCurrencyVal(g.total_value)} awarded`
+      : `${g.count} grants to ${g.recipients} organisations · ${formatCurrencyVal(g.total_value)} awarded`,
+    top: mode === "funder" && (g.top_recipients || []).length
+      ? g.top_recipients.slice(0, 5).map((r) => `${r.supplier_name} (${formatCurrencyVal(r.total_value)})`).join(" · ") : "",
+    rows: items.map((x) => ({
+      funder: String(x.funder ?? ""), supplier: String(x.supplier_name ?? ""), url: safeHttpUrl(x.url), title: String(x.title ?? ""),
+      value: x.value_gbp == null ? "Value not stated" : formatCurrencyVal(x.value_gbp), programme: String(x.programme || ""),
+      when: String(x.start_date || "") + (x.end_date ? " to " + x.end_date : ""), status: x.status ? String(x.status) : "",
+    })),
+    more: g.count > items.length ? `Showing the newest ${items.length} of ${g.count} grants.` : "",
+  };
+}
+function grantsHtml(m) {
+  if (!m) return "";
+  const rows = m.rows.map((x) => {
+    const funder = m.mode === "supplier"
+      ? `<a href="#" data-authority-name="${esc(x.funder)}" title="Open the buyer profile for ${esc(x.funder)}">${esc(x.funder)}</a>`
+      : `<strong>${esc(x.supplier)}</strong>`;
+    const link = x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)} ↗</a>` : esc(x.title);
+    return `<div style="padding:10px 0; border-bottom:1px solid var(--border,#e2e8f0); font-size:12px;">
+      <div style="display:flex; justify-content:space-between; gap:12px; align-items:flex-start;">
+        <div style="font-weight:700; line-height:1.3;">${link}</div>
+        <div style="font-weight:800; color:#059669; white-space:nowrap;">${esc(x.value)}</div>
+      </div>
+      <div style="color:var(--muted,#64748b); margin-top:3px; display:flex; gap:10px; flex-wrap:wrap;">
+        <span>${funder}</span><span>${esc(x.programme)}</span><span>${esc(x.when)}</span>${x.status ? `<span>${esc(x.status)}</span>` : ""}
+      </div></div>`;
+  }).join("");
+  const more = m.more ? `<div style="font-size:11px; color:var(--muted,#64748b); margin-top:8px;">${esc(m.more)}</div>` : "";
+  const top = m.top ? `<div style="font-size:11.5px; margin:8px 0 4px;"><strong>Largest recipients:</strong> ${esc(m.top)}</div>` : "";
+  return `<div class="grants-panel" style="background:var(--surface,#ffffff); border:1px solid var(--border,#e2e8f0); border-radius:10px; padding:16px; margin-top:20px;">
+    <h4 style="margin:0 0 4px; font-size:14px; font-weight:700;">🔬 Grant funding <span style="font-weight:600; color:var(--muted,#64748b);">${esc(m.headline)}</span></h4>
+    <div style="font-size:11px; color:var(--muted,#64748b);">Innovate UK grants from UKRI Gateway to Research. Grants are not contracts and are not counted in the contract totals${m.mode === "supplier" ? " or the date filter" : ""}.</div>
+    ${top}${rows}${more}</div>`;
+}
+function grantsPanelHtml(g, mode) { return grantsHtml(grantsModel(g, mode)); }
+
+// The supplier profile panel: header (badges, contacts, charity, action buttons), KPI cards, the buyers it has won from,
+// its CPV sectors, every award notice and its grants.
+function supplierPanelModel(data, supplierId, dateRange, alsoAs) {
+  const s = data.supplier || {};
+  const m = data.metrics || {};
+  const sid = String(s.id ?? "");
+  const hasCh = s.company_number && !s.company_number.toLowerCase().includes("not available") && !s.company_number.toLowerCase().includes("n/a");
+  const chUrl = s.ch_profile_url || (hasCh && !s.company_number.startsWith("CF") ? `https://find-and-update.company-information.service.gov.uk/company/${encodeURIComponent(s.company_number)}` : "");
+  const known = m.known_route_awards ?? 0;
+  return {
+    id: sid,
+    alsoAs: (alsoAs || []).map(String),
+    name: displayName(s.name),
+    watch: watchModel("supplier", s.id != null ? s.id : supplierId, s.name, "supplier_intelligence"),
+    sme: s.sme_status === "SME" ? "sme" : (s.sme_status === "Unclassified" || !s.sme_status) ? "unclassified" : "large",
+    vcse: s.vcse_status === "VCSE",
+    dateRange: dateRange && dateRange !== "all" ? { label: String(dateRange).toUpperCase(), since: String(data.start_date || "") } : null,
+    ch: hasCh ? { number: String(s.company_number), url: chUrl ? String(chUrl) : "" } : null,
+    region: String(s.region || "UK"),
+    contacts: supplierContactModel(s),
+    address: s.address ? String(s.address) : "",
+    charity: charityModel(s.charity),
+    nonComp: m.non_competitive_awards > 0
+      ? { count: String(m.non_competitive_awards), known: String(known), ratio: String(m.non_competitive_ratio), unknown: m.unknown_route_awards ? String(m.unknown_route_awards) : "" } : null,
+    kpi: {
+      won: String(m.direct_awards !== undefined ? m.direct_awards : m.total_awards), valued: String(m.valued_direct_awards ?? 0),
+      value: formatCurrencyVal(m.total_value), avg: formatCurrencyVal(m.avg_value),
+      fw: m.framework_appointments > 0 ? { places: String(m.framework_places ?? m.framework_appointments), ceiling: formatCurrencyVal(m.framework_largest_ceiling || 0) } : null,
+      nonComp: m.non_competitive_awards > 0, ratio: known > 0 ? m.non_competitive_ratio + "%" : "n/a",
+      routes: `${m.non_competitive_awards} of ${known} with a stated route${m.unknown_route_awards ? " · " + m.unknown_route_awards + " not stated" : ""}`,
+    },
+    authorities: (m.top_authorities || []).map((a) => ({ name: String(a.authority_name ?? ""), href: buyerDeepLinkUrl(a.authority_name), count: String(a.count),
+      value: formatCurrencyVal(a.total_value), avg: formatCurrencyVal(a.count > 0 ? a.total_value / a.count : 0) })),
+    cpv: (m.cpv_sectors || []).map((c) => ({ code: String(c.cpv_code ?? ""), desc: String(c.cpv_description ?? ""), awards: `${c.count} award${c.count === 1 ? "" : "s"}` })),
+    awards: (data.awards || []).map((a) => ({
+      id: String(a.id ?? ""), title: String(a.tender_title ?? ""), authority: String(a.authority_name ?? ""), source: String(a.source_portal ?? ""),
+      noticeType: a.notice_type ? String(a.notice_type) : "",
+      route: a.is_competitive == null ? { kind: "unknown", label: String(a.procurement_type || "Route not stated") }
+        : a.is_competitive ? { kind: "open", label: String(a.procurement_type || "Open Competition") } : { kind: "direct", label: String(a.procurement_type || "Without Competition") },
+      cpv: a.cpv_code ? { code: String(a.cpv_code), desc: a.cpv_description ? "– " + a.cpv_description : "" } : null,
+      duration: a.contract_duration ? String(a.contract_duration) : "",
+      ceilingCopy: !!a.ceiling_copy, value: formatCurrencyVal(a.contract_value, a.currency), overCeiling: !!a.over_ceiling, framework: !!a.is_framework,
+      note: String(a.value_note || ""), date: String(a.date_signed || "—"), notice: supplierNoticeModel(a, false),
+    })),
+    grants: grantsModel(data.grants, "supplier"),
+  };
+}
+
+function drawSupplierPanel(panel, m) { _lastSupplierPanelModel = m; intelDraw("supplierPanel", panel, m, supplierPanelHtml); }
+
+function supplierPanelHtml(m) {
+  const k = m.kpi;
+  const c = m.contacts;
+  const badge = (title, style, text) => `<div title="${esc(title)}" style="font-size:10px; color:${style}; padding:1px 5px; border-radius:4px; font-weight:700; margin-top:3px; display:inline-block;">${text}</div>`;
+  const smeBadge = m.sme === "sme"
+    ? '<span class="badge-sme" title="🌱 Small &amp; Medium Enterprise (SME): Business verified with &lt;250 employees and turnover ≤ €50M.">🌱 SME Verified</span>'
+    : m.sme === "unclassified"
+      ? '<span class="badge-unclassified" style="background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;padding:2px 6px;border-radius:4px;font-size:10px;font-weight:600;" title="❓ Unclassified: Size criteria pending verification against Companies House">❓ Size Unclassified</span>'
+      : '<span class="badge-non-sme" title="🏢 Non-SME Enterprise: Large corporation with ≥250 employees or turnover &gt; €50M.">🏢 Non-SME Enterprise</span>';
+  const vcseBadge = m.vcse ? '<span class="badge-vcse" title="🤝 Voluntary, Community &amp; Social Enterprise (VCSE): Non-profit organisation, registered charity, or social enterprise.">🤝 VCSE Sector</span>' : "";
+  const dateRange = m.dateRange
+    ? `<span style="background:#eff6ff; color:#1e40af; border:1px solid #bfdbfe; padding:2px 8px; border-radius:6px; font-size:11px; font-weight:700;">📅 Date Filter: ${esc(m.dateRange.label)} (showing awards signed since ${esc(m.dateRange.since)})</span>`
+    : `<span style="background:var(--surface-2,#f1f5f9); color:var(--muted,#64748b); border:1px solid var(--border,#cbd5e1); padding:2px 8px; border-radius:6px; font-size:11px; font-weight:600;">📅 Date Filter: All Time</span>`;
+  const ch = m.ch
+    ? (m.ch.url ? `<a href="${esc(m.ch.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--primary, #2563eb); font-weight:700; text-decoration:underline;">#${esc(m.ch.number)} ↗</a>` : `#${esc(m.ch.number)}`)
+    : '<span style="color:var(--muted,#94a3b8);">Not available</span>';
+  const nonComp = m.nonComp
+    ? `<div style="margin-top:12px; padding:10px 14px; background:#fffbe8; border:1px solid #fde68a; border-radius:8px; font-size:12px; color:#92400e; display:flex; align-items:center; gap:8px;">
+          <span style="font-size:16px;">⚠️</span>
+          <div><strong>Non-Competitive Win Intelligence:</strong> This supplier has won <strong>${esc(m.nonComp.count)}</strong> of <strong>${esc(m.nonComp.known)}</strong> contracts with a stated route without open competition (${esc(m.nonComp.ratio)}%).${m.nonComp.unknown ? ` ${esc(m.nonComp.unknown)} more do not state a route.` : ""}</div>
+         </div>`
+    : "";
+  const authorities = m.authorities.map((a) => `
+      <div style="padding:10px 0; border-bottom:1px solid var(--border,#e2e8f0); font-size:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+          <div style="font-weight:700; font-size:12.5px;">🏛️ <a class="sd-auth-link" href="${esc(a.href)}" data-authority-name="${esc(a.name)}" title="Open Buyer Profile for ${esc(a.name)}" style="color:var(--text, #0f172a); text-decoration:none;">${esc(a.name)} <span style="font-size:10px; opacity:.7;">↗</span></a></div>
+          <div style="text-align:right; flex-shrink:0;">
+            <span style="font-weight:800; color:var(--primary, #2563eb);">${esc(a.count)} won</span>
+            <span style="color:#059669; font-weight:700; font-size:11.5px; margin-left:6px;">(${esc(a.value)})</span>
+          </div>
+        </div>
+        <div style="font-size:11px; color:var(--muted, #64748b); margin-top:3px; display:flex; gap:10px; flex-wrap:wrap;">
+          <span>Avg contract size: <strong>${esc(a.avg)}</strong></span>
+        </div>
+      </div>
+    `).join("") || '<div style="font-size:12px; color:var(--muted, #64748b);">No authority stats available</div>';
+  const cpv = m.cpv.map((x) => `
+      <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid var(--border,#e2e8f0); font-size:12px;">
+        <div>
+          <span style="font-weight:700; color:var(--text, #0f172a); font-family:monospace;">[${esc(x.code)}]</span>
+          <span style="color:var(--muted, #64748b); margin-left:4px;">${esc(x.desc)}</span>
+        </div>
+        <span style="font-weight:700; color:var(--text, #0f172a);">${esc(x.awards)}</span>
+      </div>
+    `).join("") || '<div style="font-size:12px; color:var(--muted, #64748b);">No CPV stats available</div>';
+  const awards = m.awards.map((a) => {
+    const route = a.route.kind === "unknown" ? `<span class="badge-proc-open" style="opacity:.75">${esc(a.route.label)}</span>`
+      : a.route.kind === "open" ? `<span class="badge-proc-open">${esc(a.route.label)}</span>` : `<span class="badge-proc-direct">⚠️ ${esc(a.route.label)}</span>`;
+    const notice = supplierNoticeHtml(a.notice);
+    return `
+        <tr style="border-bottom:1px solid var(--border,#e2e8f0); font-size:12px;">
+          <td style="padding:12px;">
+            <div style="font-weight:700; color:var(--text, #0f172a); font-size:13px; line-height:1.3;">${esc(a.title)}</div>
+            <div style="font-size:11px; color:var(--muted, #64748b); margin-top:4px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span>🏛️ <strong>${esc(a.authority)}</strong></span>
+              <span>·</span>
+              <span>📍 Source: <strong>${esc(a.source)}</strong></span>
+              ${a.noticeType ? `<span style="margin-left:8px; background:var(--surface-2,#f1f5f9); padding:1px 5px; border-radius:4px; border:1px solid var(--border,#cbd5e1); font-size:10px;">📋 ${esc(a.noticeType)}</span>` : ""}
+            </div>
+            <div style="font-size:11px; color:var(--muted, #475569); margin-top:4px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              ${a.cpv ? `<span style="margin-right:8px;">🏷️ <strong>CPV ${esc(a.cpv.code)}</strong> ${esc(a.cpv.desc)}</span>` : ""}
+              ${a.duration ? `<span>⏱️ <strong>Duration:</strong> ${esc(a.duration)}</span>` : ""}
+            </div>
+          </td>
+          <td style="padding:12px; font-weight:800; color:#059669; font-size:13px; white-space:nowrap; vertical-align:top;">
+            ${a.ceilingCopy ? `<span style="color:var(--muted, #64748b); font-weight:700;">Not published</span>${badge(a.note, "#92400e; background:#fffbeb; border:1px solid #fde68a", "Shared value, not counted")}` : esc(a.value)}
+            ${a.overCeiling ? badge(a.note, "#92400e; background:#fffbeb; border:1px solid #fde68a", "Not counted: too large to trust") : ""}
+            ${a.framework ? badge(a.note, "#1e40af; background:#eff6ff; border:1px solid #bfdbfe", "🏛️ Framework Ceiling (Shared)") : ""}
+          </td>
+          <td style="padding:12px; white-space:nowrap; color:var(--muted, #64748b); vertical-align:top; font-weight:600;">
+            ${esc(a.date)}
+          </td>
+          <td style="padding:12px; vertical-align:top;">
+            ${route}
+            ${notice ? `<div style="margin-top:6px;">${notice}</div>` : ""}
+            <button type="button" class="sd-action" data-sd-action="playbook" data-supplier-id="${esc(m.id)}" data-award-id="${esc(a.id)}"
+                    title="Generate BD Playbook for this specific contract win"
+                    style="margin-top:6px; display:inline-flex; align-items:center; gap:5px; padding:4px 10px; background:linear-gradient(135deg,#7c3aed,#9333ea); color:#fff; border:none; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer;">
+              ✨ BD Playbook
+            </button>
+          </td>
+        </tr>
+      `;
+  }).join("");
+  const kpi = (label, value, note, opts = {}) => `
+        <div class="supplier-kpi-card${opts.cls ? " " + opts.cls : ""}"${opts.style ? ` style="${opts.style}"` : ""}>
+          <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:${opts.labelColor || "var(--muted, #64748b)"}; letter-spacing:0.05em;">${label}</div>
+          <div style="font-size:24px; font-weight:800; color:${opts.color || "var(--text, #0f172a)"}; margin-top:4px;">${esc(value)}</div>
+          <div style="font-size:11px; color:${opts.noteColor || "var(--muted, #64748b)"}; margin-top:2px;${opts.noteBold ? " font-weight:600;" : ""}">${esc(note)}</div>
+        </div>`;
+  const action = (act, cls, title, style, body) => `
+            <button type="button" id="${cls[1]}" class="sd-action sd-action--${cls[0]}" data-sd-action="${act}" data-supplier-id="${esc(m.id)}"
+                    title="${title}"
+                    style="${style}">
+              ${body}
+            </button>`;
+  const BTN = "display:inline-flex; align-items:center; gap:7px; padding:9px 18px; color:#fff; border:none; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; transition:all 0.18s ease; white-space:nowrap;";
+  return `${m.alsoAs.length ? `<div class="supplier-also-as" style="font-size:12px; color:var(--muted,#64748b); padding:8px 12px 0;">Also published as: ${esc(m.alsoAs.join(" · "))}</div>` : ""}
+      <div style="background:var(--surface,#ffffff); border:1px solid var(--border,#e2e8f0); border-radius:12px; padding:20px; box-shadow:0 2px 8px rgba(0,0,0,0.04); margin-bottom:20px;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap;">
+          <div>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <h2 style="margin:0; font-size:1.35rem; font-weight:800; color:var(--text, #0f172a);">${esc(m.name)}${m.watch ? " " + watchBtnHtml(m.watch) : ""}</h2>
+              ${smeBadge}
+              ${vcseBadge}
+              ${dateRange}
+            </div>
+            <div style="font-size:12px; color:var(--muted, #64748b); margin-top:8px; display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
+              <span>🏢 <strong>Companies House:</strong> ${ch}</span>
+              <span>📍 <strong>Region:</strong> ${esc(m.region)}</span>
+              <span>📧 <strong>Email:</strong> ${contactItemHtml(c.email, false)}</span>
+              <span>📞 <strong>Phone:</strong> ${contactItemHtml(c.phone, false)}</span>
+              <span>🌐 <strong>Website:</strong> ${contactItemHtml(c.website, false)}</span>
+              <span>💼 <strong>LinkedIn:</strong> <a href="${esc(c.linkedinUrl)}" target="_blank" rel="noopener noreferrer" style="color:#0a66c2; font-weight:700; text-decoration:underline;">${c.linkedinExact ? "Company page" : "Search Company"} ↗</a></span>
+            </div>
+            ${m.address ? `<div style="font-size:11.5px; color:var(--muted, #475569); margin-top:6px;">🏠 <strong>Registered Address:</strong> ${esc(m.address)}</div>` : ""}
+            ${charityHtml(m.charity)}
+          </div>
+          <div class="supplier-detail-actions" style="display:flex; gap:8px; align-items:flex-start; flex-wrap:wrap; min-width:0; max-width:100%;">${
+            action("playbook", ["playbook", "btnGenerateBDPlaybook"], "Generate strategic Business Development Playbook (uses 3 credits)",
+              BTN + " background:linear-gradient(135deg,#7c3aed,#9333ea); box-shadow:0 2px 8px rgba(147,51,234,0.35);",
+              '✨ Generate BD Playbook <small style="opacity:.75;font-weight:500">· 3 credits</small>')}${
+            action("summary", ["summary", "btnSupplierSummary"], "Extract structured executive summary and key contract insights (uses 1 credit)",
+              BTN + " background:linear-gradient(135deg,#4f46e5,#6366f1); box-shadow:0 2px 8px rgba(99,102,241,0.35);",
+              '⚡ AI Summary <small style="opacity:.75;font-weight:500">· 1 credit</small>')}${
+            action("download", ["download", "btnDownloadSupplierDocx"], "Download complete supplier intelligence report as Word document",
+              BTN + " background:linear-gradient(135deg,#1e3a8a,#2563eb); box-shadow:0 2px 8px rgba(37,99,235,0.3);",
+              '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Download Report (.docx) <small style="opacity:.75;font-weight:500">· no credits</small>')}${
+            action("invite", ["invite", "btnInviteSubcontractors"], "Show suppliers that have won similar work, registered and not registered, and draft an invitation to take part as a subcontractor",
+              BTN + " background:linear-gradient(135deg,#047857,#059669); box-shadow:0 2px 8px rgba(5,150,105,0.35);",
+              "🤝 Invite subcontractors")}
+          </div>
+        </div>
+        ${nonComp}
+        <div id="supplierGroupBox" data-supplier-id="${esc(m.id)}"></div>
+      </div>
+
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:14px; margin-bottom:24px;">${
+        kpi("Contracts won", k.won, `Not counting framework places · ${k.valued} have a value of their own`)}${
+        kpi("Value won", k.value, `Sum of those ${k.valued} contracts. A call-off that carries its framework's value is left out`, { cls: "supplier-kpi-card--accent", color: "#059669" })}${
+        kpi("Average contract value", k.avg, `Average of the ${k.valued} contracts with a value`)}${
+        k.fw ? kpi("Framework places", k.fw.places, `Largest ceiling ${k.fw.ceiling}, shared with the other suppliers on it. Not added to value won`,
+          { style: "background:#f8fafc; border:1px solid #bfdbfe;", labelColor: "#1e40af", color: "#1d4ed8", noteColor: "#3b82f6", noteBold: true }) : ""}${
+        kpi("Won without open competition", k.ratio, k.routes, { cls: k.nonComp ? "supplier-kpi-card--warning" : "", color: k.nonComp ? "#b45309" : "" })}
+      </div>
+
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:20px; margin-bottom:24px;">
+        <div style="background:var(--surface,#ffffff); border:1px solid var(--border,#e2e8f0); border-radius:10px; padding:16px;">
+          <h4 style="margin:0 0 12px; font-size:14px; font-weight:700; color:var(--text, #0f172a);">🏛️ Incumbent Authorities Won From</h4>
+          ${authorities}
+        </div>
+
+        <div style="background:var(--surface,#ffffff); border:1px solid var(--border,#e2e8f0); border-radius:10px; padding:16px;">
+          <h4 style="margin:0 0 12px; font-size:14px; font-weight:700; color:var(--text, #0f172a);">🏷️ Primary Sectors &amp; CPV Codes</h4>
+          ${cpv}
+        </div>
+      </div>
+
+      <div style="background:var(--surface,#ffffff); border:1px solid var(--border,#e2e8f0); border-radius:10px; padding:16px; overflow:hidden;">
+        <h4 style="margin:0 0 14px; font-size:14px; font-weight:700; color:var(--text, #0f172a);">📜 Individual Contract Award Notices History (${m.awards.length})</h4>
+        <div style="overflow-x:auto;">
+          <table style="width:100%; border-collapse:collapse; text-align:left;">
+            <thead>
+              <tr style="border-bottom:2px solid var(--border,#e2e8f0); font-size:11px; text-transform:uppercase; color:var(--muted, #64748b); letter-spacing:0.05em;">
+                <th style="padding:10px 12px;">Tender Title &amp; Details</th>
+                <th style="padding:10px 12px;">Value</th>
+                <th style="padding:10px 12px;">Date Signed</th>
+                <th style="padding:10px 12px;">Procurement Route</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${awards || '<tr><td colspan="4" style="padding:16px; text-align:center; color:var(--muted);">No contract award notices recorded for this date filter.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      ${grantsHtml(m.grants)}
+    `;
+}
+
+// ── Buyer drawer lists ──
+const BD_EMPTY = "font-size:11px; color:var(--muted);";
+const BD_CARD = "background:var(--surface-2,#f8fafc); border:1px solid var(--border,#e2e8f0); border-radius:6px; padding:8px 10px; font-size:11px; display:flex; justify-content:space-between;";
+
+// Open tenders from this buyer that TenderFlow has seen
+function buyerOppsModel(opps) {
+  return { rows: (opps || []).map((o, i) => {
+    const days = o.days_until_deadline;
+    const rawValue = o.estimated_value_eur || o.estimated_value || o.value || "";
+    return {
+      idx: i, href: String(tenderPermalink(o)), title: String(o.title || "Untitled tender"),
+      source: String(o.source_label || SOURCES_LABEL[o.source] || o.source || ""), value: rawValue ? String(formatValue(rawValue, o.source)) : "",
+      color: o.deadline_urgency === "critical" ? "#dc2626" : (o.deadline_urgency === "soon" ? "#d97706" : "var(--muted)"),
+      deadline: days == null ? "Deadline not listed" : (days === 0 ? "Closes today" : `Closes ${o.deadline_date} (${days}d left)`),
+      notice: safeHttpUrl(o.detail_url || o.tender_url || o.url || o.link),
+    };
+  }) };
+}
+function buyerOppsHtml(m) {
+  if (!m.rows.length) return `<div style="${BD_EMPTY}">No open tenders from this buyer found in TenderFlow right now. Run a tender search to surface more.</div>`;
+  return m.rows.map((o) => `
+      <div style="${BD_CARD} align-items:center; gap:10px;">
+        <div style="min-width:0;">
+          <a href="${esc(o.href)}" data-opp-idx="${o.idx}" title="Open this tender in TenderFlow" style="font-weight:700; color:var(--primary,#2563eb); text-decoration:none;">${esc(o.title)}</a>
+          <div style="font-size:10px; color:var(--muted);">${esc(o.source)}${o.value ? ` · ${esc(o.value)}` : ""}</div>
+        </div>
+        <div style="text-align:right; flex-shrink:0;">
+          <div style="font-size:10px; font-weight:700; color:${o.color};">${esc(o.deadline)}</div>
+          ${o.notice ? `<a href="${esc(o.notice)}" target="_blank" rel="noopener noreferrer" style="font-size:10px; color:var(--muted);">Source notice ↗</a>` : ""}
+        </div>
+      </div>`).join("");
+}
+
+function buyerDrawerModels(data) {
+  const num = (v) => parseFloat(v || 0);
+  const money = (v) => moneyOrNotPublished(num(v), fmtBuyerMoney);
+  const sectors = data.cpv_breakdown || [];
+  const maxCount = Math.max(1, ...sectors.map((c) => c.count || 1));
+  return {
+    // A supplier can win no direct-value contracts and only hold framework places: the framework's ceiling is shared by
+    // every supplier on it, so it is never this supplier's own spend. Say so instead of a bare "£0".
+    suppliers: { rows: (data.top_suppliers || []).map((s) => {
+      const direct = num(s.total_value);
+      const fw = parseInt(s.framework_appointments || 0, 10);
+      return { name: String(s.supplier_name ?? ""), href: supplierDeepLinkUrl(s.supplier_name), won: String(s.contracts_won || 1),
+        spend: direct > 0 ? { text: fmtBuyerMoney(direct) } : fw > 0 ? { text: `Framework ceiling ${fmtBuyerMoney(num(s.framework_total_ceiling))}`, ceiling: true } : { text: fmtBuyerMoney(0) } };
+    }) },
+    sectors: { rows: sectors.map((c) => ({ label: String(c.cpv_description || c.cpv_code || ""), count: `${c.count} award${c.count === 1 ? "" : "s"} (${money(c.total_value)})`,
+      pct: Math.round(((c.count || 1) / maxCount) * 100) })) },
+    renewals: { rows: (data.upcoming_renewals || []).map((r) => ({ title: String(r.tender_title ?? ""), url: safeHttpUrl(r.notice_url),
+      supplier: String(r.supplier_name || "Not listed"), value: money(r.contract_value), ends: `Ends ${ukDay(r.contract_end_date)} (${dayWords(r.days_left)})` })) },
+    history: { rows: (data.contract_history || []).slice(0, 15).map((h) => {
+      const signed = h.date_signed ? new Date(`${String(h.date_signed).slice(0, 10)}T12:00:00`) : null;
+      const when = signed && !isNaN(signed) ? signed.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "date not recorded";
+      return { title: String(h.tender_title || "Public Sector Contract"), url: safeHttpUrl(h.notice_url),
+        line: `${h.supplier_name || "Supplier not listed"} · ${when}${h.is_framework ? " · framework" : ""}`, value: money(h.contract_value) };
+    }) },
+  };
+}
+function buyerTopSuppliersHtml(m) {
+  if (!m.rows.length) return `<tr><td colspan="3" style="padding:10px; text-align:center; color:var(--muted);">No supplier details recorded yet.</td></tr>`;
+  return m.rows.map((s) => `
+        <tr style="border-bottom:1px solid var(--border,#e2e8f0);">
+          <td style="padding:6px 10px; font-weight:600;">
+            <a class="bd-sup-link" href="${esc(s.href)}" data-supplier-name="${esc(s.name)}" title="Open Supplier Profile for ${esc(s.name)}" style="color:var(--text); text-decoration:none;">${esc(s.name)} <span style="font-size:10px; opacity:.7;">↗</span></a>
+          </td>
+          <td style="padding:6px 10px; text-align:center; color:var(--muted);">${esc(s.won)}</td>
+          <td style="padding:6px 10px; text-align:right; font-weight:700; color:var(--primary);">${s.spend.ceiling
+            ? `<span style="font-weight:400; color:var(--muted); font-size:11px;" title="Shared framework ceiling — not this supplier's own spend">${esc(s.spend.text)}</span>` : esc(s.spend.text)}</td>
+        </tr>
+      `).join("");
+}
+function buyerSectorsHtml(m) {
+  if (!m.rows.length) return `<div style="${BD_EMPTY}">No CPV sector data available.</div>`;
+  return m.rows.map((c) => `
+          <div style="display:flex; flex-direction:column; gap:2px; font-size:11px;">
+            <div style="display:flex; justify-content:space-between; font-weight:600;">
+              <span>${esc(c.label)}</span>
+              <span style="color:var(--muted);">${esc(c.count)}</span>
+            </div>
+            <div style="background:var(--surface-2,#f1f5f9); height:5px; border-radius:3px; overflow:hidden;">
+              <div style="background:var(--primary,#2563eb); width:${c.pct}%; height:100%; border-radius:3px;"></div>
+            </div>
+          </div>
+        `).join("");
+}
+function buyerRenewalsHtml(m) {
+  if (!m.rows.length) return `<div style="${BD_EMPTY}">No upcoming contract expirations tracked.</div>`;
+  return m.rows.map((r) => `
+        <div style="${BD_CARD} align-items:center;">
+          <div>
+            <div style="font-weight:700; color:var(--text);">${r.url
+              ? `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" title="View the original contract notice" style="color:var(--primary,#2563eb); text-decoration:none;">${esc(r.title)} ↗</a>` : esc(r.title)}</div>
+            <div style="font-size:10px; color:var(--muted);">Incumbent: <strong>${esc(r.supplier)}</strong></div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-weight:700; color:var(--primary);">${esc(r.value)}</div>
+            <div style="font-size:10px; color:#d97706; font-weight:700;">${esc(r.ends)}</div>
+          </div>
+        </div>
+      `).join("");
+}
+function buyerHistoryHtml(m) {
+  if (!m.rows.length) return `<div style="${BD_EMPTY}">No past contracts recorded for this buyer yet.</div>`;
+  return m.rows.map((h) => `<div style="${BD_CARD} gap:10px;">
+        <div><div style="font-weight:700; color:var(--text);">${h.url
+          ? `<a href="${esc(h.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--primary,#2563eb); text-decoration:none;">${esc(h.title)} ↗</a>` : esc(h.title)}</div>
+        <div style="font-size:10px; color:var(--muted);">${esc(h.line)}</div></div>
+        <div style="font-weight:700; color:var(--primary); white-space:nowrap;">${esc(h.value)}</div></div>`).join("");
+}
+
+// React's file arrives after the first draw: draw an open profile again with it.
+let _lastSupplierPanelModel = null, _lastBuyerDrawerData = null;
+window.addEventListener("tf:react-screens", () => {
+  const panel = $("supplierDetailPanel");
+  if (_lastSupplierPanelModel && panel?.offsetParent && panel.dataset.react !== "supplierPanel") drawSupplierPanel(panel, _lastSupplierPanelModel);
+  if (_lastBuyerDrawerData && !$("buyerProfileDrawerModal")?.classList.contains("hidden")) populateBuyerProfileDrawer(_lastBuyerDrawerData);
+});
+}

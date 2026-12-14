@@ -89,9 +89,9 @@ function buildResultRow(row) {
     } else if (authVal && authVal !== "Not available") {
       tdAuth.innerHTML = `
         <div class="col-authority__wrap">
-          <span class="auth-name-link" title="Open Buyer Profile for ${esc(authVal)}" onclick="event.stopPropagation(); window.openBuyerProfileDrawer('${esc(authVal)}')">${esc(displayName(authVal))}</span>
+          <span class="auth-name-link" title="Open Buyer Profile for ${esc(authVal)}" onclick="event.stopPropagation(); window.openBuyerProfileDrawer(${jsArg(authVal)})">${esc(displayName(authVal))}</span>
           <div class="col-authority__links">
-            <button type="button" class="btn-intel-badge btn-intel-badge--buyer" title="View Buyer Profile for ${esc(authVal)}" onclick="event.stopPropagation(); window.openBuyerProfileDrawer('${esc(authVal)}')">
+            <button type="button" class="btn-intel-badge btn-intel-badge--buyer" title="View Buyer Profile for ${esc(authVal)}" onclick="event.stopPropagation(); window.openBuyerProfileDrawer(${jsArg(authVal)})">
               Buyer intel
             </button>
           </div>
@@ -184,7 +184,7 @@ function buildResultRow(row) {
     if (supVal && supVal !== "Not available") {
       tdSup.innerHTML = `
         <div class="col-authority__wrap">
-          <button type="button" class="btn-intel-badge btn-intel-badge--supplier" title="View Supplier Intelligence & BD Playbook for ${esc(supVal)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceModal('${esc(supVal)}')">
+          <button type="button" class="btn-intel-badge btn-intel-badge--supplier" title="View Supplier Intelligence & BD Playbook for ${esc(supVal)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceModal(${jsArg(supVal)})">
             ${esc(supVal)}
           </button>
         </div>
@@ -192,7 +192,7 @@ function buildResultRow(row) {
     } else {
       const bAuth = (row.contracting_authority || "").trim();
       tdSup.innerHTML = `
-        <button type="button" class="btn-intel-badge btn-intel-badge--supplier-find" title="Find suppliers who win with ${esc(bAuth)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceForTender('${esc(bAuth)}', '${esc(row.title || '')}', true)">
+        <button type="button" class="btn-intel-badge btn-intel-badge--supplier-find" title="Find suppliers who win with ${esc(bAuth)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceForTender(${jsArg(bAuth)}, ${jsArg(row.title || '')}, true)">
           Search suppliers
         </button>
       `;
@@ -313,20 +313,20 @@ function buildResultRow(row) {
     } else if (auth && auth !== "Not available") {
       cellHtml += `
         <div>
-          <span class="auth-name-link" title="Open Buyer Intelligence for ${esc(auth)}" onclick="event.stopPropagation(); window.openBuyerProfileDrawer('${esc(auth)}')">
+          <span class="auth-name-link" title="Open Buyer Intelligence for ${esc(auth)}" onclick="event.stopPropagation(); window.openBuyerProfileDrawer(${jsArg(auth)})">
             ${esc(displayName(auth))}
           </span>
         </div>
         <div class="col-authority__links">
-          <button type="button" class="btn-intel-badge btn-intel-badge--buyer" title="View Buyer Intelligence profile & contract history for ${esc(auth)}" onclick="event.stopPropagation(); window.openBuyerProfileDrawer('${esc(auth)}')">
+          <button type="button" class="btn-intel-badge btn-intel-badge--buyer" title="View Buyer Intelligence profile & contract history for ${esc(auth)}" onclick="event.stopPropagation(); window.openBuyerProfileDrawer(${jsArg(auth)})">
             Buyer intel
           </button>
           ${sup ? `
-            <button type="button" class="btn-intel-badge btn-intel-badge--supplier" title="View Supplier Intelligence & BD Playbook for ${esc(sup)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceModal('${esc(sup)}')">
+            <button type="button" class="btn-intel-badge btn-intel-badge--supplier" title="View Supplier Intelligence & BD Playbook for ${esc(sup)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceModal(${jsArg(sup)})">
               Awarded to ${esc(displayName(sup))}
             </button>
           ` : `
-            <button type="button" class="btn-intel-badge btn-intel-badge--supplier-find" title="Find suppliers who win with ${esc(auth)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceForTender('${esc(auth)}', '${esc(row.title || '')}', true)">
+            <button type="button" class="btn-intel-badge btn-intel-badge--supplier-find" title="Find suppliers who win with ${esc(auth)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceForTender(${jsArg(auth)}, ${jsArg(row.title || '')}, true)">
               Supplier intel
             </button>
           `}
@@ -336,7 +336,7 @@ function buildResultRow(row) {
       cellHtml += `
         <div class="col-authority__links">
           <span class="td--not-available">Authority not listed</span>
-          <button type="button" class="btn-intel-badge btn-intel-badge--supplier" title="View Supplier Intelligence for ${esc(sup)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceModal('${esc(sup)}')">
+          <button type="button" class="btn-intel-badge btn-intel-badge--supplier" title="View Supplier Intelligence for ${esc(sup)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceModal(${jsArg(sup)})">
             Awarded to ${esc(displayName(sup))}
           </button>
         </div>
@@ -493,7 +493,7 @@ function buildResultCard(row) {
   const cardSup = (row.supplier_name || row.awarded_supplier || row.winner || "").trim();
   const bits = [];
   if (authority && authority !== "Not available") {
-    bits.push(`<button type="button" class="result-card__meta-item btn-intel-badge btn-intel-badge--buyer" title="View Buyer Profile for ${esc(authority)}" onclick="event.stopPropagation(); window.openBuyerProfileDrawer('${esc(authority)}')">${esc(displayName(authority))}</button>`);
+    bits.push(`<button type="button" class="result-card__meta-item btn-intel-badge btn-intel-badge--buyer" title="View Buyer Profile for ${esc(authority)}" onclick="event.stopPropagation(); window.openBuyerProfileDrawer(${jsArg(authority)})">${esc(displayName(authority))}</button>`);
   }
   const _buyerPlace = (/^(?:the\s+)?(?:london borough of\s+|royal borough of\s+|city of\s+)?(.+?)(?:\s+(?:metropolitan|city|borough|county|district|unitary))*\s+council$/i.exec(authority) || [])[1];
   if ((row.location_not_stated || (typeof isLocationUnstated === "function" && isLocationUnstated(row))) && _buyerPlace && _buyerPlace.length < 40) {
@@ -510,9 +510,9 @@ function buildResultCard(row) {
   if (row._distance) bits.push(distanceBadgeHtml(row));
   if (valueUnstatedInRange(row)) bits.push(valueUnstatedBadgeHtml());
   if (cardSup && cardSup !== "Not available") {
-    bits.push(`<button type="button" class="result-card__meta-item btn-intel-badge btn-intel-badge--supplier" title="View Supplier Intelligence for ${esc(cardSup)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceModal('${esc(cardSup)}')">Awarded to ${esc(displayName(cardSup))}</button>`);
+    bits.push(`<button type="button" class="result-card__meta-item btn-intel-badge btn-intel-badge--supplier" title="View Supplier Intelligence for ${esc(cardSup)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceModal(${jsArg(cardSup)})">Awarded to ${esc(displayName(cardSup))}</button>`);
   } else if (authority && authority !== "Not available") {
-    bits.push(`<button type="button" class="result-card__meta-item btn-intel-badge btn-intel-badge--supplier-find" title="Find suppliers who win with ${esc(authority)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceForTender('${esc(authority)}', '${esc(row.title || '')}', true)">Supplier intel</button>`);
+    bits.push(`<button type="button" class="result-card__meta-item btn-intel-badge btn-intel-badge--supplier-find" title="Find suppliers who win with ${esc(authority)}" onclick="event.stopPropagation(); window.openSupplierIntelligenceForTender(${jsArg(authority)}, ${jsArg(row.title || '')}, true)">Supplier intel</button>`);
   }
   if (value) bits.push(`<span class="result-card__meta-item" title="Estimated value"><span class="result-card__meta-label">Value</span> ${esc(formatValue(value, row.source))}${row.value_source === "description" ? VALUE_FROM_DESC_HTML : ""}</span>`);
   if (row.procedure) bits.push(`<span class="result-card__meta-item" title="Procedure"><span class="result-card__meta-label">Procedure</span> ${esc(row.procedure)}</span>`);

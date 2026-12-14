@@ -480,7 +480,7 @@ function renderRightmoveFocusFilters() {
       const isSelected = state.managedCountries.includes(c.name);
       const flagHtml = getFlagImgHtml(c.code, c.name);
       html += `
-        <button type="button" class="rm-pill ${isSelected ? "active" : ""}" onclick="toggleRightmoveCountry('${esc(c.name)}')">
+        <button type="button" class="rm-pill ${isSelected ? "active" : ""}" onclick="toggleRightmoveCountry(${jsArg(c.name)})">
           ${flagHtml} ${esc(c.name)}
         </button>
       `;
@@ -534,7 +534,7 @@ function renderRightmoveFocusFilters() {
       const flagHtml = typeof getPortalFlagImgHtml === "function" ? getPortalFlagImgHtml(p) : (p.flag || "🌐");
       const displayLabel = p.label || p.id;
       portalHtml += `
-        <button type="button" class="rm-pill ${isSelected ? "active" : ""}" onclick="toggleRightmovePortal('${esc(p.id)}')">
+        <button type="button" class="rm-pill ${isSelected ? "active" : ""}" onclick="toggleRightmovePortal(${jsArg(p.id)})">
           ${flagHtml}<span>${esc(displayLabel)}</span>
         </button>
       `;

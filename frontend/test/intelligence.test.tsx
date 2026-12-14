@@ -1,0 +1,99 @@
+// Buyer and Supplier intelligence (src/screens/Intelligence.tsx) draw exactly what supplierListHtml() / buyerFeedHtml() /
+// buyerRadarHtml() in 41-profile-page.js draw, and the watch button is exactly TFWatch.modelHtml() from web/watchlist.js.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { renderToStaticMarkup } from "react-dom/server";
+import { BuyerFeed, BuyerRadar, SupplierList, WatchButton } from "../src/screens/Intelligence";
+import { fromAppJs } from "./appjs";
+import { sameHtml } from "./htmlsame";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const require = createRequire(import.meta.url);
+const TFWatch = require(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "watchlist.js"));
+(globalThis as any).__tfwatch = TFWatch;
+const D = fromAppJs(["escapeHtml", "watchBtnHtml", "supplierListHtml", "buyerFitPopoverHtml", "buyerFitSummaryHtml", "buyerFeedHtml", "buyerRadarHtml"],
+  "const window = { TFWatch: globalThis.__tfwatch };");
+const evil = `<img src=x onerror=alert(1)> & "q" 'a'`;
+const SP = { space: true };
+
+const watchOff = { kind: "supplier", key: "12", name: "Acme Ltd", from: "supplier_intelligence", on: false };
+const watchOn = { kind: "buyer", key: "ESSEX COUNTY COUNCIL", name: "Essex County Council", from: "buyer_intelligence", on: true };
+const watchEvil = { kind: "buyer", key: evil, name: evil, from: "buyer_intelligence", on: true };
+
+test("the watch button is drawn exactly as watchlist.js draws it", () => {
+  for (const w of [watchOff, watchOn, watchEvil]) sameHtml(renderToStaticMarkup(<WatchButton w={w} />), TFWatch.modelHtml(w, { label: true }), w.key);
+  // buttonHtml() is the same button
+  TFWatch._setItems([{ kind: "buyer", entity_key: "ESSEX COUNTY COUNCIL" }]);
+  assert.equal(TFWatch.buttonHtml("buyer", "Essex County Council", "Essex County Council", "buyer_intelligence", { label: true }), TFWatch.modelHtml(watchOn, { label: true }));
+  assert.deepEqual(TFWatch.buttonModel("buyer", " Essex County Council ", "Essex County Council", "buyer_intelligence"), { ...watchOn, name: "Essex County Council" });
+});
+
+const suppliers: any[] = [
+  { id: "12", active: true, name: "ACME LTD", display: "Acme Ltd", reg: "#01234567", region: "South East", size: "sme", vcse: true, won: 40, pct: 100, value: "£1.20M", fw: "3", watch: watchOff },
+  { id: "13", active: false, name: "Big Corp plc", display: "Big Corp plc", reg: "Reg: not available", region: "UK", size: "large", vcse: false, won: 1, pct: 3, value: "£0 (Unstated)", fw: "–", watch: watchOn },
+  { id: "14", active: false, name: "Other", display: "Other", reg: "#X", region: "Wales", size: "", vcse: false, won: 0, pct: 3, value: "£5k", fw: "–", watch: null },
+  { id: evil, active: false, name: evil, display: evil, reg: evil, region: evil, size: "", vcse: true, won: 2, pct: 5, value: evil, fw: evil, watch: watchEvil },
+];
+
+test("the supplier list is drawn exactly as 41-profile-page.js draws it", () => {
+  const views: any[] = [{ empty: true, q: "" }, { empty: true, q: "serco" }, { empty: true, q: evil }, { rows: suppliers }, { rows: suppliers.slice(0, 1) }];
+  for (const [i, v] of views.entries()) sameHtml(renderToStaticMarkup(<SupplierList {...v} />), D.supplierListHtml(v), `suppliers ${i}`, SP);
+});
+
+const fit = (over: any = {}) => ({
+  match_score: 84,
+  fit_factors: [
+    { label: "Sector match", weight: 40, band: "strong", score: 92, note: "Buys IT services like yours" },
+    { label: "Openness", weight: 25, band: "medium", score: 55, note: "Some repeat suppliers" },
+    { label: "Distance", weight: 15, band: "weak", score: 0, note: "Far away" },
+  ],
+  engagement: { percent: 62, level: "high", note: "Good chance" },
+  why_seeing_this: "",
+  ...over,
+});
+const card = (over: any = {}) => ({
+  name: "ESSEX COUNTY COUNCIL", display: "Essex County Council", type: "Local Authority", watch: watchOn,
+  tags: [{ text: "Renewal Soon", bg: "rgba(217,119,6,0.1)", color: "#d97706", title: "Contract expiring" },
+    { text: "Similar Buyer", bg: "rgba(37,99,235,0.08)", color: "var(--primary,#2563eb)", title: "" }],
+  dist: { approx: false, miles: 12 }, matchColor: "#10b981", fit: fit(),
+  spend: "£12.4M", contracts: 120, repeat: "28%", renewal: "1 Mar 2027", vendors: ["Capita", "Serco"], ...over,
+});
+
+test("the buyer feed is drawn exactly as 41-profile-page.js draws it", () => {
+  const views: any[] = [
+    { empty: true, search: "", suggest: "" },
+    { empty: true, search: "essex", suggest: "Essex County Council" },
+    { empty: true, search: evil, suggest: evil },
+    { cards: [card(), card({ dist: { approx: true, miles: 3 }, watch: null, tags: [], vendors: [], fit: fit({ engagement: null, fit_factors: [] }) }),
+      card({ dist: null, fit: fit({ fit_factors: [{ label: "Sector", weight: 40, band: "medium", score: 140, note: "n" }], why_seeing_this: "Near you" }) })] },
+    { cards: [card({ name: evil, display: evil, type: evil, watch: watchEvil, tags: [{ text: evil, bg: "red", color: "blue", title: evil }], spend: evil,
+      contracts: evil, repeat: evil, renewal: evil, vendors: [evil, "x"],
+      fit: fit({ fit_factors: [{ label: evil, weight: 1, band: evil, score: 50, note: evil }], engagement: { percent: 1, level: evil, note: evil }, why_seeing_this: evil }) })] },
+  ];
+  for (const [i, v] of views.entries()) sameHtml(renderToStaticMarkup(<BuyerFeed {...v} />), D.buyerFeedHtml(v), `feed ${i}`, SP);
+});
+
+const row = (over: any = {}) => ({
+  id: "77", name: "Essex County Council", type: "Local Authority", dist: { approx: false, miles: 8 }, title: "Highways maintenance",
+  cpv: "Repair and maintenance services", supplier: "Ringway", value: "£2.5M", end: "31 Mar 2027", days: "in 107 days", daysColor: "#dc2626", ...over,
+});
+
+test("the renewals table is drawn exactly as 41-profile-page.js draws it", () => {
+  const views: any[] = [
+    { empty: true, search: "" }, { empty: true, search: evil },
+    { rows: [row(), row({ dist: { approx: true, miles: 40 }, value: null, daysColor: "var(--text)" }), row({ dist: null })] },
+    { rows: [row({ id: evil, name: evil, type: evil, title: evil, cpv: evil, supplier: evil, value: evil, end: evil, days: evil })] },
+  ];
+  for (const [i, v] of views.entries()) sameHtml(renderToStaticMarkup(<table><tbody><BuyerRadar {...v} /></tbody></table>), `<table><tbody>${D.buyerRadarHtml(v)}</tbody></table>`, `radar ${i}`, SP);
+});
+
+test("nothing from the server is drawn as markup, and no buyer name is put into a script", () => {
+  const html = renderToStaticMarkup(<><SupplierList rows={suppliers} /><BuyerFeed cards={[card({ name: evil, display: evil })] as any} /></>);
+  assert.ok(!html.includes("<img"));
+  const old = D.supplierListHtml({ rows: suppliers }) + D.buyerFeedHtml({ cards: [card({ name: evil, display: evil })] }) + D.buyerRadarHtml({ rows: [row({ name: evil })] });
+  assert.ok(!old.includes("<img"));
+  assert.ok(!/onclick|onmouseover/.test(old), "names reach the click handlers through data attributes");
+});

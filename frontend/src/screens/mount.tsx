@@ -8,10 +8,17 @@ import { CompanyLookupResults, CompanyProfiles } from "./CompanyProfiles";
 import { Connections } from "./Connections";
 import { CreditHistory } from "./CreditHistory";
 import { DocChips, UserDocs } from "./Documents";
+import { FundingChips, FundingDetail, FundingEmpty, FundingList, FundingPager } from "./Funding";
+import { CampaignsPane, ConnChips, PerformancePane, SignalsPane } from "./Growth";
+import { BuilderPane } from "./GrowthBuilder";
+import { insideForeign } from "./foreign";
 import { HistoryList, RecentViews } from "./History";
+import { BuyerFeed, BuyerRadar, SupplierList } from "./Intelligence";
+import { BuyerHistory, BuyerOpps, BuyerRenewals, BuyerSectors, BuyerTopSuppliers, GrantsSlot, SupplierPanel } from "./IntelProfiles";
 import { KeyPeople } from "./KeyPeople";
 import { MessageCenter } from "./MessageCenter";
 import { PipelineBoard } from "./PipelineBoard";
+import { PlanningDetail, PlanningList } from "./Planning";
 import { ProfileCountries } from "./Profile";
 import { TeamComments, TeamInvite, TeamMembers, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
 import { TeamActivity, TeamRoleMembers, TeamRoles } from "./TeamRoles";
@@ -71,7 +78,64 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   teamRoles: (p) => <TeamRoles key={++fresh} {...p} />,
   teamRoleMembers: (p) => <TeamRoleMembers key={++fresh} {...p} />,
   teamActivity: (p) => <TeamActivity key={++fresh} {...p} />,
+  supplierList: (p) => <SupplierList key={++fresh} {...p} />,
+  buyerFeed: (p) => <BuyerFeed key={++fresh} {...p} />,
+  buyerRadar: (p) => <BuyerRadar key={++fresh} {...p} />,
+  supplierPanel: (p) => <SupplierPanel key={++fresh} {...p} />,
+  grants: (p) => <GrantsSlot key={++fresh} {...p} />,
+  buyerOpps: (p) => <BuyerOpps key={++fresh} {...p} />,
+  buyerTopSuppliers: (p) => <BuyerTopSuppliers key={++fresh} {...p} />,
+  buyerSectors: (p) => <BuyerSectors key={++fresh} {...p} />,
+  buyerRenewals: (p) => <BuyerRenewals key={++fresh} {...p} />,
+  buyerHistory: (p) => <BuyerHistory key={++fresh} {...p} />,
+  // no fresh key: choosing a lead, or tracking it, redraws only what changed, so the focused button keeps its focus
+  planningList: (p) => <PlanningList {...p} />,
+  planningDetail: (p) => <PlanningDetail {...p} />,
+  // no fresh key either: saving a grant redraws only its Save buttons, which keep their focus
+  fundingList: (p) => <FundingList {...p} />,
+  fundingDetail: (p) => <FundingDetail {...p} />,
+  fundingPager: (p) => <FundingPager key={++fresh} {...p} />,
+  fundingChips: (p) => <FundingChips key={++fresh} {...p} />,
+  fundingEmpty: (p) => <FundingEmpty key={++fresh} {...p} />,
+  // no fresh key: ticking a signal, opening its fit or changing a filter redraws only what changed
+  gsSignals: (p) => <SignalsPane {...p} />,
+  gsCampaigns: (p) => <CampaignsPane {...p} />,
+  gsPerformance: (p) => <PerformancePane {...p} />,
+  gsConn: (p) => <ConnChips {...p} />,
+  // a campaign is drawn afresh only when another one is opened; within one, only what changed is redrawn
+  gsBuilder: (p) => <BuilderPane key={p.kind + ":" + (p.campaignId || "")} {...p} />,
 };
+
+/** True if tooltips.js made this change (it moves a button's title into data-tip, and names an icon-only button),
+ *  responsive-fixes.js did (it names a control that has none), or the reader did by opening a <details> */
+function ignoredChange(r: MutationRecord): boolean {
+  const t = r.target as Element;
+  if (r.attributeName === "data-tip" || r.attributeName === "data-tip-auto") return true;
+  if (r.attributeName === "title") return !t.hasAttribute("title");
+  if (r.attributeName === "open" && t.tagName === "DETAILS") return true; // the reader opened or closed a <details>
+  // tooltips.js names an icon-only button from its tip, responsive-fixes.js any control that has no name
+  return r.attributeName === "aria-label" && r.oldValue == null;
+}
+
+/** True if the records change what React drew. Not counted: an attribute on el itself (aria-busy while loading), and
+ *  tooltips.js's changes and a <details> opened by hand, which React need not know about (it sets a title again only if
+ *  the title itself changes), and an attribute that is back to its old value. */
+function changedInside(el: Element, records: MutationRecord[]): boolean {
+  // An attribute set and then put back is no change: React does that to a checkbox's name and type while it handles a click.
+  const before = new Map<Node, Map<string, string | null>>();
+  for (const r of records) {
+    if (r.type !== "attributes" || !r.attributeName) continue;
+    let m = before.get(r.target);
+    if (!m) before.set(r.target, (m = new Map()));
+    if (!m.has(r.attributeName)) m.set(r.attributeName, r.oldValue);
+  }
+  return records.some((r) => {
+    if (insideForeign(r.target)) return false; // the old code owns this element's insides (foreign.ts)
+    if (r.type !== "attributes" || !r.attributeName) return true;
+    if (r.target === el || ignoredChange(r)) return false;
+    return before.get(r.target)?.get(r.attributeName) !== (r.target as Element).getAttribute(r.attributeName);
+  });
+}
 
 /** Draw a screen from DRAW into el, at once; false if there is no such screen (the caller draws its own HTML) */
 export function draw(name: string, el: Element, props: unknown): boolean {
@@ -81,15 +145,15 @@ export function draw(name: string, el: Element, props: unknown): boolean {
   // disabled, its HTML after a failure). React cannot work on nodes it did not leave there, so it then starts again on a
   // clean element, as the old innerHTML did every time.
   let mo = watched.get(el);
-  if (mo && (dirty.has(el) || mo.takeRecords().length)) {
+  if (mo && (dirty.has(el) || changedInside(el, mo.takeRecords()))) {
     roots.delete(el);
     el.textContent = "";
   }
   flushSync(() => rootFor(el).render(make(props)));
   (el as HTMLElement).dataset.react = name;
   if (!mo) {
-    mo = new MutationObserver(() => dirty.add(el));
-    mo.observe(el, { subtree: true, childList: true, attributes: true, characterData: true });
+    mo = new MutationObserver((records) => { if (changedInside(el, records)) dirty.add(el); });
+    mo.observe(el, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true });
     watched.set(el, mo);
   }
   mo.takeRecords(); // React's own changes

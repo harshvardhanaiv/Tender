@@ -12,7 +12,13 @@ function test(name, fn) { try { fn(); passed++; console.log("ok   " + name); } c
 
 test("planning.js is valid JavaScript", () => { new vm.Script(src); });
 test("the lead detail has a Track lead button that posts to, and deletes from, the track route", () => {
-  assert.ok(src.includes('data-planning-action="track"') && src.includes(">Track lead</button>"));
+  const win = { addEventListener() {} };
+  vm.runInNewContext(src, { window: win, URL, AbortController, document: { readyState: "complete", getElementById: () => null, addEventListener() {} } });
+  const V = win.TFPlanningView;
+  const off = V.detailHtml(V.detailModel({ id: "Leeds/1" }, {}));
+  assert.ok(/<button type="button" class="planning-link" data-planning-action="track" data-id="Leeds\/1" aria-pressed="false">Track lead<\/button>/.test(off), off);
+  const on = V.detailHtml(V.detailModel({ id: "Leeds/1" }, { tracked: true }));
+  assert.ok(on.includes('aria-pressed="true">Tracking ✓ (stop)</button>') && on.includes('class="planning-track-note" id="planningTrackNote">In your Pipeline'));
   assert.ok(src.includes('method: on ? "POST" : "DELETE"') && src.includes("/api/planning/track/"));
   assert.ok(src.includes('if (action === "track") toggleTrack('));
   assert.ok(/Added to your Pipeline/.test(src) && /conditions are discharged/.test(src) && /start on site|work starts on site/i.test(src));

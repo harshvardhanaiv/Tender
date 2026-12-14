@@ -7,3 +7,21 @@ export function formatWhen(t: unknown): string {
 }
 
 export const formatCredits = (n: number) => (n > 0 ? "+" : "") + n.toLocaleString();
+
+/** An inline style written as CSS text ("font-size:10px; color:var(--muted)") as a React style object, so a screen can
+ *  keep the old template's styles word for word. Each distinct text is turned into an object once. */
+const cssCache = new Map<string, Record<string, string>>();
+export function css(text: string): Record<string, string> {
+  let o = cssCache.get(text);
+  if (!o) {
+    o = {};
+    for (const rule of text.split(";")) {
+      const i = rule.indexOf(":");
+      if (i < 0) continue;
+      const name = rule.slice(0, i).trim();
+      o[name.startsWith("--") ? name : name.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())] = rule.slice(i + 1).trim();
+    }
+    cssCache.set(text, o);
+  }
+  return o;
+}

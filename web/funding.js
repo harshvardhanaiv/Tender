@@ -17,6 +17,14 @@
     return String(value == null ? "" : value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   }
 
+  // Draws a model through React (frontend/src/screens/Funding.tsx) once it has loaded, else as HTML. True if React drew it.
+  function paint(name, el, model, html) {
+    if (!el) return false;
+    if (window.TFDraw && window.TFDraw(name, el, model)) return true;
+    el.innerHTML = html(model);
+    return false;
+  }
+
   function money(n) {
     if (n == null) return "";
     if (n >= 1e6) return "£" + (n / 1e6).toFixed(n % 1e6 ? 1 : 0).replace(/\.0$/, "") + "m";
@@ -46,12 +54,28 @@
     return (h % 12 || 12) + ":" + m[2] + (h >= 12 ? "pm" : "am");
   }
 
-  function closingHtml(g) {
-    if (g.ongoing) return '<span class="funding-tag">Rolling, no fixed deadline</span>';
-    if (!g.close_date) return '<span class="funding-tag">No closing date</span>';
+  function safeUrl(value) {
+    if (!value) return "";
+    try {
+      const url = new URL(value);
+      return url.protocol === "https:" || url.protocol === "http:" ? url.href : "";
+    } catch (err) {
+      return "";
+    }
+  }
+
+  /* Plain models, drawn by the *Html views below or by frontend/src/screens/Funding.tsx (the same markup). */
+  function closingModel(g) {
+    if (g.ongoing) return { text: "Rolling, no fixed deadline", soon: false };
+    if (!g.close_date) return { text: "No closing date", soon: false };
     const soon = g.days_left != null && g.days_left <= 14;
     const when = g.days_left != null && g.days_left >= 0 ? (g.days_left === 0 ? "closes today" : g.days_left + (g.days_left === 1 ? " day left" : " days left")) : "";
-    return '<span class="funding-tag' + (soon ? " funding-tag--soon" : "") + '">Closes ' + esc(dayText(g.close_date)) + (timeText(g.close_at) ? ", " + esc(timeText(g.close_at)) : "") + (when ? " · " + esc(when) : "") + "</span>";
+    return { text: "Closes " + dayText(g.close_date) + (timeText(g.close_at) ? ", " + timeText(g.close_at) : "") + (when ? " · " + when : ""), soon };
+  }
+
+  function closingHtml(g) {
+    const c = closingModel(g);
+    return '<span class="funding-tag' + (c.soon ? " funding-tag--soon" : "") + '">' + esc(c.text) + "</span>";
   }
 
   function whereText(g) {
@@ -59,52 +83,118 @@
     return locs.includes("National") ? "UK-wide" : locs.join(", ");
   }
 
-  function fitPill(g) {
+  function pillModel(g) {
     const f = g.fit && FIT[g.fit.verdict];
-    return f ? '<span class="funding-fit funding-fit--' + f.cls + '">' + f.label + "</span>" : "";
+    return f ? { cls: f.cls, label: f.label } : null;
+  }
+
+  function pillHtml(p) {
+    return p ? '<span class="funding-fit funding-fit--' + p.cls + '">' + p.label + "</span>" : "";
+  }
+
+  function fitPill(g) {
+    return pillHtml(pillModel(g));
+  }
+
+  function lineModel(g) {
+    const f = g.fit && FIT[g.fit.verdict];
+    const text = f && g.fit[f.line];
+    return text ? { head: f.head, text: String(text) } : null;
+  }
+
+  function lineHtml(l) {
+    return l ? '<p class="funding-card__line"><strong>' + l.head + ":</strong> " + esc(l.text) + "</p>" : "";
   }
 
   function fitLine(g) {
-    const f = g.fit && FIT[g.fit.verdict];
-    const text = f && g.fit[f.line];
-    return text ? '<p class="funding-card__line"><strong>' + f.head + ":</strong> " + esc(text) + "</p>" : "";
+    return lineHtml(lineModel(g));
   }
 
   // The drawer lists every blocker, check and reason, not just the first.
-  function fitDetail(g) {
+  function fitRows(g) {
     const f = g.fit && FIT[g.fit.verdict];
-    if (!f) return "";
+    if (!f) return [];
     const rows = [];
-    (g.fit.blockers || []).forEach((t) => rows.push(["Blocker", t, "no"]));
-    (g.fit.checks || []).forEach((t) => rows.push(["Check", t, "maybe"]));
-    (g.fit.reasons || []).forEach((t) => rows.push(["Fits", t, "yes"]));
-    if (!rows.length) return fitLine(g);
-    return '<ul class="funding-fitlist" aria-label="Why this fit">' + rows.map((r) => '<li class="funding-fitlist__' + r[2] + '"><strong>' + r[0] + ":</strong> " + esc(r[1]) + "</li>").join("") + "</ul>";
+    (g.fit.blockers || []).forEach((t) => rows.push({ head: "Blocker", text: String(t), cls: "no" }));
+    (g.fit.checks || []).forEach((t) => rows.push({ head: "Check", text: String(t), cls: "maybe" }));
+    (g.fit.reasons || []).forEach((t) => rows.push({ head: "Fits", text: String(t), cls: "yes" }));
+    return rows;
   }
 
-  function cardHtml(g) {
-    const where = whereText(g);
+  function cardModel(g) {
+    return {
+      label: String(g.label || ""), fit: String((g.fit && g.fit.verdict) || ""), name: String(g.name == null ? "" : g.name),
+      award: awardText(g), funder: String(g.funder || "Funder not stated"), pill: pillModel(g), closing: closingModel(g),
+      where: whereText(g), line: lineModel(g), saved: !!g.saved,
+    };
+  }
+
+  function saveBtnHtml(attr, label, saved) {
+    return '<button type="button" class="funding-btn' + (saved ? " is-saved" : "") + '" ' + attr + '="' + esc(label) + '" aria-pressed="' + (saved ? "true" : "false") + '">' + (saved ? "Saved" : "Save") + "</button>";
+  }
+
+  function cardViewHtml(c) {
     return (
-      '<article class="funding-card" data-fit="' + esc((g.fit && g.fit.verdict) || "") + '">' +
-      '<div class="funding-card__top"><h3 class="funding-card__name">' + esc(g.name) + "</h3>" +
-      '<span class="funding-card__award">' + esc(awardText(g)) + "</span></div>" +
-      '<div class="funding-card__funder">' + esc(g.funder || "Funder not stated") + "</div>" +
-      '<div class="funding-card__tags">' + fitPill(g) + closingHtml(g) + (where ? '<span class="funding-tag">' + esc(where) + "</span>" : "") + "</div>" +
-      fitLine(g) +
+      '<article class="funding-card" data-fit="' + esc(c.fit) + '">' +
+      '<div class="funding-card__top"><h3 class="funding-card__name">' + esc(c.name) + "</h3>" +
+      '<span class="funding-card__award">' + esc(c.award) + "</span></div>" +
+      '<div class="funding-card__funder">' + esc(c.funder) + "</div>" +
+      '<div class="funding-card__tags">' + pillHtml(c.pill) + '<span class="funding-tag' + (c.closing.soon ? " funding-tag--soon" : "") + '">' + esc(c.closing.text) + "</span>" +
+      (c.where ? '<span class="funding-tag">' + esc(c.where) + "</span>" : "") + "</div>" +
+      lineHtml(c.line) +
       '<div class="funding-card__actions">' +
-      '<button type="button" class="funding-btn funding-btn--primary" data-details="' + esc(g.label || "") + '" title="Eligibility, summary, application help and AI tools for this grant">View details</button>' +
-      '<button type="button" class="funding-btn' + (g.saved ? " is-saved" : "") + '" data-save="' + esc(g.label || "") + '" aria-pressed="' + (g.saved ? "true" : "false") + '">' + (g.saved ? "Saved" : "Save") + "</button>" +
+      '<button type="button" class="funding-btn funding-btn--primary" data-details="' + esc(c.label) + '" title="Eligibility, summary, application help and AI tools for this grant">View details</button>' +
+      saveBtnHtml("data-save", c.label, c.saved) +
       "</div></article>"
     );
   }
 
-  function pagerHtml(data) {
-    if (!data || data.pages <= 1) return "";
+  function cardHtml(g) {
+    return cardViewHtml(cardModel(g));
+  }
+
+  function listModel(items) {
+    return { cards: (items || []).map(cardModel) };
+  }
+
+  function listHtml(m) {
+    return m.cards.map(cardViewHtml).join("");
+  }
+
+  function pagerModel(data) {
+    if (!data || !(data.pages > 1)) return { page: 0, pages: 0 };
+    return { page: Number(data.page) || 1, pages: Number(data.pages) };
+  }
+
+  function pagerViewHtml(m) {
+    if (!m.pages) return "";
     return (
-      '<button type="button" class="funding-btn" data-page="' + (data.page - 1) + '"' + (data.page <= 1 ? " disabled" : "") + ">Previous</button>" +
-      '<span class="funding-pager__at">Page ' + data.page + " of " + data.pages + "</span>" +
-      '<button type="button" class="funding-btn" data-page="' + (data.page + 1) + '"' + (data.page >= data.pages ? " disabled" : "") + ">Next</button>"
+      '<button type="button" class="funding-btn" data-page="' + (m.page - 1) + '"' + (m.page <= 1 ? " disabled" : "") + ">Previous</button>" +
+      '<span class="funding-pager__at">Page ' + m.page + " of " + m.pages + "</span>" +
+      '<button type="button" class="funding-btn" data-page="' + (m.page + 1) + '"' + (m.page >= m.pages ? " disabled" : "") + ">Next</button>"
     );
+  }
+
+  function pagerHtml(data) {
+    return pagerViewHtml(pagerModel(data));
+  }
+
+  function chipsHtml(m) {
+    return m.chips.map((c, i) => '<span class="funding-chip">' + esc(c) + ' <button type="button" data-chip="' + i + '" aria-label="Remove filter ' + esc(c) + '">×</button></span>').join("");
+  }
+
+  // Nothing matched: say which filters are set and let each be dropped, instead of a dead end. text "" = no box.
+  function emptyModel(data, chips) {
+    if (!data || !data.imported || data.total) return { text: "", chips: [] };
+    return { text: metaText(data), chips: (chips || []).slice() };
+  }
+
+  function emptyHtml(m) {
+    if (!m.text) return "";
+    return '<p class="funding-empty__t">' + esc(m.text) + "</p>" +
+      (m.chips.length ? '<p class="funding-empty__s">Try removing a filter:</p><div class="funding-empty__b">' +
+        m.chips.map((c, i) => '<button type="button" class="funding-btn" data-empty-chip="' + i + '">Remove ' + esc(c) + "</button>").join("") + "</div>" : "") +
+      '<button type="button" class="funding-btn funding-btn--primary" data-empty-clear="1">Clear all filters</button>';
   }
 
   function metaText(data) {
@@ -136,7 +226,7 @@
     const box = byId("fundingChips");
     if (!box) return;
     state.chips = activeChips();
-    box.innerHTML = state.chips.map((c, i) => '<span class="funding-chip">' + esc(c[0]) + ' <button type="button" data-chip="' + i + '" aria-label="Remove filter ' + esc(c[0]) + '">×</button></span>').join("");
+    paint("fundingChips", box, { chips: state.chips.map((c) => c[0]) }, chipsHtml);
   }
 
   function params() {
@@ -173,8 +263,9 @@
       byId("fundingMeta").textContent = metaText(data);
       state.items = {};
       (data.items || []).forEach((g) => { if (g.label) state.items[g.label] = g; });
-      list.innerHTML = (data.items || []).map(cardHtml).join("");
-      byId("fundingPager").innerHTML = pagerHtml(data);
+      state.list = data.items || [];
+      drawList();
+      paint("fundingPager", byId("fundingPager"), pagerModel(data), pagerViewHtml);
       renderChips();
       renderEmpty(data);
       syncUrl();
@@ -186,7 +277,8 @@
     } catch (err) {
       if (err && err.name === "AbortError") return;
       byId("fundingMeta").textContent = "Could not load grants. Try again in a moment.";
-      list.innerHTML = "";
+      state.list = [];
+      drawList();
     } finally {
       list.removeAttribute("aria-busy");
     }
@@ -198,7 +290,6 @@
     state.timer = setTimeout(load, delay || 0);
   }
 
-  // Nothing matched: say which filters are set and let each be dropped, instead of a dead end.
   // Below 640px the filters sit behind a "Filters (n)" button instead of filling the screen above the grants.
   function updateFiltersButton() {
     const btn = byId("btnFundingFilters");
@@ -208,13 +299,9 @@
   function renderEmpty(data) {
     const box = byId("fundingEmpty");
     if (!box) return;
-    if (!data.imported || data.total) { box.classList.add("hidden"); box.innerHTML = ""; return; }
-    const chips = state.chips || [];
-    box.innerHTML = '<p class="funding-empty__t">' + esc(metaText(data)) + "</p>" +
-      (chips.length ? '<p class="funding-empty__s">Try removing a filter:</p><div class="funding-empty__b">' +
-        chips.map((c, i) => '<button type="button" class="funding-btn" data-empty-chip="' + i + '">Remove ' + esc(c[0]) + "</button>").join("") + "</div>" : "") +
-      '<button type="button" class="funding-btn funding-btn--primary" data-empty-clear="1">Clear all filters</button>';
-    box.classList.remove("hidden");
+    const m = emptyModel(data, (state.chips || []).map((c) => c[0]));
+    box.classList.toggle("hidden", !m.text);
+    paint("fundingEmpty", box, m, emptyHtml);
   }
 
   // The page's state lives in the address (/funding?where=Scotland&q=ai, /funding/<grant>) so a reload, a bookmark or a
@@ -298,15 +385,30 @@
     reload(0);
   }
 
-  async function toggleSave(label, btn) {
+  // Redraws the Save buttons of one grant (its card and, if open, the drawer). React redraws only what changed, so the
+  // pressed button keeps its focus; the HTML fallback changes the buttons in place for the same reason.
+  function showSaved(label) {
+    const g = state.items[label];
+    if (!g) return;
+    const patch = (btn) => {
+      if (!btn) return;
+      btn.classList.toggle("is-saved", !!g.saved);
+      btn.textContent = g.saved ? "Saved" : "Save";
+      btn.setAttribute("aria-pressed", g.saved ? "true" : "false");
+    };
+    const sel = (attr) => "button[" + attr + '="' + (window.CSS && CSS.escape ? CSS.escape(label) : label) + '"]';
+    const react = (name, el, model) => !!(el && window.TFDraw && window.TFDraw(name, el, model));
+    if (!react("fundingList", byId("fundingList"), listModel(state.list))) patch(byId("fundingList")?.querySelector(sel("data-save")));
+    if (state.detail === label && !react("fundingDetail", byId("fundingDrawer"), detailModel(g))) patch(byId("fundingDrawer")?.querySelector(sel("data-drawer-save")));
+  }
+
+  async function toggleSave(label) {
     const g = state.items[label];
     if (!g) return;
     const next = !g.saved;
     g.saved = next;
     track("funding_saved", { grant: label, saved: next });
-    btn.classList.toggle("is-saved", next);
-    btn.textContent = next ? "Saved" : "Save";
-    btn.setAttribute("aria-pressed", next ? "true" : "false");
+    showSaved(label);
     try {
       const resp = await fetch("/api/funding/save", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label, saved: next }) });
       if (!resp.ok) throw new Error("status " + resp.status);
@@ -315,10 +417,13 @@
       if (!next && byId("chkFundingSaved")?.checked) load();
     } catch (err) {
       g.saved = !next;
-      btn.classList.toggle("is-saved", !next);
-      btn.textContent = !next ? "Saved" : "Save";
-      btn.setAttribute("aria-pressed", !next ? "true" : "false");
+      showSaved(label);
     }
+  }
+
+  // The grant cards from state.list (the grants on this page; state.items holds the same objects by label).
+  function drawList() {
+    return paint("fundingList", byId("fundingList"), listModel(state.list), listHtml);
   }
 
   const TITLE = "Funding · TenderFlow";
@@ -359,36 +464,61 @@
 
   // ── Grant detail drawer: everything the service says about one grant, without leaving the app ──
   function paragraphs(text) {
-    return String(text || "").split("\n").map((t) => t.trim()).filter(Boolean).map((t) => "<p>" + esc(t) + "</p>").join("");
+    return String(text || "").split("\n").map((t) => t.trim()).filter(Boolean);
   }
 
-  function detailHtml(g) {
+  function detailModel(g) {
+    const closes = g.ongoing ? "Rolling, no fixed deadline" : g.close_date ? dayText(g.close_date) + (timeText(g.close_at) ? ", " + timeText(g.close_at) : "") + (g.days_left != null && g.days_left >= 0 ? " (" + (g.days_left === 0 ? "today" : g.days_left + (g.days_left === 1 ? " day left" : " days left")) + ")" : "") : "No closing date";
     const facts = [
       ["Award", awardText(g)],
-      ["Closes", g.ongoing ? "Rolling, no fixed deadline" : g.close_date ? dayText(g.close_date) + (timeText(g.close_at) ? ", " + timeText(g.close_at) : "") + (g.days_left != null && g.days_left >= 0 ? " (" + (g.days_left === 0 ? "today" : g.days_left + (g.days_left === 1 ? " day left" : " days left")) + ")" : "") : "No closing date"],
+      ["Closes", closes],
       ["Opened", g.open_date ? dayText(g.open_date) : ""],
       ["Where", whereText(g)],
       ["Who can apply", (g.applicants || []).join(", ")],
       ["Total pot", g.total_award != null ? money(g.total_award) : ""],
     ].filter((f) => f[1]);
-    const apply = g.apply_url || g.url;
+    const applyUrl = safeUrl(g.apply_url);
+    const pageUrl = safeUrl(g.url);
+    const rows = fitRows(g);
+    return {
+      name: String(g.name == null ? "" : g.name), funder: String(g.funder || "Funder not stated"), pill: pillModel(g), closing: closingModel(g),
+      fitRows: rows, line: rows.length ? null : lineModel(g), facts,
+      summary: paragraphs(g.summary), eligibility: paragraphs(g.eligibility),
+      apply: applyUrl || pageUrl, page: applyUrl && pageUrl ? pageUrl : "", label: String(g.label || ""), saved: !!g.saved,
+    };
+  }
+
+  function detailHtml(g) {
+    return detailViewHtml(detailModel(g));
+  }
+
+  function detailViewHtml(m) {
+    const paras = (list) => list.map((t) => "<p>" + esc(t) + "</p>").join("");
     return (
-      '<div class="funding-drawer__head"><div><h2 id="fundingDrawerTitle" tabindex="-1">' + esc(g.name) + "</h2>" +
-      '<div class="funding-card__funder">' + esc(g.funder || "Funder not stated") + "</div></div>" +
+      '<div class="funding-drawer__head"><div><h2 id="fundingDrawerTitle" tabindex="-1">' + esc(m.name) + "</h2>" +
+      '<div class="funding-card__funder">' + esc(m.funder) + "</div></div>" +
       '<button type="button" class="profile-header__close" data-drawer-close aria-label="Close details">×</button></div>' +
       '<div class="funding-drawer__body">' +
-      '<div class="funding-card__tags">' + fitPill(g) + closingHtml(g) + "</div>" + fitDetail(g) +
-      '<dl class="funding-facts">' + facts.map((f) => "<div><dt>" + esc(f[0]) + "</dt><dd>" + esc(f[1]) + "</dd></div>").join("") + "</dl>" +
-      (g.summary ? "<h3>About this grant</h3>" + paragraphs(g.summary) : "") +
-      (g.eligibility ? "<h3>Who can apply</h3>" + paragraphs(g.eligibility) : '<p class="funding-card__line">The service does not list eligibility details for this grant. Check the full page.</p>') +
+      '<div class="funding-card__tags">' + pillHtml(m.pill) + '<span class="funding-tag' + (m.closing.soon ? " funding-tag--soon" : "") + '">' + esc(m.closing.text) + "</span></div>" +
+      (m.fitRows.length ? '<ul class="funding-fitlist" aria-label="Why this fit">' + m.fitRows.map((r) => '<li class="funding-fitlist__' + r.cls + '"><strong>' + r.head + ":</strong> " + esc(r.text) + "</li>").join("") + "</ul>" : lineHtml(m.line)) +
+      '<dl class="funding-facts">' + m.facts.map((f) => "<div><dt>" + esc(f[0]) + "</dt><dd>" + esc(f[1]) + "</dd></div>").join("") + "</dl>" +
+      (m.summary.length ? "<h3>About this grant</h3>" + paras(m.summary) : "") +
+      (m.eligibility.length ? "<h3>Who can apply</h3>" + paras(m.eligibility) : '<p class="funding-card__line">The service does not list eligibility details for this grant. Check the full page.</p>') +
       "</div>" +
       '<div class="funding-drawer__foot">' +
-      '<a class="funding-btn funding-btn--primary" href="' + esc(apply) + '" target="_blank" rel="noopener noreferrer">Apply on GOV.UK ↗</a>' +
-      (g.apply_url && g.url ? '<a class="funding-btn" href="' + esc(g.url) + '" target="_blank" rel="noopener noreferrer">Full page ↗</a>' : "") +
-      (g.label ? '<button type="button" class="funding-btn" data-drawer-ai="' + esc(g.label) + '">AI tools</button>' : "") +
-      (g.label ? '<button type="button" class="funding-btn' + (g.saved ? " is-saved" : "") + '" data-drawer-save="' + esc(g.label) + '" aria-pressed="' + (g.saved ? "true" : "false") + '">' + (g.saved ? "Saved" : "Save") + "</button>" : "") +
+      (m.apply ? '<a class="funding-btn funding-btn--primary" href="' + esc(m.apply) + '" target="_blank" rel="noopener noreferrer">Apply on GOV.UK ↗</a>' : "") +
+      (m.page ? '<a class="funding-btn" href="' + esc(m.page) + '" target="_blank" rel="noopener noreferrer">Full page ↗</a>' : "") +
+      (m.label ? '<button type="button" class="funding-btn" data-drawer-ai="' + esc(m.label) + '">AI tools</button>' : "") +
+      (m.label ? saveBtnHtml("data-drawer-save", m.label, m.saved) : "") +
       "</div>"
     );
+  }
+
+  // The open grant (state.detail) in the drawer. True if React drew it.
+  function drawDetail() {
+    const g = state.items[state.detail];
+    if (!g) return false;
+    return paint("fundingDetail", byId("fundingDrawer"), detailModel(g), detailViewHtml);
   }
 
   async function openDetail(label, opener) {
@@ -406,7 +536,9 @@
     state.detail = label;
     track("funding_card_opened", { grant: label, fit: (g.fit && g.fit.verdict) || "" });
     state.opener = opener || document.activeElement;
-    box.innerHTML = detailHtml(g);
+    drawDetail();
+    const body = box.querySelector(".funding-drawer__body");
+    if (body) body.scrollTop = 0;  // React keeps the drawer's elements from the grant before; start the new one at its top
     box.classList.remove("hidden");
     box.focus();
     syncUrl();
@@ -494,7 +626,7 @@
     });
     byId("fundingList")?.addEventListener("click", (e) => {
       const save = e.target.closest("button[data-save]");
-      if (save) { toggleSave(save.getAttribute("data-save"), save); return; }
+      if (save) { toggleSave(save.getAttribute("data-save")); return; }
       const details = e.target.closest("button[data-details]");
       if (details) openDetail(details.getAttribute("data-details"), details);
     });
@@ -505,14 +637,7 @@
       const ai = e.target.closest("button[data-drawer-ai]");
       if (ai && window.FundingAI) { window.FundingAI.open(state.items[ai.getAttribute("data-drawer-ai")]); return; }
       const save = e.target.closest("button[data-drawer-save]");
-      if (save) {
-        const label = save.getAttribute("data-drawer-save");
-        toggleSave(label, save).then(() => {
-          const card = byId("fundingList")?.querySelector('button[data-save="' + label + '"]');
-          const g = state.items[label];
-          if (card && g) { card.classList.toggle("is-saved", !!g.saved); card.textContent = g.saved ? "Saved" : "Save"; card.setAttribute("aria-pressed", g.saved ? "true" : "false"); }
-        });
-      }
+      if (save) toggleSave(save.getAttribute("data-drawer-save"));
     });
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || byId("fundingModal")?.classList.contains("hidden")) return;
@@ -529,12 +654,19 @@
     });
   }
 
-  const api = { track, openGrant, detailHtml, parseHash, cardHtml, awardText, money, closingHtml, pagerHtml, metaText, fitPill, fitLine, whereText };
+  const api = { track, openGrant, detailHtml, parseHash, cardHtml, awardText, money, closingHtml, pagerHtml, metaText, fitPill, fitLine, whereText,
+    listModel, listHtml, pagerModel, pagerViewHtml, chipsHtml, emptyModel, emptyHtml, detailModel, detailViewHtml, cardModel };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof window !== "undefined") {
     window.openFunding = openFunding;
     window.closeFunding = closeFunding;
     window.TFFunding = api;
+    // React's file loaded after the page was drawn: draw the open page again through it
+    window.addEventListener("tf:react-screens", () => {
+      if (!state.list) return;
+      drawList();
+      if (state.detail) drawDetail();
+    });
     const init = () => {
       if (!byId("fundingModal")) return;
       bind();

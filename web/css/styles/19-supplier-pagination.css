@@ -284,3 +284,16 @@
 }
 
 /* ─────────────────────────────────────────────────────────────────────────── */
+
+/* Buyer intelligence renewals table: the row under the pointer is shaded (was an inline onmouseover) */
+#radarTableBody tr.radar-row:hover { background: var(--surface-2, #f8fafc); }
+
+/* Supplier profile action buttons lift on hover; the shadows were inline onmouseover handlers (Phase 3 step 14) */
+#supplierDetailPanel .sd-action--playbook:hover,
+#supplierDetailPanel .sd-action--summary:hover,
+#supplierDetailPanel .sd-action--download:hover { transform: translateY(-1px); }
+#supplierDetailPanel .sd-action--playbook:hover { box-shadow: 0 4px 14px rgba(147,51,234,0.5) !important; }
+#supplierDetailPanel .sd-action--summary:hover { box-shadow: 0 4px 14px rgba(99,102,241,0.5) !important; }
+#supplierDetailPanel .sd-action--download:hover { box-shadow: 0 4px 14px rgba(37,99,235,0.45) !important; }
+/* Buyer names in a supplier profile and supplier names in a buyer profile underline on hover */
+a.sd-auth-link:hover, a.bd-sup-link:hover { text-decoration: underline !important; }

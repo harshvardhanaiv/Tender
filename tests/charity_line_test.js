@@ -5,8 +5,10 @@ const vm = require("vm");
 const assert = require("assert");
 
 const src = require("../frontend/joined-files.cjs").readJoined("app.js").replace(/\r\n/g, "\n");
-const m = src.match(/function charityLineHtml\(c\) \{[\s\S]*?\n\}\n/);
-assert(m, "charityLineHtml not found in web/app.js");
+// charityLineHtml draws the model of charityModel with charityHtml (Phase 3 step 14); the three are cut out together
+const fns = ["charityModel", "charityHtml", "charityLineHtml"].map((n) => src.match(new RegExp(`function ${n}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}\\n`)));
+assert(fns.every(Boolean), "charityLineHtml and its model not found in app.js");
+const m = [fns.map((f) => f[0]).join("\n")];
 const ctx = {
   esc: (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
   formatCurrencyVal: (v) => "£" + Math.round(v).toLocaleString("en-GB"),
