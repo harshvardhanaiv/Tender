@@ -209,6 +209,25 @@ test("a reload on Team stays on Team, not the page that was open behind it", asy
   noNewErrors(from, "reloading Team");
 });
 
+test("Back and Forward step through the pages that were opened", async () => {
+  const from = errors.length;
+  await closeDialogs();
+  await page.waitForTimeout(1000);   // a fresh "/" entry, not one a page switch would replace
+  const where = () => page.evaluate(() => ({ path: location.pathname, open: document.querySelector(".tf-nav.is-active")?.id }));
+  for (const id of ["btnFunding", "btnDashboard", "btnHistory"]) { await page.click("#" + id); await page.waitForTimeout(1500); }
+  assert.deepEqual(await where(), { path: "/history", open: "btnHistory" });
+  for (const [path, open] of [["/pipeline", "btnDashboard"], ["/funding", "btnFunding"], ["/", "navSearch"]]) {
+    await page.goBack();
+    await page.waitForTimeout(1800);
+    assert.deepEqual(await where(), { path, open });
+  }
+  await page.goForward();
+  await page.waitForTimeout(1800);
+  assert.deepEqual(await where(), { path: "/funding", open: "btnFunding" });
+  await closeDialogs();
+  noNewErrors(from, "going Back and Forward");
+});
+
 test("the buyer map draws", async () => {
   const from = errors.length;
   await page.evaluate(() => document.getElementById("btnBuyerIntelligence").click());

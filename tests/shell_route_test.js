@@ -36,5 +36,21 @@ test("FN5: a direct link to a section shows a neutral loading state, not Tender 
   assert.ok(/html\.tf-routing body\.tf-shell #mainContent > \*\s*\{\s*visibility: hidden/.test(css));
   assert.ok(fs.readFileSync(path.join(__dirname, "..", "web", "shell.js"), "utf8").includes('classList.remove("tf-routing")'));
 });
+test("live test 14 Dec: moving to another page is a new history entry, so Back returns to it", () => {
+  const o = { restoring: false, ready: true, settleMs: 600 };
+  assert.equal(shell.historyMove("funding", "pipeline", 1000, null, o), "push");
+  assert.equal(shell.historyMove("", "funding", 1000, null, o), "push");
+  assert.equal(shell.historyMove("pipeline", "", 1000, null, o), "push", "closing a page: Back reopens it");
+  assert.equal(shell.historyMove("", "", 1000, null, o), "same", "a search's own filters stay one entry");
+  assert.equal(shell.historyMove("funding", "funding", 1000, null, o), "same", "/funding/<grant> is the same page");
+  // switching: the old page sends the address to "/" a moment before the new one sets its own
+  assert.equal(shell.historyMove("", "team", 1300, { page: "", at: 1000 }, o), "replace");
+  assert.equal(shell.historyMove("", "team", 2000, { page: "", at: 1000 }, o), "push");
+  assert.equal(shell.historyMove("pipeline", "team", 1000, null, { ...o, restoring: true }), "replace", "Back itself adds nothing");
+  assert.equal(shell.historyMove("", "pipeline", 1000, null, { ...o, ready: false }), "replace", "start-up routing adds nothing");
+  assert.equal(shell.historyMove("", "nowhere", 1000, null, o), "replace");
+  const navs = new Set(shell.SECTIONS.map((s) => s[0]).concat("navSearch"));
+  Object.values(shell.PATH_NAV).forEach((id) => assert.ok(navs.has(id), id));
+});
 console.log(`\n${passed} of ${passed + failed} passed`);
 process.exit(failed ? 1 : 0);
