@@ -41,7 +41,7 @@ GROUNDING_RULES = """GROUNDING RULES (these override any other instruction):
 16. A date that has already passed is never written as something the bidder will still do ("we will send samples by 30 October" after that date). Say it has passed and write [CONFIRM: new date agreed with the buyer].
 17. Years of experience: the COMPANY DATA may quote the experience of its people. If the company itself is younger than the years claimed, write it as the team's experience ("our team has over 12 years' experience"), not the company's.
 18. Never mention how this document was produced: no "draft", "AI", "generated" or tool names in any text the buyer will read.
-19. Do not repeat a sub-heading or its content in two sections: say it once where it belongs and point to it from the other ("see section 4"). Give each part of the contract words in proportion to its weighting or share of the work: a part worth 20% of the marks cannot get 7% of the words, and a compliance topic the buyer names (water hygiene, health and safety) is written into the section it belongs to."""
+19. Every answer and section is read and scored on its own, often by a different evaluator: never refer the reader to another question, answer or section ("as set out in Q1", "see our response to question 3", "see section 4", "as described elsewhere in this bid"). When a fact from another part is needed (the named contract lead, the mobilisation date), state it briefly here instead. Do not repeat a sub-heading or its full content in two sections: give the detail once where it belongs and only the short fact elsewhere. Give each part of the contract words in proportion to its weighting or share of the work: a part worth 20% of the marks cannot get 7% of the words, and a compliance topic the buyer names (water hygiene, health and safety) is written into the section it belongs to."""
 
 ANSWER_STANDARD = """ANSWER STANDARD:
 - The first sentence answers the question directly, in the buyer's words. No preamble ("We are delighted...").
@@ -50,7 +50,7 @@ ANSWER_STANDARD = """ANSWER STANDARD:
 - Commitments say what, by when, who owns it and how it is measured.
 - State assumptions, risks with mitigations and conditions explicitly. Use simple Markdown tables (| a | b |) where a timetable, price list or plan reads better as a table.
 - If the buyer states a budget, price ceiling or a split by phase or lot (contract_value in the dissection), the costs stay inside it and the answer says so with the buyer's own figures; never quote a total or phase price above a stated envelope.
-- Do not repeat content that belongs to another question; refer to that question instead.
+- Answer only this question; do not write out another question's topic in full. This answer is scored on its own, possibly by a different evaluator: never refer to another question or answer ("as set out in Q1", "see our response to question 3", "as above in Q2"). If it needs a fact another answer also gives (the named contract lead, a mobilisation date), state that fact briefly here.
 - Follow the buyer's format_requirements in the dissection: its headings, page and word limits, and where case studies go. If case studies belong in an appendix, give a one-line summary here and write "See Appendix: Case Study <n>" instead of the full case study.
 - If the buyer supplies a response template, answer inside its structure and wording; do not reformat or rename its sections.
 - Finish every sentence. If you are running short of space, end the answer cleanly rather than stopping mid-sentence."""
@@ -272,7 +272,7 @@ QUESTION {q['number']}:
 {guide_block}{weight_line}
 {limit_line}
 
-OTHER QUESTIONS IN THIS QUESTIONNAIRE (answered separately; do not answer them here, cross-refer instead):
+OTHER QUESTIONS IN THIS QUESTIONNAIRE (answered and scored separately; do not answer them here, and never refer to them - this answer must stand on its own):
 {others or '- none'}
 
 PUBLISHED CLARIFICATION ANSWERS FROM THE BUYER (where one corrects or changes the documents - a price, a date, a clerical error such as VAT, a scope change - follow the clarification and say so in the answer, citing it as the buyer's published clarification):
@@ -383,6 +383,50 @@ Return ONLY valid JSON with no markdown fences:
 {{"response": "the shortened answer, Markdown allowed"}}"""
 
 
+# Client review 14 Dec: answers pointed at each other ("our named contract lead, as set out in Q1"). Each answer is
+# scored on its own, often by a different evaluator, so a reference to another question or answer loses the marks.
+_QREF = r"(?:questions?|q)\s?\.?\s?(\d+(?:\.\d+)*[a-z]?)\b"
+_CROSS_REF = re.compile(
+    r"\b(?:(?:as\s+)?(?:set\s+out|described|detailed|outlined|explained|stated|covered|noted|shown|discussed|mentioned|"
+    r"provided|given|confirmed|evidenced|referenced)\s+(?:in|under|at|within)|see|refer(?:red)?\s+to|cross-refer(?:red)?\s+to)"
+    r"\s+(?:(?:our|the)\s+)?(?:(?:response|answer|reply|submission)s?\s+(?:to|for|at|in|under)\s+)?" + _QREF, re.I)
+_CROSS_REF_ANSWER = re.compile(r"\b(?:our|the|my)\s+(?:response|answer|reply)s?\s+(?:to|for|at|in|under)\s+" + _QREF, re.I)
+_CROSS_REF_ELSEWHERE = re.compile(
+    r"\b(?:elsewhere\s+in\s+(?:this|our)\s+(?:bid|response|submission|tender|proposal)|"
+    r"in\s+(?:another|other|a\s+separate|the\s+relevant)\s+(?:response|answer|question|section)s?\b|"
+    r"(?:see|refer\s+to)\s+(?:our\s+)?(?:response|answer)s?\s+(?:to|in)\s+section\s+\d)", re.I)
+
+
+def _qnum(value) -> str:
+    m = re.search(r"\d+(?:\.\d+)*", str(value or ""))
+    return m.group(0) if m else ""
+
+
+def cross_references(text: str, own_number=None) -> list[str]:
+    """The places where an answer points the reader to another question or answer, as short quotes. A mention of the
+    answer's own question number ("question 2 asks for...") is not a cross-reference."""
+    own = _qnum(own_number)
+    out: list[str] = []
+    for rx in (_CROSS_REF, _CROSS_REF_ANSWER, _CROSS_REF_ELSEWHERE):
+        for m in rx.finditer(text or ""):
+            ref = m.group(1) if rx.groups else ""
+            if ref and own and _qnum(ref) == own:
+                continue
+            quote = m.group(0).strip()
+            if not any(quote in q or q in quote for q in out):
+                out.append(quote)
+    return out
+
+
+def standalone_prompt(prompt: str, answer: str, refs: list[str]) -> str:
+    return (prompt + "\n\nYOUR ANSWER SO FAR:\n" + answer + "\n\nThis answer refers the evaluator to other answers ("
+            + "; ".join(f'"{r}"' for r in refs[:6]) + "). Each answer is scored on its own, often by a different evaluator. "
+            "Rewrite it so it stands alone: replace each reference with the fact itself, taken from the data above (for "
+            "example name the contract lead and their role), or, where the data does not give it, write [NEEDS INPUT: ...]. "
+            "Change nothing else: keep every other sentence, heading, figure and [NEEDS INPUT]/[CONFIRM] tag, and do not "
+            "make it longer than it needs to be. Finish every sentence.")
+
+
 def write_question(call: Callable[[str, str, int], str], q: dict, prompt: str,
                    system: str = "You are a professional UK public-sector bid writer. Return ONLY valid JSON.") -> dict:
     """Write one answer. `call(system, user, max_tokens)` returns the model's raw text.
@@ -448,6 +492,21 @@ def write_question(call: Callable[[str, str, int], str], q: dict, prompt: str,
             if trimmed and ends_cleanly(trimmed):
                 response, condensed_from = trimmed, before
                 placeholders = [p for p in placeholders if p in trimmed]
+    refs = cross_references(response, q.get("number")) if status == "ok" else []
+    if refs:
+        # one rewrite; kept only if it is complete, has fewer references and stays inside the length allowed
+        try:
+            value, truncated = parse_llm_json_checked(call(system, standalone_prompt(prompt, response, refs), max_tokens_for(budget)))
+            fixed = str(value.get("response") or "").strip() if isinstance(value, dict) else ""
+        except Exception:  # noqa: BLE001 - keep the answer; the QA gate lists the reference
+            fixed, truncated = "", True
+        if (fixed and not truncated and ends_cleanly(fixed)
+                and len(cross_references(fixed, q.get("number"))) < len(refs)
+                and answer_words(fixed) <= max(word_cap(q), answer_words(response) + 40)):
+            response = fixed
+            if isinstance(value.get("placeholders_used"), list):
+                placeholders = [str(p) for p in value["placeholders_used"] if p]
+            placeholders = [p for p in placeholders if p in fixed]
     response = strip_house_brief(response)
     words = answer_words(response)
     return {
@@ -894,6 +953,13 @@ def qa_gate(bid_response: dict, closed: bool = False, rulings: list | None = Non
             continue
         if text.strip() and not ends_cleanly(text):
             add("truncation", "P0", label, "The section stops mid-sentence" + cut_place(text) + ".")
+
+    for label, text in bid_texts(r):
+        if label.startswith("Question "):
+            refs = cross_references(text, label[len("Question "):])
+            if refs:
+                add("cross_reference", "P1", label, f'Refers the evaluator to another answer ("{refs[0][:80]}"). Each answer is '
+                                                    "scored on its own: state the fact here instead.")
 
     all_text = "\n\n".join(t for _, t in bid_texts(r)) + "\n" + str(r.get("document_title") or "")
     for label, text in bid_texts(r):
