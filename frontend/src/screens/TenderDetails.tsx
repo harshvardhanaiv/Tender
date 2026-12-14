@@ -405,6 +405,12 @@ export function TenderDetails(m: any) {
   return (
     <>
       {m.hero ? <Hero m={m.hero} /> : null}
+      {m.fetching ? (
+        <div className="detail-loading detail-loading--inline">
+          <div className="detail-loading__spinner"></div>
+          <div className="detail-loading__text">Fetching the full notice…</div>
+        </div>
+      ) : null}
       {m.deadline ? <DeadlineBanner m={m.deadline} /> : null}
       {m.fit ? <FitPanel m={m.fit} /> : null}
       {m.track ? <TrackPanel m={m.track} nonce={m.nonce} /> : null}

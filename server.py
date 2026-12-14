@@ -14,6 +14,7 @@ import io
 import json
 import logging
 import re
+import copy
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import smtplib
@@ -2663,14 +2664,21 @@ def scrape_tender_url_text(url: str, max_chars: int = 8000) -> str:
 _STAND_IN_TITLE_RE = re.compile(r"^(?:Find a Tender Notice|Contracts Finder Notice|ProContract Opportunity|Tender) #\S+$", re.I)
 
 
-def is_stand_in_title(title) -> bool:
+# Live test 14 Dec: a reopened bid was headed with the bare notice ID ("ocds-h6vhtk-0571d2", "041234-2026"). A single
+# word with digits in it is an ID, not a tender's name.
+_BARE_NOTICE_ID_RE = re.compile(r"^(?=\S*\d{3})[A-Za-z0-9][\w./:-]*$")
+
+
+def is_stand_in_title(title, resource_id=None) -> bool:
     text = str(title or "").strip()
-    return not text or bool(_STAND_IN_TITLE_RE.match(text))
+    if not text or _STAND_IN_TITLE_RE.match(text) or _BARE_NOTICE_ID_RE.match(text):
+        return True
+    return bool(resource_id) and text.lower() == str(resource_id).strip().lower()
 
 
 def real_tender_title(source, resource_id, title, ask_portal: bool = True) -> str:
     """`title`, or, when it is empty or a stand-in, the notice's real title: the stored row first, then the portal."""
-    if not is_stand_in_title(title) or not resource_id:
+    if not is_stand_in_title(title, resource_id) or not resource_id:
         return title
     try:
         row = _find_tender_in_cache(str(source or ""), str(resource_id))
@@ -2848,6 +2856,7 @@ def _get_tender_details_dict(source: str, resource_id: str, bypass_cache: bool =
       cached_detail = _detail_from_cached_row(cached_row, resource_id)
       cached_detail["source"] = source
       cached_detail["source_label"] = cfg["label"]
+      cached_detail["_from_stored_row"] = True   # the portal's own answer is not this: the details cache skips it
 
     if cfg["type"] == "etenders":
         detail_url = (
@@ -2939,7 +2948,7 @@ def _get_tender_details_dict(source: str, resource_id: str, bypass_cache: bool =
         detail["source_label"] = cfg["label"]
         if cached_detail:
             for k, v in cached_detail.items():
-                if v and not detail.get(k):
+                if v and not detail.get(k) and k != "_from_stored_row":
                     detail[k] = v
         return detail
 
@@ -2992,7 +3001,7 @@ def _get_tender_details_dict(source: str, resource_id: str, bypass_cache: bool =
         detail["source_label"] = cfg["label"]
         if cached_detail:
             for k, v in cached_detail.items():
-                if v and not detail.get(k):
+                if v and not detail.get(k) and k != "_from_stored_row":
                     detail[k] = v
         return detail
 
@@ -3004,7 +3013,7 @@ def _get_tender_details_dict(source: str, resource_id: str, bypass_cache: bool =
             detail["source_label"] = cfg["label"]
             if cached_detail:
                 for k, v in cached_detail.items():
-                    if v and not detail.get(k):
+                    if v and not detail.get(k) and k != "_from_stored_row":
                         detail[k] = v
             return detail
         if cached_detail:
@@ -3167,8 +3176,37 @@ def _is_invalid_tender_row(row: dict, query: str = "") -> bool:
     return False
 
 
+# The details panel's answers, kept 15 minutes: reopening a notice, or the Summary and bid views asking for it again,
+# no longer goes back to the portal. Only a real answer is kept, never a stand-in from a portal that did not answer.
+_DETAIL_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
+_DETAIL_CACHE_LOCK = threading.Lock()
+_DETAIL_CACHE_SECONDS = 15 * 60
+_DETAIL_CACHE_MAX = 2000
+
+
+def _interactive_details(source: str, resource_id: str, bypass_cache: bool = False) -> dict:
+    """_get_tender_details_dict for someone waiting on the page (live test 14 Dec: 24 s for one Find a Tender notice)."""
+    key = (str(source), str(resource_id))
+    now = time.time()
+    if not bypass_cache:
+        with _DETAIL_CACHE_LOCK:
+            hit = _DETAIL_CACHE.get(key)
+        if hit and now - hit[0] < _DETAIL_CACHE_SECONDS:
+            return copy.deepcopy(hit[1])
+    from etenders_scraper.sources.find_tender import interactive
+    with interactive():
+        res = _get_tender_details_dict(source, resource_id, bypass_cache=bypass_cache)
+    if isinstance(res, dict) and "error" not in res and not res.get("_stub") and not res.get("_from_stored_row"):
+        with _DETAIL_CACHE_LOCK:
+            if len(_DETAIL_CACHE) >= _DETAIL_CACHE_MAX:
+                for k in sorted(_DETAIL_CACHE, key=lambda k: _DETAIL_CACHE[k][0])[: _DETAIL_CACHE_MAX // 4]:
+                    _DETAIL_CACHE.pop(k, None)
+            _DETAIL_CACHE[key] = (now, copy.deepcopy(res))
+    return res
+
+
 def _tender_detail_json(source: str, resource_id: str, bypass_cache: bool = False):
-    res = _get_tender_details_dict(source, resource_id, bypass_cache=bypass_cache)
+    res = _interactive_details(source, resource_id, bypass_cache=bypass_cache)
     if "error" in res:
         return jsonify(res), 404
     _check_and_mark_portal_error_page(res)
@@ -5029,6 +5067,9 @@ def create_app() -> Flask:
     @app.get("/billing")
     @app.get("/connections")
     @app.get("/aiv")
+    @app.get("/saved-searches")
+    @app.get("/team")
+    @app.get("/integrations")
     def section_pages():
         # Growth Studio, Answer Bank, Documents, History and Pipeline each have an address (Re-test 3 G0); the page opens the panel.
         return app.send_static_file("index.html")
@@ -7042,6 +7083,34 @@ Include every question, in the form's order."""
         except Exception as e:
             return jsonify({"ok": False, "error": str(e)}), 500
 
+    def _reopened_title(username, source, resource_id, title):
+        """The title a reopened History item is shown under. A stand-in or bare notice ID is replaced by the stored row's
+        title, else the portal's (given a few seconds), and the better title is saved so the next open is instant."""
+        if not is_stand_in_title(title, resource_id):
+            return clean_history_title(title, HISTORY_TITLE_FALLBACK)
+        better = real_tender_title(source, resource_id, title, ask_portal=False)
+        if is_stand_in_title(better, resource_id) and source in SOURCES:
+            found = {}
+            t = threading.Thread(target=lambda: found.update(v=real_tender_title(source, resource_id, title)), daemon=True)
+            t.start()
+            t.join(6)
+            better = found.get("v") or better
+        if is_stand_in_title(better, resource_id):
+            return clean_history_title(title, HISTORY_TITLE_FALLBACK)
+        better = clean_history_title(better, HISTORY_TITLE_FALLBACK)
+        try:
+            conn = get_db_connection()
+            try:
+                cur = conn.cursor()
+                cur.execute("UPDATE analyses SET tender_title = %s WHERE username = %s AND source = %s AND resource_id = %s "
+                            "AND (tender_title IS NULL OR tender_title = %s)", (better, username, source, resource_id, title))
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception as exc:  # noqa: BLE001  the title is a nicety: never fail an open for it
+            print(f"[title] could not save the real title for {source}:{resource_id}: {exc}")
+        return better
+
     @app.get("/api/analyses/<int:analysis_id>")
     def get_analysis_detail(analysis_id):
         username = session.get("username", "admin")
@@ -7058,14 +7127,15 @@ Include every question, in the form's order."""
             
             if not row:
                 return jsonify({"ok": False, "error": "Analysis not found"}), 404
-                
+
             return jsonify({
                 "ok": True,
                 "analysis": {
                     "id": row[0],
                     "source": row[1],
                     "resource_id": row[2],
-                    "tender_title": row[3],
+                    # Live test 14 Dec: the list showed a tidy title but the reopened item its raw stand-in or notice ID
+                    "tender_title": _reopened_title(username, row[1], row[2], row[3]),
                     "company": row[4],
                     "files_json": json.loads(row[5]) if row[5] else [],
                     "type": row[6],

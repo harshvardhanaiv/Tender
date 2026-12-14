@@ -660,6 +660,9 @@ const SECTION_ROUTES = [
   { path: "/connections", title: "Connected apps · TenderFlow", modal: "connectionsModal", button: "btnConnectionsNav" },
   { path: "/aiv", title: "AIV Dashboard · TenderFlow", modal: "aivDashboardModal", button: "btnAivDashboard" },
   { path: "/saved-searches", title: "Saved searches · TenderFlow", modal: "savedSearchesModal", button: "btnManageSavedSearches" },
+  // Live test 14 Dec: Team had no address, so a reload reopened the page behind it (Pipeline). team.js builds these on first open.
+  { path: "/team", title: "Team · TenderFlow", modal: "teamModal", button: "btnTeam" },
+  { path: "/integrations", title: "Integrations · TenderFlow", modal: "integrationsModal", button: "btnIntegrations" },
 ];
 // Section tab titles in the page's language (re-test 9 Dec: "Pipeline · TenderFlow", "History · TenderFlow" stayed English
 // on the French page). English keeps the titles exactly as they were.
@@ -667,6 +670,7 @@ const SECTION_TITLE_KEYS = {
   "/growth": "nav_growth_studio", "/answers": "nav_answer_bank", "/documents": "nav_documents", "/history": "menu_history",
   "/pipeline": "nav_pipeline", "/profiles": "nav_company_profiles", "/account": "menu_profile", "/billing": "nav_billing",
   "/connections": "nav_connected_apps", "/aiv": "nav_aiv_dashboard", "/saved-searches": "saved_searches",
+  "/team": "nav_team", "/integrations": "nav_integrations",
 };
 function localTitle(enTitle, key) {
   if (!key || !state || !state.lang || state.lang === "en" || typeof t !== "function") return enTitle;
@@ -678,9 +682,16 @@ SECTION_ROUTES.forEach((r) => {
   const en = r.title;
   Object.defineProperty(r, "title", { get: () => localTitle(en, SECTION_TITLE_KEYS[r.path]), enumerable: true });
 });
-const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|documents|history|pipeline|profiles|account|billing|connections|aiv|saved-searches|buyer-workspace)(\/|$)/;
+const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|documents|history|pipeline|profiles|account|billing|connections|aiv|saved-searches|buyer-workspace|team|integrations)(\/|$)/;
 (function wireSectionRoutes() {
   let prevTitle = "";
+  // Live test 14 Dec: closing Saved searches set the address to a bare "/", so a reload lost the search on screen. The
+  // search's address ("/?q=…&country=…") is kept when a section opens over it and put back when nothing is open any more.
+  let searchAddress = "";
+  const keepSearchAddress = () => {
+    if (location.pathname === "/") searchAddress = location.search || location.hash ? location.pathname + location.search + location.hash : "";
+  };
+  const homeAddress = () => searchAddress || "/";
   const start = () => {
     // A panel built on first open (Connected apps) is not in the page yet: it is wired when it appears (UI test 9 Dec:
     // Connected apps kept the "Tender search" title).
@@ -708,7 +719,7 @@ const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|do
           if (open) {
             if (document.title !== r.title) prevTitle = document.title;
             document.title = r.title;
-            if (location.pathname !== r.path) history.replaceState(null, "", r.path);
+            if (location.pathname !== r.path) { keepSearchAddress(); history.replaceState(null, "", r.path); }
           } else if (location.pathname === r.path) {
             // "View" on a saved item closes this panel and opens the result on top: stay on /history until nothing is open
             // (Re-test 4). The address is released by the settle() check below.
@@ -732,7 +743,7 @@ const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|do
       if (!anyOpen()) {
         try {
           if (/ · TenderFlow$/.test(document.title) && document.title !== searchPageTitle()) document.title = searchPageTitle();
-          if (SECTION_ROUTES.some((x) => x.path === location.pathname)) history.replaceState(null, "", "/");
+          if (SECTION_ROUTES.some((x) => x.path === location.pathname)) history.replaceState(null, "", homeAddress());
         } catch (_) { /* no history */ }
       }
       const r = SECTION_ROUTES.find((x) => location.pathname === x.path);
@@ -741,7 +752,7 @@ const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|do
       if (modal && !modal.classList.contains("hidden")) return;
       if (anyOpen()) return;
       try {
-        history.replaceState(null, "", "/");
+        history.replaceState(null, "", homeAddress());
         if (document.title === r.title) document.title = prevTitle || searchPageTitle();
       } catch (_) { /* no history */ }
     }

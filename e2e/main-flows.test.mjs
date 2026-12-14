@@ -190,6 +190,67 @@ test("History opens and lists saved work", async () => {
   await closeDialogs();
 });
 
+test("a reload on Team stays on Team, not the page that was open behind it", async () => {
+  const from = errors.length;
+  await closeDialogs();
+  await page.evaluate(() => document.getElementById("btnDashboard").click());
+  await page.waitForTimeout(1200);
+  await page.evaluate(() => document.getElementById("btnTeam").click());
+  await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate(() => location.pathname), "/team");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => !!document.querySelector("#teamModal:not(.hidden)"), null, { timeout: 15000 });
+  const after = await page.evaluate(() => ({ path: location.pathname, pipeline: !!document.querySelector("#dashboardModal:not(.hidden)") }));
+  assert.deepEqual(after, { path: "/team", pipeline: false });
+  await page.evaluate(() => document.getElementById("walkthroughOverlay")?.remove());
+  await closeDialogs();
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => location.pathname), "/", "closing Team releases the address");
+  noNewErrors(from, "reloading Team");
+});
+
+test("Back and Forward step through the pages that were opened", async () => {
+  const from = errors.length;
+  await closeDialogs();
+  await page.waitForTimeout(1000);   // a fresh "/" entry, not one a page switch would replace
+  const where = () => page.evaluate(() => ({ path: location.pathname, open: document.querySelector(".tf-nav.is-active")?.id }));
+  for (const id of ["btnFunding", "btnDashboard", "btnHistory"]) { await page.click("#" + id); await page.waitForTimeout(1500); }
+  assert.deepEqual(await where(), { path: "/history", open: "btnHistory" });
+  for (const [path, open] of [["/pipeline", "btnDashboard"], ["/funding", "btnFunding"], ["/", "navSearch"]]) {
+    await page.goBack();
+    await page.waitForTimeout(1800);
+    assert.deepEqual(await where(), { path, open });
+  }
+  await page.goForward();
+  await page.waitForTimeout(1800);
+  assert.deepEqual(await where(), { path: "/funding", open: "btnFunding" });
+  await closeDialogs();
+  noNewErrors(from, "going Back and Forward");
+});
+
+test("closing Saved searches keeps the search in the address, and Back returns to it", async () => {
+  const from = errors.length;
+  await closeDialogs();
+  await page.goto(BASE + "/?q=roof+repairs&scope=title", { waitUntil: "load" });
+  await page.waitForTimeout(4000);
+  await page.evaluate(() => document.getElementById("walkthroughOverlay")?.remove());
+  const search = await page.evaluate(() => location.search);
+  assert.match(search, /q=roof\+repairs/);
+  await page.evaluate(() => document.getElementById("btnManageSavedSearches").click());
+  await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate(() => location.pathname), "/saved-searches");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate(() => location.pathname + location.search), "/" + search, "closing put the search back");
+  await page.evaluate(() => document.getElementById("btnManageSavedSearches").click());
+  await page.waitForTimeout(1500);
+  await page.goBack();
+  await page.waitForTimeout(2000);
+  const back = await page.evaluate(() => ({ url: location.pathname + location.search, open: !!document.querySelector("#savedSearchesModal:not(.hidden)") }));
+  assert.deepEqual(back, { url: "/" + search, open: false });
+  noNewErrors(from, "closing Saved searches");
+});
+
 test("the buyer map draws", async () => {
   const from = errors.length;
   await page.evaluate(() => document.getElementById("btnBuyerIntelligence").click());

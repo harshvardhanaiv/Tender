@@ -35,6 +35,25 @@ def test_stand_in_titles_are_replaced_by_the_real_one():
     print("ok: a stand-in title is replaced by the stored or the portal's real title before it is saved")
 
 
+def test_a_bare_notice_id_is_a_stand_in_and_a_reopened_item_gets_the_real_title():
+    """Live test 14 Dec: a bid reopened from History was headed with its raw notice ID."""
+    for t in ("ocds-h6vhtk-0571d2", "041234-2026", "tender_12345", "PROC/2026/0042"):
+        assert server.is_stand_in_title(t), t
+    assert server.is_stand_in_title("abc-xyz", "ABC-XYZ"), "the item's own id"
+    for t in ("Domestic Heating Service", "Roof repairs 2026-27", "Lot 2: Windows", "Catering"):
+        assert not server.is_stand_in_title(t), t
+    src = Path(server.__file__).read_text(encoding="utf-8")
+    assert '"tender_title": _reopened_title(username, row[1], row[2], row[3]),' in src
+    real_find = server._find_tender_in_cache
+    try:
+        server._find_tender_in_cache = lambda s, r: {"title": "Domestic Heating Service"} if r == "041234-2026" else None
+        assert server.real_tender_title("find_tender", "041234-2026", "041234-2026", ask_portal=False) == "Domestic Heating Service"
+    finally:
+        server._find_tender_in_cache = real_find
+    print("ok: a bare notice ID is replaced by the real title, and a reopened item is shown under it")
+
+
 if __name__ == "__main__":
     test_stand_in_titles_are_replaced_by_the_real_one()
+    test_a_bare_notice_id_is_a_stand_in_and_a_reopened_item_gets_the_real_title()
     print("ALL PASSED")

@@ -939,7 +939,20 @@
   }
 
   // ── Setup ───────────────────────────────────────────────────────────────
+  // Live test 14 Dec: the three tiles above the list fetched their own figures (major and medium schemes only, never
+  // filtered) while this line counted applications as the list does, so they disagreed (36,122 vs 72,596). Both now
+  // show the one answer, for the same filters as the list.
+  function renderStatTiles(data) {
+    const set = (id, v) => { const el = byId(id); if (el) el.textContent = v == null ? "–" : fmtInt(v); };
+    set("plStatTotal", data.total); set("plStatSubmitted", data.new_last_7_days); set("plStatApproved", data.approved_last_7_days);
+    const label = byId("plStatTotal")?.parentElement?.querySelector("span");
+    if (label) label.textContent = `Major and medium ${data.includes_low_value ? "applications" : "schemes"}`;
+    byId("planningStats")?.classList.remove("is-empty");
+  }
+
+  let bannerSeq = 0;   // only the newest request draws: an earlier UK-wide answer must not overwrite a filtered one
   function renderLeadsBannerText(data, scopeLabel) {
+    renderStatTiles(data);
     if (!data.total) return;
     const updated = data.last_updated ? ` · updated ${fmtDate(data.last_updated)}` : "";
     byId("planningLeadsSub").textContent =
@@ -959,14 +972,15 @@
     return "matching your filters";
   }
 
-  async function loadStats(includeLowValue = true) {
+  async function loadStats(includeLowValue = true, draw = true) {
+    const seq = draw ? ++bannerSeq : 0;
     try {
       const res = await fetch(`/api/planning/stats${includeLowValue ? "?include_low_value=1" : ""}`);
       if (!res.ok) return;
       const data = await res.json();
       view.creditCost = data.credit_cost_per_search;
       updateCreditNote();
-      renderLeadsBannerText(data, "across the UK");
+      if (draw && seq === bannerSeq) renderLeadsBannerText(data, "across the UK");
     } catch { /* the subheading keeps its default text */ }
   }
 
@@ -978,11 +992,12 @@
       loadStats(params.has("include_low_value"));
       return;
     }
+    const seq = ++bannerSeq;
     try {
       const res = await fetch(`/api/planning/stats?${params}`);
       if (!res.ok) return;
       const data = await res.json();
-      renderLeadsBannerText(data, leadsBannerScopeLabel(params));
+      if (seq === bannerSeq) renderLeadsBannerText(data, leadsBannerScopeLabel(params));
     } catch { /* leave whatever the banner last showed */ }
   }
 
@@ -1187,7 +1202,7 @@
     view.emptyDetailHtml = byId("planningDetail").innerHTML;
     const q = fromUrl.get("q");
     if (q) byId("planningFilterBar").elements.q.value = q;
-    loadStats();
+    loadStats(true, false);   // the credit cost; search() draws the figures for the filters in use
     loadAuthorities();
     search(1);
     if (fromUrl.get("lead")) showDetail(fromUrl.get("lead"));

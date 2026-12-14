@@ -143,6 +143,7 @@
 
   function init() {
     if (!document.body.classList.contains("tf-shell")) return;
+    wireBackButton();
     addLandingStars();
     openLanding();
 
@@ -165,7 +166,73 @@
     syncActive();
   }
 
-  if (typeof module !== "undefined" && module.exports) module.exports = { pickActive, ROUTE_NAV, SECTIONS };
+  // ── Back and Forward between pages (live test 14 Dec: Back from Funding jumped straight to Tender search) ──────────
+  // Every page sets its address with replaceState, so the browser kept a single entry for the whole app. Here a change to
+  // another page's address becomes a new entry, and Back / Forward open the page the address names.
+  const PATH_NAV = {
+    "": "navSearch", pipeline: "btnDashboard", team: "btnTeam", buyers: "btnBuyerIntelligence", suppliers: "btnSupplierIntelligence",
+    planning: "btnPlanningLeads", funding: "btnFunding", aiv: "btnAivDashboard", growth: "btnGrowthStudio", answers: "btnAnswerBank",
+    profiles: "btnDropdownCompanyProfiles", documents: "btnUserDocuments", history: "btnHistory", account: "btnProfile",
+    connections: "btnConnectionsNav", integrations: "btnIntegrations", billing: "navBilling",
+    "saved-searches": "btnManageSavedSearches",   // a dialog over Tender search, not a sidebar page
+  };
+  const pageOf = (url) => {
+    try { return (new URL(url, location.href).pathname.split("/")[1] || "").toLowerCase(); } catch (e) { return null; }
+  };
+  // How the app's own address change is kept: "same" (this page's own state, e.g. a search's filters), "push" (another
+  // page: a new entry) or "replace". Closing a page sends the address to "/" a moment before the next page sets its own,
+  // so a "/" entry followed within `settleMs` by another page is replaced by it, not left as a page of its own.
+  function historyMove(fromPage, toPage, now, last, opts) {
+    if (toPage === null || toPage === fromPage) return "same";
+    if (!(toPage in PATH_NAV) || !(fromPage in PATH_NAV)) return "replace";
+    if (opts.restoring || !opts.ready) return "replace";
+    if (last && last.page === "" && now - last.at < opts.settleMs) return "replace";
+    return "push";
+  }
+
+  function wireBackButton() {
+    if (document.documentElement.classList.contains("role-buyer")) return;   // the buyer workspace keeps its own addresses
+    let ready = false, restoringUntil = 0, last = null;
+    const settleMs = 600;
+    // Start-up routing has settled 1.5 s after the page has loaded, or at the first click or key press, whichever comes first
+    const arm = () => setTimeout(() => { ready = true; }, 1500);
+    if (document.readyState === "complete") arm(); else window.addEventListener("load", arm);
+    ["pointerdown", "keydown"].forEach((t) => window.addEventListener(t, () => { ready = true; }, { capture: true, once: true }));
+    const replace = history.replaceState.bind(history), push = history.pushState.bind(history);
+    history.replaceState = function (state, title, url) {
+      if (url == null) return replace(state, title, url);
+      const now = Date.now();
+      const move = historyMove(pageOf(location.href), pageOf(url), now, last, { restoring: now < restoringUntil, ready, settleMs });
+      if (move !== "push") {
+        if (move === "replace" && last && last.page === "" && now - last.at < settleMs) last = null;
+        return replace(state, title, url);
+      }
+      last = { page: pageOf(url), at: now };
+      return push(state, title, url);
+    };
+    window.addEventListener("popstate", (e) => {
+      if (e.state && e.state.returnToBuyer) return;   // app.js reopens the buyer drawer itself
+      restoringUntil = Date.now() + 1500;   // the pages opened now set their address in place
+      last = null;
+      const page = pageOf(location.href);
+      const navId = PATH_NAV[page];
+      if (navId === undefined) return;
+      const saved = byId("savedSearchesModal");
+      if (navId !== "btnManageSavedSearches" && isOpen(saved) && typeof window.closeSavedSearchesModal === "function") window.closeSavedSearchesModal();
+      if (navId === "navSearch") { closeAllExcept(null); return; }
+      if (navId === "btnManageSavedSearches") {
+        closeAllExcept(null);
+        if (!isOpen(saved)) byId(navId)?.click();
+        return;
+      }
+      const entry = SECTIONS.find(([n]) => n === navId);
+      if (entry && isOpen(byId(entry[1]))) { closeAllExcept(entry[1]); return; }
+      const btn = byId(navId);
+      if (btn && !btn.classList.contains("hidden")) btn.click();
+    });
+  }
+
+  if (typeof module !== "undefined" && module.exports) module.exports = { pickActive, ROUTE_NAV, SECTIONS, historyMove, PATH_NAV };
   if (typeof document === "undefined") return;
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();

@@ -290,24 +290,7 @@
     chipify("selPlanningSize", "Size", { short: true, segmented: true });
     chipify("selPlanningState", "Decision", { short: true });
     chipify("selPlanningType", "Scheme type", { short: true });
-    const modal = $("planningLeadsModal");
-    if (!modal) return;
-    let loaded = false;
-    const fmt = (n) => (Number.isFinite(n) ? n.toLocaleString("en-GB") : "–");
-    function load() {
-      if (loaded || isHidden(modal)) return;
-      loaded = true;
-      fetch("/api/planning/stats", { credentials: "same-origin" })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          const set = (id, v) => { const el = $(id); if (el) el.textContent = fmt(v); };
-          if (!d) { loaded = false; $("planningStats") && $("planningStats").classList.add("is-empty"); return; }
-          set("plStatTotal", d.total); set("plStatSubmitted", d.new_last_7_days); set("plStatApproved", d.approved_last_7_days);
-        })
-        .catch(() => { loaded = false; });
-    }
-    new MutationObserver(load).observe(modal, { attributes: true, attributeFilter: ["class"] });
-    load();
+    // The three figures are drawn by planning.js with the header line, from the same answer (live test 14 Dec).
   }
 
   // ── Buyer intelligence: the buyer-type select as chips ──

@@ -7,7 +7,7 @@ import { fromAppJs } from "./appjs";
 import { sameHtml } from "./htmlsame";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const H = fromAppJs(["historyListHtml", "recentViewsHtml", "groupHistoryRuns"]);
+const H = fromAppJs(["serverDate", "historyListHtml", "recentViewsHtml", "groupHistoryRuns"]);
 const now = Date.parse("2026-12-10T15:00:00Z");
 const evil = `<img src=x onerror=alert(1)> & "q"`;
 const runs: any[] = [
@@ -45,4 +45,17 @@ test("Recently viewed is drawn exactly as 38-history.js draws it", () => {
 test("nothing from the server is drawn as markup", () => {
   const html = renderToStaticMarkup(<HistoryList groups={H.groupHistoryRuns(runs)} now={now} />);
   assert.ok(!html.includes("<img") && html.includes("&lt;img"));
+});
+
+test("a saved time with no zone is UTC, in both History views (live test 14 Dec: History showed UTC)", async () => {
+  const { serverDate } = await import("../src/format");
+  for (const f of [serverDate, H.serverDate]) {
+    assert.equal(f("2026-12-14T10:30:00").toISOString(), "2026-12-14T10:30:00.000Z");
+    assert.equal(f("2026-12-14 10:30:00.123456").toISOString(), "2026-12-14T10:30:00.123Z");
+    assert.equal(f("2026-12-14T10:30:00+01:00").toISOString(), "2026-12-14T09:30:00.000Z");
+    assert.equal(f("2026-12-14T10:30:00Z").toISOString(), "2026-12-14T10:30:00.000Z");
+  }
+  const draw = (r: any) => renderToStaticMarkup(<HistoryList groups={[{ latest: r, runs: [r] }]} now={Date.parse("2026-12-14T12:00:00Z")} />);
+  const local = new Date(Date.UTC(2026, 11, 14, 10, 30)).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  assert.ok(draw({ id: 1, type: "summary", tender_title: "T", created_at: "2026-12-14T10:30:00" }).includes(local));
 });

@@ -60,7 +60,17 @@ test("the services picker lists are drawn exactly as growth-services.js draws th
     sameHtml(renderToStaticMarkup(<ServicesList groups={groups} />), S.listHtml(groups), `services ${i}`);
     const rows = S.cpvModel(f.query, f.cpv);
     sameHtml(renderToStaticMarkup(<ServicesCpv rows={rows} />), S.cpvHtml(rows), `cpv ${i}`);
+    sameHtml(renderToStaticMarkup(<ServicesCpv rows={rows} searching />), S.cpvHtml(rows, true), `cpv searching ${i}`);
   }
+});
+
+test("while the CPV search is running it says so, never \"No CPV description matches\" (live test 14 Dec)", () => {
+  const rows = S.cpvModel("solar", []);
+  const searching = renderToStaticMarkup(<ServicesCpv rows={rows} searching />);
+  assert.match(searching, /Searching the contracts data/);
+  assert.doesNotMatch(searching, /No CPV description matches/);
+  assert.match(renderToStaticMarkup(<ServicesCpv rows={rows} />), /No CPV description matches/);
+  assert.equal(renderToStaticMarkup(<ServicesCpv rows={S.cpvModel("so", [])} searching />), "", "nothing under 3 characters");
 });
 
 test("no markup from the data reaches the page", () => {

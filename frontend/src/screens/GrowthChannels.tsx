@@ -746,8 +746,9 @@ export function ServicesList({ groups }: { groups: SvcGroup[] }) {
 }
 
 /** cpvHtml(): what the contracts data offers for the words typed (nothing until 3 characters are typed) */
-export function ServicesCpv({ rows }: { rows: { label: string; cpv: string; awards: string }[] | null }) {
+export function ServicesCpv({ rows, searching }: { rows: { label: string; cpv: string; awards: string }[] | null; searching?: boolean }) {
   if (!rows) return null;
+  if (searching) return <div className="gs-hint">Searching the contracts data…</div>;
   if (!rows.length) return <div className="gs-hint">No CPV description matches those words.</div>;
   return (
     <>

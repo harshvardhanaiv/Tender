@@ -2,6 +2,7 @@
 // Draws exactly the markup of historyListHtml() / recentViewsHtml() in web/js/app/38-history.js, which still loads the
 // runs, filters them and wires the Open / Download / Delete / runs buttons on the drawn rows.
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { serverDate } from "../format";
 export type Run = { id: number | string; type?: string; company?: string; tender_title?: string; created_at: string;
   source?: string; resource_id?: string; doc_count?: number };
 export type Group = { latest: Run; runs: Run[] };
@@ -9,9 +10,9 @@ export type Group = { latest: Run; runs: Run[] };
 const str = (v: unknown) => (v == null ? "" : String(v));
 const TYPE_ROW: Record<string, [string, string]> = { proposal: ["Proposal", "Bid proposal draft"], analysis: ["Analysis", "Tender analysis"],
   summary: ["Summary", "Tender summary"], deep: ["Deep", "Deep analysis"] };
-const dayStart = (d: string | number | Date) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime(); };
+const dayStart = (d: string | number | Date) => { const x = serverDate(d); x.setHours(0, 0, 0, 0); return x.getTime(); };
 const titleKey = (s: unknown) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const timeOf = (iso: string) => serverDate(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 type Tender = { title: string; companies: Set<string>; rows: Group[] };
 /** Runs grouped by day (newest first, as they come) and, within a day, by tender */
@@ -21,7 +22,7 @@ export function historyDays(groups: Group[], now: number) {
     const diff = Math.round((todayMs - dayStart(iso)) / 86400000);
     if (diff === 0) return "Today";
     if (diff === 1) return "Yesterday";
-    return new Date(iso).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: diff > 300 ? "numeric" : undefined });
+    return serverDate(iso).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: diff > 300 ? "numeric" : undefined });
   };
   const days = new Map<string, { label: string; tenders: Map<string, Tender> }>();
   for (const group of groups) {
@@ -61,7 +62,7 @@ function Row({ group }: { group: Group }) {
           <div className="history-card__earlier hidden" data-runs-for={id}>
             {earlier.map((r, i) => (
               <div key={i} className="history-card__earlier-row">
-                <span>{new Date(r.created_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>{" "}
+                <span>{serverDate(r.created_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>{" "}
                 <button type="button" className="btn-history-view" data-id={str(r.id)}>Open</button>
               </div>
             ))}

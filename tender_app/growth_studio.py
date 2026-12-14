@@ -497,7 +497,7 @@ def build_strength(cat: mr.Category) -> str | None:
 
 
 # Not an approval of a scheme: the council's opinion on whether an environmental assessment is needed.
-SCREENING_PATTERN = r"(screening|scoping)\s+(opinion|request|direction)|eia\s+(screening|scoping)"
+SCREENING_PATTERN = r"(screen(ing)?|scoping)\s+(opinion|request|direction)|eia\)?\s*[-:]?\s*(screen(ing)?|scoping)"
 _SCREENING_RE = re.compile(SCREENING_PATTERN, re.IGNORECASE)
 _PERSONAL_TITLE_RE = re.compile(r"^\s*(mr|mrs|ms|miss|mx|dr|sir|lord|lady|prof)\b", re.IGNORECASE)
 _COMPANY_FORM_RE = re.compile(r"\b(ltd|limited|llp|plc|llc|lp|inc|cic|group|holdings)\b", re.IGNORECASE)
