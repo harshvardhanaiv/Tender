@@ -6,6 +6,12 @@ function esc(s) {
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])
   );
 }
+// A value handed to a function in an inline handler: onclick="fn(${jsArg(name)})". It becomes a quoted script string
+// escaped for the attribute, so a name with an apostrophe or a quote ("St John's College") still runs. '${esc(name)}'
+// did not: the browser turns &#39; back into ' before the handler runs, which ended the string early.
+function jsArg(v) {
+  return esc(JSON.stringify(String(v ?? "")));
+}
 function escapeHtml(s) {
   return esc(s);
 }

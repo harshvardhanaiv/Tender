@@ -637,8 +637,8 @@ function trackPanelHtml(row) {
       <div class="track-panel__head">
         <span class="track-panel__label">${stage ? `Tracking: ${STAGE_LABEL[stage]}` : "Track this tender"}</span>
         <div style="display:flex;align-items:center;gap:6px;">
-          <button type="button" class="track-panel__view-pipeline" onclick="viewInPipeline('${esc(key)}')" title="View in Pipeline board">📊 View in pipeline</button>
-          ${stage ? `<button class="track-panel__remove" onclick="untrackTender('${esc(key)}')">Remove</button>` : ""}
+          <button type="button" class="track-panel__view-pipeline" onclick="viewInPipeline(${jsArg(key)})" title="View in Pipeline board">📊 View in pipeline</button>
+          ${stage ? `<button class="track-panel__remove" onclick="untrackTender(${jsArg(key)})">Remove</button>` : ""}
         </div>
       </div>
       <div class="track-panel__stages">${stageButtons}</div>

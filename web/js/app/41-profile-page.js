@@ -891,7 +891,7 @@ function buildSupplierNoticeHtml(awardObj, isSummary) {
   const mainStyle = isSummary
     ? 'color: #2563eb; font-weight: 700; font-size: 11px; text-decoration: underline; cursor: pointer;'
     : 'font-size: 11px; color: var(--primary, #2563eb); font-weight: 700; text-decoration: underline; cursor: pointer;';
-  return `<a href="${esc(nUrl)}" onclick="window.openNoticeUrl(event, '${esc(nUrl)}', '${esc(awardObj.tender_title || '')}')" target="_blank" rel="noopener noreferrer" style="${mainStyle}">${label}</a>`;
+  return `<a href="${esc(nUrl)}" onclick="window.openNoticeUrl(event, ${jsArg(nUrl)}, ${jsArg(awardObj.tender_title || '')})" target="_blank" rel="noopener noreferrer" style="${mainStyle}">${label}</a>`;
 }
 
 // Newest request wins: a slow response to an earlier query must never overwrite a later one.

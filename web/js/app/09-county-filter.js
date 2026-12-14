@@ -226,7 +226,7 @@ function renderCountyFilterList(filterText = "") {
           <div style="display:flex; justify-content:space-between; align-items:center; padding:4px 6px 6px 6px; margin-bottom:4px; border-bottom:1px solid var(--border); font-size:11px;">
             <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:11px; font-weight:600; color:var(--primary); margin:0; user-select:none;">
               <input type="checkbox" class="county-region-select-all" data-indeterminate="${isRegionIndeterminate ? 'true' : 'false'}" ${isAllRegionSelected ? "checked" : ""}
-                onchange="event.stopPropagation(); toggleSelectAllRegionCounties('${esc(regionName)}', this.checked)"
+                onchange="event.stopPropagation(); toggleSelectAllRegionCounties(${jsArg(regionName)}, this.checked)"
                 style="cursor:pointer; margin:0; accent-color:var(--primary);" />
               <span>Select all</span>
             </label>
@@ -236,7 +236,7 @@ function renderCountyFilterList(filterText = "") {
             const isChecked = Array.isArray(state.selectedUkCounties) && state.selectedUkCounties.includes(c.name);
             return `
               <label class="manage-country-item" style="display:flex; align-items:center; gap:8px; padding:4px 6px; border-radius:4px; cursor:pointer; font-size:12px; transition:background 0.15s;">
-                <input type="checkbox" ${isChecked ? "checked" : ""} onchange="toggleCountySelection('${esc(c.name)}', this.checked)">
+                <input type="checkbox" ${isChecked ? "checked" : ""} onchange="toggleCountySelection(${jsArg(c.name)}, this.checked)">
                 <span style="flex:1; font-weight:500; font-size:12px; color:var(--text);">${esc(c.name)}</span>
               </label>
             `;

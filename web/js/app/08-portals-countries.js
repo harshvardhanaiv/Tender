@@ -203,7 +203,7 @@ function renderCountryBadges() {
     html += `
       <span class="country-badge">
         <span>${flagHtml} ${c.name}</span>
-        <button type="button" class="country-badge__close" onclick="removeManagedCountry('${esc(c.name)}')" title="Remove ${esc(c.name)}">×</button>
+        <button type="button" class="country-badge__close" onclick="removeManagedCountry(${jsArg(c.name)})" title="Remove ${esc(c.name)}">×</button>
       </span>
     `;
   }
@@ -426,7 +426,7 @@ function renderPortalsInCountries() {
             <span class="portal-result-count">(${countryPortals.length})</span>
           </div>
           <button type="button" class="portal-country-toggle-btn" ${groupEnabled ? "" : "disabled"}
-            onclick="toggleCountryPortalsSelection('${esc(countryName)}', '${toggleAction}')">${toggleLabel}</button>
+            onclick="toggleCountryPortalsSelection(${jsArg(countryName)}, '${toggleAction}')">${toggleLabel}</button>
         </div>
         <div class="portal-country-rows" style="display:flex; flex-direction:column; gap:2px;">
     `;
