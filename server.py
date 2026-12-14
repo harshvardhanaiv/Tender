@@ -9428,7 +9428,7 @@ Return ONLY this JSON structure:
                 _BID_PLAN_CACHE.pop(k, None)
         return jsonify({"ok": True, "plan": plan, "cached": False})
 
-    def _other_companies(username, profile_id, company_name=""):
+    def _other_companies(username, profile_id, company_name="", prefer_name=False):
         """The account's other companies (names, people, emails, phones), by profile id or else by company name."""
         from tender_app.company_guard import others
         try:
@@ -9448,6 +9448,13 @@ Return ONLY this JSON structure:
             print("Could not read company profiles for the company check:", e)
             return {}
         chosen = profile_id
+        want = str(company_name or "").strip().lower()
+        if prefer_name and want and str(chosen or "").isdigit():
+            # 14 Dec: a reopened draft for Clare House was downloaded with the default company's id, so its own name was
+            # treated as "another company" and replaced by a [NEEDS INPUT] tag. The company the text is written as wins.
+            named = next((r[0] for r in rows if str(r[1] or "").strip().lower() == want), None)
+            if named is not None and str(named) != str(chosen):
+                chosen = named
         if not str(chosen or "").isdigit():
             want = str(company_name or "").strip().lower()
             chosen = next((r[0] for r in rows if want and str(r[1] or "").strip().lower() == want), None)
@@ -9475,7 +9482,7 @@ Return ONLY this JSON structure:
         company = str(body.get("company_name") or body.get("bid_company") or body.get("company") or "").strip()
         foreign = {}
         try:
-            foreign = _other_companies(session.get("username") or "", body.get("profile_id"), company) or {}
+            foreign = _other_companies(session.get("username") or "", body.get("profile_id"), company, prefer_name=True) or {}
         except Exception as e:
             print("Company check on download failed:", e)
         keep = {k: body[k] for k in ("title", "authority", "company_name", "bid_company", "company", "profile_id") if k in body}
@@ -11292,9 +11299,22 @@ Return ONLY valid JSON with no markdown fences:
             if not b.get("final_export"):
                 return False
             bid = b.get("bid_response") or {}
-            return bool(_fb(bid, _g(bid, closed=bool(b.get("tender_closed")), rulings=_rl5(b.get("dissection_rulings") or {}))))
+            qa = _g(bid, closed=bool(b.get("tender_closed")), rulings=_rl5(b.get("dissection_rulings") or {}))
+            # 14 Dec: a final export refused for the sign-off list (SIGNOFF_REQUIRED) was still charged 3 credits
+            return bool(_fb(bid, qa)) or bool(_signoff_open(b, bid, qa))
         except Exception:  # noqa: BLE001
             return False
+
+    def _signoff_open(body: dict, bid: dict, qa: dict) -> list:
+        """The sign-off items still unticked for a final export (release 8, F1). Empty when nothing blocks it."""
+        if not (body.get("bid_key") and isinstance(body.get("dissection"), dict)):
+            return []
+        from tender_app.readiness import readiness as _readiness
+        rd = _readiness(bid, body["dissection"], qa, closed=bool(body.get("tender_closed")), gate=True,
+                        signoffs=_load_signoffs(session.get("username") or "", str(body.get("bid_key"))))
+        if rd["limited"] or not rd["signoff_open"]:
+            return []
+        return [x for x in rd["signoff"] if not x["ticked"]]
 
     def _pdf_pair_key(b: dict) -> str:
         return f"{str(b.get('bid_key') or '')[:200]}|{str(b.get('title') or '')[:200]}"
@@ -11521,13 +11541,10 @@ Return ONLY valid JSON with no markdown fences:
                 from tender_app.bid_release5 import export_block_payload as _ebp
                 return jsonify(_ebp(bid_response, _blockers)), 409
             # Release 8 (F1): once nothing is open, the user signs off what only they can check, once per bid.
-            if body.get("bid_key") and isinstance(body.get("dissection"), dict):
-                from tender_app.readiness import readiness as _readiness
-                _rd = _readiness(bid_response, body["dissection"], export_qa, closed=bool(body.get("tender_closed")), gate=True,
-                                 signoffs=_load_signoffs(session.get("username") or "", str(body.get("bid_key"))))
-                if not _rd["limited"] and _rd["signoff_open"]:
-                    return jsonify({"error": "Tick the sign-off list before the final export.", "code": "SIGNOFF_REQUIRED",
-                                    "signoff": [x for x in _rd["signoff"] if not x["ticked"]]}), 409
+            _open_signoff = _signoff_open(body, bid_response, export_qa)
+            if _open_signoff:
+                return jsonify({"error": "Tick the sign-off list before the final export.", "code": "SIGNOFF_REQUIRED",
+                                "signoff": _open_signoff}), 409
             # Text written before this release may still carry a production marker; the buyer must never see one.
             for _lbl, _obj, _k in _r5_each_text(bid_response):
                 _obj[_k] = _scrub_internal(_obj[_k])

@@ -221,7 +221,9 @@ function refreshCreditsSoon() {
 
 async function refreshCredits() {
   try {
-    const res = await fetch("/api/me");
+    // 14 Dec: never the shared copy. A Summary refunded 1.75 s after its charge kept the header 3 credits short: the
+    // check made 1.5 s in was reused for 10 s, so the one after the refund showed the old balance until a reload.
+    const res = await fetch("/api/me", { cache: "no-store" });
     if (!res.ok) return;
     const data = await res.json();
     state.creditBalance = data.balance ?? state.creditBalance;

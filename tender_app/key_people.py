@@ -184,6 +184,13 @@ _ROLEISH = re.compile(r"(manager|engineer|electric|supervisor|surveyor|operative
                       r"key personnel|named person|staff)", re.I)
 
 
+_ORG_CERT = re.compile(r"\b(ISO\s?/?\s?(?:IEC\s?)?\d{4,5}|Cyber Essentials|CHAS|SafeContractor|Constructionline|SMAS|Acclaim|"
+                       r"Builders'? Profile|PAS\s?\d{2,4}|BS\s?EN\s?\d+)", re.I)
+_PERSON = re.compile(r"(manager|engineer|electrician|supervisor|surveyor|operative|foreman|director|\blead\b|officer|coordinator|"
+                     r"co-ordinator|technician|installer|plumber|fitter|carpenter|joiner|driver|operator|designer|architect|"
+                     r"consultant|administrator|estimator|auditor|staff|personnel|employee|named person|individual|\bcvs?\b)", re.I)
+
+
 def _words(t: str) -> set[str]:
     out = set()
     for w in re.findall(r"[a-z0-9&]+(?:th)?", str(t or "").lower()):
@@ -202,6 +209,9 @@ def role_requirements(texts: Iterable[Any], limit: int = 25) -> list[str]:
             t = t.get("requirement") or t.get("text") or t.get("item") or t.get("name") or ""
         t = _s(t, 240)
         if not t or not _ROLEISH.search(t):
+            continue
+        # 14 Dec: "the supplier must hold a current ISO 9001 certificate" is the company's certificate, not a person to name
+        if _ORG_CERT.search(t) and not _PERSON.search(t):
             continue
         k = t.lower()
         if k in seen:
