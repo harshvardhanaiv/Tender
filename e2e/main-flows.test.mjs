@@ -165,6 +165,16 @@ test("changing the search company updates the page and the shared store", async 
     assert.equal(after.store, other, "the React store follows the app");
     assert.equal(after.storeName, after.pill, "store and company pill name the same company");
   }
+  // a reload is the same visit: the company picked in the search bar stays (14 Dec live test: it went back to the default)
+  await page.reload();
+  await page.waitForFunction(() => window.state && state.profilesLoaded && state.username, null, { timeout: 15000 });
+  await page.waitForTimeout(1500);
+  const reloaded = await page.evaluate(() => ({
+    published: window.tfCompany && window.tfCompany.activeId,
+    picker: document.getElementById("fitProfileSelect")?.value,
+  }));
+  assert.equal(reloaded.published, other, "the picked company is still the active one after a reload");
+  assert.equal(reloaded.picker, other, "and the company picker shows it");
   if (start) await pick(start); // leave the test user as it was
   await page.waitForTimeout(500);
   noNewErrors(from, "changing the company");
@@ -215,4 +225,37 @@ test("a reload never shows the first-run Welcome form to someone who has a compa
   assert.equal(await page.evaluate(() => !!document.getElementById("qsForm")), false, "Welcome form after the companies loaded");
   await page.evaluate(() => document.getElementById("walkthroughOverlay")?.remove());
   noNewErrors(from, "reloading the page");
+});
+
+test("on a phone every top-bar button is on screen and Logout can be reached", async () => {
+  const from = errors.length;
+  await closeDialogs();
+  try {
+    for (const width of [320, 390, 430, 768]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.waitForTimeout(300);
+      const off = await page.evaluate(() => {
+        const vw = document.documentElement.clientWidth;
+        return ["btnUploadCustomTender", "btnMessageCenter", "btnCredits", "btnLangDropdown", "btnProfileDropdown"]
+          .filter((id) => { const r = document.getElementById(id)?.getBoundingClientRect(); return !r || r.left < 0 || r.right > vw || r.width === 0; });
+      });
+      assert.deepEqual(off, [], `at ${width}px these top-bar buttons are off screen`);
+      // a real tap where the account button is, as a phone user would (no scrolling the page sideways first)
+      const at = await page.evaluate(() => { const r = document.getElementById("btnProfileDropdown").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+      await page.mouse.click(at.x, at.y);
+      await page.waitForTimeout(250);
+      const logout = await page.evaluate(() => {
+        const e = document.getElementById("btnLogout"), r = e.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return { inView: r.left >= 0 && r.right <= document.documentElement.clientWidth && r.top >= 0 && r.bottom <= innerHeight, top: !!hit && e.contains(hit) };
+      });
+      assert.ok(logout.inView && logout.top, `at ${width}px Logout can't be tapped: ${JSON.stringify(logout)}`);
+      await page.keyboard.press("Escape");
+      await page.mouse.click(5, 790);
+      await page.waitForTimeout(150);
+    }
+  } finally {
+    await page.setViewportSize({ width: 1366, height: 820 });
+  }
+  noNewErrors(from, "the phone-width top bar");
 });

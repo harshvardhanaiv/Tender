@@ -1070,3 +1070,32 @@ body.tf-shell #dashboardModal .dash-nocompany { margin: 6px 28px 6px; }
 }
 /* Detail panel: "Summary (3 credits)" was cut at the closing bracket; the label wraps instead */
 body.tf-shell :is(#expandModal, #analyseModal) .btn--summary { white-space: normal; height: auto !important; min-height: 32px; }
+
+/* ══ Top bar on small screens (live test 14 Dec): the buttons needed ~410px beside the side rail, so on a 390px phone
+   the language button and the account menu (with Logout) sat past the right edge, where the page cannot be scrolled;
+   on a tablet a long company name and a 4-digit balance did the same. The buttons never shrink, so the page name and
+   then the company name give way (with "…"), and below 640px the bar drops words the icons already say. ══ */
+body.tf-shell .tf-masthead > .tf-crumb { flex: 0 10 auto; }
+body.tf-shell .tf-masthead .tf-masthead__right { flex: 0 1 auto; min-width: 0; }
+body.tf-shell .tf-masthead .tf-masthead__right > * { flex: none; }
+body.tf-shell .tf-masthead .tf-masthead__right > .tf-company-pill { flex: 0 1 auto; flex-shrink: 1 !important; min-width: 0; }
+body.tf-shell .tf-masthead .tf-company-pill__v { min-width: 0; }
+@media (max-width: 640px) {
+  body.tf-shell .tf-masthead { padding-left: 10px !important; padding-right: 10px !important; gap: 6px; }
+  body.tf-shell .tf-masthead > .tf-brand { display: none; }
+  body.tf-shell .tf-masthead .tf-masthead__right { flex: 1 1 auto; justify-content: flex-end; gap: 6px; }
+  body.tf-shell .tf-masthead .tf-masthead__right > .tf-company-pill { max-width: none; padding-left: 8px; padding-right: 8px; }
+  /* credits: the number and the bolt are enough */
+  body.tf-shell .tf-masthead .topbar-btn--credits { min-width: 0; padding: 0 8px !important; }
+  body.tf-shell .tf-masthead .topbar-btn--credits [data-i18n="credits_suffix"] { display: none; }
+  body.tf-shell .tf-masthead .topbar-btn--credits .topbar-btn__credits-label { margin-left: 4px !important; }
+  /* language: the flag alone */
+  body.tf-shell .tf-masthead #btnLangDropdown { padding: 0 8px; }
+  body.tf-shell .tf-masthead #btnLangDropdown :is(#currentLangLabel, .topbar-chevron) { display: none; }
+  /* the menus open inside the screen */
+  body.tf-shell .tf-masthead .topbar-dropdown__menu { max-width: calc(100vw - 16px); }
+}
+/* the narrowest phones: a company pill squeezed to a few letters says nothing */
+@media (max-width: 420px) {
+  body.tf-shell .tf-masthead .tf-masthead__right > .tf-company-pill { display: none !important; }
+}
