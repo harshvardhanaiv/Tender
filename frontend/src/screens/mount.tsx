@@ -9,6 +9,7 @@ import { Connections } from "./Connections";
 import { CreditHistory } from "./CreditHistory";
 import { DocChips, UserDocs } from "./Documents";
 import { FundingChips, FundingDetail, FundingEmpty, FundingList, FundingPager } from "./Funding";
+import { CampaignsPane, ConnChips, PerformancePane, SignalsPane } from "./Growth";
 import { HistoryList, RecentViews } from "./History";
 import { BuyerFeed, BuyerRadar, SupplierList } from "./Intelligence";
 import { BuyerHistory, BuyerOpps, BuyerRenewals, BuyerSectors, BuyerTopSuppliers, GrantsSlot, SupplierPanel } from "./IntelProfiles";
@@ -94,20 +95,40 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   fundingPager: (p) => <FundingPager key={++fresh} {...p} />,
   fundingChips: (p) => <FundingChips key={++fresh} {...p} />,
   fundingEmpty: (p) => <FundingEmpty key={++fresh} {...p} />,
+  // no fresh key: ticking a signal, opening its fit or changing a filter redraws only what changed
+  gsSignals: (p) => <SignalsPane {...p} />,
+  gsCampaigns: (p) => <CampaignsPane {...p} />,
+  gsPerformance: (p) => <PerformancePane {...p} />,
+  gsConn: (p) => <ConnChips {...p} />,
 };
 
-/** True if tooltips.js made this change: it moves a button's title into data-tip (and names an icon-only button) */
-function tooltipChange(r: MutationRecord): boolean {
+/** True if tooltips.js made this change (it moves a button's title into data-tip, and names an icon-only button), or the
+ *  reader did by opening a <details> */
+function ignoredChange(r: MutationRecord): boolean {
   const t = r.target as Element;
   if (r.attributeName === "data-tip" || r.attributeName === "data-tip-auto") return true;
   if (r.attributeName === "title") return !t.hasAttribute("title");
+  if (r.attributeName === "open" && t.tagName === "DETAILS") return true; // the reader opened or closed a <details>
   return r.attributeName === "aria-label" && r.oldValue == null && t.hasAttribute("data-tip");
 }
 
 /** True if the records change what React drew. Not counted: an attribute on el itself (aria-busy while loading), and
- *  tooltips.js's changes, which React need not know about (it sets a title again only if the title itself changes). */
+ *  tooltips.js's changes and a <details> opened by hand, which React need not know about (it sets a title again only if
+ *  the title itself changes), and an attribute that is back to its old value. */
 function changedInside(el: Element, records: MutationRecord[]): boolean {
-  return records.some((r) => !(r.type === "attributes" && (r.target === el || tooltipChange(r))));
+  // An attribute set and then put back is no change: React does that to a checkbox's name and type while it handles a click.
+  const before = new Map<Node, Map<string, string | null>>();
+  for (const r of records) {
+    if (r.type !== "attributes" || !r.attributeName) continue;
+    let m = before.get(r.target);
+    if (!m) before.set(r.target, (m = new Map()));
+    if (!m.has(r.attributeName)) m.set(r.attributeName, r.oldValue);
+  }
+  return records.some((r) => {
+    if (r.type !== "attributes" || !r.attributeName) return true;
+    if (r.target === el || ignoredChange(r)) return false;
+    return before.get(r.target)?.get(r.attributeName) !== (r.target as Element).getAttribute(r.attributeName);
+  });
 }
 
 /** Draw a screen from DRAW into el, at once; false if there is no such screen (the caller draws its own HTML) */

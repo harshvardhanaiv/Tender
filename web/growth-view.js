@@ -192,100 +192,145 @@
   }
 
   // ── signals ───────────────────────────────────────────────────────────────────────────────────
-  function fitParts(parts) {
+  /* Each pane is a plain model (signalsView, campaignsView, performanceView, connView) drawn by the *Html functions here or
+     by frontend/src/screens/Growth.tsx, which draws the same markup. Models hold plain text; only the *Html functions escape. */
+  function emptyHtml(e) {
+    return `<div class="gs-empty"><strong>${esc(e.title)}</strong>${e.text ? `<p>${esc(e.text)}</p>` : ""}${e.chips && e.chips.length ? chipsHtml(e.chips) : ""}</div>`;
+  }
+
+  function errorHtml(v) {
+    return note(`${esc(v.message)} <button type="button" class="gs-link" data-action="${esc(v.retry)}">Try again</button>`, "bad");
+  }
+
+  function partsModel(parts) {
+    return (parts || []).map((p) => p.max
+      ? { limit: false, label: String(p.label == null ? "" : p.label), note: String(p.note == null ? "" : p.note), pct: Math.round((100 * p.points) / p.max), pts: `${p.points}/${p.max}` }
+      // a limit on the score (wrong trade, far above the firm's size, nobody to approach), not a part of it
+      : { limit: true, label: String(p.label == null ? "" : p.label), note: String(p.note == null ? "" : p.note), pct: 0, pts: "" });
+  }
+
+  function partsHtml(list) {
     return (
       '<ul class="gs-parts">' +
-      (parts || [])
-        .map((p) => {
-          const pct = p.max ? Math.round((100 * p.points) / p.max) : 0;
-          if (!p.max) {   // a limit on the score (wrong trade, far above the firm's size, nobody to approach), not a part of it
-            return `<li class="gs-parts__limit"><span class="gs-parts__label">${esc(p.label)}</span><span class="gs-parts__note">${esc(p.note)}</span></li>`;
-          }
-          return (
-            `<li><span class="gs-parts__label">${esc(p.label)}</span>` +
-            `<span class="gs-parts__bar" aria-hidden="true"><i style="width:${pct}%"></i></span>` +
-            `<span class="gs-parts__pts">${p.points}/${p.max}</span>` +
-            `<span class="gs-parts__note">${esc(p.note)}</span></li>`
-          );
-        })
-        .join("") +
+      list.map((p) => p.limit
+        ? `<li class="gs-parts__limit"><span class="gs-parts__label">${esc(p.label)}</span><span class="gs-parts__note">${esc(p.note)}</span></li>`
+        : `<li><span class="gs-parts__label">${esc(p.label)}</span>` +
+          `<span class="gs-parts__bar" aria-hidden="true"><i style="width:${p.pct}%"></i></span>` +
+          `<span class="gs-parts__pts">${esc(p.pts)}</span>` +
+          `<span class="gs-parts__note">${esc(p.note)}</span></li>`).join("") +
       "</ul>"
     );
   }
 
-  function contractLine(c) {
-    const bits = [];
-    bits.push(`${c.framework ? "Framework · " : ""}ends ${esc(fmtDate(c.ends) || "")}${c.days_left != null ? ` (${esc(inDays(c.days_left))})` : ""}`);
-    if (c.suppliers && c.suppliers.length) {
-      const extra = (c.supplier_count || c.suppliers.length) - c.suppliers.length;
-      bits.push(`${c.framework ? "Appointed" : "Incumbent"}: ${esc(c.suppliers.slice(0, 3).join(", "))}${extra > 0 ? ` +${extra}` : ""}`);
-    }
-    if (c.value != null) bits.push(`${esc(fmtMoney(c.value))}${c.annual_value ? ` (about ${esc(fmtMoney(c.annual_value))} a year)` : ""}`);
-    return `<li class="gs-contract"><span class="gs-contract__title">${esc(c.title)}</span><span class="gs-contract__meta">${bits.join(" · ")}</span></li>`;
+  function fitParts(parts) {
+    return partsHtml(partsModel(parts));
   }
 
-  function contractsBlock(s, open) {
+  function contractModel(c) {
+    const bits = [];
+    bits.push(`${c.framework ? "Framework · " : ""}ends ${fmtDate(c.ends) || ""}${c.days_left != null ? ` (${inDays(c.days_left)})` : ""}`);
+    if (c.suppliers && c.suppliers.length) {
+      const extra = (c.supplier_count || c.suppliers.length) - c.suppliers.length;
+      bits.push(`${c.framework ? "Appointed" : "Incumbent"}: ${c.suppliers.slice(0, 3).join(", ")}${extra > 0 ? ` +${extra}` : ""}`);
+    }
+    if (c.value != null) bits.push(`${fmtMoney(c.value) || ""}${c.annual_value ? ` (about ${fmtMoney(c.annual_value) || ""} a year)` : ""}`);
+    return { title: String(c.title == null ? "" : c.title), meta: bits.join(" · ") };
+  }
+
+  function contractLine(c) {
+    const m = contractModel(c);
+    return `<li class="gs-contract"><span class="gs-contract__title">${esc(m.title)}</span><span class="gs-contract__meta">${esc(m.meta)}</span></li>`;
+  }
+
+  function contractsModel(s, open) {
     const list = s.contracts || [];
     const total = list.length + (s.more_contracts || 0);
-    if (total <= 1) return "";
+    if (total <= 1) return null;
+    return {
+      key: String(s.key), open: !!open, label: `${open ? "Hide" : "Show"} all ${total} contracts`, lines: open ? list.map(contractModel) : [],
+      more: open && s.more_contracts ? `${plural(s.more_contracts, "more contract")} not shown: narrow the filters to see them.` : "",
+    };
+  }
+
+  function contractsHtml(m) {
+    if (!m) return "";
     return (
-      `<div class="gs-contracts"><button type="button" class="gs-link" data-action="toggle-more" data-key="${esc(s.key)}" aria-expanded="${open}">` +
-      `${open ? "Hide" : "Show"} all ${total} contracts</button>` +
-      (open ? `<ul>${list.map(contractLine).join("")}</ul>${s.more_contracts ? `<p class="gs-hint">${plural(s.more_contracts, "more contract")} not shown: narrow the filters to see them.</p>` : ""}` : "") +
+      `<div class="gs-contracts"><button type="button" class="gs-link" data-action="toggle-more" data-key="${esc(m.key)}" aria-expanded="${m.open}">${esc(m.label)}</button>` +
+      (m.open ? `<ul>${m.lines.map((c) => `<li class="gs-contract"><span class="gs-contract__title">${esc(c.title)}</span><span class="gs-contract__meta">${esc(c.meta)}</span></li>`).join("")}</ul>${m.more ? `<p class="gs-hint">${esc(m.more)}</p>` : ""}` : "") +
       "</div>"
     );
   }
 
-  function linksBlock(links) {
-    const items = (links || [])
-      .map((l) => ({ label: l.label, url: safeUrl(l.url) }))
-      .filter((l) => l.url)
-      .map((l) => `<a class="gs-link" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)} ↗</a>`);
-    return items.length ? `<span class="gs-signal__links">${items.join("")}</span>` : "";
+  function contractsBlock(s, open) {
+    return contractsHtml(contractsModel(s, open));
   }
 
-  function signalCard(s, ctx) {
+  function linksModel(links) {
+    return (links || []).map((l) => ({ label: String(l.label == null ? "" : l.label), url: safeUrl(l.url) })).filter((l) => l.url);
+  }
+
+  function linksHtml(list) {
+    return list.length ? `<span class="gs-signal__links">${list.map((l) => `<a class="gs-link" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)} ↗</a>`).join("")}</span>` : "";
+  }
+
+  function signalCardModel(s, ctx) {
     const t = TYPES[s.type] || TYPES.renewal;
     const target = s.target || {};
     const state = s.state || {};
-    const selected = ctx.selected.indexOf(s.key) >= 0;
+    const key = String(s.key == null ? "" : s.key);
     const fitOpen = ctx.expanded.indexOf("fit:" + s.key) >= 0;
-    const moreOpen = ctx.expanded.indexOf("more:" + s.key) >= 0;
-    const chips = [badge(`${ICONS[s.type] || ""}${esc(t.label)}`, t.tone)];
-    if (state.opted_out) chips.push(badge("Do not contact", "bad"));
-    if (state.dismissed) chips.push(badge("Dismissed", "muted"));
     // one tag per card: the most recent campaign, with "+N" when the signal is in others too
     const inCampaigns = (state.campaigns || []).filter((c, i, all) => all.findIndex((x) => x.id === c.id) === i);
-    if (inCampaigns.length) {
-      const first = inCampaigns[0];
-      const more = inCampaigns.length - 1;
-      chips.push(
-        `<button type="button" class="gs-badge gs-badge--accent gs-badge--link" data-action="open-campaign" data-id="${esc(first.id)}" title="${more ? "Also in " + more + " other campaign" + (more > 1 ? "s" : "") + ". " : ""}Open this campaign">Buyer already in: ${esc(first.name)}${more ? " +" + more : ""}</button>`
-      );
-    }
-    const select = target.targetable
-      ? `<label class="gs-signal__select"><input type="checkbox" data-action="toggle-select" data-key="${esc(s.key)}"${selected ? " checked" : ""}><span class="visually-hidden">Select ${esc(s.buyer)}</span></label>`
+    const more = inCampaigns.length - 1;
+    return {
+      key, type: String(s.type == null ? "" : s.type), icon: ICONS[s.type] ? String(s.type) : "", typeLabel: t.label, tone: t.tone,
+      selected: ctx.selected.indexOf(s.key) >= 0, dismissed: !!state.dismissed, optedOut: !!state.opted_out,
+      campaign: inCampaigns.length ? {
+        id: String(inCampaigns[0].id), text: `Buyer already in: ${inCampaigns[0].name == null ? "" : inCampaigns[0].name}${more ? " +" + more : ""}`,
+        title: `${more ? "Also in " + more + " other campaign" + (more > 1 ? "s" : "") + ". " : ""}Open this campaign`,
+      } : null,
+      targetable: !!target.targetable, buyer: String(s.buyer == null ? "" : s.buyer), authority: s.authority ? String(s.authority) : "",
+      services: (s.services || []).map(String), band: String(s.band || fitBand(s.fit)), fit: String(s.fit == null ? "" : s.fit), fitOpen,
+      headline: String(s.headline == null ? "" : s.headline), detail: s.detail ? String(s.detail) : "", parts: fitOpen ? partsModel(s.fit_parts) : null,
+      contracts: contractsModel(s, ctx.expanded.indexOf("more:" + s.key) >= 0), why: target.targetable ? null : String(target.reason || ""),
+      links: linksModel(s.links), cta: target.targetable ? t.cta : "",
+    };
+  }
+
+  function badgeHtml(text, tone) {
+    return badge(esc(text), tone);
+  }
+
+  function signalCardHtml(c) {
+    const chips = [badge(`${c.icon ? ICONS[c.icon] : ""}${esc(c.typeLabel)}`, c.tone)];
+    if (c.optedOut) chips.push(badge("Do not contact", "bad"));
+    if (c.dismissed) chips.push(badge("Dismissed", "muted"));
+    if (c.campaign) chips.push(`<button type="button" class="gs-badge gs-badge--accent gs-badge--link" data-action="open-campaign" data-id="${esc(c.campaign.id)}" title="${esc(c.campaign.title)}">${esc(c.campaign.text)}</button>`);
+    const select = c.targetable
+      ? `<label class="gs-signal__select"><input type="checkbox" data-action="toggle-select" data-key="${esc(c.key)}"${c.selected ? " checked" : ""}><span class="visually-hidden">Select ${esc(c.buyer)}</span></label>`
       : `<span class="gs-signal__select gs-signal__select--off" aria-hidden="true"></span>`;
-    const cta = target.targetable
-      ? `<button type="button" class="gs-btn gs-btn--primary gs-btn--sm" data-action="start-campaign" data-key="${esc(s.key)}">${esc(t.cta)} →</button>`
-      : "";   // nobody to add to a campaign: no button, the reason is printed on the card
-    const restore = state.dismissed
-      ? `<button type="button" class="gs-btn gs-btn--ghost gs-btn--sm" data-action="restore" data-key="${esc(s.key)}">Restore</button>`
-      : `<button type="button" class="gs-btn gs-btn--ghost gs-btn--sm" data-action="dismiss" data-key="${esc(s.key)}">Dismiss</button>`;
+    const cta = c.cta ? `<button type="button" class="gs-btn gs-btn--primary gs-btn--sm" data-action="start-campaign" data-key="${esc(c.key)}">${esc(c.cta)} →</button>` : "";
+    const restore = c.dismissed
+      ? `<button type="button" class="gs-btn gs-btn--ghost gs-btn--sm" data-action="restore" data-key="${esc(c.key)}">Restore</button>`
+      : `<button type="button" class="gs-btn gs-btn--ghost gs-btn--sm" data-action="dismiss" data-key="${esc(c.key)}">Dismiss</button>`;
     return (
-      `<article class="gs-signal gs-signal--${esc(s.type)}${selected ? " is-selected" : ""}${state.dismissed ? " is-dismissed" : ""}" data-key="${esc(s.key)}">` +
+      `<article class="gs-signal gs-signal--${esc(c.type)}${c.selected ? " is-selected" : ""}${c.dismissed ? " is-dismissed" : ""}" data-key="${esc(c.key)}">` +
       `<div class="gs-signal__top">${select}<div class="gs-signal__meta"><div class="gs-signal__chips">${chips.join("")}</div>` +
-      (s.services && s.services.length ? `<div class="gs-signal__services" title="The services you chose that this buyer's contracts fall under">${s.services.map((n) => `<span class="gs-badge">${esc(n)}</span>`).join(" ")}</div>` : "") +
-      `<div class="gs-signal__buyer">${esc(s.buyer)}</div>${s.authority ? `<div class="gs-signal__authority">${esc(s.authority)}</div>` : ""}</div>` +
-      `<button type="button" class="gs-fit gs-fit--${esc(s.band || fitBand(s.fit))}" data-action="toggle-fit" data-key="${esc(s.key)}" aria-expanded="${fitOpen}" title="Why this score?">Fit <b>${esc(s.fit)}%</b></button></div>` +
-      `<h3 class="gs-signal__headline">${esc(s.headline)}</h3>` +
-      (s.detail ? `<p class="gs-signal__detail">${esc(s.detail)}</p>` : "") +
-      (fitOpen ? `<div class="gs-signal__fit">${fitParts(s.fit_parts)}</div>` : "") +
-      contractsBlock(s, moreOpen) +
-      (target.targetable ? "" : `<p class="gs-signal__why">${esc(target.reason || "")}</p>`) +
-      `<div class="gs-signal__foot">${linksBlock(s.links)}<span class="gs-signal__actions">${restore}${cta}</span></div>` +
+      (c.services.length ? `<div class="gs-signal__services" title="The services you chose that this buyer's contracts fall under">${c.services.map((n) => `<span class="gs-badge">${esc(n)}</span>`).join(" ")}</div>` : "") +
+      `<div class="gs-signal__buyer">${esc(c.buyer)}</div>${c.authority ? `<div class="gs-signal__authority">${esc(c.authority)}</div>` : ""}</div>` +
+      `<button type="button" class="gs-fit gs-fit--${esc(c.band)}" data-action="toggle-fit" data-key="${esc(c.key)}" aria-expanded="${c.fitOpen}" title="Why this score?">Fit <b>${esc(c.fit)}%</b></button></div>` +
+      `<h3 class="gs-signal__headline">${esc(c.headline)}</h3>` +
+      (c.detail ? `<p class="gs-signal__detail">${esc(c.detail)}</p>` : "") +
+      (c.parts ? `<div class="gs-signal__fit">${partsHtml(c.parts)}</div>` : "") +
+      contractsHtml(c.contracts) +
+      (c.why != null ? `<p class="gs-signal__why">${esc(c.why)}</p>` : "") +
+      `<div class="gs-signal__foot">${linksHtml(c.links)}<span class="gs-signal__actions">${restore}${cta}</span></div>` +
       "</article>"
     );
+  }
+
+  function signalCard(s, ctx) {
+    return signalCardHtml(signalCardModel(s, ctx));
   }
 
   // "26 renewals · 25 of 400 new developments": a type that was cut says how much of it you are looking at.
@@ -305,26 +350,37 @@
       .join(" · ");
   }
 
-  function suggestionChips(suggestions) {
-    if (!suggestions || !suggestions.length) return "";
+  function chipsModel(suggestions) {
+    return (suggestions || []).map((s) => ({ preset: String(s.preset == null ? "" : s.preset), label: String(s.label == null ? "" : s.label), title: `Matches: ${(s.matches || []).join(", ")}` }));
+  }
+
+  function chipsHtml(list) {
+    if (!list.length) return "";
     return (
       '<div class="gs-chips" aria-label="Suggested categories"><span class="gs-chips__label">Suggested from your profile:</span>' +
-      suggestions
-        .map((s) => `<button type="button" class="gs-chip" data-action="pick-category" data-preset="${esc(s.preset)}" title="Matches: ${esc((s.matches || []).join(", "))}">${esc(s.label)}</button>`)
-        .join("") +
+      list.map((s) => `<button type="button" class="gs-chip" data-action="pick-category" data-preset="${esc(s.preset)}" title="${esc(s.title)}">${esc(s.label)}</button>`).join("") +
       "</div>"
     );
   }
 
-  function selectionBar(m) {
-    const n = m.selected.length;
-    if (!n) return "";
-    const open = (m.campaigns || []).filter((c) => c.status !== "completed");
+  function suggestionChips(suggestions) {
+    return chipsHtml(chipsModel(suggestions));
+  }
+
+  // The bar over the signals once some are ticked; null when none are.
+  function selectionModel(m) {
+    const n = (m.selected || []).length;
+    if (!n) return null;
+    return { n, open: (m.campaigns || []).filter((c) => c.status !== "completed").map((c) => ({ id: String(c.id), name: String(c.name == null ? "" : c.name) })) };
+  }
+
+  function selectionHtml(b) {
+    if (!b) return "";
     return (
-      `<div class="gs-selbar" role="region" aria-label="Selected signals"><span><b>${n}</b> selected</span>` +
+      `<div class="gs-selbar" role="region" aria-label="Selected signals"><span><b>${b.n}</b> selected</span>` +
       `<button type="button" class="gs-btn gs-btn--primary gs-btn--sm" data-action="create-from-selection">Create campaign</button>` +
-      (open.length
-        ? `<select class="gs-select gs-select--sm" id="gsAddTo" aria-label="Add the selected signals to an existing campaign"><option value="">Add to an existing campaign…</option>${open
+      (b.open.length
+        ? `<select class="gs-select gs-select--sm" id="gsAddTo" aria-label="Add the selected signals to an existing campaign"><option value="">Add to an existing campaign…</option>${b.open
             .map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`)
             .join("")}</select>`
         : "") +
@@ -332,57 +388,71 @@
     );
   }
 
-  function signalsPane(m) {
+  function selectionBar(m) {
+    return selectionHtml(selectionModel(m));
+  }
+
+  /* The Signals pane as a model. kind: "empty" (no category yet), "loading", "error" or "list". m.retryAction names the
+     Try again button's action (reload-signals unless the page itself failed to open). */
+  function signalsView(m) {
     const f = m.filters || {};
     if (!hasCategory(f)) {
-      return empty(
-        "Choose a category to see signals",
-        "Signals are contracts about to end, planning approvals and market engagements in the category you sell into. Pick one above" +
+      return {
+        kind: "empty", title: "Choose a category to see signals",
+        text: "Signals are contracts about to end, planning approvals and market engagements in the category you sell into. Pick one above" +
           (m.suggestions && m.suggestions.length ? ", or start from a suggestion." : "."),
-        suggestionChips(m.suggestions)
-      );
+        chips: chipsModel(m.suggestions),
+      };
     }
-    if (m.status === "loading" && !m.data) return loading("Finding signals…");
-    if (m.status === "error") return errorBox(m.error, "reload-signals");
+    if (m.status === "loading" && !m.data) return { kind: "loading", text: "Finding signals…" };
+    if (m.status === "error") return { kind: "error", message: String(m.error || "Something went wrong."), retry: m.retryAction || "reload-signals" };
     const d = m.data;
-    if (!d) return loading("Finding signals…");
+    if (!d) return { kind: "loading", text: "Finding signals…" };
     const ctx = { selected: m.selected || [], expanded: m.expanded || [] };
+    const notes = [];
+    if (d.notes && d.notes.development && (f.types || []).indexOf("development") >= 0) notes.push({ tone: "info", text: String(d.notes.development) });
+    if (d.notes && d.notes.funding && (f.types || []).indexOf("funding") >= 0) notes.push({ tone: "info", text: String(d.notes.funding) });
+    if (d.notes && d.notes.truncated) notes.push({ tone: "warn", text: String(d.notes.truncated) });
+    return {
+      kind: "list", refreshing: m.status === "loading",
+      summary: d.total ? `${plural(d.total, "signal")}: ${countsLine(d)}` : "No signals",
+      dismissed: d.counts && d.counts.dismissed ? { pressed: Boolean(m.showDismissed), label: `${m.showDismissed ? "Hide" : "Show"} ${d.counts.dismissed} dismissed` } : null,
+      capped: d.total > d.shown ? `The best ${m.maxPerType || 25} of each type are shown. Narrow the filters to see others.` : "",
+      selbar: selectionModel(m), notes,
+      none: d.signals.length ? null : {
+        title: "No signals match these filters",
+        text: "Try a longer time window, a wider signal type, or clear the place filter. Contracts only appear when their award notice gives an end date.",
+        chips: chipsModel(m.suggestions),
+      },
+      cards: d.signals.map((s) => signalCardModel(s, ctx)),
+      readNotes: ["fit", "renewal", "values", "where"].filter((k) => d.notes && d.notes[k]).map((k) => String(d.notes[k])),
+    };
+  }
+
+  function signalsPaneHtml(v) {
+    if (v.kind === "empty") return emptyHtml(v);
+    if (v.kind === "loading") return loading(v.text);
+    if (v.kind === "error") return errorHtml(v);
     const parts = [];
-    if (m.status === "loading") parts.push('<div class="gs-refresh" role="status">Updating…</div>');
+    if (v.refreshing) parts.push('<div class="gs-refresh" role="status">Updating…</div>');
     parts.push(
-      `<div class="gs-summary"><span class="gs-summary__count" aria-live="polite">${
-        d.total ? `${esc(plural(d.total, "signal"))}: ${esc(countsLine(d))}` : "No signals"
-      }</span>` +
-        (d.counts && d.counts.dismissed
-          ? `<button type="button" class="gs-link" data-action="toggle-dismissed" aria-pressed="${Boolean(m.showDismissed)}">${m.showDismissed ? "Hide" : "Show"} ${d.counts.dismissed} dismissed</button>`
-          : "") +
+      `<div class="gs-summary"><span class="gs-summary__count" aria-live="polite">${esc(v.summary)}</span>` +
+        (v.dismissed ? `<button type="button" class="gs-link" data-action="toggle-dismissed" aria-pressed="${v.dismissed.pressed}">${esc(v.dismissed.label)}</button>` : "") +
         "</div>"
     );
-    if (d.total > d.shown) {
-      parts.push(`<p class="gs-hint gs-hint--block">The best ${esc(m.maxPerType || 25)} of each type are shown. Narrow the filters to see others.</p>`);
-    }
-    parts.push('<div id="gsSelBar">' + selectionBar(m) + "</div>");
-    if (d.notes && d.notes.development && (f.types || []).indexOf("development") >= 0) parts.push(note(esc(d.notes.development), "info"));
-    if (d.notes && d.notes.funding && (f.types || []).indexOf("funding") >= 0) parts.push(note(esc(d.notes.funding), "info"));
-    if (d.notes && d.notes.truncated) parts.push(note(esc(d.notes.truncated), "warn"));
-    if (!d.signals.length) {
-      parts.push(
-        empty(
-          "No signals match these filters",
-          "Try a longer time window, a wider signal type, or clear the place filter. Contracts only appear when their award notice gives an end date.",
-          suggestionChips(m.suggestions)
-        )
-      );
-    } else {
-      parts.push(`<div class="gs-list">${d.signals.map((s) => signalCard(s, ctx)).join("")}</div>`);
-    }
-    const notes = ["fit", "renewal", "values", "where"].filter((k) => d.notes && d.notes[k]);
-    if (notes.length) {
-      parts.push(
-        `<details class="gs-notes"><summary>How to read these signals</summary><ul>${notes.map((k) => `<li>${esc(d.notes[k])}</li>`).join("")}</ul></details>`
-      );
+    if (v.capped) parts.push(`<p class="gs-hint gs-hint--block">${esc(v.capped)}</p>`);
+    parts.push('<div id="gsSelBar">' + selectionHtml(v.selbar) + "</div>");
+    v.notes.forEach((n) => parts.push(note(esc(n.text), n.tone)));
+    if (v.none) parts.push(emptyHtml(v.none));
+    else parts.push(`<div class="gs-list">${v.cards.map(signalCardHtml).join("")}</div>`);
+    if (v.readNotes.length) {
+      parts.push(`<details class="gs-notes"><summary>How to read these signals</summary><ul>${v.readNotes.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>`);
     }
     return parts.join("");
+  }
+
+  function signalsPane(m) {
+    return signalsPaneHtml(signalsView(m));
   }
 
   // ── campaigns ─────────────────────────────────────────────────────────────────────────────────
@@ -391,53 +461,73 @@
     return `${c.sent || 0} sent · ${c.replied || 0} replied · ${c.meetings || 0} ${(c.meetings || 0) === 1 ? "meeting" : "meetings"}`;
   }
 
-  function suppressionsBlock(list, open) {
-    if (!list || !list.length) return "";
+  function dncModel(list, open) {
+    if (!list || !list.length) return null;
+    return { open: !!open, list: list.map((s) => ({ key: String(s.key == null ? "" : s.key), name: String(s.name || s.key || ""), date: fmtDate(s.created_at) || "" })) };
+  }
+
+  function dncHtml(d) {
+    if (!d) return "";
     return (
-      `<details class="gs-notes gs-dnc"${open ? " open" : ""}><summary>Do-not-contact list (${list.length})</summary>` +
+      `<details class="gs-notes gs-dnc"${d.open ? " open" : ""}><summary>Do-not-contact list (${d.list.length})</summary>` +
       `<p class="gs-hint">These buyers asked not to be contacted. They are left out of every export and cannot be added to a campaign.</p><ul class="gs-dnc__list">` +
-      list
-        .map(
-          (s) =>
-            `<li><span>${esc(s.name || s.key)}</span><span class="gs-hint">${esc(fmtDate(s.created_at) || "")}</span>` +
-            `<button type="button" class="gs-link" data-action="remove-suppression" data-key="${esc(s.key)}">Remove</button></li>`
-        )
-        .join("") +
+      d.list.map((s) => `<li><span>${esc(s.name)}</span><span class="gs-hint">${esc(s.date)}</span>` +
+        `<button type="button" class="gs-link" data-action="remove-suppression" data-key="${esc(s.key)}">Remove</button></li>`).join("") +
       "</ul></details>"
     );
   }
 
-  function campaignsPane(m) {
-    if (m.status === "loading" && !m.list) return loading("Loading campaigns…");
-    if (m.status === "error") return errorBox(m.error, "reload-campaigns");
+  function suppressionsBlock(list, open) {
+    return dncHtml(dncModel(list, open));
+  }
+
+  /* The Campaigns pane as a model. kind: "loading", "error" or "list" (rows empty: the "No campaigns yet" box). */
+  function campaignsView(m) {
+    if (m.status === "loading" && !m.list) return { kind: "loading", text: "Loading campaigns…" };
+    if (m.status === "error") return { kind: "error", message: String(m.error || "Something went wrong."), retry: "reload-campaigns" };
     const list = m.list || [];
-    if (!list.length) {
-      return (
-        empty("No campaigns yet", "Start one from a signal: tick the buyers you want to approach and choose Create campaign. You export the list and send it from your own mail or Mailchimp, or send it through Outreach.") +
-        suppressionsBlock(m.suppressions, m.suppressionsOpen)
-      );
-    }
-    const tidy = m.duplicateDrafts
-      ? `<div class="gs-hint" style="margin:0 0 8px">${esc(m.duplicateDrafts)} of these ${m.duplicateDrafts === 1 ? "is a copy" : "are copies"} of an earlier draft that nothing was sent from. ` +
-        `<button type="button" class="gs-link" data-action="tidy-drafts">Remove the ${m.duplicateDrafts === 1 ? "copy" : "copies"}</button></div>`
+    const n = list.length ? Number(m.duplicateDrafts) || 0 : 0;
+    return {
+      kind: "list",
+      tidy: n ? { text: `${n} of these ${n === 1 ? "is a copy" : "are copies"} of an earlier draft that nothing was sent from.`, button: `Remove the ${n === 1 ? "copy" : "copies"}` } : null,
+      rows: list.map((c) => ({
+        id: String(c.id), name: String(c.name == null ? "" : c.name), hint: `${c.category_label || ""}${c.profile_name ? ` · ${c.profile_name}` : ""}`,
+        status: String(CAMPAIGN_STATUS[c.status] || c.status || ""), tone: CAMPAIGN_TONE[c.status] || "", channel: String(c.channel_label || c.channel || ""),
+        targets: String((c.counts || {}).targets || 0), funnel: funnelText(c.counts), ago: timeAgo(c.last_activity_at || c.created_at),
+      })),
+      dnc: dncModel(m.suppressions, m.suppressionsOpen),
+    };
+  }
+
+  const NO_CAMPAIGNS = {
+    title: "No campaigns yet",
+    text: "Start one from a signal: tick the buyers you want to approach and choose Create campaign. You export the list and send it from your own mail or Mailchimp, or send it through Outreach.",
+  };
+
+  function campaignsPaneHtml(v) {
+    if (v.kind === "loading") return loading(v.text);
+    if (v.kind === "error") return errorHtml(v);
+    if (!v.rows.length) return emptyHtml(NO_CAMPAIGNS) + dncHtml(v.dnc);
+    const tidy = v.tidy
+      ? `<div class="gs-hint" style="margin:0 0 8px">${esc(v.tidy.text)} <button type="button" class="gs-link" data-action="tidy-drafts">${esc(v.tidy.button)}</button></div>`
       : "";
     return (
       tidy +
       '<div class="gs-card"><div class="gs-tablewrap"><table class="gs-table"><thead><tr><th>Campaign</th><th>Status</th><th>Channel</th><th class="gs-num">Buyers</th><th>Funnel</th><th>Last activity</th><th><span class="visually-hidden">Open</span></th></tr></thead><tbody>' +
-      list
-        .map(
-          (c) =>
-            `<tr><td><button type="button" class="gs-link gs-link--strong" data-action="open-campaign" data-id="${esc(c.id)}">${esc(c.name)}</button>` +
-            `<div class="gs-hint">${esc(c.category_label || "")}${c.profile_name ? ` · ${esc(c.profile_name)}` : ""}</div></td>` +
-            `<td>${badge(esc(CAMPAIGN_STATUS[c.status] || c.status), CAMPAIGN_TONE[c.status])}</td>` +
-            `<td>${esc(c.channel_label || c.channel)}</td><td class="gs-num">${esc((c.counts || {}).targets || 0)}</td>` +
-            `<td class="gs-mono">${esc(funnelText(c.counts))}</td><td>${esc(timeAgo(c.last_activity_at || c.created_at))}</td>` +
-            `<td><button type="button" class="gs-btn gs-btn--ghost gs-btn--sm" data-action="open-campaign" data-id="${esc(c.id)}">Open →</button></td></tr>`
-        )
-        .join("") +
+      v.rows.map((c) =>
+        `<tr><td><button type="button" class="gs-link gs-link--strong" data-action="open-campaign" data-id="${esc(c.id)}">${esc(c.name)}</button>` +
+        `<div class="gs-hint">${esc(c.hint)}</div></td>` +
+        `<td>${badge(esc(c.status), c.tone)}</td>` +
+        `<td>${esc(c.channel)}</td><td class="gs-num">${esc(c.targets)}</td>` +
+        `<td class="gs-mono">${esc(c.funnel)}</td><td>${esc(c.ago)}</td>` +
+        `<td><button type="button" class="gs-btn gs-btn--ghost gs-btn--sm" data-action="open-campaign" data-id="${esc(c.id)}">Open →</button></td></tr>`).join("") +
       "</tbody></table></div></div>" +
-      suppressionsBlock(m.suppressions, m.suppressionsOpen)
+      dncHtml(v.dnc)
     );
+  }
+
+  function campaignsPane(m) {
+    return campaignsPaneHtml(campaignsView(m));
   }
 
   // ── campaign builder ──────────────────────────────────────────────────────────────────────────
@@ -705,9 +795,9 @@
   }
 
   // The chips to the right of the Growth Studio tabs: what is connected (and to what) and what is not. Each opens Connections.
-  function connectionChips(conn) {
+  function connView(conn) {
     const info = conn && conn.info;
-    if (!info) return conn && conn.status === "loading" ? `<span class="gs-hint">Checking connections…</span>` : "";
+    if (!info) return { checking: !!(conn && conn.status === "loading"), items: [] };
     const w = info.wallet || {};
     const own = ownAccounts(info);
     const boxes = (Array.isArray(w.mailboxes) ? w.mailboxes : []).filter((b) => b && b.email);
@@ -718,12 +808,26 @@
       ["Calls", "outreach", info.ready && phones > 0 ? plural(phones, "number") : ""],
       ["Social", "outreach", info.ready && nets.length ? nets.join(", ") : ""],
     ];
-    return items.map(([name, which, detail]) => {
-      const on = !!detail;
-      const tip = on ? `${name} is connected. Open Connections to change it.` : `${name} is not connected. Open Connections to connect it.`;
-      return `<button type="button" class="gs-conn gs-conn--${on ? "on" : "off"}" data-open-connections="${which}" data-tip="${esc(tip)}">` +
-        `<i class="gs-dot${on ? " gs-dot--on" : ""}" aria-hidden="true"></i> <b>${name}</b> <span>${on ? esc(detail) : "not connected"}</span></button>`;
-    }).join("");
+    return {
+      checking: false,
+      items: items.map(([name, which, detail]) => {
+        const on = !!detail;
+        return { name, which, on, detail: on ? String(detail) : "not connected",
+          tip: on ? `${name} is connected. Open Connections to change it.` : `${name} is not connected. Open Connections to connect it.` };
+      }),
+    };
+  }
+
+  function connHtml(v) {
+    if (v.checking) return `<span class="gs-hint">Checking connections…</span>`;
+    return v.items.map((c) =>
+      `<button type="button" class="gs-conn gs-conn--${c.on ? "on" : "off"}" data-open-connections="${c.which}" data-tip="${esc(c.tip)}">` +
+      `<i class="gs-dot${c.on ? " gs-dot--on" : ""}" aria-hidden="true"></i> <b>${c.name}</b> <span>${esc(c.detail)}</span></button>`).join("");
+  }
+
+  // The chips to the right of the Growth Studio tabs: what is connected (and to what) and what is not. Each opens Connections.
+  function connectionChips(conn) {
+    return connHtml(connView(conn));
   }
 
   // The three buyer filters above the list: all of them, the ones ready to send, the ones still missing an address.
@@ -1096,55 +1200,80 @@
   }
 
   // ── performance ───────────────────────────────────────────────────────────────────────────────
-  function funnelBars(funnel) {
+  function funnelModel(funnel) {
     const max = Math.max.apply(null, (funnel || []).map((f) => f.value).concat([1]));
+    return (funnel || []).map((f) => ({ label: String(f.label == null ? "" : f.label), value: String(f.value == null ? "" : f.value), pct: f.value ? Math.max(3, Math.round((100 * f.value) / max)) : 0 }));
+  }
+
+  function funnelHtml(list) {
     return (
       '<div class="gs-funnel">' +
-      (funnel || [])
-        .map((f) => `<div class="gs-funnel__row"><span class="gs-funnel__label">${esc(f.label)}</span><span class="gs-funnel__track"><i style="width:${f.value ? Math.max(3, Math.round((100 * f.value) / max)) : 0}%"></i></span><span class="gs-funnel__value">${esc(f.value)}</span></div>`)
-        .join("") +
+      list.map((f) => `<div class="gs-funnel__row"><span class="gs-funnel__label">${esc(f.label)}</span><span class="gs-funnel__track"><i style="width:${f.pct}%"></i></span><span class="gs-funnel__value">${esc(f.value)}</span></div>`).join("") +
       "</div>"
     );
+  }
+
+  function funnelBars(funnel) {
+    return funnelHtml(funnelModel(funnel));
   }
 
   function stat(label, value, hint) {
     return `<div class="gs-stat"><div class="gs-stat__label">${esc(label)}</div><div class="gs-stat__value">${value}</div>${hint ? `<div class="gs-stat__hint">${esc(hint)}</div>` : ""}</div>`;
   }
 
-  function performancePane(m) {
-    if (m.status === "loading" && !m.data) return loading("Loading results…");
-    if (m.status === "error") return errorBox(m.error, "reload-performance");
+  const PERF_WINDOWS = [["30", "Last 30 days"], ["90", "Last 90 days"], ["365", "Last 12 months"], ["all", "All time"]];
+
+  /* The Performance pane as a model. kind: "loading", "error" or "report" (rows empty: "Nothing to report yet"). */
+  function performanceView(m) {
+    if (m.status === "loading" && !m.data) return { kind: "loading", text: "Loading results…" };
+    if (m.status === "error") return { kind: "error", message: String(m.error || "Something went wrong."), retry: "reload-performance" };
     const d = m.data;
-    if (!d) return loading("Loading results…");
-    const t = d.tiles;
-    const windows = [["30", "Last 30 days"], ["90", "Last 90 days"], ["365", "Last 12 months"], ["all", "All time"]];
-    const picker = `<label class="gs-inline">Show <select class="gs-select gs-select--sm" data-field="performance-days" aria-label="Time window">${windows
-      .map(([v, l]) => `<option value="${v}"${v === d.window ? " selected" : ""}>${l}</option>`)
-      .join("")}</select></label>`;
-    if (!d.campaigns.length) {
-      return `<div class="gs-toolbar">${picker}</div>` + empty("Nothing to report yet", "Results appear once you have a campaign and record messages as sent. Replies, meetings and Pipeline tenders build the picture from there.");
+    if (!d) return { kind: "loading", text: "Loading results…" };
+    const t = d.tiles || {};
+    const str = (v) => String(v == null ? "" : v);
+    return {
+      kind: "report", window: str(d.window),
+      stats: d.campaigns.length ? [
+        { label: "Campaigns run", value: str(t.campaigns_run), hint: plural(t.sent, "message") + " recorded as sent" },
+        { label: "Buyers reached", value: str(t.buyers_reached), hint: "" },
+        { label: "Reply rate", value: t.reply_rate == null ? "–" : Math.round(t.reply_rate * 100) + "%", hint: t.sent ? `${t.replied} of ${t.sent} replied` : "No messages sent yet" },
+        { label: "Pipeline value influenced", value: t.pipeline_value == null ? "–" : str(fmtMoneyShort(t.pipeline_value)),
+          hint: `${plural(t.tenders_tracked, "tender")} tracked${t.tenders_tracked ? `, ${t.tenders_with_value} with a value` : ""}` },
+      ] : [],
+      funnel: funnelModel(d.funnel),
+      rows: d.campaigns.map((c) => ({
+        id: str(c.id), name: str(c.name), sent: str(c.sent), replied: str(c.replied), meetings: str(c.meetings),
+        tag: c.tenders ? { text: plural(c.tenders, "tender"), tone: "good" } : { text: c.sent ? "None yet" : "Not sent", tone: "muted" },
+      })),
+      notes: d.notes ? Object.keys(d.notes).map((k) => str(d.notes[k])) : null,
+    };
+  }
+
+  function performancePaneHtml(v) {
+    if (v.kind === "loading") return loading(v.text);
+    if (v.kind === "error") return errorHtml(v);
+    const picker = `<div class="gs-toolbar"><label class="gs-inline">Show <select class="gs-select gs-select--sm" data-field="performance-days" aria-label="Time window">${PERF_WINDOWS
+      .map(([val, l]) => `<option value="${val}"${val === v.window ? " selected" : ""}>${l}</option>`)
+      .join("")}</select></label></div>`;
+    if (!v.rows.length) {
+      return picker + emptyHtml({ title: "Nothing to report yet", text: "Results appear once you have a campaign and record messages as sent. Replies, meetings and Pipeline tenders build the picture from there." });
     }
     return (
-      `<div class="gs-toolbar">${picker}</div>` +
-      `<div class="gs-stats">${stat("Campaigns run", esc(t.campaigns_run), plural(t.sent, "message") + " recorded as sent")}` +
-      stat("Buyers reached", esc(t.buyers_reached)) +
-      stat("Reply rate", t.reply_rate == null ? "–" : esc(Math.round(t.reply_rate * 100)) + "%", t.sent ? `${t.replied} of ${t.sent} replied` : "No messages sent yet") +
-      stat("Pipeline value influenced", t.pipeline_value == null ? "–" : esc(fmtMoneyShort(t.pipeline_value)),
-        `${plural(t.tenders_tracked, "tender")} tracked${t.tenders_tracked ? `, ${t.tenders_with_value} with a value` : ""}`) +
-      "</div>" +
-      `<div class="gs-card"><div class="gs-card__title">Response funnel</div>${funnelBars(d.funnel)}</div>` +
+      picker +
+      `<div class="gs-stats">${v.stats.map((s) => stat(s.label, esc(s.value), s.hint)).join("")}</div>` +
+      `<div class="gs-card"><div class="gs-card__title">Response funnel</div>${funnelHtml(v.funnel)}</div>` +
       `<div class="gs-card"><div class="gs-card__title">Campaign → Pipeline outcomes</div><div class="gs-tablewrap"><table class="gs-table"><thead><tr><th>Campaign</th><th class="gs-num">Sent</th><th class="gs-num">Replied</th><th class="gs-num">Meetings</th><th>Tracked in Pipeline</th></tr></thead><tbody>` +
-      d.campaigns
-        .map(
-          (c) =>
-            `<tr><td><button type="button" class="gs-link gs-link--strong" data-action="open-campaign" data-id="${esc(c.id)}">${esc(c.name)}</button></td>` +
-            `<td class="gs-num">${esc(c.sent)}</td><td class="gs-num">${esc(c.replied)}</td><td class="gs-num">${esc(c.meetings)}</td>` +
-            `<td>${c.tenders ? badge(esc(plural(c.tenders, "tender")), "good") : c.sent ? badge("None yet", "muted") : badge("Not sent", "muted")}</td></tr>`
-        )
-        .join("") +
+      v.rows.map((c) =>
+        `<tr><td><button type="button" class="gs-link gs-link--strong" data-action="open-campaign" data-id="${esc(c.id)}">${esc(c.name)}</button></td>` +
+        `<td class="gs-num">${esc(c.sent)}</td><td class="gs-num">${esc(c.replied)}</td><td class="gs-num">${esc(c.meetings)}</td>` +
+        `<td>${badge(esc(c.tag.text), c.tag.tone)}</td></tr>`).join("") +
       "</tbody></table></div></div>" +
-      (d.notes ? `<details class="gs-notes"><summary>How these figures are worked out</summary><ul>${Object.keys(d.notes).map((k) => `<li>${esc(d.notes[k])}</li>`).join("")}</ul></details>` : "")
+      (v.notes ? `<details class="gs-notes"><summary>How these figures are worked out</summary><ul>${v.notes.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>` : "")
     );
+  }
+
+  function performancePane(m) {
+    return performancePaneHtml(performanceView(m));
   }
 
   // Shown when the browser will not let the page copy: the text is there to select by hand.
@@ -1163,6 +1292,8 @@
     badge, note, empty, loading, errorBox,
     outreachPanel, outreachConnectBox, openConnections, outreachMailboxLine, senderPicker, senderChoice, ownAccount, ownAccounts, isOwnChoice, accountForChoice, outreachSeenNote, outreachDraftRow, outreachResult,
     suppressionsBlock, fitParts, funnelBars, countsLine, TYPES, TARGET_STATUS, CAMPAIGN_STATUS,
+    // models and the views that draw them (frontend/src/screens/Growth.tsx draws the same markup from the same models)
+    signalsView, signalsPaneHtml, selectionModel, selectionHtml, campaignsView, campaignsPaneHtml, performanceView, performancePaneHtml, connView, connHtml,
   };
   root.GrowthView = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

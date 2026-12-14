@@ -178,6 +178,15 @@
   }
 
   // ── rendering ─────────────────────────────────────────────────────────────────────────────────
+  // Draws a pane's model through React (frontend/src/screens/Growth.tsx) once it has loaded, else as the same HTML.
+  // True if React drew it.
+  function paint(name, el, model, html) {
+    if (!el) return false;
+    if (window.TFDraw && window.TFDraw(name, el, model)) return true;
+    el.innerHTML = html(model);
+    return false;
+  }
+
   function signalsModel() {
     const s = state.signals;
     return {
@@ -189,7 +198,7 @@
 
   function renderSignals() {
     keepFocus(() => {
-      byId(PANES.signals).innerHTML = V.signalsPane(signalsModel());
+      paint("gsSignals", byId(PANES.signals), V.signalsView(signalsModel()), V.signalsPaneHtml);
     });
     updateTabCounts();
   }
@@ -197,10 +206,10 @@
   function renderCampaigns() {
     const c = state.campaigns;
     keepFocus(() => {
-      byId(PANES.campaigns).innerHTML = V.campaignsPane({
+      paint("gsCampaigns", byId(PANES.campaigns), V.campaignsView({
         status: c.status, error: c.error, list: c.list, suppressions: c.suppressions, suppressionsOpen: c.suppressionsOpen,
         duplicateDrafts: c.duplicateDrafts,
-      });
+      }), V.campaignsPaneHtml);
     });
     updateTabCounts();
   }
@@ -230,7 +239,7 @@
   // The connection chips to the right of the tabs (Email, Calls, Social: connected or not)
   function renderConn() {
     const el = byId("gsConnStatus");
-    if (el) el.innerHTML = V.connectionChips(state.conn);
+    paint("gsConn", el, V.connView(state.conn), V.connHtml);
   }
 
   async function loadConn() {
@@ -250,7 +259,7 @@
   function renderPerformance() {
     const p = state.performance;
     keepFocus(() => {
-      byId(PANES.performance).innerHTML = V.performancePane({ status: p.status, error: p.error, data: p.data });
+      paint("gsPerformance", byId(PANES.performance), V.performanceView({ status: p.status, error: p.error, data: p.data }), V.performancePaneHtml);
     });
   }
 
@@ -449,6 +458,8 @@
   }
 
   function updateSelectionUi() {
+    // React redraws the whole pane from the model: only the ticked card and the bar change, and focus stays on the box
+    if (window.TFDraw && byId(PANES.signals) && window.TFDraw("gsSignals", byId(PANES.signals), V.signalsView(signalsModel()))) return;
     const bar = byId("gsSelBar");
     if (bar) bar.innerHTML = V.selectionBar({ selected: state.signals.selected, campaigns: state.campaigns.list });
     document.querySelectorAll("#gsPaneSignals .gs-signal").forEach((card) => card.classList.toggle("is-selected", state.signals.selected.indexOf(card.dataset.key) >= 0));
@@ -1306,7 +1317,7 @@
   async function start() {
     if (state.ready || state.starting) return;
     state.starting = true;
-    byId(PANES.signals).innerHTML = '<div class="gs-loading" role="status">Opening Growth Studio…</div>';
+    paint("gsSignals", byId(PANES.signals), { kind: "loading", text: "Opening Growth Studio…" }, V.signalsPaneHtml);
     try {
       const [options, ctx] = await Promise.all([api("GET", "/api/growth/options"), api("GET", "/api/growth/context")]);
       state.options = options;
@@ -1329,8 +1340,7 @@
       if (V.hasCategory(state.filters) && !ctx.filters) saveTargeting();
     } catch (err) {
       if (window.console) console.error("Growth Studio start failed", err);
-      byId(PANES.signals).innerHTML = V.signalsPane({ filters: { preset: "x" }, status: "error", error: err.message || "Could not open Growth Studio.", data: null, selected: [], expanded: [] });
-      byId(PANES.signals).querySelector('[data-action="reload-signals"]')?.setAttribute("data-action", "retry-start");
+      paint("gsSignals", byId(PANES.signals), { kind: "error", message: err.message || "Could not open Growth Studio.", retry: "retry-start" }, V.signalsPaneHtml);
     } finally {
       state.starting = false;
     }
@@ -1356,6 +1366,15 @@
 
   window.openGrowthStudio = openGrowthStudio;
   window.closeGrowthStudio = closeGrowthStudio;
+
+  // React's file arrived after the panes were drawn as HTML: draw them again through it (not the builder, which is still HTML)
+  window.addEventListener("tf:react-screens", () => {
+    if (!state.ready) return;
+    renderSignals();
+    renderCampaigns();
+    renderPerformance();
+    if (state.conn.status !== "idle") renderConn();
+  });
 
   function bind() {
     const host = byId("growthStudioModal");
