@@ -23,13 +23,18 @@
   function has(kind, key) { var k = keyFor(kind, key); return items.some(function (i) { return i.kind === kind && i.entity_key === k; }); }
   function sourceLabel(src) { return SOURCES[src] || "Other"; }
 
-  function buttonHtml(kind, key, name, from, opts) {
-    var on = has(kind, key);
+  // A button as a plain model ({kind, key, name, from, on}), so a React screen and the HTML below draw the same thing.
+  function buttonModel(kind, key, name, from) {
+    return { kind: String(kind), key: keyFor(kind, key), name: String(name == null ? "" : name), from: String(from), on: has(kind, key) };
+  }
+  function modelHtml(w, opts) {
+    var on = !!w.on;
     var label = (opts && opts.label) || "";
-    return '<button type="button" class="tf-watch' + (on ? " is-on" : "") + '" data-watch="1" data-kind="' + esc(kind) + '" data-key="' + esc(keyFor(kind, key)) +
-      '" data-name="' + esc(name) + '" data-from="' + esc(from) + '" aria-pressed="' + (on ? "true" : "false") + '" title="' + (on ? "On your watchlist. Click to remove" : "Add to your watchlist") + '">' +
+    return '<button type="button" class="tf-watch' + (on ? " is-on" : "") + '" data-watch="1" data-kind="' + esc(w.kind) + '" data-key="' + esc(w.key) +
+      '" data-name="' + esc(w.name) + '" data-from="' + esc(w.from) + '" aria-pressed="' + (on ? "true" : "false") + '" title="' + (on ? "On your watchlist. Click to remove" : "Add to your watchlist") + '">' +
       '<span class="tf-watch__star" aria-hidden="true">' + (on ? "★" : "☆") + "</span>" + (label ? '<span class="tf-watch__label">' + esc(on ? "Watching" : "Watch") + "</span>" : "") + "</button>";
   }
+  function buttonHtml(kind, key, name, from, opts) { return modelHtml(buttonModel(kind, key, name, from), opts); }
 
   function sync(scope) {
     var nodes = (scope || document).querySelectorAll("button[data-watch]");
@@ -89,7 +94,7 @@
     document.addEventListener("DOMContentLoaded", load);
   }
 
-  root.TFWatch = { buttonHtml: buttonHtml, has: has, load: load, add: add, remove: remove, toggle: toggle, sync: sync, sourceLabel: sourceLabel, keyFor: keyFor,
+  root.TFWatch = { buttonHtml: buttonHtml, buttonModel: buttonModel, modelHtml: modelHtml, has: has, load: load, add: add, remove: remove, toggle: toggle, sync: sync, sourceLabel: sourceLabel, keyFor: keyFor,
     items: function () { return items.slice(); }, onChange: function (fn) { listeners.push(fn); }, _setItems: function (x) { items = x; loaded = true; } };
   if (typeof module !== "undefined" && module.exports) module.exports = root.TFWatch;
 })(typeof window !== "undefined" ? window : globalThis);

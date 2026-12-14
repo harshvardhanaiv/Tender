@@ -9,6 +9,7 @@ import { Connections } from "./Connections";
 import { CreditHistory } from "./CreditHistory";
 import { DocChips, UserDocs } from "./Documents";
 import { HistoryList, RecentViews } from "./History";
+import { BuyerFeed, BuyerRadar, SupplierList } from "./Intelligence";
 import { KeyPeople } from "./KeyPeople";
 import { MessageCenter } from "./MessageCenter";
 import { PipelineBoard } from "./PipelineBoard";
@@ -71,6 +72,9 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   teamRoles: (p) => <TeamRoles key={++fresh} {...p} />,
   teamRoleMembers: (p) => <TeamRoleMembers key={++fresh} {...p} />,
   teamActivity: (p) => <TeamActivity key={++fresh} {...p} />,
+  supplierList: (p) => <SupplierList key={++fresh} {...p} />,
+  buyerFeed: (p) => <BuyerFeed key={++fresh} {...p} />,
+  buyerRadar: (p) => <BuyerRadar key={++fresh} {...p} />,
 };
 
 /** Draw a screen from DRAW into el, at once; false if there is no such screen (the caller draws its own HTML) */

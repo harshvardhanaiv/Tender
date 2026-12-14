@@ -113,6 +113,7 @@ company move to React, the store becomes the owner and the event goes the other 
 | Answer Bank add/edit form: the attached documents under the upload zone, Phase 3 step 10 | `src/screens/AnswerBank.tsx` (`AnswerBankFileBadges`) | `abFileBadgesHtml()` in `js/app/39-answer-bank.js`; `abRenderFileBadges()` wires each ✕ by its place in the list. The rest of the form is fixed HTML in `index.html`; its three drop-down lists (category, company, question template) stay plain `<option>` lists filled by the old code, because other code sets and reads their values directly |
 | Company profile form: the company search results under the company name (step 1), Phase 3 step 11 | `src/screens/CompanyProfiles.tsx` (`CompanyLookupResults`) | `cpChResultsHtml()` in `js/app/35-company-profile-modal.js`; each result is wired by its place in the list (reading the company back from `data-comp` broke on names with an apostrophe). The rest of the 4 steps is fixed HTML in the page. The form's old documents step (`cpDocsList`, `cpUploadZone`) left the page long ago; its leftover code in `36-profile-documents.js` was removed, and documents live on the Documents page |
 | Pipeline board (alerts banner, tenders with no company, stats, deadlines / high-fit lists, stage columns and cards), Phase 3 step 6 | `src/screens/PipelineBoard.tsx` | `pipelineBoardHtml(m)` in `js/app/19-pipeline-dashboard.js`. `pipelineBoardModel()` reads the state (filters, pipeline, watchlist, deep alerts) into one plain model that both draw; the helpers it uses are split the same way (`deepAlertsBannerModel/View`, `deepAlertStripModel/View`, `deepProgressModel/View`, `pipelineNoCompanyModel/View`, `pipelineCompanySelectModel/View`). Drag and drop and the buttons are still wired by the old code after each draw. Saved grants keep their own board (`grants-board.js`) |
+| Buyer and Supplier intelligence lists: the supplier results table, the buyer opportunity feed cards (match score card, "why it fits"), the renewals table (Opportunity Radar), Phase 3 step 13 | `src/screens/Intelligence.tsx` | `supplierListHtml()` / `buyerFeedHtml()` / `buyerRadarHtml()` in `js/app/41-profile-page.js`, each drawing the plain model of `supplierListModel()` / `buyerFeedModel()` / `buyerRadarModel()`. Clicks are delegated on the lists: a buyer name travels in `data-buyer-open` (no inline `onclick`, so names with an apostrophe open), a supplier row by `data-supplier-id`. The watch star is `WatchButton`, drawn from `TFWatch.buttonModel()` exactly as `TFWatch.modelHtml()` in `web/watchlist.js`. Still old: the loading and error states, the supplier pagination, the map views and the buyer / supplier profile drawers |
 
 To move the next screen: write it under `src/screens/`, add it to `DRAW` in `src/screens/mount.tsx`, and in the old
 code replace `el.innerHTML = xHtml(st)` with `if (!window.TFDraw || !window.TFDraw("name", el, st)) el.innerHTML = xHtml(st);`
@@ -122,6 +123,9 @@ If the old code changes the drawn element itself (a row it adds, a button it dis
 (a MutationObserver) and React starts again on a clean element, as `innerHTML` did. Text that mixes words and values
 is written as one string, so the browser lays it out exactly as before (split text nodes move glyphs by a sub-pixel). Remove the fallback
 once the screen has run in production for a while.
+
+`css("a:b; c:d")` in `src/format.ts` turns an old template's inline style into a React style object word for word, so
+screens with many inline styles (the intelligence pages, Planning, Funding) can keep them unchanged.
 
 React screens show only in the built app (`FRONTEND_DIST=1`); `python server.py` without it serves the old versions.
 
@@ -140,7 +144,7 @@ CSS classes of the version it replaces, so the page's CSS, translations (`data-i
 4. History: **done**
 5. Answer Bank (list, tabs and the form's attached documents: **done**; the rest of the form is fixed HTML), Documents (chips and list: **done**)
 6. Pipeline, Team, Messages: **done**, Team roles / Members / Activity tabs too (their small dialogs and Integrations still old)
-7. Buyer / Supplier intelligence, Planning leads, Funding, Growth Studio
+7. Buyer / Supplier intelligence (results lists: **done**; pagination and profile drawers next), Planning leads, Funding, Growth Studio
 8. Tender search
 9. The tender workspace (Summary, Clarifications, Bid response, Deep analysis), last
 

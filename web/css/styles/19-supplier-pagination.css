@@ -284,3 +284,6 @@
 }
 
 /* ─────────────────────────────────────────────────────────────────────────── */
+
+/* Buyer intelligence renewals table: the row under the pointer is shaded (was an inline onmouseover) */
+#radarTableBody tr.radar-row:hover { background: var(--surface-2, #f8fafc); }

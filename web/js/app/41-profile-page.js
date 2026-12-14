@@ -1018,6 +1018,69 @@ async function fetchAndRenderSuppliersList(query = "", options = {}) {
   }
 }
 
+// A watchlist button as a plain model (null when watchlist.js is not on the page), and its HTML.
+function watchModel(kind, key, name, from) { return window.TFWatch && window.TFWatch.buttonModel ? window.TFWatch.buttonModel(kind, key, name, from) : null; }
+function watchBtnHtml(w) { return w ? window.TFWatch.modelHtml(w, { label: true }) : ""; }
+
+// The supplier list as a plain model: one row per supplier (a table), or the empty state. React (src/screens/Intelligence.tsx)
+// and supplierListHtml() draw it the same way.
+function supplierListModel(suppliers, query, selectedId) {
+  if (!suppliers.length) return { empty: true, q: String(query || "") };
+  const wonOf = (s) => Number(s.direct_awards !== undefined ? s.direct_awards : s.total_awards) || 0;
+  // The bar shows the supplier's contracts won against the busiest supplier on this page (Re-test 8 redesign).
+  const maxWon = Math.max(1, ...suppliers.map(wonOf));
+  return { rows: suppliers.map((s) => {
+    const won = wonOf(s);
+    const hasReg = s.company_number && s.company_number !== "Not available" && !String(s.company_number).startsWith("NO_REG_");
+    return {
+      id: String(s.id ?? ""), active: s.id === selectedId, name: String(s.name ?? ""), display: displayName(s.name),
+      reg: hasReg ? "#" + s.company_number : "Reg: not available", region: String(s.region || "UK"),
+      size: s.sme_status === "SME" ? "sme" : (s.sme_status === "Non-SME Enterprise" || s.sme_status === "Non-SME") ? "large" : "",
+      vcse: s.vcse_status === "VCSE", won, pct: Math.max(3, Math.round(won / maxWon * 100)), value: formatCurrencyVal(s.total_value),
+      fw: s.framework_appointments_count > 0 ? String(s.framework_appointments_count) : "–",
+      watch: watchModel("supplier", s.id, s.name, "supplier_intelligence"),
+    };
+  }) };
+}
+
+function supplierListHtml(m) {
+  if (m.empty) {
+    const qEsc = esc(m.q);
+    return `
+      <div style="padding: 24px 16px; text-align: center; color: var(--muted, #64748b); font-size: 12px; line-height: 1.5;">
+        <div style="font-size: 28px; margin-bottom: 8px;">🔍</div>
+        <div style="font-weight: 700; font-size: 13px; color: var(--text, #0f172a); margin-bottom: 4px;">No matching suppliers found</div>
+        <div>${qEsc ? `Nothing matches "${qEsc}"` : "No suppliers match the filters you set"} in the tracked database.</div>
+        <div style="font-size: 11px; margin-top: 10px; color: var(--muted, #64748b); background: var(--surface-2, #f1f5f9); padding: 10px; border-radius: 6px; border: 1px solid var(--border, #cbd5e1); text-align: left;">
+          💡 <strong>Growing Database:</strong> This is a <strong>tracked subset</strong> of suppliers with public awards. Try broader search terms or click <strong>Sync More Awards</strong> to expand coverage.
+        </div>
+      </div>`;
+  }
+  const head = `<div class="sp-head" role="row"><span>Supplier</span><span>Region</span><span>Size</span><span>Contracts won</span><span class="sp-val">Total value</span><span class="sp-fw">Frameworks</span><span class="sp-track">Watch</span></div>`;
+  return head + m.rows.map((r) => {
+    const sizeBadge = r.size === "sme" ? '<span class="sp-badge sp-badge--sme" title="Small or medium enterprise">SME</span>'
+      : r.size === "large" ? '<span class="sp-badge" title="Large corporation">Large corp</span>' : '<span class="sp-faint">–</span>';
+    const vcseBadge = r.vcse ? '<span class="sp-badge sp-badge--vcse" title="Voluntary, community or social enterprise">VCSE</span>' : "";
+    return `
+      <div class="supplier-item-card sp-row ${r.active ? "active" : ""}" role="row" data-supplier-id="${esc(r.id)}">
+        <div class="sp-name"><b title="${esc(r.name)}">${esc(r.display)}</b><small>${esc(r.reg)}</small></div>
+        <div class="sp-region">${esc(r.region)}</div>
+        <div class="sp-size">${sizeBadge}${vcseBadge}</div>
+        <div class="sp-won" title="Wins of direct contracts. A notice shared by several suppliers is counted once."><b>${r.won}</b><i class="sp-bar"><i style="width:${r.pct}%"></i></i></div>
+        <div class="sp-val" title="Published value of direct contracts; framework ceilings are shown separately.">${esc(r.value)}</div>
+        <div class="sp-fw" title="Frameworks the supplier is appointed to">${esc(r.fw)}</div>
+        <div class="sp-track">${watchBtnHtml(r.watch)}</div>
+      </div>
+    `;
+  }).join("");
+}
+
+let _supplierListModel = null;
+function drawSupplierList(container, m) {
+  _supplierListModel = m;
+  if (!window.TFDraw || !window.TFDraw("supplierList", container, m)) container.innerHTML = supplierListHtml(m);
+}
+
 function renderSupplierListData(data, query) {
   const container = $("supplierListContainer");
   if (!container) return;
@@ -1067,46 +1130,14 @@ function renderSupplierListData(data, query) {
         </div>`;
     }
     
-    container.innerHTML = `
-      <div style="padding: 24px 16px; text-align: center; color: var(--muted, #64748b); font-size: 12px; line-height: 1.5;">
-        <div style="font-size: 28px; margin-bottom: 8px;">🔍</div>
-        <div style="font-weight: 700; font-size: 13px; color: var(--text, #0f172a); margin-bottom: 4px;">No matching suppliers found</div>
-        <div>${qEsc ? `Nothing matches "${qEsc}"` : "No suppliers match the filters you set"} in the tracked database.</div>
-        <div style="font-size: 11px; margin-top: 10px; color: var(--muted, #64748b); background: var(--surface-2, #f1f5f9); padding: 10px; border-radius: 6px; border: 1px solid var(--border, #cbd5e1); text-align: left;">
-          💡 <strong>Growing Database:</strong> This is a <strong>tracked subset</strong> of suppliers with public awards. Try broader search terms or click <strong>Sync More Awards</strong> to expand coverage.
-        </div>
-      </div>`;
-    
+    drawSupplierList(container, supplierListModel([], query, null));
+
     // Hide pagination when no results
     renderSupplierPagination();
     return;
   }
 
-  // A table: one row per supplier, the bar showing its contracts won against the busiest supplier on this page (Re-test 8 redesign).
-  const maxWon = Math.max(1, ...suppliers.map((s) => Number(s.direct_awards !== undefined ? s.direct_awards : s.total_awards) || 0));
-  const head = `<div class="sp-head" role="row"><span>Supplier</span><span>Region</span><span>Size</span><span>Contracts won</span><span class="sp-val">Total value</span><span class="sp-fw">Frameworks</span><span class="sp-track">Watch</span></div>`;
-  container.innerHTML = head + suppliers.map(s => {
-    const isActive = s.id === _selectedSupplierId ? "active" : "";
-    const isSme = s.sme_status === "SME";
-    const isLarge = s.sme_status === "Non-SME Enterprise" || s.sme_status === "Non-SME";
-    const sizeBadge = isSme ? '<span class="sp-badge sp-badge--sme" title="Small or medium enterprise">SME</span>'
-      : isLarge ? '<span class="sp-badge" title="Large corporation">Large corp</span>' : '<span class="sp-faint">–</span>';
-    const vcseBadge = s.vcse_status === "VCSE" ? '<span class="sp-badge sp-badge--vcse" title="Voluntary, community or social enterprise">VCSE</span>' : "";
-    const won = Number(s.direct_awards !== undefined ? s.direct_awards : s.total_awards) || 0;
-    const reg = (s.company_number && s.company_number !== "Not available" && !String(s.company_number).startsWith("NO_REG_")) ? "#" + esc(s.company_number) : "Reg: not available";
-    const watch = window.TFWatch ? window.TFWatch.buttonHtml("supplier", s.id, s.name, "supplier_intelligence", { label: true }) : "";
-    return `
-      <div class="supplier-item-card sp-row ${isActive}" role="row" data-supplier-id="${s.id}" onclick="if (event.target.closest('[data-watch]')) return; window.loadSupplierDetail && window.loadSupplierDetail(${s.id})">
-        <div class="sp-name"><b title="${esc(s.name)}">${esc(displayName(s.name))}</b><small>${reg}</small></div>
-        <div class="sp-region">${esc(s.region || "UK")}</div>
-        <div class="sp-size">${sizeBadge}${vcseBadge}</div>
-        <div class="sp-won" title="Wins of direct contracts. A notice shared by several suppliers is counted once."><b>${won}</b><i class="sp-bar"><i style="width:${Math.max(3, Math.round(won / maxWon * 100))}%"></i></i></div>
-        <div class="sp-val" title="Published value of direct contracts; framework ceilings are shown separately.">${formatCurrencyVal(s.total_value)}</div>
-        <div class="sp-fw" title="Frameworks the supplier is appointed to">${s.framework_appointments_count > 0 ? s.framework_appointments_count : "–"}</div>
-        <div class="sp-track">${watch}</div>
-      </div>
-    `;
-  }).join("");
+  drawSupplierList(container, supplierListModel(suppliers, query, _selectedSupplierId));
 
   // Render pagination controls
   renderSupplierPagination();
@@ -4280,59 +4311,78 @@ function renderOpportunityFeed(data) {
   if (_activeBuyerTab === "map") renderBuyerMap(cards);
 
   if (!cardsList) return;
-  if (cards.length === 0) {
-    const searchTerm = (_buyerFilterState.search || "").trim();
-    const emptySubtext = searchTerm
-      ? `No buyers found matching '<strong>${escapeHtml(searchTerm)}</strong>' — try a different buyer name, CPV code, or clear your search.`
-      : `No matching buyers found. Try widening the filters above or choose All Recommendations.`;
+  _lastBuyerFeedData = data;
+  const m = buyerFeedModel(data, _buyerFilterState.search);
+  if (!window.TFDraw || !window.TFDraw("buyerFeed", cardsList, m)) cardsList.innerHTML = buyerFeedHtml(m);
+}
 
-    const suggestion = data.did_you_mean && data.did_you_mean.name
-      ? `<div style="margin-top:10px;font-size:12px;">Did you mean <a href="#" data-buyer-suggest="${escapeHtml(data.did_you_mean.name)}">${escapeHtml(data.did_you_mean.name)}</a>?</div>` : "";
-    cardsList.innerHTML = `
+let _lastBuyerFeedData = null, _lastBuyerRadarData = null;
+
+// The React screens arrive after the first draw: draw the Buyer and Supplier intelligence lists again with them if open.
+window.addEventListener("tf:react-screens", () => {
+  const sup = $("supplierListContainer");
+  if (_supplierListModel && sup?.offsetParent) drawSupplierList(sup, _supplierListModel);
+  if (_lastBuyerFeedData && $("feedCardsList")?.offsetParent) renderOpportunityFeed(_lastBuyerFeedData);
+  if (_lastBuyerRadarData && $("radarTableBody")?.offsetParent) renderOpportunityRadar(_lastBuyerRadarData);
+});
+
+// What a buyer's tag means and its colours.
+function buyerTagModel(t) {
+  t = String(t ?? "");
+  if (t.includes("Renewal")) return { text: t, bg: "rgba(217,119,6,0.1)", color: "#d97706", title: "Contract expiring within 180 days — prime target for proactive early engagement before recompete tenders are published" };
+  if (t.includes("Open")) return { text: t, bg: "rgba(16,185,129,0.1)", color: "#10b981", title: "Low repeat-supplier rate (<35%) across awards — buyer actively awards contracts to new and challenger suppliers" };
+  if (t.includes("Near")) return { text: t, bg: "rgba(13,148,136,0.1)", color: "#0d9488", title: "Located close to your company operational territory" };
+  return { text: t, bg: "rgba(37,99,235,0.08)", color: "var(--primary,#2563eb)", title: t.includes("Similar") ? "Procures in CPV sectors and trade codes matching your company profile and pipeline wins" : "" };
+}
+
+// The opportunity feed as a plain model: the buyer cards, or the empty state. React (src/screens/Intelligence.tsx) and
+// buyerFeedHtml() draw it the same way.
+function buyerFeedModel(data, search) {
+  const cards = data.cards || [];
+  if (!cards.length) {
+    return { empty: true, search: String(search || "").trim(), suggest: data.did_you_mean && data.did_you_mean.name ? String(data.did_you_mean.name) : "" };
+  }
+  return { cards: cards.map((c) => ({
+    name: String(c.authority_name ?? ""), display: displayName(c.authority_name), type: String(c.buyer_type ?? ""),
+    watch: watchModel("buyer", c.authority_name, c.authority_name, "buyer_intelligence"),
+    tags: (c.category_tags || []).map(buyerTagModel),
+    dist: c.distance_km != null && c.distance_km < 9999 ? { approx: !!c.distance_approximate, miles: kmToMiles(c.distance_km) } : null,
+    matchColor: c.match_score >= 80 ? "#10b981" : (c.match_score >= 65 ? "#2563eb" : "#d97706"),
+    fit: { match_score: c.match_score, fit_factors: c.fit_factors || [], engagement: c.engagement || null, why_seeing_this: c.why_seeing_this || "" },
+    spend: fmtBuyerMoney(c.total_spend || 0), contracts: c.total_contracts || 0, repeat: String(c.repeat_supplier_display ?? ""),
+    renewal: c.next_renewal_date !== "None scheduled" ? String(ukDay(c.next_renewal_date)) : "None scheduled",
+    vendors: (c.top_suppliers || []).map((v) => String(v)),
+  })) };
+}
+
+function buyerFeedHtml(m) {
+  if (m.empty) {
+    const emptySubtext = m.search
+      ? `No buyers found matching '<strong>${escapeHtml(m.search)}</strong>' — try a different buyer name, CPV code, or clear your search.`
+      : `No matching buyers found. Try widening the filters above or choose All Recommendations.`;
+    const suggestion = m.suggest
+      ? `<div style="margin-top:10px;font-size:12px;">Did you mean <a href="#" data-buyer-suggest="${escapeHtml(m.suggest)}">${escapeHtml(m.suggest)}</a>?</div>` : "";
+    return `
       <div style="padding:32px 20px; text-align:center; background:var(--surface-2,#f8fafc); border-radius:8px; border:1px solid var(--border,#e2e8f0);">
         <i class="ti ti-search-off" style="font-size:32px; color:var(--muted,#94a3b8); margin-bottom:8px; display:inline-block;"></i>
         <div style="font-weight:700; color:var(--text,#0f172a); margin-bottom:6px; font-size:14px;">No matching buyers</div>
         <div style="font-size:12px; color:var(--muted,#64748b); max-width:460px; margin:0 auto; line-height:1.5;">${emptySubtext}</div>${suggestion}
       </div>
     `;
-    return;
   }
-
-  const fmtMoney = fmtBuyerMoney;
-
-  cardsList.innerHTML = cards.map(c => {
-    const tagsHtml = (c.category_tags || []).map(t => {
-      let bg = "rgba(37,99,235,0.08)", color = "var(--primary,#2563eb)";
-      let tagTitle = "";
-      if (t.includes("Renewal")) {
-        bg = "rgba(217,119,6,0.1)"; color = "#d97706";
-        tagTitle = "Contract expiring within 180 days — prime target for proactive early engagement before recompete tenders are published";
-      } else if (t.includes("Open")) {
-        bg = "rgba(16,185,129,0.1)"; color = "#10b981";
-        tagTitle = "Low repeat-supplier rate (<35%) across awards — buyer actively awards contracts to new and challenger suppliers";
-      } else if (t.includes("Near")) {
-        bg = "rgba(13,148,136,0.1)"; color = "#0d9488";
-        tagTitle = "Located close to your company operational territory";
-      } else if (t.includes("Similar")) {
-        tagTitle = "Procures in CPV sectors and trade codes matching your company profile and pipeline wins";
-      }
-      return `<span title="${escapeHtml(tagTitle)}" style="background:${bg}; color:${color}; font-size:10px; font-weight:700; padding:2px 7px; border-radius:10px; cursor:help;">${escapeHtml(t)}</span>`;
-    }).join(" ");
-
-    const distPillHtml = (c.distance_km !== null && c.distance_km !== undefined && c.distance_km < 9999)
-      ? `<span style="background:rgba(37,99,235,0.08); color:var(--primary,#2563eb); font-size:10px; font-weight:700; padding:2px 7px; border-radius:10px; display:inline-flex; align-items:center; gap:2px; cursor:help;" title="${c.distance_approximate ? "Estimated travel distance from your location to this authority" : "Calculated from the authority recorded address"}"><i class="ti ti-map-pin" style="font-size:10px;"></i>${c.distance_approximate ? "~" : ""}${kmToMiles(c.distance_km)} mi away${c.distance_approximate ? " (approx.)" : ""}</span>`
+  return m.cards.map((c) => {
+    const tagsHtml = c.tags.map((t) => `<span title="${escapeHtml(t.title)}" style="background:${t.bg}; color:${t.color}; font-size:10px; font-weight:700; padding:2px 7px; border-radius:10px; cursor:help;">${escapeHtml(t.text)}</span>`).join(" ");
+    const distPillHtml = c.dist
+      ? `<span style="background:rgba(37,99,235,0.08); color:var(--primary,#2563eb); font-size:10px; font-weight:700; padding:2px 7px; border-radius:10px; display:inline-flex; align-items:center; gap:2px; cursor:help;" title="${c.dist.approx ? "Estimated travel distance from your location to this authority" : "Calculated from the authority recorded address"}"><i class="ti ti-map-pin" style="font-size:10px;"></i>${c.dist.approx ? "~" : ""}${c.dist.miles} mi away${c.dist.approx ? " (approx.)" : ""}</span>`
       : "";
-
-    const matchColor = c.match_score >= 80 ? "#10b981" : (c.match_score >= 65 ? "#2563eb" : "#d97706");
-
     return `
       <div class="feed-card" style="background:var(--surface,#fff); border:1px solid var(--border,#e2e8f0); border-radius:8px; padding:14px; transition:all 0.15s ease; box-shadow:0 1px 2px rgba(0,0,0,0.03);">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:8px;">
           <div>
             <div style="display:flex; align-items:center; gap:8px; margin-bottom:4px;">
-              <h4 style="margin:0; font-size:14px; font-weight:700; color:var(--text,#0f172a); cursor:pointer;" onclick="openBuyerProfileDrawer('${escapeHtml(c.authority_name)}')" title="Click to view comprehensive buyer spending profile and supplier analytics">${escapeHtml(displayName(c.authority_name))}</h4>
-              ${window.TFWatch ? window.TFWatch.buttonHtml("buyer", c.authority_name, c.authority_name, "buyer_intelligence", { label: true }) : ""}
-              <span style="background:var(--surface-2,#f1f5f9); color:var(--muted,#64748b); font-size:10px; font-weight:700; padding:2px 6px; border-radius:4px;" title="Public sector classification">${escapeHtml(c.buyer_type)}</span>
+              <h4 style="margin:0; font-size:14px; font-weight:700; color:var(--text,#0f172a); cursor:pointer;" data-buyer-open="${escapeHtml(c.name)}" title="Click to view comprehensive buyer spending profile and supplier analytics">${escapeHtml(c.display)}</h4>
+              ${watchBtnHtml(c.watch)}
+              <span style="background:var(--surface-2,#f1f5f9); color:var(--muted,#64748b); font-size:10px; font-weight:700; padding:2px 6px; border-radius:4px;" title="Public sector classification">${escapeHtml(c.type)}</span>
             </div>
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
               ${tagsHtml}
@@ -4340,34 +4390,34 @@ function renderOpportunityFeed(data) {
             </div>
           </div>
           <div style="text-align:right;">
-            ${buyerFitPopoverHtml(c, matchColor)}
+            ${buyerFitPopoverHtml(c.fit, c.matchColor)}
           </div>
         </div>
 
         <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:8px; background:var(--surface-2,#f8fafc); border:1px solid var(--border,#e2e8f0); border-radius:6px; padding:8px; margin-bottom:10px; font-size:11px;">
           <div title="Published value of direct (non-framework) contracts. A notice shared by several suppliers is counted once. Framework and call-off ceilings are not included." style="cursor:help;">
             <span style="color:var(--muted); font-weight:600;">Direct contract value</span>
-            <div style="font-weight:800; color:var(--text); font-size:12px; margin-top:2px;">${fmtMoney(c.total_spend || 0)}</div>
+            <div style="font-weight:800; color:var(--text); font-size:12px; margin-top:2px;">${escapeHtml(c.spend)}</div>
           </div>
           <div title="Total number of published public contract awards tracked for this buyer" style="cursor:help;">
             <span style="color:var(--muted); font-weight:600;">Tracked Awards</span>
-            <div style="font-weight:800; color:var(--text); font-size:12px; margin-top:2px;">${c.total_contracts || 0}</div>
+            <div style="font-weight:800; color:var(--text); font-size:12px; margin-top:2px;">${escapeHtml(c.contracts)}</div>
           </div>
           <div title="Proportion of contracts re-awarded to previous incumbent vendors. A lower percentage (&lt;35%) indicates strong openness to new/challenger vendors." style="cursor:help;">
             <span style="color:var(--muted); font-weight:600;">Repeat Supplier Rate</span>
-            <div style="font-weight:800; color:var(--primary); font-size:12px; margin-top:2px;">${c.repeat_supplier_display}</div>
+            <div style="font-weight:800; color:var(--primary); font-size:12px; margin-top:2px;">${escapeHtml(c.repeat)}</div>
           </div>
           <div title="Expected contract expiration date for this buyer's upcoming recompete opportunity" style="cursor:help;">
             <span style="color:var(--muted); font-weight:600;">Next Renewal</span>
-            <div style="font-weight:800; color:#d97706; font-size:12px; margin-top:2px;">${c.next_renewal_date !== "None scheduled" ? ukDay(c.next_renewal_date) : "None scheduled"}</div>
+            <div style="font-weight:800; color:#d97706; font-size:12px; margin-top:2px;">${escapeHtml(c.renewal)}</div>
           </div>
         </div>
 
-        ${buyerFitSummaryHtml(c)}
+        ${buyerFitSummaryHtml(c.fit)}
 
         <div style="display:flex; justify-content:space-between; align-items:center;">
-          <span style="font-size:10px; color:var(--muted);">Top Vendors: <strong>${(c.top_suppliers && c.top_suppliers.length > 0) ? c.top_suppliers.map(s => escapeHtml(s)).join(", ") : "Not available"}</strong></span>
-          <button type="button" class="btn btn--secondary" style="font-size:10px; padding:3px 8px;" onclick="openBuyerProfileDrawer('${escapeHtml(c.authority_name)}')">
+          <span style="font-size:10px; color:var(--muted);">Top Vendors: <strong>${c.vendors.length > 0 ? c.vendors.map((v) => escapeHtml(v)).join(", ") : "Not available"}</strong></span>
+          <button type="button" class="btn btn--secondary" style="font-size:10px; padding:3px 8px;" data-buyer-open="${escapeHtml(c.name)}">
             View Full Profile →
           </button>
         </div>
@@ -4424,54 +4474,66 @@ function renderOpportunityRadar(data) {
   if (!tbody) return;
   tbody.closest("table")?.removeAttribute("aria-busy");
 
+  _lastBuyerRadarData = data;
   const renewals = data.renewals || [];
-  if (renewals.length === 0) {
-    const searchTerm = (_buyerFilterState.search || "").trim();
-    const emptySubtext = searchTerm
-      ? `No contract renewals found matching '<strong>${escapeHtml(searchTerm)}</strong>' — try a different search term or clear filters.`
-      : `No upcoming contract renewals matching current filter parameters.`;
-    tbody.innerHTML = `<tr><td colspan="6" style="padding:28px 16px; text-align:center; color:var(--muted,#64748b); font-size:13px;">${emptySubtext}</td></tr>`;
-    return;
-  }
-
-  const fmtMoney = fmtBuyerMoney;
-
-  tbody.innerHTML = renewals.map(r => {
-    const daysColor = r.days_left <= 180 ? "#dc2626" : (r.days_left <= 365 ? "#d97706" : "var(--text)");
-    return `
-      <tr style="border-bottom:1px solid var(--border,#e2e8f0); transition:background 0.15s ease;" onmouseover="this.style.background='var(--surface-2,#f8fafc)'" onmouseout="this.style.background='transparent'">
-        <td style="padding:8px 10px; font-weight:700; color:var(--text); cursor:pointer;" onclick="openBuyerProfileDrawer('${escapeHtml(r.authority_name)}')">
-          <div>${escapeHtml(r.authority_name)}</div>
-          <span style="font-size:10px; color:var(--muted); font-weight:600;">${escapeHtml(r.buyer_type)}</span>
-          ${r.distance_km != null ? `<span style="font-size:10px; color:var(--primary,#2563eb); font-weight:600; margin-left:4px;" title="${r.distance_approximate ? "Estimated from the buyer name, not a geocoded address" : "Based on the buyer recorded location"}">• ${r.distance_approximate ? "~" : ""}${kmToMiles(r.distance_km)} mi${r.distance_approximate ? " approx." : ""}</span>` : ""}
-        </td>
-        <td style="padding:8px 10px; color:var(--text); max-width:240px;">
-          <div style="font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(r.tender_title)}">${escapeHtml(r.tender_title)}</div>
-          <span style="font-size:10px; color:var(--muted);">${escapeHtml(r.cpv_description || r.cpv_code)}</span>
-        </td>
-        <td style="padding:8px 10px; font-weight:600; color:var(--muted);">${escapeHtml(r.current_supplier)}</td>
-        <td style="padding:8px 10px; font-weight:700; color:var(--primary);">${r.value_published === false ? '<span style="color:var(--muted);font-weight:600" title="The notice states no value of its own for this contract">not published</span>' : fmtMoney(r.contract_value)}</td>
-        <td style="padding:8px 10px; font-weight:700; color:${daysColor};">
-          <div>${ukDay(r.contract_end_date)}</div>
-          <span style="font-size:10px; font-weight:600;">(${dayWords(r.days_left)})</span>
-        </td>
-        <td style="padding:8px 10px; text-align:center;">
-          <button type="button" class="btn btn--secondary" style="font-size:10px; padding:3px 7px;" onclick="openBuyerProfileDrawer('${escapeHtml(r.authority_name)}')">
-            Profile
-          </button>
-          <button type="button" class="btn btn--secondary" style="font-size:10px; padding:3px 7px; margin-top:3px;" data-radar-track="${escapeHtml(String(r.id ?? ""))}" title="Add this renewal to your Pipeline as a watched opportunity">
-            Add to Pipeline
-          </button>
-        </td>
-      </tr>
-    `;
-  }).join("");
+  const m = buyerRadarModel(renewals, _buyerFilterState.search);
+  if (!window.TFDraw || !window.TFDraw("buyerRadar", tbody, m)) tbody.innerHTML = buyerRadarHtml(m);
   tbody.querySelectorAll("[data-radar-track]").forEach((btn) => {
     const r = renewals.find((x) => String(x.id ?? "") === btn.dataset.radarTrack);
     if (!r) return;
     if (state.pipeline[`renewal:${r.id}`]) { btn.textContent = "In Pipeline"; btn.disabled = true; return; }
     btn.addEventListener("click", () => trackRadarRenewal(r, btn));
   });
+}
+
+// The renewals table as a plain model: one row per contract ending, or the empty row. React (src/screens/Intelligence.tsx)
+// and buyerRadarHtml() draw it the same way.
+function buyerRadarModel(renewals, search) {
+  if (!renewals.length) return { empty: true, search: String(search || "").trim() };
+  return { rows: renewals.map((r) => ({
+    id: String(r.id ?? ""), name: String(r.authority_name ?? ""), type: String(r.buyer_type ?? ""),
+    dist: r.distance_km != null ? { approx: !!r.distance_approximate, miles: kmToMiles(r.distance_km) } : null,
+    title: String(r.tender_title ?? ""), cpv: String(r.cpv_description || r.cpv_code || ""), supplier: String(r.current_supplier ?? ""),
+    value: r.value_published === false ? null : fmtBuyerMoney(r.contract_value),
+    end: String(ukDay(r.contract_end_date)), days: dayWords(r.days_left),
+    daysColor: r.days_left <= 180 ? "#dc2626" : (r.days_left <= 365 ? "#d97706" : "var(--text)"),
+  })) };
+}
+
+function buyerRadarHtml(m) {
+  if (m.empty) {
+    const emptySubtext = m.search
+      ? `No contract renewals found matching '<strong>${escapeHtml(m.search)}</strong>' — try a different search term or clear filters.`
+      : `No upcoming contract renewals matching current filter parameters.`;
+    return `<tr><td colspan="6" style="padding:28px 16px; text-align:center; color:var(--muted,#64748b); font-size:13px;">${emptySubtext}</td></tr>`;
+  }
+  return m.rows.map((r) => `
+      <tr class="radar-row" style="border-bottom:1px solid var(--border,#e2e8f0); transition:background 0.15s ease;">
+        <td style="padding:8px 10px; font-weight:700; color:var(--text); cursor:pointer;" data-buyer-open="${escapeHtml(r.name)}">
+          <div>${escapeHtml(r.name)}</div>
+          <span style="font-size:10px; color:var(--muted); font-weight:600;">${escapeHtml(r.type)}</span>
+          ${r.dist ? `<span style="font-size:10px; color:var(--primary,#2563eb); font-weight:600; margin-left:4px;" title="${r.dist.approx ? "Estimated from the buyer name, not a geocoded address" : "Based on the buyer recorded location"}">• ${r.dist.approx ? "~" : ""}${r.dist.miles} mi${r.dist.approx ? " approx." : ""}</span>` : ""}
+        </td>
+        <td style="padding:8px 10px; color:var(--text); max-width:240px;">
+          <div style="font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(r.title)}">${escapeHtml(r.title)}</div>
+          <span style="font-size:10px; color:var(--muted);">${escapeHtml(r.cpv)}</span>
+        </td>
+        <td style="padding:8px 10px; font-weight:600; color:var(--muted);">${escapeHtml(r.supplier)}</td>
+        <td style="padding:8px 10px; font-weight:700; color:var(--primary);">${r.value === null ? '<span style="color:var(--muted);font-weight:600" title="The notice states no value of its own for this contract">not published</span>' : escapeHtml(r.value)}</td>
+        <td style="padding:8px 10px; font-weight:700; color:${r.daysColor};">
+          <div>${escapeHtml(r.end)}</div>
+          <span style="font-size:10px; font-weight:600;">(${escapeHtml(r.days)})</span>
+        </td>
+        <td style="padding:8px 10px; text-align:center;">
+          <button type="button" class="btn btn--secondary" style="font-size:10px; padding:3px 7px;" data-buyer-open="${escapeHtml(r.name)}">
+            Profile
+          </button>
+          <button type="button" class="btn btn--secondary" style="font-size:10px; padding:3px 7px; margin-top:3px;" data-radar-track="${escapeHtml(r.id)}" title="Add this renewal to your Pipeline as a watched opportunity">
+            Add to Pipeline
+          </button>
+        </td>
+      </tr>
+    `).join("");
 }
 
 // A contract that ends soon is an opportunity to watch: it goes to the Pipeline as "watching", with the end date as its deadline.
@@ -4681,6 +4743,14 @@ function initBuyerIntelligenceEvents() {
     if (box) box.value = sug.getAttribute("data-buyer-suggest");
     refreshBuyerIntelligenceView();
   });
+  // A buyer's name or Profile button in the feed cards and the renewals table opens its profile. The name travels in a
+  // data attribute, so names with an apostrophe ("St John's") open too.
+  const openBuyerFrom = (e) => {
+    const el = e.target.closest("[data-buyer-open]");
+    if (el) openBuyerProfileDrawer(el.getAttribute("data-buyer-open"));
+  };
+  $("feedCardsList")?.addEventListener("click", openBuyerFrom);
+  $("radarTableBody")?.addEventListener("click", openBuyerFrom);
   $("selBuyerTypeFilter")?.addEventListener("change", refreshBuyerIntelligenceView);
   $("rngMinSpendFilter")?.addEventListener("input", () => {
     updateSliderLabels();
