@@ -5,9 +5,10 @@
 // email and portal text arrive, it draws this again from the run (clarRedraw). Cards are keyed by their ref, so a card
 // the reader opened stays open, and a box being typed in keeps its text and focus.
 // The copy buttons are the old code's inside (keepOut): copyWithFeedback() writes "✓ Copied" into them for two seconds.
-import { Fragment, useEffect, useRef, type ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { css } from "../format";
 import { keepOut } from "./foreign";
+import { KeptInput, KeptSelect, KeptText, KeptTick } from "./kept";
 import { DeadlineBanner } from "./TenderDetails";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -15,43 +16,6 @@ const s = (v: unknown) => (v == null ? "" : String(v));
 const CLAR_STATUS: [string, string][] = [["draft", "Not sent"], ["sent", "Sent"], ["answered", "Answered"]];
 const H3_MUTED = "margin: 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted);";
 const SMALL_BTN = "padding: 4px 8px; font-size: 11px; border-radius: 6px; font-weight: 600;";
-
-// A box the reader types in: React gives it its first value, then sets a new value only when the run's value changes
-// (a saved answer, an imported log), and never while the reader is in it.
-function useKept<T extends HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(value: string) {
-  const ref = useRef<T>(null);
-  const last = useRef(value);
-  useEffect(() => {
-    if (last.current === value) return;
-    last.current = value;
-    const el = ref.current;
-    if (el && document.activeElement !== el) el.value = value;
-  }, [value]);
-  return ref;
-}
-function KeptText({ value, ...rest }: { value: string } & Record<string, any>) {
-  const ref = useKept<HTMLTextAreaElement>(value);
-  return <textarea ref={ref} defaultValue={value} {...rest} />;
-}
-function KeptInput({ value, ...rest }: { value: string } & Record<string, any>) {
-  const ref = useKept<HTMLInputElement>(value);
-  return <input ref={ref} defaultValue={value} {...rest} />;
-}
-function KeptSelect({ value, children, ...rest }: { value: string; children: ReactNode } & Record<string, any>) {
-  const ref = useKept<HTMLSelectElement>(value);
-  return <select ref={ref} defaultValue={value} {...rest}>{children}</select>;
-}
-// The tick: the old code sends the change and the run comes back with it
-function KeptTick({ checked, ...rest }: { checked: boolean } & Record<string, any>) {
-  const ref = useRef<HTMLInputElement>(null);
-  const last = useRef(checked);
-  useEffect(() => {
-    if (last.current === checked) return;
-    last.current = checked;
-    if (ref.current) ref.current.checked = checked;
-  }, [checked]);
-  return <input ref={ref} type="checkbox" defaultChecked={checked} {...rest} />;
-}
 
 function Fold({ title, children }: { title: string; children: ReactNode }) {
   return <details className="ws-fold"><summary>{title}</summary><div className="ws-fold__body">{children}</div></details>;

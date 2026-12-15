@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { AnswerBankFileBadges, AnswerBankList, AnswerBankTabs } from "./AnswerBank";
 import { Billing, type BillingHost } from "./Billing";
 import { Clarifications } from "./Clarifications";
+import { Deep, DeepPrompt } from "./Deep";
 import { CompanyLookupResults, CompanyProfiles } from "./CompanyProfiles";
 import { Connections } from "./Connections";
 import { CreditHistory } from "./CreditHistory";
@@ -183,6 +184,10 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   // no fresh key: after each saved edit the result is drawn again from the run, and the cards are keyed by their ref, so an
   // opened card stays open and a box being typed in keeps its text and focus (Clarifications.tsx)
   clarifications: (p) => <Clarifications {...p} />,
+  // each prompt is a new box; no fresh key for the result: after each change (a tab, a tick, the briefing, drafted answers,
+  // a logged question) it is drawn again from what is known, and boxes being typed in keep their text and focus (Deep.tsx)
+  deepPrompt: (p) => <DeepPrompt {...p} />,
+  deep: (p) => <Deep {...p} />,
 };
 
 /** True if tooltips.js made this change (it moves a button's title into data-tip, names an icon-only button, and points
