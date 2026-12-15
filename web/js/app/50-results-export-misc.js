@@ -372,9 +372,8 @@ function companyNameById(id) {
   const p = (state.companyProfiles || []).find(x => String(x.id) === String(id));
   return p ? String(p.name || "").trim() : "";
 }
-function wsCompanyChip(row) {
-  const name = row && typeof tenderCompanyId === "function" ? companyNameById(tenderCompanyId(row)) : "";
-  return name ? `<span class="ws-chip ws-chip--company" data-ws-company title="Every tab of this tender (Summary, Clarifications, Bid response) is worked on as this company. Change it in the company box of the Bid response tab.">Bidding as: <strong>${esc(name)}</strong></span>` : "";
+function wsCompanyName(row) {
+  return row && typeof tenderCompanyId === "function" ? companyNameById(tenderCompanyId(row)) : "";
 }
 function updateCompanyPill() {
   if (typeof document === "undefined") return;
