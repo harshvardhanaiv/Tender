@@ -30,7 +30,7 @@ function makeEnv(fetchImpl) {
     document: { body: { classList: { add() {}, remove() {} } } },
     $: (id) => (id === "activeSearchKeywordBadge" ? badge : null),
     t: (k) => (k === "searching_keyword" ? "Searching:" : "Keyword:"),
-    setStatus: (m) => status.push(m),
+    _showToast: (m) => status.push(m),
     renderSkeletonRows() {}, renderPortalChips() {}, renderPortalSummary() {}, startingPortals: () => null,
     updateStopButton() {}, updateSearchProgressUI() {}, getScopeValue: () => "find_tender",
     parseKeywordQuery: (q) => ({ query: q, scope: "all" }), translateKeyword: (q) => q,

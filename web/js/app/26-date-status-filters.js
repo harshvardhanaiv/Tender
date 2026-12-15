@@ -33,7 +33,7 @@ function syncAllDatePills(preset) {
     state.dateFilterValueMax = null;
   }
 
-  if (typeof updateExplanationText === "function") updateExplanationText();
+  if (typeof updateFiltersPanelSummary === "function") updateFiltersPanelSummary();
   if (typeof renderRows === "function") renderRows();
   if (typeof updateRightmoveResultsCount === "function") updateRightmoveResultsCount();
   if (typeof updateResultsTotal === "function") updateResultsTotal();
@@ -55,29 +55,6 @@ function initDatePills() {
       });
     });
   });
-}
-
-function updateExplanationText() {
-  const el = $("filterExplanation");
-  if (!el) return;
-  if (state.dateFilterPreset === "all") {
-    el.textContent = "Showing all tenders";
-  } else if (state.dateFilterPreset === "custom") {
-    const sliderStart = $("rmDateSliderStart");
-    const sliderEnd = $("rmDateSliderEnd");
-    if (sliderStart && sliderEnd && state.dateFilterActive && state.dateFilterValueMin !== null && state.dateFilterValueMax !== null) {
-      const dStart = new Date(state.dateFilterValueMin);
-      const dEnd = new Date(state.dateFilterValueMax);
-      const fmtStart = dStart.toLocaleDateString("en-GB", { day: 'numeric', month: 'short', year: 'numeric' });
-      const fmtEnd = dEnd.toLocaleDateString("en-GB", { day: 'numeric', month: 'short', year: 'numeric' });
-      el.textContent = `Showing tenders: ${state.dateFilterType === "published" ? "published" : "deadline"} from ${fmtStart} to ${fmtEnd}`;
-    } else {
-      el.textContent = `Showing all tenders (custom date range)`;
-    }
-  } else {
-    el.textContent = `Showing tenders: ${state.dateFilterType === "published" ? "published" : "deadline"} within ${state.dateFilterPreset} days`;
-  }
-  updateFiltersPanelSummary();
 }
 
 function updateDateSliderBounds() {
@@ -126,7 +103,7 @@ function updateDateSliderBounds() {
   });
 
   updateDateSliderDisplay();
-  updateExplanationText();
+  updateFiltersPanelSummary();
 }
 
 function updateDateSliderDisplay() {
@@ -180,7 +157,7 @@ function handleDateSliderStartInput(e) {
   state.dateFilterActive = true;
   [$("rmDateSliderStart")].forEach(s => { if (s) s.value = state.dateFilterValueMin; });
   updateDateSliderDisplay();
-  updateExplanationText();
+  updateFiltersPanelSummary();
   renderRows();
   updateResultsTotal();
 }
@@ -197,7 +174,7 @@ function handleDateSliderEndInput(e) {
   state.dateFilterActive = true;
   [$("rmDateSliderEnd")].forEach(s => { if (s) s.value = state.dateFilterValueMax; });
   updateDateSliderDisplay();
-  updateExplanationText();
+  updateFiltersPanelSummary();
   renderRows();
   updateResultsTotal();
 }
@@ -207,8 +184,6 @@ $("rmDateSliderEnd")?.addEventListener("input", handleDateSliderEndInput);
 
 // With a county chosen, notices that name no place are hidden by default: say how many, and show them on a click.
 function renderUnstatedHiddenHint(n) {
-  // the county note says whether these are hidden or kept, so it follows each change
-  Promise.resolve().then(() => { try { updateCountyFilterNote(); } catch (_) { /* no note on this page */ } });
   let el = document.getElementById("unstatedHiddenHint");
   const anchor = $("resultsGrid");
   if (!n || !anchor) { if (el) el.remove(); return; }

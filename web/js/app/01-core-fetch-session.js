@@ -165,7 +165,6 @@ function closeCreditsModal() {
 }
 
 const ALERT_DAYS = 10;
-const EXPECTED_API_VERSION = 6;
 
 // The name a plan is shown under everywhere ("standard" / "advance" are internal keys)
 function planDisplayName(plan) {

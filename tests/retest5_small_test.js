@@ -18,7 +18,9 @@ test("/api/health no longer lists portal ids and the page does not read them", (
   const i = server.indexOf("def api_health()");
   assert.ok(i > 0 && !server.slice(i, i + 700).includes("list(SOURCES.keys())"));
   assert.ok(server.slice(i, i + 700).includes('"sourceCount"'));
-  assert.ok(!/data\.sources/.test(require("../frontend/joined-files.cjs").readJoined("app.js").slice(require("../frontend/joined-files.cjs").readJoined("app.js").indexOf("async function checkServerHealth()"), require("../frontend/joined-files.cjs").readJoined("app.js").indexOf("checkServerHealth();"))));
+  // the page's health check only fed a warning in the hidden sidebar, so it is gone and nothing reads /api/health
+  const app = require("../frontend/joined-files.cjs").readJoined("app.js");
+  assert.ok(!/checkServerHealth/.test(app) && !/\/api\/health/.test(app));
 });
 test("the Pipeline list panel and the alerts banner start collapsed on every visit", () => {
   const app = require("../frontend/joined-files.cjs").readJoined("app.js");

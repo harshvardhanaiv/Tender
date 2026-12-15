@@ -1,7 +1,7 @@
 // Tender search filters (Phase 3 step 8, last part): what the filter bar's popovers draw and the portal line under the
 // search box. Each draws exactly the markup of the old view from the same model:
 //  - the portal line (#portalSummaryChips): SearchStatus.portalSummaryHtml(portalSummaryModel(...)) in web/search-status.js
-//  - the recent and saved search chips (#rmSearchChips, #searchChips): searchChipsHtml(searchChipsModel()) in
+//  - the recent and saved search chips (#rmSearchChips): searchChipsHtml(searchChipsModel()) in
 //    js/app/11-search-chips.js
 //  - the country and portal pills (#rmCountryPills, #rmPortalPills): rmCountryPillsHtml() / rmPortalPillsHtml() in
 //    05-filter-panels.js

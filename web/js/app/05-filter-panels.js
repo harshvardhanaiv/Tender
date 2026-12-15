@@ -1,37 +1,5 @@
+// The filter summary line it once wrote sat in the hidden sidebar; what is left is the results count in the filter bar.
 function updateFilterSidebarSummary() {
-  const el = $("filterExplanation");
-  if (!el) return;
-  const parts = [];
-
-  // Keywords
-  const q = (state.q || "").trim();
-  if (q) {
-    parts.push(`"${q}"`);
-  }
-
-  // Portal Scope
-  const scope = (typeof buildPickerLabel === "function" ? buildPickerLabel() : null)
-    || state.scope || "All";
-  if (scope && scope !== "All portals" && scope !== "All") {
-    parts.push(scope);
-  }
-
-  // Filters
-  if (state.statusFilter && state.statusFilter !== "all") {
-    parts.push(t("pill_" + state.statusFilter) || state.statusFilter);
-  }
-  if (state.dateFilterActive && state.dateFilterPreset !== "all") {
-    parts.push(state.dateFilterPreset === "custom" ? t("custom_dates") : `${state.dateFilterPreset}d`);
-  }
-  if (state.sourceFilter && state.sourceFilter !== "all") parts.push(state.sourceFilter);
-  if (state.valueMin != null || state.valueMax != null) parts.push(t("value_range") || "Value");
-  if (state.fitMin != null) parts.push(`fit ≥${state.fitMin}`);
-  if (state.activeProfileId) {
-    const activeProfile = typeof getActiveProfile === "function" ? getActiveProfile() : null;
-    parts.push(activeProfile ? activeProfile.name : (t("profile_fit") || "Profile"));
-  }
-
-  el.textContent = parts.length ? parts.join(" · ") : (t("filter_exp_all") || "Showing all tenders");
   if (typeof updateRightmoveResultsCount === "function") updateRightmoveResultsCount();
 }
 
@@ -57,7 +25,6 @@ function restoreSidebarSections() {
   const anchor = document.getElementById("sidebarSectionsAnchor") || sidebarBody.firstChild;
 
   const sectionsInOrder = [
-    "keywordsSection",
     "saveSearchSection"
   ];
 
@@ -698,7 +665,6 @@ function resetAllFilters() {
   }
 
   // 9. Update summaries & trigger rendering
-  if (typeof updateExplanationText === "function") updateExplanationText();
   updateFilterSidebarSummary();
 
   renderRightmoveFocusFilters();

@@ -2,8 +2,7 @@
 // The server describes every portal of a search (ok / empty / error / timeout / stopped / running,
 // with its count and reason). Everything the page says about progress and outcome is worked out from
 // that one list by search-status.js, so the progress line, this summary, the results header and the
-// empty state cannot disagree. (#sourceErrors and #countyFilterNote above live inside the filter
-// sidebar, which the current layout never shows, so they reached nobody.)
+// empty state cannot disagree.
 function currentPortalList() {
   if (typeof SearchStatus === "undefined") return [];
   if (state._starting) return state._starting; // Search pressed, the server has not answered yet
@@ -95,15 +94,15 @@ function chipActiveTest() {
 
 function updateActiveChipHighlight() {
   // React's chips are drawn again with the mark in their model (React must not have its markup changed underneath it)
-  if ([$("searchChips"), $("rmSearchChips")].some((el) => el && el.dataset.react === "searchChips")) { renderSearchChips(); return; }
+  if ([$("rmSearchChips")].some((el) => el && el.dataset.react === "searchChips")) { renderSearchChips(); return; }
   const isActive = chipActiveTest();
   document.querySelectorAll(".search-chip").forEach(chip => {
     chip.classList.toggle("search-chip--active", isActive(chip.dataset.q, chip.querySelector(".search-chip__text")?.textContent));
   });
 }
 
-// The recent and saved search chips (#rmSearchChips under "Recent searches", and the hidden sidebar's #searchChips) as a
-// plain model (Phase 3 step 8, filters: frontend SearchFilters.tsx draws the same from it). Each chip says what it is
+// The recent and saved search chips (#rmSearchChips under "Recent searches") as a plain
+// model (Phase 3 step 8, filters: frontend SearchFilters.tsx draws the same from it). Each chip says what it is
 // (data-kind, data-q, data-scope), whether it is ticked for "Search together" and whether it is the search in the box.
 function searchChipsModel(saved, recentToShow) {
   const isActive = chipActiveTest();
@@ -180,7 +179,7 @@ function searchChipsHtml(m) {
 }
 
 function renderSearchChips() {
-  const elements = [$("searchChips"), $("rmSearchChips")].filter(Boolean);
+  const elements = [$("rmSearchChips")].filter(Boolean);
   if (elements.length === 0) return;
   const recent = state.recentSearches || [];
   const saved = state.savedSearches || [];
@@ -326,11 +325,9 @@ async function _addChipToSearch(chipEl) {
     const { scope, countiesKey } = _searchCacheKeys();
     const own = typeof SearchCache !== "undefined"
       ? SearchCache.lookup(translateKeyword(chip.q, "en"), scope, countiesKey) : null;
-    setStatus("Adding from your stored results…");
     const added = own ? own.rows.map((r) => ({ ...r })) : await _storedChipRows(chip);
     if (!added.length) {
       _showToast(`No stored results for "${chip.q}" yet. Open it once to store them.`);
-      setStatus("");
       renderRows();
       return true;
     }
@@ -358,7 +355,6 @@ async function _addChipToSearch(chipEl) {
   state.searchPhase = "complete";
   state.currentPage = 1;
   if (typeof updateStopButton === "function") updateStopButton();
-  setStatus(`Showing ${rows.length} results for ${next.join(", ")} from your recent and saved searches.`);
   renderRows();
   try { updateResultsTotal(); } catch (e) { /* non-critical */ }
   renderSearchChips();
@@ -414,7 +410,6 @@ async function _searchSelectedChips() {
   const engQ = translateKeyword(combo.q, "en");
   if (!SearchCache.lookup(engQ, scope, countiesKey)) {
     _primeSearchInputsForChip(combo.q, combo.scope);
-    setStatus("Loading your saved results…");
     renderSkeletonRows();
     // Prefer what this browser already holds for each word (a finished search, e.g. all 3,153 "services");
     // the server's saved copy can be partial, so it only fills in words the browser has not seen.
@@ -487,7 +482,6 @@ async function _openCachedSearch(kind, searchId, q, scope) {
   if (typeof syncSaveSearchButtonStates === "function") syncSaveSearchButtonStates();
 
   state.searchPhase = "loading";
-  setStatus(`Loading cached ${kind} search…`);
   renderSkeletonRows();
 
   const endpoint = kind === "saved" ? `/api/saved-searches/${searchId}/results` : `/api/recent-searches/${searchId}/results`;
@@ -517,7 +511,6 @@ async function _openCachedSearch(kind, searchId, q, scope) {
     state.currentPage = 1;
     if (typeof updateStopButton === "function") updateStopButton();
 
-    setStatus(`Showing ${state.rows.length} results from ${kind === "saved" ? "saved search preset" : "recent search"}.`);
     renderRows();
     try { updateResultsTotal(); } catch (e) { /* non-critical */ }
 
@@ -690,7 +683,6 @@ function handleSearchChipsClick(e) {
   }
 }
 
-$("searchChips")?.addEventListener("click", handleSearchChipsClick);
 $("rmSearchChips")?.addEventListener("click", handleSearchChipsClick);
 $("btnRmSaveSearch")?.addEventListener("click", saveCurrentSearch);
 
