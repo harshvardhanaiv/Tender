@@ -480,6 +480,25 @@
       }
     }
   }
+  // Live re-test 15 Dec: a bid reopened from History opens on Bid response, so the header said "No deadline stated" until
+  // the Summary tab was opened, even with a saved Summary giving the date. A tender with no deadline asks once for its
+  // saved Summary (free: never runs one) and, when that has a date, the header shows it.
+  const summaryDateAsked = new Set();
+  function askSavedSummaryDate(row, targets) {
+    if (!row.source || !row.resource_id || typeof applySummaryDeadline !== "function") return;
+    const key = `${row.source}|${row.resource_id}`;
+    if (summaryDateAsked.has(key)) return;
+    summaryDateAsked.add(key);
+    const q = new URLSearchParams({ source: row.source, resource_id: String(row.resource_id), lang: (typeof state !== "undefined" && state.lang) || "en" });
+    fetch(`/api/summary/saved?${q}`).then(r => (r.ok ? r.json() : null)).then(d => {
+      if (!d || !d.saved || !d.summary) return;
+      let changed = false;
+      targets.forEach(t => {
+        if (t && t.source === row.source && String(t.resource_id) === String(row.resource_id)) changed = applySummaryDeadline(t, d.summary) || changed;
+      });
+      if (changed) sync();
+    }).catch(() => { /* the header keeps "No deadline stated" */ });
+  }
   function buildBar(overlay) {
     const modal = overlay.querySelector(":scope > .modal");
     if (!modal) return;
@@ -497,6 +516,7 @@
       modal.insertBefore(bar, modal.firstChild);
     }
     window._wsCompanyRow = row || null;
+    if (row && !(row.submission_deadline && String(row.submission_deadline).trim())) askSavedSummaryDate(row, [own, cur]);
     const rawWhen = row && row.submission_deadline ? String(row.submission_deadline).trim() : "";
     const when = /^[-–—.\s]*$|^(unknown|not stated|n\/a)/i.test(rawWhen) ? "" : rawWhen;
     const notice = isPreMarketNotice(row);
