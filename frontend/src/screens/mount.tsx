@@ -21,6 +21,8 @@ import { KeyPeople } from "./KeyPeople";
 import { MessageCenter } from "./MessageCenter";
 import { PipelineBoard } from "./PipelineBoard";
 import { PlanningDetail, PlanningList } from "./Planning";
+import { PlanningCount, PlanningEmpty, PlanningMessage, PlanningStats } from "./PlanningFrame";
+import { LocationNote } from "./LocationNote";
 import { ProfileCountries } from "./Profile";
 import { SearchCards, SearchDups, SearchPager, SearchRows } from "./Search";
 import { HiddenHint, ResultsTotal, SearchWait, TableCols, TableHead } from "./SearchFrame";
@@ -96,6 +98,12 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   // no fresh key: choosing a lead, or tracking it, redraws only what changed, so the focused button keeps its focus
   planningList: (p) => <PlanningList {...p} />,
   planningDetail: (p) => <PlanningDetail {...p} />,
+  planningMessage: (p) => <PlanningMessage key={++fresh} {...p} />,
+  planningCount: (p) => <PlanningCount {...p} />,
+  planningStats: (p) => <PlanningStats {...p} />,
+  planningEmpty: (p) => <PlanningEmpty key={++fresh} {...p} />,
+  // a fresh key: each write changes the line, as innerHTML did, so location-pin.js (which watches it) sees every choice
+  locationNote: (p) => <LocationNote key={++fresh} {...p} />,
   // no fresh key either: saving a grant redraws only its Save buttons, which keep their focus
   fundingList: (p) => <FundingList {...p} />,
   fundingDetail: (p) => <FundingDetail {...p} />,

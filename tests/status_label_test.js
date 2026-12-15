@@ -164,7 +164,8 @@ test("re-test 3 PN1/PN2: 'developer' alone is not a building word, and a new sea
   assert.equal("software developer and engineer".match(re), null, "a software developer is not a property developer");
   assert.ok("groundworks and plumbing".match(re), "building words still match");
   assert.ok("property developer".match(re) && "civil engineering".match(re));
-  assert.ok(src.includes("clearDetail()") && src.includes("view.emptyDetailHtml"));
+  // clearing the lead draws the empty "Pick an application" panel again (emptyHtml / React's PlanningEmpty)
+  assert.ok(src.includes("clearDetail()") && src.includes("view.emptyShown = true") && src.includes('TFDraw("planningEmpty"'));
 });
 
 test("re-test 3 DC1/DC2: a certificate with no expiry date is flagged, and the same file is recognised", () => {

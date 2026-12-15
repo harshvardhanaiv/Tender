@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PlanningDetail, PlanningList } from "../src/screens/Planning";
+import { PlanningCount, PlanningEmpty, PlanningMessage, PlanningStats } from "../src/screens/PlanningFrame";
+import { LocationNote } from "../src/screens/LocationNote";
+import { fromAppJs } from "./appjs";
 import { sameHtml } from "./htmlsame";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -85,4 +88,34 @@ test("nothing from the data becomes markup, a handler or a script link", () => {
   assert.ok(!html.includes("<img") && !html.includes("<script"));
   assert.ok(!/\son[a-z]+="/.test(html));
   assert.ok(!html.includes("javascript:"));
+});
+
+test("the messages, the count line, the figure tiles and the empty panel are drawn exactly as planning.js draws them", () => {
+  for (const m of [
+    { text: "No applications match these filters." }, { text: evil, error: true }, { text: "Could not reach TenderFlow. ", action: "retry", error: true },
+    { text: "Planning leads is part of the Pro plan and above.", action: "upgrade", error: true }, { text: "x", action: null }, { text: "", action: "odd" },
+  ]) sameHtml(renderToStaticMarkup(<PlanningMessage {...m} />), P.messageHtml(m), `message ${JSON.stringify(m)}`);
+  for (const m of [{ busy: true }, { text: "1,234 applications" }, { text: "" }, {}, { text: evil }]) {
+    sameHtml(renderToStaticMarkup(<PlanningCount {...m} />), P.countHtml(m), `count ${JSON.stringify(m)}`);
+  }
+  for (const d of [{ total: 72698, new_last_7_days: 120, approved_last_7_days: 560, includes_low_value: true }, { total: 0 }, {}, { total: null, new_last_7_days: 3 }]) {
+    const m = P.statsModel(d);
+    sameHtml(renderToStaticMarkup(<PlanningStats {...m} />), P.statsHtml(m), `stats ${JSON.stringify(d)}`);
+  }
+  assert.deepEqual({ ...P.statsModel({ total: 72698, includes_low_value: true }) }, { label: "Major and medium applications", total: "72,698", submitted: "–", approved: "–" });
+  for (const meta of [null, { _name: "TVD Driveways", _text: "groundworks and paving" }, { _name: evil, _text: "software and cloud" }, { _text: "" }]) {
+    const m = { note: P.profileNoteText(meta) };
+    sameHtml(renderToStaticMarkup(<PlanningEmpty {...m} />), P.emptyHtml(m), `empty ${JSON.stringify(meta)}`);
+  }
+  assert.equal(P.profileNoteText(null), null);
+  assert.match(P.profileNoteText({ _name: "TVD", _text: "groundworks" }), /^Matched to your profile \(TVD\): your services mention groundworks/);
+});
+
+test("the distance status line is drawn exactly as locationNoteHtml() in app.js draws it", () => {
+  const A = fromAppJs(["escapeHtml", "locationNoteHtml"]);
+  for (const m of [
+    { text: "Measuring distance from London" }, { text: "Measuring distance from ", strong: "Leeds" },
+    { text: "📍 Active: ", strong: "Your GPS", after: " (51.51, -0.13)" }, { text: "📍 Centered on ", strong: evil, after: ` (${evil})` },
+    { text: "⚠️ Location is blocked", tone: "warn" }, { text: "📡 Requesting GPS permission...", tone: "busy" }, { text: evil, tone: "odd" }, {},
+  ]) sameHtml(renderToStaticMarkup(<LocationNote {...m} />), A.locationNoteHtml(m), `note ${JSON.stringify(m)}`);
 });

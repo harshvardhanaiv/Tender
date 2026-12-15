@@ -320,6 +320,21 @@ function kmToMiles(km) { return Math.round(km / KM_PER_MILE); }
 window.milesToKm = milesToKm;
 window.kmToMiles = kmToMiles;
 
+// The status line under the Buyer, Supplier and Planning distance filters: { text, strong, after, tone } (or plain text).
+// `strong` is the place name in bold, `after` what follows it; tone "warn" (amber) and "busy" (blue) colour the whole line.
+// Drawn by frontend/src/screens/LocationNote.tsx with React, by locationNoteHtml() otherwise.
+function locationNoteHtml(m) {
+  const tone = { warn: "#d97706", busy: "var(--primary,#2563eb)" }[m.tone];
+  const body = escapeHtml(m.text || "") + (m.strong ? `<strong>${escapeHtml(m.strong)}</strong>${escapeHtml(m.after || "")}` : "");
+  return tone ? `<span style="color:${tone};">${body}</span>` : body;
+}
+function tfLocationNote(el, m) {
+  if (!el) return;
+  const model = typeof m === "string" ? { text: m } : m;
+  if (!window.TFDraw || !window.TFDraw("locationNote", el, model)) el.innerHTML = locationNoteHtml(model);
+}
+window.tfLocationNote = tfLocationNote;
+
 // Shared "use my location" handler for the Buyer/Supplier/Planning distance filters
 // (planning.js calls this too — it loads after app.js, so this top-level function is
 // already on window by the time it runs).
@@ -348,7 +363,7 @@ function tfRequestGpsLocation(btn, statusEl, onSuccess) {
   const originalHtml = btn.innerHTML;
   const restore = () => { btn.disabled = false; btn.innerHTML = originalHtml; };
   const showMessage = (msg) => {
-    if (statusEl) statusEl.innerHTML = `<span style="color:#d97706;">⚠️ ${msg}</span>`;
+    tfLocationNote(statusEl, { text: `⚠️ ${msg}`, tone: "warn" });
     window.showToast?.(msg, "warning");
   };
 
@@ -359,7 +374,7 @@ function tfRequestGpsLocation(btn, statusEl, onSuccess) {
     // edge and gets clipped at the popover boundary. The status line below already says
     // "Requesting GPS permission..." in words, so the button only needs the spinner itself.
     btn.innerHTML = `<span style="display:inline-block; animation:spin 1s linear infinite;">⏳</span>`;
-    if (statusEl) statusEl.innerHTML = `<span style="color:var(--primary,#2563eb);">📡 Requesting GPS permission...</span>`;
+    tfLocationNote(statusEl, { text: "📡 Requesting GPS permission...", tone: "busy" });
 
     // On some Windows/Chrome setups, enableHighAccuracy's GPS-chip code path never calls back
     // at all — not even after the given timeout — leaving the button stuck on "Locating..."
@@ -3194,7 +3209,7 @@ function initSupplierIntelligenceEvents() {
         _supplierFilterState.locationLabel = "Your GPS Location";
 
         if (lblSupplierStatus) {
-          lblSupplierStatus.innerHTML = `📍 Active: <strong>Your GPS</strong> (${lat.toFixed(2)}, ${lon.toFixed(2)})`;
+          tfLocationNote(lblSupplierStatus, { text: "📍 Active: ", strong: "Your GPS", after: ` (${lat.toFixed(2)}, ${lon.toFixed(2)})` });
         }
 
         let gpsOpt = selSupplierCity?.querySelector("option[value='gps']");
@@ -3227,17 +3242,17 @@ function initSupplierIntelligenceEvents() {
           txtSupplierCustom.classList.remove("hidden");
           txtSupplierCustom.focus();
         }
-        if (lblSupplierStatus) lblSupplierStatus.textContent = "Enter a UK postcode or city name below";
+        if (lblSupplierStatus) tfLocationNote(lblSupplierStatus, "Enter a UK postcode or city name below");
       } else if (val === "profile" && window._profileOrigin) {
         if (txtSupplierCustom) txtSupplierCustom.classList.add("hidden");
         _supplierFilterState.userLat = window._profileOrigin.lat;
         _supplierFilterState.userLon = window._profileOrigin.lon;
         _supplierFilterState.locationLabel = window._profileOrigin.pc;
-        if (lblSupplierStatus) lblSupplierStatus.textContent = `Measuring distance from ${window._profileOrigin.pc} (your company profile)`;
+        if (lblSupplierStatus) tfLocationNote(lblSupplierStatus, `Measuring distance from ${window._profileOrigin.pc} (your company profile)`);
         refreshSuppliersNow();
       } else if (val === "gps") {
         if (txtSupplierCustom) txtSupplierCustom.classList.add("hidden");
-        if (lblSupplierStatus) lblSupplierStatus.innerHTML = `📍 Active: <strong>Your GPS</strong> (${_supplierFilterState.userLat.toFixed(2)}, ${_supplierFilterState.userLon.toFixed(2)})`;
+        if (lblSupplierStatus) tfLocationNote(lblSupplierStatus, { text: "📍 Active: ", strong: "Your GPS", after: ` (${_supplierFilterState.userLat.toFixed(2)}, ${_supplierFilterState.userLon.toFixed(2)})` });
         refreshSuppliersNow();
       } else {
         if (txtSupplierCustom) txtSupplierCustom.classList.add("hidden");
@@ -3245,7 +3260,7 @@ function initSupplierIntelligenceEvents() {
         _supplierFilterState.userLat = preset.lat;
         _supplierFilterState.userLon = preset.lon;
         _supplierFilterState.locationLabel = preset.name;
-        if (lblSupplierStatus) lblSupplierStatus.innerHTML = `Measuring distance from <strong>${escapeHtml(preset.name)}</strong>`;
+        if (lblSupplierStatus) tfLocationNote(lblSupplierStatus, { text: "Measuring distance from ", strong: preset.name });
         refreshSuppliersNow();
       }
     });
@@ -3255,16 +3270,16 @@ function initSupplierIntelligenceEvents() {
     const handleCustomSupplierLocation = async () => {
       const txt = txtSupplierCustom.value.trim();
       if (!txt) return;
-      if (lblSupplierStatus) lblSupplierStatus.textContent = "Looking up location…";
+      if (lblSupplierStatus) tfLocationNote(lblSupplierStatus, "Looking up location…");
       const found = await resolveLocationAsync(txt);
       if (found) {
         _supplierFilterState.userLat = found.lat;
         _supplierFilterState.userLon = found.lon;
         _supplierFilterState.locationLabel = found.name === txt ? txt : `${txt} (~${found.name})`;
-        if (lblSupplierStatus) lblSupplierStatus.innerHTML = `📍 Centered on <strong>${escapeHtml(found.name)}</strong>${found.name === txt ? "" : ` (${escapeHtml(txt)})`}`;
+        if (lblSupplierStatus) tfLocationNote(lblSupplierStatus, { text: "📍 Centered on ", strong: found.name, after: found.name === txt ? "" : ` (${txt})` });
         refreshSuppliersNow();
       } else if (lblSupplierStatus) {
-        lblSupplierStatus.innerHTML = `⚠️ Couldn’t find “${escapeHtml(txt)}”. Enter a UK postcode (e.g. CM9 5ED) or a city name.`;
+        tfLocationNote(lblSupplierStatus, `⚠️ Couldn’t find “${txt}”. Enter a UK postcode (e.g. CM9 5ED) or a city name.`);
       }
     };
     txtSupplierCustom.addEventListener("change", handleCustomSupplierLocation);
@@ -4329,7 +4344,7 @@ function initBuyerIntelligenceEvents() {
         _buyerFilterState.locationLabel = "Your GPS Location";
 
         if (lblStatus) {
-          lblStatus.innerHTML = `📍 Active: <strong>Your GPS</strong> (${lat.toFixed(2)}, ${lon.toFixed(2)})`;
+          tfLocationNote(lblStatus, { text: "📍 Active: ", strong: "Your GPS", after: ` (${lat.toFixed(2)}, ${lon.toFixed(2)})` });
         }
 
         let gpsOpt = selCity?.querySelector("option[value='gps']");
@@ -4365,17 +4380,17 @@ function initBuyerIntelligenceEvents() {
           txtCustom.classList.remove("hidden");
           txtCustom.focus();
         }
-        if (lblStatus) lblStatus.textContent = "Enter a UK postcode or city name below";
+        if (lblStatus) tfLocationNote(lblStatus, "Enter a UK postcode or city name below");
       } else if (val === "profile" && window._profileOrigin) {
         if (txtCustom) txtCustom.classList.add("hidden");
         _buyerFilterState.userLat = window._profileOrigin.lat;
         _buyerFilterState.userLon = window._profileOrigin.lon;
         _buyerFilterState.locationLabel = window._profileOrigin.pc;
-        if (lblStatus) lblStatus.textContent = `Measuring distance from ${window._profileOrigin.pc} (your company profile)`;
+        if (lblStatus) tfLocationNote(lblStatus, `Measuring distance from ${window._profileOrigin.pc} (your company profile)`);
         refreshBuyerIntelligenceView();
       } else if (val === "gps") {
         if (txtCustom) txtCustom.classList.add("hidden");
-        if (lblStatus) lblStatus.innerHTML = `📍 Active: <strong>Your GPS</strong> (${_buyerFilterState.userLat.toFixed(2)}, ${_buyerFilterState.userLon.toFixed(2)})`;
+        if (lblStatus) tfLocationNote(lblStatus, { text: "📍 Active: ", strong: "Your GPS", after: ` (${_buyerFilterState.userLat.toFixed(2)}, ${_buyerFilterState.userLon.toFixed(2)})` });
         refreshBuyerIntelligenceView();
       } else {
         if (txtCustom) txtCustom.classList.add("hidden");
@@ -4383,7 +4398,7 @@ function initBuyerIntelligenceEvents() {
         _buyerFilterState.userLat = preset.lat;
         _buyerFilterState.userLon = preset.lon;
         _buyerFilterState.locationLabel = preset.name;
-        if (lblStatus) lblStatus.innerHTML = `Measuring distance from <strong>${escapeHtml(preset.name)}</strong>`;
+        if (lblStatus) tfLocationNote(lblStatus, { text: "Measuring distance from ", strong: preset.name });
         refreshBuyerIntelligenceView();
       }
     });
@@ -4393,16 +4408,16 @@ function initBuyerIntelligenceEvents() {
     const handleCustomLocation = async () => {
       const txt = txtCustom.value.trim();
       if (!txt) return;
-      if (lblStatus) lblStatus.textContent = "Looking up location…";
+      if (lblStatus) tfLocationNote(lblStatus, "Looking up location…");
       const found = await resolveLocationAsync(txt);
       if (found) {
         _buyerFilterState.userLat = found.lat;
         _buyerFilterState.userLon = found.lon;
         _buyerFilterState.locationLabel = found.name === txt ? txt : `${txt} (~${found.name})`;
-        if (lblStatus) lblStatus.innerHTML = `📍 Centered on <strong>${escapeHtml(found.name)}</strong>${found.name === txt ? "" : ` (${escapeHtml(txt)})`}`;
+        if (lblStatus) tfLocationNote(lblStatus, { text: "📍 Centered on ", strong: found.name, after: found.name === txt ? "" : ` (${txt})` });
         refreshBuyerIntelligenceView();
       } else if (lblStatus) {
-        lblStatus.innerHTML = `⚠️ Couldn’t find “${escapeHtml(txt)}”. Enter a UK postcode (e.g. CM9 5ED) or a city name.`;
+        tfLocationNote(lblStatus, `⚠️ Couldn’t find “${txt}”. Enter a UK postcode (e.g. CM9 5ED) or a city name.`);
       }
     };
     txtCustom.addEventListener("change", handleCustomLocation);
