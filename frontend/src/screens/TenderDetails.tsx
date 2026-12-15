@@ -48,7 +48,7 @@ function Hero({ m }: { m: any }) {
   );
 }
 
-function DeadlineBanner({ m }: { m: any }) {
+export function DeadlineBanner({ m }: { m: any }) {
   return (
     <div className="deadline-passed-banner" style={css("background: #fef2f2; border: 1px solid #fecaca; border-left: 4px solid #ef4444; color: #991b1b; padding: 10px 12px; border-radius: 8px; margin-bottom: 14px; box-shadow: 0 2px 6px rgba(239,68,68,0.06);")}>
       <div style={css("display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 4px;")}>

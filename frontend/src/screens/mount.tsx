@@ -28,6 +28,8 @@ import { LocationNote } from "./LocationNote";
 import { ProfileCountries } from "./Profile";
 import { SearchCards, SearchDups, SearchPager, SearchRows } from "./Search";
 import { HiddenHint, ResultsTotal, SearchWait, TableCols, TableHead } from "./SearchFrame";
+import { PortalSummary, RmCountryPills, RmCountyChips, RmCountyOptions, RmCountyTabs, RmPortalPills, SearchChips } from "./SearchFilters";
+import { Summary, SummaryPrompt } from "./Summary";
 import { TenderDetails } from "./TenderDetails";
 import { TeamAsk, TeamComments, TeamFrame, TeamIntegrations, TeamInvite, TeamMembers, TeamNote, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
 import { TeamActivity, TeamForm, TeamInviteBar, TeamRoleMembers, TeamRoles } from "./TeamRoles";
@@ -166,6 +168,17 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   hiddenHint: (p) => <HiddenHint {...p} />,
   // no fresh key: a changed stage or a new fit score redraws only what changed, and the notes box keeps what was typed
   tenderDetails: (p) => <TenderDetails {...p} />,
+  // no fresh key: the portal chips keep spinning and the line keeps its scroll; a clicked pill, tab or county box keeps its focus
+  portalSummary: (p) => <PortalSummary {...p} />,
+  searchChips: (p) => <SearchChips {...p} />,
+  rmCountryPills: (p) => <RmCountryPills {...p} />,
+  rmPortalPills: (p) => <RmPortalPills {...p} />,
+  rmCountyChips: (p) => <RmCountyChips {...p} />,
+  rmCountyTabs: (p) => <RmCountyTabs {...p} />,
+  rmCountyOptions: (p) => <RmCountyOptions {...p} />,
+  // each Summary shown is a new box (showSummary), so it is drawn fresh; the scoring card inside is the old code's
+  summary: (p) => <Summary {...p} />,
+  summaryPrompt: (p) => <SummaryPrompt {...p} />,
 };
 
 /** True if tooltips.js made this change (it moves a button's title into data-tip, names an icon-only button, and points

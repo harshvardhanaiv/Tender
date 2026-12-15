@@ -513,7 +513,7 @@ async function loadHistoryItem(id) {
       }
       $("analyseModal").classList.remove("hidden");
       window._lastSummaryCompany = String(d.company || "").trim();
-      $("modalBody").innerHTML = renderSummary((window._lastSummaryData = d.analysis_json), _analyseRow);
+      showSummary($("modalBody"), (window._lastSummaryData = d.analysis_json), _analyseRow);
       markSummaryCompany();
     } else if (d.type === "proposal") {
       _bidRow = { title: d.tender_title, source: d.source, resource_id: d.resource_id, company: d.company };

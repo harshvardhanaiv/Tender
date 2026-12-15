@@ -461,38 +461,96 @@ function toggleShowAllRmCountries(show) {
   renderRightmoveFocusFilters();
 }
 
-function renderRightmoveFocusFilters() {
-  // A. Render Country Pills (Top 5 + 6th More button)
-  const countryPillsContainer = $("rmCountryPills");
-  if (countryPillsContainer) {
-    const activeCountries = Array.isArray(state.managedCountries) && state.managedCountries.length > 0
-      ? state.managedCountries
-      : DEFAULT_MANAGED_COUNTRIES;
-    // Every country is offered, the ticked ones first: listing only the ticked ones meant a country unticked here could not be
-    // ticked again without going to My profile (10 Dec live test D.2).
-    const all = getAvailableCountries();
-    const available = all.filter(c => activeCountries.includes(c.name)).concat(all.filter(c => !activeCountries.includes(c.name)));
-    const showAll = !!state.showAllRmCountries;
-    const countriesToRender = showAll ? available : available.slice(0, 5);
+// The country pills under Countries (#rmCountryPills): every country, the ticked ones first, five unless "show all".
+function rmCountryPillsModel() {
+  const activeCountries = Array.isArray(state.managedCountries) && state.managedCountries.length > 0
+    ? state.managedCountries
+    : DEFAULT_MANAGED_COUNTRIES;
+  // Every country is offered, the ticked ones first: listing only the ticked ones meant a country unticked here could not be
+  // ticked again without going to My profile (10 Dec live test D.2).
+  const all = getAvailableCountries();
+  const available = all.filter(c => activeCountries.includes(c.name)).concat(all.filter(c => !activeCountries.includes(c.name)));
+  const countriesToRender = state.showAllRmCountries ? available : available.slice(0, 5);
+  return { pills: countriesToRender.map(c => ({ name: c.name, flag: flagModel(c.code, c.name), active: state.managedCountries.includes(c.name) })) };
+}
+// Phase 3 step 8 (filters): the pills carry what they do in data attributes (data-rm-country, data-rm-manage-countries,
+// data-rm-portal, data-rm-all-portals), read by one listener on each list, so React can draw them (no inline onclick).
+function rmCountryPillsHtml(m) {
+  return m.pills.map(c => `<button type="button" class="rm-pill${c.active ? " active" : ""}" data-rm-country="${esc(c.name)}">${flagViewHtml(c.flag)} ${esc(c.name)}</button>`).join("")
+    + `<button type="button" class="rm-pill" data-rm-manage-countries="1" title="Manage all international countries in My Profile">⚙️ Manage in Profile</button>`;
+}
 
-    let html = "";
-    for (const c of countriesToRender) {
-      const isSelected = state.managedCountries.includes(c.name);
-      const flagHtml = getFlagImgHtml(c.code, c.name);
-      html += `
-        <button type="button" class="rm-pill ${isSelected ? "active" : ""}" onclick="toggleRightmoveCountry(${jsArg(c.name)})">
-          ${flagHtml} ${esc(c.name)}
-        </button>
-      `;
-    }
-
-    html += `
-      <button type="button" class="rm-pill" onclick="openProfile('countries')" title="Manage all international countries in My Profile">
-        ⚙️ Manage in Profile
-      </button>
-    `;
-    countryPillsContainer.innerHTML = html;
+// The portal pills under Portals (#rmPortalPills): "All portals", then the portals of the ticked countries, the chosen ones
+// first. The order is kept while the picker is open, so a pill does not jump away from under the pointer.
+function rmPortalPillsModel() {
+  let activePortals = PORTALS;
+  if (state.managedCountries && state.managedCountries.length > 0) {
+    activePortals = PORTALS.filter(p => state.managedCountries.includes(p.country));
+    if (activePortals.length === 0) activePortals = PORTALS;
   }
+  const pickerOpen = !!$("popPortals") && !$("popPortals").classList.contains("hidden");
+  const isOn = (p) => !_selectedPortals || _selectedPortals.has(p.id);
+  if (!pickerOpen || !_portalPickerOrder) {
+    // chosen first; within each group the five main portals (DEFAULT_PORTAL_IDS) lead, in that order, then the rest
+    const main = (p) => { const i = DEFAULT_PORTAL_IDS.indexOf(p.id); return i < 0 ? DEFAULT_PORTAL_IDS.length : i; };
+    const group = (list) => list.map((p, i) => [p, i]).sort((a, b) => main(a[0]) - main(b[0]) || a[1] - b[1]).map(([p]) => p);
+    _portalPickerOrder = [...group(activePortals.filter(isOn)), ...group(activePortals.filter((p) => !isOn(p)))].map((p) => p.id);
+  }
+  const rank = new Map(_portalPickerOrder.map((id, i) => [id, i]));
+  activePortals = activePortals.slice().sort((a, b) => (rank.has(a.id) ? rank.get(a.id) : 1e3) - (rank.has(b.id) ? rank.get(b.id) : 1e3));
+  // "All portals" in one click (re-test T4): the picker used to open on a single portal with no way back but ticking each one.
+  return {
+    allSelected: !_selectedPortals || activePortals.every((p) => _selectedPortals.has(p.id)),
+    pills: activePortals.map(p => ({ id: p.id, label: p.label || p.id, flag: portalFlagModel(p), active: isOn(p) })),
+  };
+}
+function rmPortalPillsHtml(m) {
+  return `<button type="button" class="rm-pill${m.allSelected ? " active" : ""}" data-rm-all-portals="1"><span>All portals</span></button>`
+    + m.pills.map(p => `<button type="button" class="rm-pill${p.active ? " active" : ""}" data-rm-portal="${esc(p.id)}">${flagViewHtml(p.flag)}<span>${esc(p.label)}</span></button>`).join("");
+}
+
+$("rmCountryPills")?.addEventListener("click", (e) => {
+  const pill = e.target.closest("[data-rm-country], [data-rm-manage-countries]");
+  if (!pill) return;
+  if (pill.dataset.rmCountry != null) toggleRightmoveCountry(pill.dataset.rmCountry);
+  else openProfile("countries");
+});
+$("rmPortalPills")?.addEventListener("click", (e) => {
+  const pill = e.target.closest("[data-rm-portal], [data-rm-all-portals]");
+  if (!pill) return;
+  if (pill.dataset.rmPortal != null) toggleRightmovePortal(pill.dataset.rmPortal);
+  else selectAllRightmovePortals();
+});
+
+function drawRmCountryPills() {
+  const el = $("rmCountryPills");
+  if (!el) return;
+  const m = rmCountryPillsModel();
+  if (!window.TFDraw || !window.TFDraw("rmCountryPills", el, m)) el.innerHTML = rmCountryPillsHtml(m);
+}
+function drawRmPortalPills() {
+  const el = $("rmPortalPills");
+  if (!el) return;
+  const m = rmPortalPillsModel();
+  if (!window.TFDraw || !window.TFDraw("rmPortalPills", el, m)) el.innerHTML = rmPortalPillsHtml(m);
+}
+
+// The React screens arrive after the first draw: the filters are drawn again with them (Phase 3 step 8, filters).
+window.addEventListener("tf:react-screens", () => {
+  drawRmCountryPills();
+  drawRmPortalPills();
+  const ukGrp = $("rmUkCountyGroup");
+  if (ukGrp && !ukGrp.classList.contains("hidden") && typeof renderRmCountyMultiSelect === "function") {
+    renderRmCountyMultiSelect(state.managedCountries.includes("United Kingdom"), state.managedCountries.includes("Ireland"));
+  }
+  if (typeof renderSearchChips === "function") renderSearchChips();
+  const line = $("portalSummaryChips");
+  if (line && typeof renderPortalSummary === "function") { line._html = ""; renderPortalSummary(); }
+});
+
+function renderRightmoveFocusFilters() {
+  // A. Country Pills
+  drawRmCountryPills();
 
   // B. Render County Selector (Multi-Select)
   const ukGrp = $("rmUkCountyGroup");
@@ -510,40 +568,8 @@ function renderRightmoveFocusFilters() {
     }
   }
 
-  // C. Render Portal Pills
-  const portalPillsContainer = $("rmPortalPills");
-  if (portalPillsContainer) {
-    let portalHtml = "";
-    let activePortals = PORTALS;
-    if (state.managedCountries && state.managedCountries.length > 0) {
-      activePortals = PORTALS.filter(p => state.managedCountries.includes(p.country));
-      if (activePortals.length === 0) activePortals = PORTALS;
-    }
-    const pickerOpen = !!$("popPortals") && !$("popPortals").classList.contains("hidden");
-    const isOn = (p) => !_selectedPortals || _selectedPortals.has(p.id);
-    if (!pickerOpen || !_portalPickerOrder) {
-      // chosen first; within each group the five main portals (DEFAULT_PORTAL_IDS) lead, in that order, then the rest
-      const main = (p) => { const i = DEFAULT_PORTAL_IDS.indexOf(p.id); return i < 0 ? DEFAULT_PORTAL_IDS.length : i; };
-      const group = (list) => list.map((p, i) => [p, i]).sort((a, b) => main(a[0]) - main(b[0]) || a[1] - b[1]).map(([p]) => p);
-      _portalPickerOrder = [...group(activePortals.filter(isOn)), ...group(activePortals.filter((p) => !isOn(p)))].map((p) => p.id);
-    }
-    const rank = new Map(_portalPickerOrder.map((id, i) => [id, i]));
-    activePortals = activePortals.slice().sort((a, b) => (rank.has(a.id) ? rank.get(a.id) : 1e3) - (rank.has(b.id) ? rank.get(b.id) : 1e3));
-    for (const p of activePortals) {
-      const isSelected = isOn(p);
-      const flagHtml = typeof getPortalFlagImgHtml === "function" ? getPortalFlagImgHtml(p) : (p.flag || "🌐");
-      const displayLabel = p.label || p.id;
-      portalHtml += `
-        <button type="button" class="rm-pill ${isSelected ? "active" : ""}" onclick="toggleRightmovePortal(${jsArg(p.id)})">
-          ${flagHtml}<span>${esc(displayLabel)}</span>
-        </button>
-      `;
-    }
-    // "All portals" in one click (re-test T4): the picker used to open on a single portal with no way back but ticking each one.
-    const allSelected = !_selectedPortals || activePortals.every((p) => _selectedPortals.has(p.id));
-    portalHtml = `<button type="button" class="rm-pill ${allSelected ? "active" : ""}" onclick="selectAllRightmovePortals()"><span>All portals</span></button>` + portalHtml;
-    portalPillsContainer.innerHTML = portalHtml;
-  }
+  // C. Portal Pills
+  drawRmPortalPills();
 
   // D. Sync Values
   if ($("rmSearchInput")) $("rmSearchInput").value = state.q || "";

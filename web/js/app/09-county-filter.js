@@ -517,6 +517,108 @@ function applyCountyRegionPortalScoping() {
   }
 }
 
+// What the county picker in the Countries popover shows, as one plain model (Phase 3 step 8, filters: frontend
+// SearchFilters.tsx draws the same from it): the chips in its box, the region tabs and the counties grouped by region.
+const RM_REGION_ORDER = ["Ireland", "England", "Scotland", "Wales", "Northern Ireland"];
+const RM_REGION_FLAG = { "Ireland": ["IE", "Ireland"], "England": ["GB", "England"], "Scotland": ["GB", "Scotland"], "Wales": ["GB", "Wales"],
+  "Northern Ireland": ["GB", "Northern Ireland"] };
+const RM_REGION_TAB_TEXT = { "Northern Ireland": "N. Ireland" };
+function rmRegionFlag(r) { return RM_REGION_FLAG[r] ? flagModel(RM_REGION_FLAG[r][0], RM_REGION_FLAG[r][1]) : null; }
+
+function rmCountyModel(hasUk, hasIreland) {
+  let filteredCounties = typeof UK_COUNTIES !== "undefined" ? UK_COUNTIES : [];
+  if (hasUk && !hasIreland) {
+    filteredCounties = filteredCounties.filter(c => typeof c === "object" && c.region !== "Ireland");
+  } else if (hasIreland && !hasUk) {
+    filteredCounties = filteredCounties.filter(c => typeof c === "object" && c.region === "Ireland");
+  }
+  // every county ticked is no county filter: shown as "All Counties" with none ticked, so ticking Kent gives Kent alone
+  const selected = activeCountySelection();
+
+  // 1. The chips in the box
+  const chips = selected.length === 0
+    ? { kind: "placeholder", text: hasUk && hasIreland ? "All Counties" : hasIreland ? "All Ireland Counties" : "All UK Counties" }
+    : selected.length <= 2 ? { kind: "names", names: selected.slice() } : { kind: "count", n: selected.length };
+
+  // 2. The region tabs
+  const availableRegions = Array.from(new Set(filteredCounties.map(c => typeof c === "object" ? c.region : "Other").filter(Boolean)));
+  const tabs = [{ region: "all", active: _activeCountyRegionFilter === "all", known: false, flag: null, text: "All", count: 0 }]
+    .concat(availableRegions.map(r => ({
+      region: r, active: _activeCountyRegionFilter === r, known: !!RM_REGION_FLAG[r], flag: rmRegionFlag(r), text: RM_REGION_TAB_TEXT[r] || r,
+      count: filteredCounties.filter(c => c.region === r && selected.includes(c.name)).length,
+    })));
+
+  // 3. The counties grouped by region
+  const searchText = ($("rmCountySearchInput")?.value || "").toLowerCase().trim();
+  let listCounties = filteredCounties;
+  // typing looks through every region, not only the open tab ("Kent" found nothing with the Wales tab open: 10 Dec D.3)
+  if (_activeCountyRegionFilter && _activeCountyRegionFilter !== "all" && !searchText) {
+    listCounties = listCounties.filter(c => (typeof c === "object" ? c.region : "") === _activeCountyRegionFilter);
+  }
+  const grouped = {};
+  for (const c of listCounties) {
+    const r = typeof c === "object" ? c.region : "Other";
+    if (!grouped[r]) grouped[r] = [];
+    grouped[r].push(c);
+  }
+  const regions = Object.keys(grouped);
+  regions.sort((x, y) => {
+    const ia = RM_REGION_ORDER.indexOf(x);
+    const ib = RM_REGION_ORDER.indexOf(y);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return x.localeCompare(y);
+  });
+  const groups = [];
+  for (const regionName of regions) {
+    const regionCounties = grouped[regionName];
+    const matching = regionCounties.filter(c => {
+      const name = typeof c === "object" ? c.name : c;
+      return !searchText || name.toLowerCase().includes(searchText) || regionName.toLowerCase().includes(searchText);
+    });
+    if (matching.length === 0) continue;
+    const allRegionNames = regionCounties.map(c => typeof c === "object" ? c.name : c);
+    groups.push({
+      region: regionName, known: !!RM_REGION_FLAG[regionName], flag: rmRegionFlag(regionName), total: allRegionNames.length,
+      allSelected: allRegionNames.filter(n => selected.includes(n)).length === allRegionNames.length,
+      options: matching.map(c => { const name = typeof c === "object" ? c.name : c; return { name, checked: selected.includes(name) }; }),
+    });
+  }
+  return { chips, tabs, groups };
+}
+
+function rmCountyChipsHtml(c) {
+  if (c.kind === "placeholder") return `<span class="rm-multiselect-placeholder">${esc(c.text)}</span>`;
+  if (c.kind === "names") {
+    return c.names.map(name => `<span class="rm-multiselect-chip">${esc(name)}<span class="rm-multiselect-chip-remove" data-county="${esc(name)}">✕</span></span>`).join("");
+  }
+  return `<span class="rm-multiselect-chip">${c.n} Counties Selected<span class="rm-multiselect-chip-remove" data-county="__all__">✕</span></span>`;
+}
+function rmRegionTabsHtml(tabs) {
+  return tabs.map(t => `<button type="button" class="rm-region-tab${t.active ? " active" : ""}" data-region="${esc(t.region)}">`
+    + (t.known ? `${flagViewHtml(t.flag)} ` : "") + esc(t.text)
+    + (t.count > 0 ? ` <span class="rm-region-tab-count">${t.count}</span>` : "") + `</button>`).join("");
+}
+function rmCountyOptionsHtml(groups) {
+  if (!groups.length) return `<div style="padding: 8px 12px; font-size: 12px; color: var(--muted);">No county found</div>`;
+  return groups.map(g => `<div class="rm-multiselect-group"><div class="rm-multiselect-group-header">`
+    + `<span>${g.known ? `${flagViewHtml(g.flag)} ` : ""}${esc(g.region)} <span class="rm-group-count">(${g.total})</span></span>`
+    + `<button type="button" class="rm-group-select-btn" data-region-toggle="${esc(g.region)}">${g.allSelected ? "Deselect all" : "Select all"} (${g.total})</button></div>`
+    + g.options.map(o => `<label class="rm-multiselect-option${o.checked ? " selected" : ""}"><input type="checkbox" value="${esc(o.name)}"${o.checked ? " checked" : ""} /><span>${esc(o.name)}</span></label>`).join("")
+    + `</div>`).join("");
+}
+
+// What the picker was last drawn for: its listeners (one on each list, wired once) act on that.
+let _rmCountyDrawn = { hasUk: true, hasIreland: true, selected: [] };
+// one way to change the counties from here: saved, the sidebar redrawn, the search run again when it widens (10 Dec D.3)
+function setRmCounties(list) {
+  state.selectedUkCounties = list.length ? list : allCountyNames();
+  renderRmCountyMultiSelect(_rmCountyDrawn.hasUk, _rmCountyDrawn.hasIreland);
+  onCountySelectionChanged();
+  updateRightmoveResultsCount();
+}
+
 function renderRmCountyMultiSelect(hasUk, hasIreland) {
   const chipsEl = $("rmCountyMultiChips");
   const optionsListEl = $("rmCountyOptionsList");
@@ -524,190 +626,48 @@ function renderRmCountyMultiSelect(hasUk, hasIreland) {
   if (!chipsEl || !optionsListEl) return;
 
   applyCountyRegionPortalScoping();
+  const m = rmCountyModel(hasUk, hasIreland);
+  _rmCountyDrawn = { hasUk, hasIreland, selected: activeCountySelection() };
 
-  let filteredCounties = typeof UK_COUNTIES !== "undefined" ? UK_COUNTIES : [];
-  if (hasUk && !hasIreland) {
-    filteredCounties = filteredCounties.filter(c => typeof c === "object" && c.region !== "Ireland");
-  } else if (hasIreland && !hasUk) {
-    filteredCounties = filteredCounties.filter(c => typeof c === "object" && c.region === "Ireland");
-  }
-
-  // every county ticked is no county filter: shown as "All Counties" with none ticked, so ticking Kent gives Kent alone
-  const selected = activeCountySelection();
-  // one way to change the counties from here: saved, the sidebar redrawn, the search run again when it widens (10 Dec D.3)
-  const setCounties = (list) => {
-    state.selectedUkCounties = list.length ? list : allCountyNames();
-    renderRmCountyMultiSelect(hasUk, hasIreland);
-    onCountySelectionChanged();
-    updateRightmoveResultsCount();
-  };
-
-  // 1. Render Chips in Trigger Box
-  if (selected.length === 0) {
-    const regionName = hasUk && hasIreland ? "All Counties" : hasIreland ? "All Ireland Counties" : "All UK Counties";
-    chipsEl.innerHTML = `<span class="rm-multiselect-placeholder">${esc(regionName)}</span>`;
-  } else if (selected.length <= 2) {
-    chipsEl.innerHTML = selected.map(name => `
-      <span class="rm-multiselect-chip">
-        ${esc(name)}
-        <span class="rm-multiselect-chip-remove" data-county="${esc(name)}">✕</span>
-      </span>
-    `).join("");
-  } else {
-    chipsEl.innerHTML = `
-      <span class="rm-multiselect-chip">
-        ${selected.length} Counties Selected
-        <span class="rm-multiselect-chip-remove" data-county="__all__">✕</span>
-      </span>
-    `;
-  }
-
-  // 2. Render Region Filter Tabs
-  if (tabsEl) {
-    const availableRegions = Array.from(new Set(filteredCounties.map(c => typeof c === "object" ? c.region : "Other").filter(Boolean)));
-    const REGION_FLAGS = {
-      "Ireland": `${getFlagImgHtml("IE", "Ireland")} Ireland`,
-      "England": `${getFlagImgHtml("GB", "England")} England`,
-      "Scotland": `${getFlagImgHtml("GB", "Scotland")} Scotland`,
-      "Wales": `${getFlagImgHtml("GB", "Wales")} Wales`,
-      "Northern Ireland": `${getFlagImgHtml("GB", "Northern Ireland")} N. Ireland`
-    };
-
-    let tabsHtml = `<button type="button" class="rm-region-tab ${_activeCountyRegionFilter === 'all' ? 'active' : ''}" data-region="all">All</button>`;
-    for (const r of availableRegions) {
-      const label = REGION_FLAGS[r] || r;
-      const isActive = _activeCountyRegionFilter === r;
-      const countInRegion = filteredCounties.filter(c => c.region === r && selected.includes(c.name)).length;
-      const countBadge = countInRegion > 0 ? ` <span class="rm-region-tab-count">${countInRegion}</span>` : "";
-      tabsHtml += `<button type="button" class="rm-region-tab ${isActive ? 'active' : ''}" data-region="${esc(r)}">${label}${countBadge}</button>`;
-    }
-    tabsEl.innerHTML = tabsHtml;
-
-    tabsEl.querySelectorAll(".rm-region-tab").forEach(tab => {
-      tab.addEventListener("click", (e) => {
-        e.stopPropagation();
-        _activeCountyRegionFilter = tab.dataset.region;
-        renderRmCountyMultiSelect(hasUk, hasIreland);
-      });
-    });
-  }
-
-  // 3. Render Options grouped by Region
-  const searchText = ($("rmCountySearchInput")?.value || "").toLowerCase().trim();
-  
-  let listCounties = filteredCounties;
-  // typing looks through every region, not only the open tab ("Kent" found nothing with the Wales tab open: 10 Dec D.3)
-  if (_activeCountyRegionFilter && _activeCountyRegionFilter !== "all" && !searchText) {
-    listCounties = listCounties.filter(c => (typeof c === "object" ? c.region : "") === _activeCountyRegionFilter);
-  }
-
-  const REGION_ORDER = ["Ireland", "England", "Scotland", "Wales", "Northern Ireland"];
-  const REGION_LABELS = {
-    "Ireland": `${getFlagImgHtml("IE", "Ireland")} Ireland`,
-    "England": `${getFlagImgHtml("GB", "England")} England`,
-    "Scotland": `${getFlagImgHtml("GB", "Scotland")} Scotland`,
-    "Wales": `${getFlagImgHtml("GB", "Wales")} Wales`,
-    "Northern Ireland": `${getFlagImgHtml("GB", "Northern Ireland")} Northern Ireland`
-  };
-
-  const grouped = {};
-  for (const c of listCounties) {
-    const r = typeof c === "object" ? c.region : "Other";
-    if (!grouped[r]) grouped[r] = [];
-    grouped[r].push(c);
-  }
-
-  let optsHtml = "";
-  let totalMatches = 0;
-
-  const activeRegionsInList = Object.keys(grouped);
-  activeRegionsInList.sort((a, b) => {
-    const ia = REGION_ORDER.indexOf(a);
-    const ib = REGION_ORDER.indexOf(b);
-    if (ia !== -1 && ib !== -1) return ia - ib;
-    if (ia !== -1) return -1;
-    if (ib !== -1) return 1;
-    return a.localeCompare(b);
-  });
-
-  for (const regionName of activeRegionsInList) {
-    const regionCounties = grouped[regionName];
-    const matchingCounties = regionCounties.filter(c => {
-      const name = typeof c === "object" ? c.name : c;
-      return !searchText || name.toLowerCase().includes(searchText) || regionName.toLowerCase().includes(searchText);
-    });
-
-    if (matchingCounties.length === 0) continue;
-    totalMatches += matchingCounties.length;
-
-    const allRegionNames = regionCounties.map(c => typeof c === "object" ? c.name : c);
-    const selectedInRegion = allRegionNames.filter(n => selected.includes(n)).length;
-    const isAllSelected = selectedInRegion === allRegionNames.length;
-    const btnLabel = isAllSelected ? `Deselect all (${allRegionNames.length})` : `Select all (${allRegionNames.length})`;
-
-    optsHtml += `
-      <div class="rm-multiselect-group">
-        <div class="rm-multiselect-group-header">
-          <span>${REGION_LABELS[regionName] || esc(regionName)} <span class="rm-group-count">(${allRegionNames.length})</span></span>
-          <button type="button" class="rm-group-select-btn" data-region-toggle="${esc(regionName)}">${btnLabel}</button>
-        </div>
-    `;
-
-    for (const countyObj of matchingCounties) {
-      const countyName = typeof countyObj === "object" ? countyObj.name : countyObj;
-      const isChecked = selected.includes(countyName);
-      optsHtml += `
-        <label class="rm-multiselect-option ${isChecked ? "selected" : ""}">
-          <input type="checkbox" value="${esc(countyName)}" ${isChecked ? "checked" : ""} />
-          <span>${esc(countyName)}</span>
-        </label>
-      `;
-    }
-
-    optsHtml += `</div>`;
-  }
-
-  if (totalMatches === 0) {
-    optsHtml = `<div style="padding: 8px 12px; font-size: 12px; color: var(--muted);">No county found</div>`;
-  }
-
-  optionsListEl.innerHTML = optsHtml;
-
-  // Add click handlers for region bulk select buttons
-  optionsListEl.querySelectorAll(".rm-group-select-btn").forEach(btn => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const rName = btn.dataset.regionToggle;
-      const regionCountyObjs = (UK_COUNTIES || []).filter(c => typeof c === "object" && c.region === rName);
-      const regionNames = regionCountyObjs.map(c => c.name);
-
-      const currentSelected = selected;
-      const allSelected = regionNames.every(n => currentSelected.includes(n));
-      setCounties(allSelected
-        ? currentSelected.filter(n => !regionNames.includes(n))
-        : Array.from(new Set([...currentSelected, ...regionNames])));
-    });
-  });
-
-  // Add click handlers for chip remove buttons
-  chipsEl.querySelectorAll(".rm-multiselect-chip-remove").forEach(btn => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const countyToRemove = btn.dataset.county;
-      setCounties(countyToRemove === "__all__" ? [] : selected.filter(c => c !== countyToRemove));
-    });
-  });
-
-  // Add change handlers for checkboxes
-  optionsListEl.querySelectorAll('input[type="checkbox"]').forEach(chk => {
-    chk.addEventListener("change", (e) => {
-      const countyName = e.target.value;
-      setCounties(e.target.checked
-        ? Array.from(new Set([...selected, countyName]))
-        : selected.filter(c => c !== countyName));
-    });
-  });
+  if (!window.TFDraw || !window.TFDraw("rmCountyChips", chipsEl, m.chips)) chipsEl.innerHTML = rmCountyChipsHtml(m.chips);
+  if (tabsEl && (!window.TFDraw || !window.TFDraw("rmCountyTabs", tabsEl, m))) tabsEl.innerHTML = rmRegionTabsHtml(m.tabs);
+  if (!window.TFDraw || !window.TFDraw("rmCountyOptions", optionsListEl, m)) optionsListEl.innerHTML = rmCountyOptionsHtml(m.groups);
 }
+
+$("rmCountyRegionTabs")?.addEventListener("click", (e) => {
+  const tab = e.target.closest(".rm-region-tab");
+  if (!tab) return;
+  e.stopPropagation();
+  _activeCountyRegionFilter = tab.dataset.region;
+  renderRmCountyMultiSelect(_rmCountyDrawn.hasUk, _rmCountyDrawn.hasIreland);
+});
+$("rmCountyMultiChips")?.addEventListener("click", (e) => {
+  const btn = e.target.closest(".rm-multiselect-chip-remove");
+  if (!btn) return;
+  e.stopPropagation();
+  const countyToRemove = btn.dataset.county;
+  setRmCounties(countyToRemove === "__all__" ? [] : _rmCountyDrawn.selected.filter(c => c !== countyToRemove));
+});
+$("rmCountyOptionsList")?.addEventListener("click", (e) => {
+  const btn = e.target.closest(".rm-group-select-btn");
+  if (!btn) return;
+  e.stopPropagation();
+  const regionNames = (UK_COUNTIES || []).filter(c => typeof c === "object" && c.region === btn.dataset.regionToggle).map(c => c.name);
+  const currentSelected = _rmCountyDrawn.selected;
+  const allSelected = regionNames.every(n => currentSelected.includes(n));
+  setRmCounties(allSelected
+    ? currentSelected.filter(n => !regionNames.includes(n))
+    : Array.from(new Set([...currentSelected, ...regionNames])));
+});
+$("rmCountyOptionsList")?.addEventListener("change", (e) => {
+  const chk = e.target.closest('input[type="checkbox"]');
+  if (!chk) return;
+  // what the box meant comes from what was drawn (React puts a controlled box back to its drawn state while it handles the click)
+  const countyName = chk.value;
+  setRmCounties(!_rmCountyDrawn.selected.includes(countyName)
+    ? Array.from(new Set([..._rmCountyDrawn.selected, countyName]))
+    : _rmCountyDrawn.selected.filter(c => c !== countyName));
+});
 
 function initRmCountyMultiSelectEvents() {
   const trigger = $("rmCountyMultiTrigger");

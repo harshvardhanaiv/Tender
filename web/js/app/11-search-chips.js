@@ -40,20 +40,20 @@ function renderPortalSummary() {
   }
   // opened by itself only when there is nothing else to look at: the empty list then points to its Retry buttons
   const live = state.searchPhase === "loading";
-  const chips = live
-    ? SearchStatus.liveHtml(list, esc)
-    : SearchStatus.summaryHtml(list, esc, { open: !state.rows.length }) + SearchStatus.timesHtml(list, esc);
+  const m = SearchStatus.portalSummaryModel(list, { live, open: !state.rows.length });
+  const chips = SearchStatus.portalSummaryHtml(m, esc);
   if (chipsEl._html !== chips) { // unchanged chips keep spinning smoothly
     const at = chipsEl.firstElementChild?.scrollLeft || 0; // a redraw must not jump the portal line back to its start
-    chipsEl.innerHTML = chips;
+    // React keeps the chips that did not change, and the line keeps its sideways scroll (Phase 3 step 8, filters)
+    if (!window.TFDraw || !window.TFDraw("portalSummary", chipsEl, m)) chipsEl.innerHTML = chips;
     chipsEl._html = chips;
-    if (at && chipsEl.firstElementChild) chipsEl.firstElementChild.scrollLeft = at;
+    if (at && chipsEl.firstElementChild && chipsEl.firstElementChild.scrollLeft !== at) chipsEl.firstElementChild.scrollLeft = at;
   }
-  wrap.classList.toggle("portal-summary--live", live && !!chips);
+  wrap.classList.toggle("portal-summary--live", live && !m.empty);
   // The "N results hidden by your county filter" banner was removed on request; the county chip in the
   // filter bar already shows what is applied.
   if (noteEl) { noteEl.innerHTML = ""; noteEl.classList.add("hidden"); }
-  wrap.classList.toggle("hidden", !chips);
+  wrap.classList.toggle("hidden", m.empty);
 }
 
 // The search terms and the portals each sit on one line that scrolls sideways; an ordinary mouse wheel moves it too.
@@ -75,26 +75,108 @@ $("portalSummary")?.addEventListener("click", (e) => {
   else if (btn.dataset.portalAction === "pause") pausePortalSearch(btn.dataset.portal);
 });
 
-function updateActiveChipHighlight() {
+// Whether a chip is the search in the box now (it is marked search-chip--active): its words or its label are what is typed.
+function chipActiveTest() {
   const rawVal = ($("rmSearchKeywordInput")?.value || $("q")?.value || state.q || "").trim();
   const parsed = parseKeywordQuery(rawVal, state.keywordScope || "all");
   const activeQueryClean = (parsed.query || "").trim().toLowerCase();
   const rawValLower = rawVal.toLowerCase();
-
-  const allChips = document.querySelectorAll(".search-chip");
-  allChips.forEach(chip => {
-    const chipQ = (chip.dataset.q || "").trim().toLowerCase();
-    const chipText = (chip.querySelector(".search-chip__text")?.textContent || "").trim().toLowerCase();
-
-    const isMatch = (activeQueryClean.length > 0 || rawValLower.length > 0) && (
+  return (q, text) => {
+    const chipQ = String(q || "").trim().toLowerCase();
+    const chipText = String(text || "").trim().toLowerCase();
+    return (activeQueryClean.length > 0 || rawValLower.length > 0) && (
       chipQ === activeQueryClean ||
       chipQ === rawValLower ||
       chipText === activeQueryClean ||
       chipText === rawValLower
     );
+  };
+}
 
-    chip.classList.toggle("search-chip--active", isMatch);
+function updateActiveChipHighlight() {
+  // React's chips are drawn again with the mark in their model (React must not have its markup changed underneath it)
+  if ([$("searchChips"), $("rmSearchChips")].some((el) => el && el.dataset.react === "searchChips")) { renderSearchChips(); return; }
+  const isActive = chipActiveTest();
+  document.querySelectorAll(".search-chip").forEach(chip => {
+    chip.classList.toggle("search-chip--active", isActive(chip.dataset.q, chip.querySelector(".search-chip__text")?.textContent));
   });
+}
+
+// The recent and saved search chips (#rmSearchChips under "Recent searches", and the hidden sidebar's #searchChips) as a
+// plain model (Phase 3 step 8, filters: frontend SearchFilters.tsx draws the same from it). Each chip says what it is
+// (data-kind, data-q, data-scope), whether it is ticked for "Search together" and whether it is the search in the box.
+function searchChipsModel(saved, recentToShow) {
+  const isActive = chipActiveTest();
+  const savedChips = saved.map((s) => {
+    const label = s.name && s.name !== s.q ? s.name : translateKeyword(s.q, state.lang);
+    const key = _chipKey("saved", s.q);
+    return { kind: "saved", key, id: s.id ?? "", hasId: s.id != null, q: s.q, scope: s.scope || "all",
+      scopeLabel: s.scope && s.scope !== "all" ? SOURCES_LABEL[s.scope] || s.scope : "All",
+      label, selected: _chipSelected(key), alertOn: !!s.emailAlertsEnabled, active: isActive(s.q, label) };
+  });
+  const recentChips = recentToShow.map((r) => {
+    const label = translateKeyword(r.q, state.lang);
+    const key = _chipKey("recent", r.q);
+    return { kind: "recent", key, id: r.id ?? "", hasId: r.id != null, q: r.q, scope: r.scope || "all", scopeLabel: "",
+      label, selected: _chipSelected(key), alertOn: !!r.emailAlertsEnabled, active: isActive(r.q, label) };
+  });
+  const picked = _chipSelection.size;
+  const over = picked ? _selectedChipTerms(saved, state.recentSearches || []).length > SearchCache.MAX_TERMS : false;
+  return {
+    saved: savedChips, recent: recentChips,
+    savedLabel: t("chip_saved"), recentLabel: t("chip_recent"),
+    multi: picked ? { picked, over, tip: over ? _tooManyChipsText() : "" } : null,
+  };
+}
+
+function searchChipHtml(c) {
+  const alertBtn = !c.hasId ? ""
+    : c.kind === "saved"
+      ? `<button class="search-chip__alert${c.alertOn ? " search-chip__alert--on" : ""}" data-toggle-saved-alert="1" data-id="${esc(c.id)}" title="${c.alertOn ? "Email alerts on — click to turn off" : "Turn on email alerts for this saved search"}" aria-label="Toggle saved search email alerts">${c.alertOn ? "🔔" : "🔕"}</button>`
+      : `<button class="search-chip__alert${c.alertOn ? " search-chip__alert--on" : ""}" data-toggle-alert="1" data-id="${esc(c.id)}" title="${c.alertOn ? "Email alerts on for this search — click to turn off" : "Turn on email alerts for this search"}" aria-label="Toggle email alerts">${c.alertOn ? "🔔" : "🔕"}</button>`;
+  const cls = `search-chip${c.kind === "saved" ? " search-chip--saved" : ""}${c.selected ? " search-chip--selected" : ""}${c.active ? " search-chip--active" : ""}`;
+  return `<span class="${cls}" data-skey="${esc(c.key)}" data-kind="${c.kind}" data-id="${esc(c.id)}" data-q="${esc(c.q)}" data-scope="${esc(c.scope)}"${c.kind === "saved" ? ` data-scope-label="${esc(c.scopeLabel)}"` : ""}>`
+    + `<button class="search-chip__select" data-select="1" aria-pressed="${c.selected}" title="Add to this search" aria-label="Select ${esc(c.label)}">${c.selected ? "✓" : "+"}</button>`
+    + `<span class="search-chip__text">${esc(c.label)}</span>`
+    + alertBtn
+    + (c.kind === "saved"
+      ? `<button class="search-chip__remove" data-remove="1" data-q="${esc(c.q)}" data-scope="${esc(c.scope)}" title="Remove saved search" aria-label="Remove">×</button>`
+      : `<button class="search-chip__remove" data-remove-recent="1" data-q="${esc(c.q)}" data-scope="${esc(c.scope)}" title="Remove recent search" aria-label="Remove">×</button>`)
+    + `</span>`;
+}
+
+function searchChipsHtml(m) {
+  let html = "";
+  if (m.saved.length) {
+    html += `<div class="chip-row chip-row--saved">`;
+    html += `<span class="chip-row__label">${m.savedLabel}</span>`;
+    html += m.saved.map(searchChipHtml).join("");
+    html += `</div>`;
+  }
+  if (m.recent.length) {
+    html += `<div class="chip-row chip-row--recent" ${m.saved.length ? 'style="margin-top: 6px;"' : ''}>`;
+    html += `<span class="chip-row__label">${m.recentLabel}</span>`
+      + `<button class="clear-recent-btn" data-clear-recent="1" title="Clear all" aria-label="Clear all">`
+      + `<span class="clear-recent-btn__icon">`
+      + `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">`
+      + `<path d="M16.5 3.5a1.5 1.5 0 0 1 2.12 0l1.88 1.88a1.5 1.5 0 0 1 0 2.12l-3 3-4-4 3-3z"/>`
+      + `<path d="M10.8 8.8a1.5 1.5 0 0 1 2.12 0l2.28 2.28a1.5 1.5 0 0 1 0 2.12l-1.2 1.2a1.5 1.5 0 0 1-2.12 0l-2.28-2.28a1.5 1.5 0 0 1 0-2.12l1.2-1.2z"/>`
+      + `<path d="M11.5 13.2l-5.8 5.8c-1 1-1.7 2.2-1.7 3.5 1.3 0 2.5-.7 3.5-1.7l1.7-1.7 1.6.8 3.7-3.7-3-3z"/>`
+      + `</svg>`
+      + `</span></button>`;
+    html += m.recent.map(searchChipHtml).join("");
+    html += `</div>`;
+  }
+  if (m.multi) {
+    const { picked, over, tip } = m.multi;
+    html += `<div class="chip-multibar${over ? " chip-multibar--over" : ""}" role="group" aria-label="Combine searches">`
+      + `<span class="chip-multibar__text">${picked} selected</span>`
+      + `<button type="button" class="btn btn--primary btn--small" data-multi-search="1"${picked < 2 || over ? " disabled" : ""}${over ? ` title="${esc(tip)}"` : ""}>Search together</button>`
+      + `<button type="button" class="btn btn--small" data-multi-clear="1">Clear</button>`
+      + (over ? `<span class="chip-multibar__warn" role="alert">${esc(tip)}</span>` : "")
+      + `</div>`;
+  }
+  return html;
 }
 
 function renderSearchChips() {
@@ -111,68 +193,20 @@ function renderSearchChips() {
     return;
   }
 
-  let html = "";
-  if (saved.length) {
-    html += `<div class="chip-row chip-row--saved">`;
-    html += `<span class="chip-row__label">${t("chip_saved")}</span>`;
-    for (const s of saved) {
-      const scopeLabel = s.scope && s.scope !== "all" ? SOURCES_LABEL[s.scope] || s.scope : "All";
-      const displayLabel = s.name && s.name !== s.q ? s.name : translateKeyword(s.q, state.lang);
-      const sKey = _chipKey("saved", s.q);
-      const alertOn = !!s.emailAlertsEnabled;
-      const alertBtn = s.id != null
-        ? `<button class="search-chip__alert${alertOn ? " search-chip__alert--on" : ""}" data-toggle-saved-alert="1" data-id="${esc(s.id)}" title="${alertOn ? "Email alerts on — click to turn off" : "Turn on email alerts for this saved search"}" aria-label="Toggle saved search email alerts">${alertOn ? "🔔" : "🔕"}</button>`
-        : "";
-      html += `<span class="search-chip search-chip--saved${_chipSelected(sKey) ? " search-chip--selected" : ""}" data-skey="${esc(sKey)}" data-kind="saved" data-id="${esc(s.id ?? "")}" data-q="${esc(s.q)}" data-scope="${esc(s.scope || "all")}" data-scope-label="${esc(scopeLabel)}">`
-        + `<button class="search-chip__select" data-select="1" aria-pressed="${_chipSelected(sKey)}" title="Add to this search" aria-label="Select ${esc(displayLabel)}">${_chipSelected(sKey) ? "✓" : "+"}</button>`
-        + `<span class="search-chip__text">${esc(displayLabel)}</span>`
-        + alertBtn
-        + `<button class="search-chip__remove" data-remove="1" data-q="${esc(s.q)}" data-scope="${esc(s.scope || "all")}" title="Remove saved search" aria-label="Remove">×</button>`
-        + `</span>`;
-    }
-    html += `</div>`;
-  }
   const manageBtn = $("btnManageSavedSearches");
   if (manageBtn) manageBtn.textContent = saved.length ? `Saved searches (${saved.length})` : "Saved searches";
 
-  if (recent.length) {
-    html += `<div class="chip-row chip-row--recent" ${saved.length ? 'style="margin-top: 6px;"' : ''}>`;
-    html += `<span class="chip-row__label">${t("chip_recent")}</span>`
-      + `<button class="clear-recent-btn" data-clear-recent="1" title="Clear all" aria-label="Clear all">`
-      + `<span class="clear-recent-btn__icon">`
-      + `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">`
-      + `<path d="M16.5 3.5a1.5 1.5 0 0 1 2.12 0l1.88 1.88a1.5 1.5 0 0 1 0 2.12l-3 3-4-4 3-3z"/>`
-      + `<path d="M10.8 8.8a1.5 1.5 0 0 1 2.12 0l2.28 2.28a1.5 1.5 0 0 1 0 2.12l-1.2 1.2a1.5 1.5 0 0 1-2.12 0l-2.28-2.28a1.5 1.5 0 0 1 0-2.12l1.2-1.2z"/>`
-      + `<path d="M11.5 13.2l-5.8 5.8c-1 1-1.7 2.2-1.7 3.5 1.3 0 2.5-.7 3.5-1.7l1.7-1.7 1.6.8 3.7-3.7-3-3z"/>`
-      + `</svg>`
-      + `</span></button>`;
-    // Deduplicate by query text — keep only the most recent entry per query. Capped at 8 to
-    // match the limit state.recentSearches itself is capped at (pushRecentSearch), so every
-    // tracked recent search is shown, not just a subset of them.
-    const seenQ = new Set();
-    const recentToShow = [];
-    for (const r of recent) {
-      const key = r.q.toLowerCase();
-      if (seenQ.has(key)) continue;
-      seenQ.add(key);
-      recentToShow.push(r);
-      if (recentToShow.length >= 8) break;
-    }
-    for (const r of recentToShow) {
-      const displayQ = translateKeyword(r.q, state.lang);
-      const alertOn = !!r.emailAlertsEnabled;
-      const alertBtn = r.id != null
-        ? `<button class="search-chip__alert${alertOn ? " search-chip__alert--on" : ""}" data-toggle-alert="1" data-id="${esc(r.id)}" title="${alertOn ? "Email alerts on for this search — click to turn off" : "Turn on email alerts for this search"}" aria-label="Toggle email alerts">${alertOn ? "🔔" : "🔕"}</button>`
-        : "";
-      const rKey = _chipKey("recent", r.q);
-      html += `<span class="search-chip${_chipSelected(rKey) ? " search-chip--selected" : ""}" data-skey="${esc(rKey)}" data-kind="recent" data-id="${esc(r.id ?? "")}" data-q="${esc(r.q)}" data-scope="${esc(r.scope || "all")}">`
-        + `<button class="search-chip__select" data-select="1" aria-pressed="${_chipSelected(rKey)}" title="Add to this search" aria-label="Select ${esc(displayQ)}">${_chipSelected(rKey) ? "✓" : "+"}</button>`
-        + `<span class="search-chip__text">${esc(displayQ)}</span>`
-        + alertBtn
-        + `<button class="search-chip__remove" data-remove-recent="1" data-q="${esc(r.q)}" data-scope="${esc(r.scope || "all")}" title="Remove recent search" aria-label="Remove">×</button>`
-        + `</span>`;
-    }
-    html += `</div>`;
+  // Deduplicate by query text — keep only the most recent entry per query. Capped at 8 to
+  // match the limit state.recentSearches itself is capped at (pushRecentSearch), so every
+  // tracked recent search is shown, not just a subset of them.
+  const seenQ = new Set();
+  const recentToShow = [];
+  for (const r of recent) {
+    const key = r.q.toLowerCase();
+    if (seenQ.has(key)) continue;
+    seenQ.add(key);
+    recentToShow.push(r);
+    if (recentToShow.length >= 8) break;
   }
 
   const liveKeys = new Set([
@@ -180,23 +214,13 @@ function renderSearchChips() {
     ...recent.map((x) => _chipKey("recent", x.q)),
   ]);
   [..._chipSelection].forEach((k) => { if (!liveKeys.has(k)) _chipSelection.delete(k); });
-  const picked = _chipSelection.size;
-  if (picked) {
-    const over = _selectedChipTerms(saved, recent).length > SearchCache.MAX_TERMS;
-    html += `<div class="chip-multibar${over ? " chip-multibar--over" : ""}" role="group" aria-label="Combine searches">`
-      + `<span class="chip-multibar__text">${picked} selected</span>`
-      + `<button type="button" class="btn btn--primary btn--small" data-multi-search="1"${picked < 2 || over ? " disabled" : ""}${over ? ` title="${esc(_tooManyChipsText())}"` : ""}>Search together</button>`
-      + `<button type="button" class="btn btn--small" data-multi-clear="1">Clear</button>`
-      + (over ? `<span class="chip-multibar__warn" role="alert">${esc(_tooManyChipsText())}</span>` : "")
-      + `</div>`;
-  }
 
+  const m = searchChipsModel(saved, recentToShow);
+  let html = null;
   elements.forEach(el => {
-    el.innerHTML = html;
+    if (!window.TFDraw || !window.TFDraw("searchChips", el, m)) el.innerHTML = html == null ? (html = searchChipsHtml(m)) : html;
     el.classList.remove("hidden");
   });
-
-  updateActiveChipHighlight();
 }
 
 // The distinct search terms in the ticked chips. "Search together" runs them as one search, which takes at most
