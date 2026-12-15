@@ -417,12 +417,6 @@ function _searchedThisText() {
   return Boolean(norm(state.searchedQ)) && norm(state.searchedQ) === norm(state.q);
 }
 
-function renderEmptyState(container, asCard) {
-  const html = emptyStateHtml(emptyStateModel());
-  container.innerHTML = asCard ? html : `<tr><td colspan="12">${html}</td></tr>`;
-  wireResultsList(container);
-}
-
 // What the empty results list says, as data: { icon, title, msg, actions: [{key, label}], suggest, form }. msg is plain text.
 function emptyStateModel() {
   const loading = state.searchPhase === "loading";

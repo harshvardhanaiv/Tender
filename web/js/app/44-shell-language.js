@@ -355,7 +355,6 @@ function initAll() {
       syncStatusFilterUI();
       _selectedPortals = want.portals && want.portals.length < PORTALS.length ? new Set(want.portals) : null;
       syncNativeScope();
-      if (typeof renderPortalChips === "function") renderPortalChips();
       if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
       if (typeof applyLinkFilters === "function") applyLinkFilters(SearchUrl.filtersFromSearch(location.search), true);
       if (want.scope) {

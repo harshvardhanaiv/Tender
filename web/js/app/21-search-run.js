@@ -440,7 +440,6 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
     if (!state.rows || !state.rows.length) {
       renderSkeletonRows();
     }
-    renderPortalChips();
     renderPortalsInCountries();
     if (typeof updateActiveSearchKeywordBadge === "function") {
       updateActiveSearchKeywordBadge();
@@ -700,7 +699,6 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
   try { updateSourceErrors(); } catch (e) { console.error("updateSourceErrors error:", e); }
   try { updateCountyFilterNote(); } catch (e) { console.error("updateCountyFilterNote error:", e); }
   try { renderPortalSummary(); } catch (e) { console.error("renderPortalSummary error:", e); }
-  try { renderPortalChips(); } catch (e) { console.error("renderPortalChips error:", e); }
   try { renderPortalsInCountries(); } catch (e) { console.error("renderPortalsInCountries error:", e); }
   try { updateDateSliderBounds(); } catch (e) { console.error("updateDateSliderBounds error:", e); }
   try { updateResultsTotal(); } catch (e) { console.error("updateResultsTotal error:", e); }
