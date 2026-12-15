@@ -9,6 +9,7 @@ import { Connections } from "./Connections";
 import { CreditHistory } from "./CreditHistory";
 import { DocChips, UserDocs } from "./Documents";
 import { FundingChips, FundingDetail, FundingEmpty, FundingList, FundingPager } from "./Funding";
+import { FundingAi } from "./FundingAi";
 import { CampaignsPane, ConnChips, PerformancePane, SignalsPane } from "./Growth";
 import { BuilderPane } from "./GrowthBuilder";
 import { CallsPane, InboxPane, ServicesCpv, ServicesList, SocialPane } from "./GrowthChannels";
@@ -101,6 +102,8 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   fundingPager: (p) => <FundingPager key={++fresh} {...p} />,
   fundingChips: (p) => <FundingChips key={++fresh} {...p} />,
   fundingEmpty: (p) => <FundingEmpty key={++fresh} {...p} />,
+  // a new nonce draws the AI tools window afresh (a tab, a result, the editor); typing redraws only the progress and sums
+  fundingAi: (p) => <FundingAi key={p.nonce} {...p} />,
   // no fresh key: ticking a signal, opening its fit or changing a filter redraws only what changed
   gsSignals: (p) => <SignalsPane {...p} />,
   gsCampaigns: (p) => <CampaignsPane {...p} />,
