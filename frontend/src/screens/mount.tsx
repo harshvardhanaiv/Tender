@@ -21,7 +21,13 @@ import { FundingAi } from "./FundingAi";
 import { CampaignsPane, ConnChips, GrowthToast, PerformancePane, SignalsPane } from "./Growth";
 import { BuilderPane } from "./GrowthBuilder";
 import { CallsPane, InboxPane, ServicesCpv, ServicesList, SocialPane } from "./GrowthChannels";
+import { EoHistory, EoParts, EoStatus } from "./EmailOutreach";
 import { insideForeign } from "./foreign";
+import { GrantsBoard } from "./GrantsBoard";
+import { PricingPacks, PricingPlans } from "./PricingPage";
+import { RadarHeader, RadarPanel, RadarResults } from "./BuyerRadar";
+import { Dashboard, Drawer, ErrorCard, OrgResults, Settings, Watchlist } from "./BuyerPages";
+import { DeleteEngagement, EngagementDetail, EngagementList, NewEngagement } from "./BuyerEngagement";
 import { HistoryEmpty, HistoryList, HistoryState, RecentViews } from "./History";
 import { BuyerFeed, BuyerRadar, SupplierList, WatchButton } from "./Intelligence";
 import { BuyerHiddenNote, BuyerState, SupplierGroup, SupplierHints, SupplierPager, SupplierState } from "./IntelStates";
@@ -31,6 +37,7 @@ import { KeyPeople } from "./KeyPeople";
 import { MessageCenter } from "./MessageCenter";
 import { PipelineBoard } from "./PipelineBoard";
 import { PlanningDetail, PlanningList } from "./Planning";
+import { PolicyLib } from "./PolicyLib";
 import { PlanningCount, PlanningEmpty, PlanningMessage, PlanningStats } from "./PlanningFrame";
 import { AdminUsers, BusyIcon, ExpandIcon, ProfileSaveLabel } from "./Labels";
 import { LocationNote } from "./LocationNote";
@@ -146,6 +153,35 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   // a fresh key: each write changes the line, as innerHTML did, so location-pin.js (which watches it) sees every choice
   locationNote: (p) => <LocationNote key={++fresh} {...p} />,
   // no fresh key either: saving a grant redraws only its Save buttons, which keep their focus
+  // Pipeline › Grants (GrantsBoard.tsx); no fresh key: a changed stage or reminder redraws only what changed, and the
+  // notes box keeps what was typed
+  grantsBoard: (p) => <GrantsBoard m={p as any} />,
+  pricingPlans: (p) => <PricingPlans m={p} />,
+  pricingPacks: (p) => <PricingPacks m={p} />,
+  // the category and organisation search boxes get the old code's listeners after each draw: new boxes each time
+  bwRadarHeader: (p) => <RadarHeader key={++fresh} m={p} />,
+  bwWatchlist: (p) => <Watchlist key={++fresh} m={p} />,
+  bwSettings: (p) => <Settings key={++fresh} m={p} />,
+  bwOrgResults: (p) => <OrgResults m={p} />,
+  bwDashboard: (p) => <Dashboard m={p} />,
+  bwDrawer: (p) => <Drawer m={p} />,
+  bwError: (p) => <ErrorCard m={p} />,
+  bwRadarResults: (p) => <RadarResults m={p} />,
+  bwRadarPanel: (p) => <RadarPanel m={p} />,
+  // Market engagement (BuyerEngagement.tsx): each draw is a fresh one, as the old innerHTML was, so the boxes the page's
+  // listeners read start from the model and the old code's class toggles (the custom category box, the supplier-day row) hold
+  bwEngList: (p) => <EngagementList key={++fresh} m={p} />,
+  bwEngDetail: (p) => <EngagementDetail key={++fresh} m={p} />,
+  bwEngNew: (p) => <NewEngagement key={++fresh} m={p} />,
+  bwEngDelete: () => <DeleteEngagement key={++fresh} />,
+  // the policy templates, certificate guides and starter packs window (PolicyLib.tsx): each new view (a list, a form, a
+  // guide) is drawn afresh; within one, busy, an error or a note redraws only what changed, and typed boxes keep their text
+  policyLib: (p) => <PolicyLib key={p.nonce} m={p} />,
+  // My Profile › Email (Outreach): the status line, the result box and the history (EmailOutreach.tsx); nothing in them
+  // takes typing, so React changes only what changed
+  eoStatus: (p) => <EoStatus m={p} />,
+  eoParts: (p) => <EoParts parts={p.parts} />,
+  eoHistory: (p) => <EoHistory m={p} />,
   fundingList: (p) => <FundingList {...p} />,
   fundingDetail: (p) => <FundingDetail {...p} />,
   fundingPager: (p) => <FundingPager key={++fresh} {...p} />,

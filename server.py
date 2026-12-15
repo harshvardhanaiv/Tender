@@ -4979,11 +4979,13 @@ def create_app() -> Flask:
             # pricing.html is public, so the stylesheet/scripts it loads must be too —
             # otherwise a logged-out visitor gets an unstyled page with its modals showing.
             "/styles.css", "/theme.css", "/shell.js", "/pricing.js",
+            # and the React part that draws its plan and top-up cards (app code only, no account data)
+            "/react-draw.js", "/react/islands.js",
             # A delegate opens the bid plan from the link in their email, without an account; the token is the key.
             "/plan.html", "/bid-plan-tracker.js",
         ]
         # /api/calendar/feed/<token>.ics is opened by calendar apps, which cannot sign in; the handler checks the token.
-        allowed_prefixes = ("/static/", "/legal/", "/api/calendar/feed/", "/api/plan-share/")
+        allowed_prefixes = ("/static/", "/legal/", "/api/calendar/feed/", "/api/plan-share/", "/react/chunks/")
         if request.path in allowed_paths or request.path.startswith(allowed_prefixes):
             if session.get("logged_in") and request.path == "/login.html":
                 return redirect("/")
