@@ -29,6 +29,31 @@ function supplierDeepLinkUrl(supplierName) {
 }
 
 // Custom Alert/Confirm Modals
+// A dialog's message as plain text lines ({ lines }), drawn with a line break between them; React draws it in the built
+// app (DialogText in frontend/src/screens/Dialogs.tsx). web/pricing.js draws its own dialogs the same way.
+function dialogTextHtml(v) {
+  return v.lines.map(esc).join("<br>");
+}
+function drawDialogText(el, message) {
+  const v = { lines: String(message ?? "").split("\n") };
+  if (!window.TFDraw || !window.TFDraw("dialogText", el, v)) el.innerHTML = dialogTextHtml(v);
+}
+// The in-page prompt's card: { title, message, value }. React draws it in the built app (PromptCard, same file).
+function promptCardHtml(v) {
+  return `
+      <div class="modal modal--dialog">
+        <div class="modal__header modal__header--dialog"><h2 class="modal__title">${esc(v.title)}</h2></div>
+        <div class="modal__body modal__body--dialog">
+          <label for="tfPromptInput" style="display:block;margin-bottom:8px">${esc(v.message)}</label>
+          <input id="tfPromptInput" class="input" type="text" style="width:100%" value="${esc(v.value)}" />
+        </div>
+        <div class="modal__actions-row" style="margin-top:16px;justify-content:flex-end;gap:8px;width:100%">
+          <button type="button" data-act="cancel" class="btn btn--dialog btn--secondary" style="min-width:80px">Cancel</button>
+          <button type="button" data-act="ok" class="btn btn--dialog btn--primary" style="min-width:80px">OK</button>
+        </div>
+      </div>`;
+}
+
 window.showAlert = function (message, title = "Alert") {
   return new Promise((resolve) => {
     const modal = document.getElementById("customAlertModal");
@@ -43,7 +68,7 @@ window.showAlert = function (message, title = "Alert") {
     }
 
     if (titleEl) titleEl.innerText = title;
-    msgEl.innerHTML = esc(message).replace(/\n/g, "<br>");
+    drawDialogText(msgEl, message);
 
     modal.classList.remove("hidden");
 
@@ -88,8 +113,13 @@ window.showConfirm = function (message, title = "Confirm", options = {}) {
     }
 
     if (titleEl) titleEl.innerText = title;
-    // options.html: a dialog with structure (the "do not bid" advice with its score and reasons); the text stays the fallback
-    msgEl.innerHTML = options.html ? options.html : esc(message).replace(/\n/g, "<br>");
+    // options.html: a dialog with structure (the "do not bid" advice with its score and reasons, HTML made by its caller);
+    // the text stays the fallback
+    if (options.html) {
+      msgEl.innerHTML = options.html;   // React draws this box afresh the next time it has plain text
+    } else {
+      drawDialogText(msgEl, message);
+    }
     btnOk.textContent = okText;
     btnCancel.textContent = cancelText;
     btnOk.style.backgroundColor = danger ? "#ef4444" : "var(--primary, #2563eb)";
@@ -138,18 +168,8 @@ window.showPrompt = function (message, defaultValue = "", title = "Enter a value
     overlay.setAttribute("role", "dialog");
     overlay.setAttribute("aria-modal", "true");
     overlay.style.zIndex = "20000";
-    overlay.innerHTML = `
-      <div class="modal modal--dialog">
-        <div class="modal__header modal__header--dialog"><h2 class="modal__title">${esc(title)}</h2></div>
-        <div class="modal__body modal__body--dialog">
-          <label for="tfPromptInput" style="display:block;margin-bottom:8px">${esc(message)}</label>
-          <input id="tfPromptInput" class="input" type="text" style="width:100%" value="${esc(defaultValue)}" />
-        </div>
-        <div class="modal__actions-row" style="margin-top:16px;justify-content:flex-end;gap:8px;width:100%">
-          <button type="button" data-act="cancel" class="btn btn--dialog btn--secondary" style="min-width:80px">Cancel</button>
-          <button type="button" data-act="ok" class="btn btn--dialog btn--primary" style="min-width:80px">OK</button>
-        </div>
-      </div>`;
+    const v = { title: String(title ?? ""), message: String(message ?? ""), value: String(defaultValue ?? "") };
+    if (!window.TFDraw || !window.TFDraw("promptCard", overlay, v)) overlay.innerHTML = promptCardHtml(v);
     document.body.appendChild(overlay);
     const input = overlay.querySelector("#tfPromptInput");
     const finish = (value) => {
