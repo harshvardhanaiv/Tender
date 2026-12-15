@@ -193,19 +193,21 @@
     return s;
   }
 
-  function isCurrentPlan(p) {
-    if (!userPlan || userPlan === "free" || p.mode !== "subscription") return false;
-    const normUser = normalizePlanName(userPlan);
-    const normCard = normalizePlanName(p.plan);
-    return normUser === normCard && !subscriptionLegacy;
+  // ── Models and views (Phase 3 step 11). The plan and pack cards are plain data; React (PricingPage.tsx) draws the
+  // same data when the screens file is loaded, otherwise the views below write the HTML these cards always had.
+  // acct = {plan, legacy}: the visitor's plan and whether they are on the old billing plan.
+
+  function isCurrentPlan(p, acct) {
+    if (!acct.plan || acct.plan === "free" || p.mode !== "subscription") return false;
+    return normalizePlanName(acct.plan) === normalizePlanName(p.plan) && !acct.legacy;
   }
 
-  function subscriptionButton(p) {
-    if (subscriptionLegacy && p.mode === "subscription") {
+  function subscriptionButton(p, acct) {
+    if (acct.legacy && p.mode === "subscription") {
       return { label: "Cancel old plan first", disabled: true, current: false, action: "none" };
     }
-    const isCurrent = isCurrentPlan(p);
-    const hasPaidPlan = userPlan && userPlan !== "free" && !subscriptionLegacy;
+    const isCurrent = isCurrentPlan(p, acct);
+    const hasPaidPlan = acct.plan && acct.plan !== "free" && !acct.legacy;
     if (isCurrent) {
       return { label: "Current plan", disabled: true, current: true, action: "none" };
     }
@@ -218,114 +220,134 @@
     return { label: "Subscribe", disabled: false, current: false, action: "checkout" };
   }
 
-  function planCard(p, featured) {
-    const btn = subscriptionButton(p);
-    const div = document.createElement("div");
-    div.className = "plan-card"
-      + (featured ? " plan-card--featured" : "")
-      + (btn.current ? " plan-card--current" : "");
-    
-    if (!btn.current && !btn.disabled) {
-      div.classList.add("plan-card--clickable");
-      div.setAttribute("data-plan", p.id);
-      div.setAttribute("data-action", btn.action);
-    }
-
+  function planCardModel(p, featured, acct) {
+    const btn = subscriptionButton(p, acct);
     // p.amount_gbp comes from /api/billing/catalog, which reads the live Stripe price by
     // price_id. Never hardcode a price here: a stale fallback shows customers a number we
     // will not charge. No struck-through "was" price: only the real price is shown.
     const hasPrice = Number.isFinite(Number(p.amount_gbp)) && Number(p.amount_gbp) > 0;
-    const priceVal = hasPrice ? String(p.amount_gbp) : "—";
+    const price = hasPrice ? String(p.amount_gbp) : "—";
+    const clickable = !btn.current && !btn.disabled;
+    return {
+      id: String(p.id ?? ""),
+      cls: "plan-card" + (featured ? " plan-card--featured" : "") + (btn.current ? " plan-card--current" : "")
+        + (clickable ? " plan-card--clickable" : ""),
+      clickable,
+      action: btn.action,
+      label: String(p.label ?? ""),
+      badge: btn.current ? "current" : (featured ? "popular" : null),
+      price: (hasPrice ? "£" : "") + price,
+      features: p.plan === "standard" ? [
+        `${p.credits} credits/month`,
+        "Multi-portal search & live scraper",
+        "AI fit score & tender analytics",
+        "Standard email & deadline alerts"
+      ] : [
+        `${p.credits} credits/month`,
+        "Everything in Solo, with more credits each month",
+        "Full AI proposal & bid writer suite",
+        "Priority alerts & dedicated support"
+      ],
+      primary: !!featured,
+      disabled: btn.disabled,
+      button: btn.label === "Subscribe" && hasPrice ? `Subscribe — £${price}/mo + taxes` : btn.label,
+    };
+  }
 
-    const featuresList = p.plan === "standard" ? [
-      `${p.credits} credits/month`,
-      "Multi-portal search & live scraper",
-      "AI fit score & tender analytics",
-      "Standard email & deadline alerts"
-    ] : [
-      `${p.credits} credits/month`,
-      "Everything in Solo, with more credits each month",
-      "Full AI proposal & bid writer suite",
-      "Priority alerts & dedicated support"
-    ];
+  /** The subscription cards in order (Solo, then Teams), or null before the catalog has arrived */
+  function plansModel(catalog, acct) {
+    if (!catalog) return null;
+    const order = { standard: 1, advance: 2 };
+    const subs = (catalog.subscriptions || []).slice().sort((a, b) => (order[a.plan] || 9) - (order[b.plan] || 9));
+    return { cards: subs.map((p) => planCardModel(p, p.plan === "advance", acct)) };
+  }
 
-    const featureItemsHtml = featuresList.map(f => `
-        <li>
+  function packCardModel(p) {
+    return { id: String(p.id ?? ""), available: !!p.available, label: String(p.label ?? ""), price: `£${p.amount_gbp}`, credits: `${p.credits}` };
+  }
+
+  function packsModel(catalog) {
+    return catalog ? { cards: (catalog.packs || []).map(packCardModel) } : null;
+  }
+
+  const TICK = `
           <svg class="feature-checkbox" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="3" width="18" height="18" rx="4" ry="4" fill="none" stroke="#22c55e"></rect>
             <path d="M9 12l2 2 4-4" stroke="#22c55e"></path>
-          </svg>
-          ${f}
-        </li>`).join("");
+          </svg>`;
 
-    const buttonText = btn.label === "Subscribe" && hasPrice
-      ? `Subscribe — £${priceVal}/mo + taxes`
-      : btn.label;
+  function cardOpen(cls, clickable, id, action) {
+    return `<div class="${cls}"` + (clickable ? ` data-plan="${esc(id)}" data-action="${esc(action)}"` : "") + ">";
+  }
 
-    div.innerHTML = `
+  function planCardViewHtml(m) {
+    const badge = m.badge === "current" ? '<span class="plan-card__badge">Current</span>'
+      : m.badge === "popular" ? '<span class="plan-card__badge" style="background:#2563eb;color:#fff;">Popular</span>' : "";
+    return cardOpen(m.cls, m.clickable, m.id, m.action) + `
       <h3>
-        ${p.label}
-        ${btn.current ? '<span class="plan-card__badge">Current</span>' : (featured ? '<span class="plan-card__badge" style="background:#2563eb;color:#fff;">Popular</span>' : '')}
+        ${esc(m.label)}
+        ${badge}
       </h3>
       <div class="plan-card__price">
-        ${hasPrice ? "£" : ""}${priceVal}<span>/mo + taxes</span>
+        ${esc(m.price)}<span>/mo + taxes</span>
       </div>
       <div class="plan-card__price-sub">Billed monthly &middot; cancel any time</div>
       <ul class="plan-card__features" style="margin-bottom: 20px;">
-        ${featureItemsHtml}
+        ${m.features.map((f) => `
+        <li>${TICK}
+          ${esc(f)}
+        </li>`).join("")}
       </ul>
       <div style="margin-top: auto;">
-        <button type="button" class="btn ${featured ? 'btn--primary' : 'btn--secondary'}" style="width: 100%; border-radius: 8px; font-weight: 600; padding: 10px 16px; cursor: pointer;" ${btn.disabled ? 'disabled' : ''}>
-          ${buttonText}
+        <button type="button" class="btn ${m.primary ? "btn--primary" : "btn--secondary"}" style="width: 100%; border-radius: 8px; font-weight: 600; padding: 10px 16px; cursor: pointer;" ${m.disabled ? "disabled" : ""}>
+          ${esc(m.button)}
         </button>
-      </div>`;
-    return div;
+      </div></div>`;
   }
 
-  function packCard(p) {
-    const div = document.createElement("div");
-    div.className = "plan-card";
-    if (p.available) {
-      div.className += " plan-card--clickable";
-      div.setAttribute("data-plan", p.id);
-      div.setAttribute("data-action", "checkout");
-    }
-    div.innerHTML = `
-      <h3>${p.label}</h3>
-      <div class="plan-card__price">£${p.amount_gbp}</div>
+  function packCardViewHtml(m) {
+    return cardOpen("plan-card" + (m.available ? " plan-card--clickable" : ""), m.available, m.id, "checkout") + `
+      <h3>${esc(m.label)}</h3>
+      <div class="plan-card__price">${esc(m.price)}</div>
       <ul class="plan-card__features">
-        <li>
-          <svg class="feature-checkbox" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="3" width="18" height="18" rx="4" ry="4" fill="none" stroke="#22c55e"></rect>
-            <path d="M9 12l2 2 4-4" stroke="#22c55e"></path>
-          </svg>
-          ${p.credits} credits added instantly
+        <li>${TICK}
+          ${esc(m.credits)} credits added instantly
         </li>
-        <li>
-          <svg class="feature-checkbox" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="3" width="18" height="18" rx="4" ry="4" fill="none" stroke="#22c55e"></rect>
-            <path d="M9 12l2 2 4-4" stroke="#22c55e"></path>
-          </svg>
+        <li>${TICK}
           Works with any plan
         </li>
       </ul>
-      ${!p.available ? '<div style="font-size:12px;color:var(--muted);margin-top:0.25rem">Coming soon</div>' : ""}`;
-    return div;
+      ${!m.available ? '<div style="font-size:12px;color:var(--muted);margin-top:0.25rem">Coming soon</div>' : ""}</div>`;
+  }
+
+  function plansViewHtml(m) { return m.cards.map(planCardViewHtml).join(""); }
+  function packsViewHtml(m) { return m.cards.map(packCardViewHtml).join(""); }
+
+  window.TFPricing = { plansModel, packsModel, plansViewHtml, packsViewHtml, planCardModel, packCardModel };
+  // Loaded by a test with no page: only the models and views above are wanted.
+  if (!document.getElementById("planGrid")) return;
+
+  function acctNow() { return { plan: userPlan, legacy: subscriptionLegacy }; }
+
+  // React draws into el when it can (true); before the screens file has arrived it starts loading it, the HTML is
+  // written here, and the "tf:react-screens" listener below draws the same data again with React.
+  function draw(name, el, m, html) {
+    if (!el || !m) return;
+    if (!(typeof window.TFDraw === "function" && window.TFDraw(name, el, m))) el.innerHTML = html(m);
   }
 
   function renderPlans() {
-    const planGrid = document.getElementById("planGrid");
-    if (!planGrid || !catalogData) return;
-    planGrid.innerHTML = "";
-    const subs = catalogData.subscriptions || [];
-    const order = { standard: 1, advance: 2 };
-    subs.sort((a, b) => (order[a.plan] || 9) - (order[b.plan] || 9));
-
-    subs.forEach((p) => {
-      const isFeatured = p.plan === "advance";
-      planGrid.appendChild(planCard(p, isFeatured));
-    });
+    draw("pricingPlans", document.getElementById("planGrid"), plansModel(catalogData, acctNow()), plansViewHtml);
   }
+
+  function renderPacks() {
+    draw("pricingPacks", document.getElementById("packGrid"), packsModel(catalogData), packsViewHtml);
+  }
+
+  // islands.js is a module, so it can start after the catalog has been drawn: "tf:react-ready" (React's door is open)
+  // draws again, which fetches the screens file, and "tf:react-screens" (it has arrived) draws with React.
+  window.addEventListener("tf:react-ready", () => { renderPlans(); renderPacks(); });
+  window.addEventListener("tf:react-screens", () => { renderPlans(); renderPacks(); });
 
   async function openPortal() {
     const data = await api("/api/billing/portal", { method: "POST", body: "{}" });
@@ -467,11 +489,7 @@
         try { sessionStorage.setItem("tf_catalog_cache", JSON.stringify(cat)); } catch (e) {}
         catalogData = cat;
         renderPlans();
-        const packGrid = document.getElementById("packGrid");
-        if (packGrid) {
-          packGrid.innerHTML = "";
-          (cat.packs || []).forEach((p) => packGrid.appendChild(packCard(p)));
-        }
+        renderPacks();
       }
     });
 
