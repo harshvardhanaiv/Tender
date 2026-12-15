@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { AnswerBankFileBadges, AnswerBankList, AnswerBankTabs } from "./AnswerBank";
 import { Billing, type BillingHost } from "./Billing";
+import { Clarifications } from "./Clarifications";
 import { CompanyLookupResults, CompanyProfiles } from "./CompanyProfiles";
 import { Connections } from "./Connections";
 import { CreditHistory } from "./CreditHistory";
@@ -179,6 +180,9 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   // each Summary shown is a new box (showSummary), so it is drawn fresh; the scoring card inside is the old code's
   summary: (p) => <Summary {...p} />,
   summaryPrompt: (p) => <SummaryPrompt {...p} />,
+  // no fresh key: after each saved edit the result is drawn again from the run, and the cards are keyed by their ref, so an
+  // opened card stays open and a box being typed in keeps its text and focus (Clarifications.tsx)
+  clarifications: (p) => <Clarifications {...p} />,
 };
 
 /** True if tooltips.js made this change (it moves a button's title into data-tip, names an icon-only button, and points

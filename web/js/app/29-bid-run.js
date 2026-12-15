@@ -562,7 +562,7 @@ function viewTask(taskId) {
       if (task.analysis) task.analysis._company = task.company || "";
       state.lastAnalysis = task.analysis;
       state.questionnaireAnswers = {};
-      $("modalBody").innerHTML = renderAnalysis(task.analysis, task.row, task.docs_found, task.docs_used);
+      showAnalysis($("modalBody"), task.analysis, task.row, task.docs_found, task.docs_used);
       wireQuestionnaireButtons();
     } else if (task.status === "failed") {
       if (btnRun) {

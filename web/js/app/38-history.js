@@ -601,7 +601,7 @@ function showSavedAnalysis(d, isRunning) {
   state.lastAnalysis = d.analysis_json;
   state.questionnaireAnswers = {};
   const recFiles = (Array.isArray(d.files_json) ? d.files_json : []).filter(f => f && f.filename && f.filename !== QA_LOG_FILENAME);
-  $("modalBody").innerHTML = renderAnalysis(d.analysis_json, _analyseRow, recFiles.length, recFiles.map(f => f.filename), true);
+  showAnalysis($("modalBody"), d.analysis_json, _analyseRow, recFiles.length, recFiles.map(f => f.filename), true);
   wireQuestionnaireButtons();
 }
 
@@ -741,7 +741,7 @@ async function reRunAnalysis(row, company, files) {
       if (data.analysis) data.analysis._company = company || "";
       state.lastAnalysis = data.analysis;
       state.questionnaireAnswers = {};
-      $("modalBody").innerHTML = renderAnalysis(data.analysis, activeRow, data.docs_found || 0, data.docs_used || []);
+      showAnalysis($("modalBody"), data.analysis, activeRow, data.docs_found || 0, data.docs_used || []);
       wireQuestionnaireButtons();
     }
   } catch (err) {
