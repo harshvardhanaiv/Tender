@@ -56,8 +56,9 @@ test("the AIV dashboard menu entry is shown to every signed-in user (since f09ba
 });
 
 test("the answer plan shows the buyer's limit beside the target, and the learned panel shows the past-bid advice", () => {
-  assert.ok(app.includes("limit ${esc(String(r.limit))}"));
-  assert.ok(app.includes("${d.advice ?") && app.includes('class="bid-pv-warn"'));
+  // planModel / learnedModel carry them; planHtml / learnedHtml (and BidSetup.tsx) draw them
+  assert.ok(app.includes('limit: r.limit ? String(r.limit) : ""') && app.includes("limit ${esc(r.limit)}"));
+  assert.ok(app.includes('advice: d.advice ? String(d.advice) : ""') && app.includes("(m.advice ?") && app.includes('class="bid-pv-warn"'));
 });
 
 let failed = 0;

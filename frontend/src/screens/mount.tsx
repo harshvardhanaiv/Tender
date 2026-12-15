@@ -7,6 +7,7 @@ import { Billing, type BillingHost } from "./Billing";
 import { Clarifications } from "./Clarifications";
 import { Deep, DeepPrompt } from "./Deep";
 import { BidResult } from "./BidResult";
+import { BidFiles, BidUserDocs, BrandKitCard, PastPanel, Readiness, WillUse } from "./BidSetup";
 import { BidState } from "./BidState";
 import { CompanyLookupResults, CompanyProfiles } from "./CompanyProfiles";
 import { Connections } from "./Connections";
@@ -195,6 +196,13 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   // the buttons whose words it changes are left to it (BidResult.tsx)
   bidResult: (p) => <BidResult {...p} />,
   bidState: (p) => <BidState {...p} />,
+  // the lists inside the Bid response setup steps (BidSetup.tsx)
+  bidFiles: (p) => <BidFiles {...p} />,
+  bidWillUse: (p) => <WillUse {...p} />,
+  bidBrandKit: (p) => <BrandKitCard {...p} />,
+  bidUserDocs: (p) => <BidUserDocs {...p} />,
+  bidReadiness: (p) => <Readiness {...p} />,
+  bidPastPanel: (p) => <PastPanel {...p} />,
 };
 
 /** True if tooltips.js made this change (it moves a button's title into data-tip, names an icon-only button, and points

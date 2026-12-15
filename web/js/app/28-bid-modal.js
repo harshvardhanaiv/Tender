@@ -874,22 +874,34 @@ function rememberBrandPrefs() {
 $("bidBrandingOn")?.addEventListener("change", rememberBrandPrefs);
 $("bidAnonymiseAnswers")?.addEventListener("change", rememberBrandPrefs);
 
-function renderReadiness(d) {
-  const sev = { P0: "#b91c1c", P1: "#b45309", P2: "#64748b" };
-  const items = (d.items || []).map(i => `<li style="margin:3px 0;"><b style="color:${sev[i.severity] || "#64748b"};">${esc(i.severity)}</b> ${esc(i.text)}`
+// The readiness card's insides as a plain model: the score (or a short label when the draft cannot be scored), the to-do
+// list with its Go to / Regenerate buttons, and the sign-off ticks. React (BidSetup.tsx) or the HTML below draws it.
+const READINESS_SEV = { P0: "#b91c1c", P1: "#b45309", P2: "#64748b" };
+function readinessModel(d) {
+  return {
+    limited: Boolean(d.limited), label: String(d.label ?? ""), score: String(d.score ?? ""), ready: Boolean(d.ready),
+    items: (d.items || []).map(i => ({ sev: String(i.severity ?? ""), color: READINESS_SEV[i.severity] || "#64748b", text: String(i.text ?? ""),
+      goto: i.goto ? String(i.goto) : "", fix: i.fix ? JSON.stringify(i.fix) : "" })),
+    signoff: (d.signoff || []).map(x => ({ key: String(x.key ?? ""), text: String(x.text ?? ""), ticked: Boolean(x.ticked), by: String(x.by ?? ""), at: String(x.at ?? "") })),
+  };
+}
+function readinessHtml(m) {
+  if (m.note != null) return esc(m.note);
+  const items = m.items.map(i => `<li style="margin:3px 0;"><b style="color:${i.color};">${esc(i.sev)}</b> ${esc(i.text)}`
     + (i.goto ? ` <a href="#" class="rd-goto" data-goto="${esc(i.goto)}" style="font-size:12px;">Go to ${esc(i.goto)}</a>` : "")
-    + (i.fix ? ` <button type="button" class="btn btn--small rd-fix" data-fix="${esc(JSON.stringify(i.fix))}">Regenerate this</button>` : "")
+    + (i.fix ? ` <button type="button" class="btn btn--small rd-fix" data-fix="${esc(i.fix)}">Regenerate this</button>` : "")
     + `</li>`).join("");
-  const sign = (d.signoff || []).map(s => `<label style="display:block;margin:4px 0;"><input type="checkbox" data-signoff="${esc(s.key)}" ${s.ticked ? "checked" : ""}/> ${esc(s.text)}${s.ticked ? ` <span style="color:var(--text-muted);">(${esc(s.by)}, ${esc(s.at)})</span>` : ""}</label>`).join("");
-  const head = d.limited
-    ? `<div style="font-weight:600;">${esc(d.label)}</div>`
-    : `<div style="font-size:22px;font-weight:700;">${d.score}<span style="font-size:13px;font-weight:400;"> / 100 readiness</span></div>
+  const sign = m.signoff.map(s => `<label style="display:block;margin:4px 0;"><input type="checkbox" data-signoff="${esc(s.key)}" ${s.ticked ? "checked" : ""}/> ${esc(s.text)}${s.ticked ? ` <span style="color:var(--text-muted);">(${esc(s.by)}, ${esc(s.at)})</span>` : ""}</label>`).join("");
+  const head = m.limited
+    ? `<div style="font-weight:600;">${esc(m.label)}</div>`
+    : `<div style="font-size:22px;font-weight:700;">${esc(m.score)}<span style="font-size:13px;font-weight:400;"> / 100 readiness</span></div>
        <div style="color:var(--text-muted);margin-bottom:6px;">A readiness check, not a prediction of the evaluators' marks.</div>`;
   return `${head}
     <h4 style="margin:10px 0 4px;">To do, most marks first</h4>${items ? `<ul style="margin:0;padding-left:18px;">${items}</ul>` : "<div>Nothing open.</div>"}
     <h4 style="margin:10px 0 4px;">Sign-off before the final export</h4>${sign}
-    <div style="margin-top:6px;color:var(--text-muted);">${d.ready ? "Ready for the final export." : "The final export unlocks when nothing is open and every box above is ticked."}</div>`;
+    <div style="margin-top:6px;color:var(--text-muted);">${m.ready ? "Ready for the final export." : "The final export unlocks when nothing is open and every box above is ticked."}</div>`;
 }
+function renderReadiness(d) { return readinessHtml(readinessModel(d)); }
 // Release 10: scroll to the part of the draft a to-do item names ("Question 4", "Social value").
 function gotoBidSection(label) {
   const body = $("bidModalBody");
@@ -937,7 +949,7 @@ async function regenerateBidPart(btn, fix, gate) {
 async function loadReadiness(gate = false) {
   const out = $("bidReadinessOut");
   if (!out) return;
-  if (!_lastProposal?.bid_response) { out.textContent = "Generate the bid first. The score is worked out from the draft."; return; }
+  if (!_lastProposal?.bid_response) { bidDraw("bidReadiness", out, { note: "Generate the bid first. The score is worked out from the draft." }, readinessHtml); return; }
   try {
     const res = await fetch("/api/bid-readiness", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -946,59 +958,104 @@ async function loadReadiness(gate = false) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) throw new Error(data.error || "Could not work out the score.");
-    out.innerHTML = renderReadiness(data.readiness);
-    out.querySelectorAll("a.rd-goto").forEach(a => a.addEventListener("click", ev => { ev.preventDefault(); gotoBidSection(a.dataset.goto); }));
-    out.querySelectorAll("button.rd-fix").forEach(b => b.addEventListener("click", () => regenerateBidPart(b, JSON.parse(b.dataset.fix), gate)));
-    out.querySelectorAll("input[data-signoff]").forEach(cb => cb.addEventListener("change", async () => {
-      await fetch("/api/bid-signoff", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bid_key: rowKey(_bidRow), item_key: cb.dataset.signoff, ticked: cb.checked }) });
-      loadReadiness(gate);
-    }));
-  } catch (e) { out.textContent = e.message || "Could not work out the score."; }
+    _readinessGate = gate;
+    bidDraw("bidReadiness", out, readinessModel(data.readiness), readinessHtml);
+  } catch (e) { bidDraw("bidReadiness", out, { note: e.message || "Could not work out the score." }, readinessHtml); }
 }
+let _readinessGate = false;
+document.addEventListener("click", (e) => {
+  const t = e.target && e.target.closest ? e.target : null;
+  const go = t && t.closest("#bidReadinessOut a.rd-goto");
+  if (go) { e.preventDefault(); gotoBidSection(go.dataset.goto); return; }
+  const fix = t && t.closest("#bidReadinessOut button.rd-fix");
+  if (fix) regenerateBidPart(fix, JSON.parse(fix.dataset.fix), _readinessGate);
+});
+document.addEventListener("change", async (e) => {
+  const cb = e.target && e.target.closest ? e.target.closest("#bidReadinessOut input[data-signoff]") : null;
+  if (!cb) return;
+  await fetch("/api/bid-signoff", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ bid_key: rowKey(_bidRow), item_key: cb.dataset.signoff, ticked: cb.checked }) });
+  loadReadiness(_readinessGate);
+});
 $("bidReadinessCard")?.addEventListener("toggle", e => { if (e.target.open) loadReadiness(false); });
 $("btnRefreshReadiness")?.addEventListener("click", () => loadReadiness(false));
 
 // Release 8 (F2): "What TenderFlow learned" and the answer plan. Free; reads the user's own past bids.
 // Release 12: shown as two tabs of the preview beside the steps, laid out as in the per-bid branding prototype.
-function _outcomeBadge(o) {
+function outcomeBadgeModel(o) {
   const k = o === "won" ? "won" : o === "lost" ? "lost" : "pend";
-  return `<span class="bid-badge ${k}">${k === "won" ? "Won" : k === "lost" ? "Lost" : "Outcome pending"}</span>`;
+  return { k, label: k === "won" ? "Won" : k === "lost" ? "Lost" : "Outcome pending" };
 }
-function renderLearnedHtml(d) {
+function outcomeBadgeHtml(b) { return `<span class="bid-badge ${b.k}">${b.label}</span>`; }
+function _outcomeBadge(o) { return outcomeBadgeHtml(outcomeBadgeModel(o)); }
+// "What TenderFlow learned" and the answer plan as plain models; React (frontend BidSetup.tsx) or the HTML below draws
+// them, in the "What TenderFlow learned and the answer plan" card and in two tabs of the preview beside the steps.
+function learnedModel(d) {
   const p = (d && d.profile) || {};
-  if (!p.learned) {
-    return `<div class="bid-preview__empty">${d && d.mode === "off" ? "Learning from past bids is switched off for this bid."
+  if (!p.learned) return { learned: false, off: Boolean(d && d.mode === "off") };
+  const bids = d.bids || [];
+  return {
+    learned: true, count: bids.length, titles: bids.map(b => String(b.title ?? "")).join("; "), advice: d.advice ? String(d.advice) : "",
+    stats: [[p.words_per_sentence, "words per sentence on average"], [p.figures_per_100, "figures per 100 words"],
+      [p.tables + " of " + p.answers, "answers use a table"], [p.subheadings, "sub-headings per answer"],
+      [p.words_per_answer, "words per answer on average"], [p.opens_direct ? "Yes" : "No", "opens each answer with a direct summary"]]
+      .map(([v, l]) => ({ value: String(v), label: l })),
+    brief: String(d.style_brief || ""),
+  };
+}
+function learnedHtml(m) {
+  if (!m.learned) {
+    return `<div class="bid-preview__empty">${m.off ? "Learning from past bids is switched off for this bid."
       : "Choose or upload a past bid in step 5 to see what TenderFlow learns from it. A bid needs some answer text to learn from."}</div>`;
   }
-  const bids = d.bids || [];
-  const stat = (v, l) => `<div class="bid-stat"><strong>${esc(String(v))}</strong><span>${esc(l)}</span></div>`;
-  return `<p class="bid-pv-muted">Learned from ${bids.length} bid${bids.length === 1 ? "" : "s"}: ${bids.map(b => esc(b.title)).join("; ")}.</p>
-    ${d.advice ? `<p class="bid-pv-warn" role="note" style="margin:6px 0 10px;padding:8px 10px;border-radius:6px;background:#fef3c7;color:#78350f;font-size:12.5px;max-width:70ch;">${esc(d.advice)}</p>` : ""}
-    <div class="bid-stats">
-      ${stat(p.words_per_sentence, "words per sentence on average")}${stat(p.figures_per_100, "figures per 100 words")}
-      ${stat(p.tables + " of " + p.answers, "answers use a table")}${stat(p.subheadings, "sub-headings per answer")}
-      ${stat(p.words_per_answer, "words per answer on average")}${stat(p.opens_direct ? "Yes" : "No", "opens each answer with a direct summary")}
-    </div>
-    <h3 class="bid-pv-h">Style brief added to the drafting prompt</h3><p style="margin:0;max-width:70ch;">${esc(d.style_brief || "")}</p>
-    <h3 class="bid-pv-h">Fact guard</h3>
-    <p style="margin:0;max-width:70ch;">Money, percentages, dates, years, accreditations, counts and other organisations' names from old bids come back as <span class="bid-cf">[CONFIRM]</span>. The old buyer's name becomes "[the buyer]".</p>`;
+  return `<p class="bid-pv-muted">Learned from ${m.count} bid${m.count === 1 ? "" : "s"}: ${esc(m.titles)}.</p>`
+    + (m.advice ? `<p class="bid-pv-warn" role="note" style="margin:6px 0 10px;padding:8px 10px;border-radius:6px;background:#fef3c7;color:#78350f;font-size:12.5px;max-width:70ch;">${esc(m.advice)}</p>` : "")
+    + `<div class="bid-stats">${m.stats.map(x => `<div class="bid-stat"><strong>${esc(x.value)}</strong><span>${esc(x.label)}</span></div>`).join("")}</div>`
+    + `<h3 class="bid-pv-h">Style brief added to the drafting prompt</h3><p style="margin:0;max-width:70ch;">${esc(m.brief)}</p>`
+    + `<h3 class="bid-pv-h">Fact guard</h3>`
+    + `<p style="margin:0;max-width:70ch;">Money, percentages, dates, years, accreditations, counts and other organisations' names from old bids come back as <span class="bid-cf">[CONFIRM]</span>. The old buyer's name becomes "[the buyer]".</p>`;
 }
-function renderPlanHtml(d) {
+function planModel(d) {
   const plan = (d && d.plan) || [];
-  if (!plan.length) return `<div class="bid-preview__empty">Build the Bid plan first so TenderFlow has the buyer's questions, then open this tab again.</div>`;
-  const learned = Boolean(d.profile && d.profile.learned);
-  // Release 12: a notice with no questions shows the sections TenderFlow will write, and says so.
-  const bySections = d.plan_source === "sections";
-  const rows = plan.map(r => `<tr>
-      <td class="n">${esc(r.number)}</td><td>${esc(r.question)}</td><td class="n">${r.weight_pct == null ? "" : esc(String(r.weight_pct)) + "%"}</td>
-      <td class="n">${esc(String(r.words || ""))}${r.limit ? `<small style="display:block;color:var(--muted,#64748b)">limit ${esc(String(r.limit))}</small>` : ""}</td><td>${esc(r.subheadings)}</td>
-      <td>${r.reusable ? `<span class="bid-badge won">1 paragraph</span><small>From ${esc(r.reusable.source_bid)}, ${esc(r.reusable.source_question)}. ${esc(String(r.reusable.facts_to_confirm))} fact(s) to confirm.</small>` : `<span class="bid-pv-muted">-</span>`}</td></tr>`).join("");
-  const noQ = bySections ? `<div class="bid-pv-warn" role="alert"><b>We found no numbered questions - check the documents.</b> If the buyer's questionnaire is a separate file, upload it in step 6 before you spend credits.</div>` : "";
-  return `${noQ}<p class="bid-pv-muted">${bySections ? "The buyer's documents list no questions, so this is the plan for the sections TenderFlow will write. Upload the questionnaire in step 6 if there is one." :"The buyer's questions and order stay exactly as issued."} ${learned ? "Sub-headings follow the learned style." : "Standard sub-headings, because no past bid is in use."}</p>
-    <div class="bid-tblwrap"><table class="bid-plan"><thead><tr><th>${bySections ? "#" : "Q"}</th><th>${bySections ? "Section" : "Question"}</th><th>Weight</th><th>Words</th><th>Sub-headings</th><th>Reusable text</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  if (!plan.length) return { rows: [] };
+  return {
+    learned: Boolean(d.profile && d.profile.learned), bySections: d.plan_source === "sections",
+    rows: plan.map(r => ({
+      number: String(r.number ?? ""), question: String(r.question ?? ""), weight: r.weight_pct == null ? "" : String(r.weight_pct) + "%",
+      words: String(r.words || ""), limit: r.limit ? String(r.limit) : "", subheadings: String(r.subheadings ?? ""),
+      reuse: r.reusable ? `From ${r.reusable.source_bid}, ${r.reusable.source_question}. ${String(r.reusable.facts_to_confirm)} fact(s) to confirm.` : "",
+    })),
+  };
 }
-function renderStylePreview(d) { return renderLearnedHtml(d) + `<h4 style="margin:12px 0 4px;">Answer plan</h4>` + renderPlanHtml(d); }
+function planHtml(m) {
+  if (!m.rows.length) return `<div class="bid-preview__empty">Build the Bid plan first so TenderFlow has the buyer's questions, then open this tab again.</div>`;
+  const rows = m.rows.map(r => `<tr><td class="n">${esc(r.number)}</td><td>${esc(r.question)}</td><td class="n">${esc(r.weight)}</td>`
+    + `<td class="n">${esc(r.words)}${r.limit ? `<small style="display:block;color:var(--muted,#64748b)">limit ${esc(r.limit)}</small>` : ""}</td><td>${esc(r.subheadings)}</td>`
+    + `<td>${r.reuse ? `<span class="bid-badge won">1 paragraph</span><small>${esc(r.reuse)}</small>` : `<span class="bid-pv-muted">-</span>`}</td></tr>`).join("");
+  const noQ = m.bySections ? `<div class="bid-pv-warn" role="alert"><b>We found no numbered questions - check the documents.</b> If the buyer's questionnaire is a separate file, upload it in step 6 before you spend credits.</div>` : "";
+  return `${noQ}<p class="bid-pv-muted">${m.bySections ? "The buyer's documents list no questions, so this is the plan for the sections TenderFlow will write. Upload the questionnaire in step 6 if there is one." : "The buyer's questions and order stay exactly as issued."} ${m.learned ? "Sub-headings follow the learned style." : "Standard sub-headings, because no past bid is in use."}</p>`
+    + `<div class="bid-tblwrap"><table class="bid-plan"><thead><tr><th>${m.bySections ? "#" : "Q"}</th><th>${m.bySections ? "Section" : "Question"}</th><th>Weight</th><th>Words</th><th>Sub-headings</th><th>Reusable text</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+// One box's worth: the card shows both with a heading between; a preview tab shows one; or a line (an error, "Working it out...")
+function pastPanelModel(d, part) {
+  if (d && d.error) return { part: "note", note: String(d.error), plain: part === "both" };
+  return { part, learned: part === "plan" ? null : learnedModel(d), plan: part === "learned" ? null : planModel(d) };
+}
+function pastPanelHtml(m) {
+  if (m.part === "note") return m.plain ? esc(m.note) : `<div class="bid-preview__empty">${esc(m.note)}</div>`;
+  if (m.part === "learned") return learnedHtml(m.learned);
+  if (m.part === "plan") return planHtml(m.plan);
+  return learnedHtml(m.learned) + `<h4 style="margin:12px 0 4px;">Answer plan</h4>` + planHtml(m.plan);
+}
+function renderLearnedHtml(d) { return learnedHtml(learnedModel(d)); }
+function renderPlanHtml(d) { return planHtml(planModel(d)); }
+function renderStylePreview(d) { return pastPanelHtml(pastPanelModel(d, "both")); }
+// The preview body also holds the draft page (old code), so the tabs draw into a box of their own inside it
+function drawPreviewPanel(body, m) {
+  let box = body.children.length === 1 ? body.querySelector(":scope > .bid-pv-panel") : null;
+  if (!box) { body.innerHTML = ""; box = document.createElement("div"); box.className = "bid-pv-panel"; body.appendChild(box); }
+  bidDraw("bidPastPanel", box, m, pastPanelHtml);
+}
 let _lastStyleData = null;
 let _willUseData = null;   // the same endpoint without questions, read for the "Will use" list in step 5
 let _styleLoading = false;
@@ -1006,7 +1063,7 @@ async function loadStylePreview() {
   const out = $("bidStyleOut");
   if (!$("bidStepCheck5")?.checked) {
     _lastStyleData = { mode: "off", profile: {}, bids: [], plan: [] };
-    if (out) out.innerHTML = renderStylePreview(_lastStyleData);
+    bidDraw("bidPastPanel", out, pastPanelModel(_lastStyleData, "both"), pastPanelHtml);
     renderBidPreview();
     return;
   }
@@ -1029,7 +1086,7 @@ async function loadStylePreview() {
   } catch (e) {
     _lastStyleData = { error: e.message || "Could not read your past bids." };
   } finally { _styleLoading = false; }
-  if (out) out.innerHTML = _lastStyleData.error ? esc(_lastStyleData.error) : renderStylePreview(_lastStyleData);
+  bidDraw("bidPastPanel", out, pastPanelModel(_lastStyleData, "both"), pastPanelHtml);
   renderBidPreview();
 }
 $("bidStyleCard")?.addEventListener("toggle", e => { if (e.target.open) loadStylePreview(); });
@@ -1110,10 +1167,9 @@ function renderBidPreview() {
   });
   const pastOn = Boolean($("bidStepCheck5")?.checked);
   if (_previewTab !== "draft") {
-    if (!pastOn) { body.innerHTML = `<div class="bid-preview__empty">Learning from past bids is switched off for this bid. Switch on step 5 to use them.</div>`; return; }
-    if (!_lastStyleData) { body.innerHTML = `<div class="bid-preview__empty">Working it out...</div>`; loadStylePreview(); return; }
-    if (_lastStyleData.error) { body.innerHTML = `<div class="bid-preview__empty">${esc(_lastStyleData.error)}</div>`; return; }
-    body.innerHTML = _previewTab === "learned" ? renderLearnedHtml(_lastStyleData) : renderPlanHtml(_lastStyleData);
+    if (!pastOn) { drawPreviewPanel(body, { part: "note", note: "Learning from past bids is switched off for this bid. Switch on step 5 to use them." }); return; }
+    if (!_lastStyleData) { drawPreviewPanel(body, { part: "note", note: "Working it out..." }); loadStylePreview(); return; }
+    drawPreviewPanel(body, pastPanelModel(_lastStyleData, _previewTab === "learned" ? "learned" : "plan"));
     return;
   }
   const r = _lastProposal && _lastProposal.bid_response;

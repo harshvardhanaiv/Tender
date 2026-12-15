@@ -125,25 +125,30 @@ window.loadBidSupportingDocs = function() {
   }
 };
 
+// ── The lists inside the setup steps (Phase 3 step 9). Each is a plain model drawn by React (frontend BidSetup.tsx)
+// or by the HTML view beside it; clicks inside them are read by page-wide listeners, as the boxes may be drawn again.
+function bidDraw(name, el, m, html) {
+  if (!el) return;
+  if (!(typeof window.TFDraw === "function" && window.TFDraw(name, el, m))) el.innerHTML = html(m);
+}
+// Step 6: the buyer documents attached to this bid, each with a × to take it off
+function bidFileChipsModel(files) {
+  return { files: (files || []).map((f, index) => ({ index, name: String((f && f.filename) ?? "") })) };
+}
+function bidFileChipsHtml(m) {
+  return m.files.map(f => `<div class="file-chip">${esc(f.name)} <span class="remove-bid-file" data-index="${f.index}" style="margin-left: 6px; cursor: pointer; font-weight: bold; color: #b91c1c;">×</span></div>`).join("");
+}
+document.addEventListener("click", (e) => {
+  const x = e.target && e.target.closest ? e.target.closest("#bidFileList .remove-bid-file") : null;
+  if (!x) return;
+  const index = parseInt(x.dataset.index, 10);
+  if (!(index >= 0) || !state.bidUploadedFiles || index >= state.bidUploadedFiles.length) return;
+  state.bidUploadedFiles.splice(index, 1);
+  saveBidSupportingDocs();
+  renderBidUploadedFiles();
+});
 function renderBidUploadedFiles() {
-  const container = $("bidFileList");
-  if (container) {
-    container.innerHTML = "";
-    (state.bidUploadedFiles || []).forEach((file, index) => {
-      const chip = document.createElement("div");
-      chip.className = "file-chip";
-      chip.innerHTML = `${esc(file.filename)} <span class="remove-bid-file" data-index="${index}" style="margin-left: 6px; cursor: pointer; font-weight: bold; color: #b91c1c;">×</span>`;
-      container.appendChild(chip);
-    });
-    container.querySelectorAll(".remove-bid-file").forEach(btn => {
-      btn.addEventListener("click", (e) => {
-        const index = parseInt(e.target.dataset.index);
-        state.bidUploadedFiles.splice(index, 1);
-        saveBidSupportingDocs();
-        renderBidUploadedFiles();
-      });
-    });
-  }
+  bidDraw("bidFiles", $("bidFileList"), bidFileChipsModel(state.bidUploadedFiles), bidFileChipsHtml);
   saveBidSupportingDocs();
   const text = $("bidTenderText")?.value.trim();
   const hasFiles = state.bidUploadedFiles && state.bidUploadedFiles.length > 0;
@@ -568,7 +573,7 @@ async function refreshWillUse() {
   const box = $("bidWillUse");
   if (!box) return;
   const mode = $("bidPastBidsMode")?.value || "auto";
-  if (!$("bidStepCheck5")?.checked || mode === "off") { _willUseData = null; box.innerHTML = ""; return; }
+  if (!$("bidStepCheck5")?.checked || mode === "off") { _willUseData = null; bidDraw("bidWillUse", box, { off: true }, willUseHtml); return; }
   try {
     const ids = typeof getSelectedWinningBidIds === "function" ? getSelectedWinningBidIds() : [];
     const res = await fetch("/api/bid-style-preview", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -576,13 +581,25 @@ async function refreshWillUse() {
     const data = await res.json().catch(() => ({}));
     _willUseData = data && data.ok ? data : null;
     const bids = (data && data.bids) || [];
-    if (mode === "auto") {
-      box.innerHTML = bids.length
-        ? `<div class="bid-step-meta">Will use:</div>` + bids.map(b => `<div class="bid-libitem"><div class="t">${esc(b.title)}<span>${[b.buyer, b.sector, b.year].filter(Boolean).map(x => esc(String(x))).join(" · ")}${b.match != null ? `${b.buyer || b.sector || b.year ? " · " : ""}topic match ${esc(String(b.match))}%` : ""}${b.outcome === "lost" ? " · tone and layout only, no reusable text" : ""}</span></div>${_outcomeBadge(b.outcome)}</div>`).join("")
-        : `<div class="bid-step-meta">No past bids for this company yet, so the standard style is used. Choose "Upload a new winning bid".</div>`;
-    }
+    if (mode === "auto") bidDraw("bidWillUse", box, willUseModel(bids), willUseHtml);
     try { renderBidPreview(); } catch (e) { /* preview is optional */ }
-  } catch (e) { box.innerHTML = ""; }
+  } catch (e) { bidDraw("bidWillUse", box, { off: true }, willUseHtml); }
+}
+// "Will use:" as plain rows: each bid's title, its buyer · sector · year · topic match line, and its outcome
+function willUseModel(bids) {
+  return { bids: (bids || []).map(b => ({
+    title: String(b.title ?? ""),
+    line: [b.buyer, b.sector, b.year].filter(Boolean).map(String).join(" · ")
+      + (b.match != null ? `${b.buyer || b.sector || b.year ? " · " : ""}topic match ${String(b.match)}%` : "")
+      + (b.outcome === "lost" ? " · tone and layout only, no reusable text" : ""),
+    outcome: outcomeBadgeModel(b.outcome),
+  })) };
+}
+function willUseHtml(m) {
+  if (m.off) return "";
+  return m.bids.length
+    ? `<div class="bid-step-meta">Will use:</div>` + m.bids.map(b => `<div class="bid-libitem"><div class="t">${esc(b.title)}<span>${esc(b.line)}</span></div>${outcomeBadgeHtml(b.outcome)}</div>`).join("")
+    : `<div class="bid-step-meta">No past bids for this company yet, so the standard style is used. Choose "Upload a new winning bid".</div>`;
 }
 // Release 11: the bid page's panels (readiness...) stay open or closed as the user left them.
 function restoreBidPanels() {
@@ -629,19 +646,26 @@ async function loadBrandKit() {
     try { saved = JSON.parse(localStorage.getItem(_brandPrefKey()) || "null"); } catch (e) { saved = null; }
     if (on) { on.disabled = !kit; on.checked = Boolean(kit) && (saved ? Boolean(saved.on) : true); }
     if (sum) sum.textContent = kit ? "" : "No brand kit yet";
-    const info = $("bidBrandKitInfo");
-    const company = _bidCompanyName();
-    const color = kit ? "#" + String(kit.color || "").replace(/[^0-9A-Fa-f]/g, "").slice(0, 6) : "";
-    const what = kit ? [kit.has_logo ? "Logo" : "", "headings in your colour", esc(kit.font) + " body", kit.footer_text ? "footer: " + esc(kit.footer_text) : ""].filter(Boolean).join(", ") : "";
-    if (info) info.innerHTML = kit
-      ? `<div class="bid-logo" style="--brand:${color};">${kit.logo ? `<img src="${esc(kit.logo)}" alt="" />` : esc(_initials(company))}</div>
-         <div style="min-width:0;"><div style="font-weight:600;">${esc(company || "Your")} brand kit</div><div class="bid-step-meta">${what}</div>
-         <div class="bid-swatches" aria-hidden="true"><i style="background:${color};"></i><i style="background:${color}22;"></i><i style="background:#fff;"></i></div></div>`
-      : "";
+    bidDraw("bidBrandKit", $("bidBrandKitInfo"), brandKitCardModel(kit, _bidCompanyName()), brandKitCardHtml);
     syncBrandStep();
     if (typeof refreshBidBrandChip === "function") refreshBidBrandChip();
     renderBidPreview();
   } catch (e) { if (sum) sum.textContent = ""; }
+}
+// Step 4's card: the logo (or the company's initials) on the brand colour, what the kit changes, and the colour swatches
+function brandKitCardModel(kit, company) {
+  if (!kit) return { kit: false };
+  return {
+    kit: true, company: String(company || ""), initials: _initials(company),
+    color: "#" + String(kit.color || "").replace(/[^0-9A-Fa-f]/g, "").slice(0, 6), logo: kit.logo ? String(kit.logo) : "",
+    what: [kit.has_logo ? "Logo" : "", "headings in your colour", String(kit.font ?? "") + " body", kit.footer_text ? "footer: " + String(kit.footer_text) : ""].filter(Boolean).join(", "),
+  };
+}
+function brandKitCardHtml(m) {
+  if (!m.kit) return "";
+  return `<div class="bid-logo" style="--brand:${m.color};">${m.logo ? `<img src="${esc(m.logo)}" alt="" />` : esc(m.initials)}</div>`
+    + `<div style="min-width:0;"><div style="font-weight:600;">${esc(m.company || "Your")} brand kit</div><div class="bid-step-meta">${esc(m.what)}</div>`
+    + `<div class="bid-swatches" aria-hidden="true"><i style="background:${m.color};"></i><i style="background:${m.color}22;"></i><i style="background:#fff;"></i></div></div>`;
 }
 // The fields live in Company profiles (step 4) and belong to the profile being edited.
 async function loadBrandKitFields() {
