@@ -27,6 +27,7 @@ import { GrantsBoard } from "./GrantsBoard";
 import { PricingPacks, PricingPlans } from "./PricingPage";
 import { RadarHeader, RadarPanel, RadarResults } from "./BuyerRadar";
 import { Dashboard, Drawer, ErrorCard, OrgResults, Settings, Watchlist } from "./BuyerPages";
+import { DeleteEngagement, EngagementDetail, EngagementList, NewEngagement } from "./BuyerEngagement";
 import { HistoryEmpty, HistoryList, HistoryState, RecentViews } from "./History";
 import { BuyerFeed, BuyerRadar, SupplierList, WatchButton } from "./Intelligence";
 import { BuyerHiddenNote, BuyerState, SupplierGroup, SupplierHints, SupplierPager, SupplierState } from "./IntelStates";
@@ -167,6 +168,12 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   bwError: (p) => <ErrorCard m={p} />,
   bwRadarResults: (p) => <RadarResults m={p} />,
   bwRadarPanel: (p) => <RadarPanel m={p} />,
+  // Market engagement (BuyerEngagement.tsx): each draw is a fresh one, as the old innerHTML was, so the boxes the page's
+  // listeners read start from the model and the old code's class toggles (the custom category box, the supplier-day row) hold
+  bwEngList: (p) => <EngagementList key={++fresh} m={p} />,
+  bwEngDetail: (p) => <EngagementDetail key={++fresh} m={p} />,
+  bwEngNew: (p) => <NewEngagement key={++fresh} m={p} />,
+  bwEngDelete: () => <DeleteEngagement key={++fresh} />,
   // the policy templates, certificate guides and starter packs window (PolicyLib.tsx): each new view (a list, a form, a
   // guide) is drawn afresh; within one, busy, an error or a note redraws only what changed, and typed boxes keep their text
   policyLib: (p) => <PolicyLib key={p.nonce} m={p} />,

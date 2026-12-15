@@ -92,9 +92,12 @@
   }
 
   let modalReturnFocus = null;
+  // html: the dialog's HTML, or a function that draws it into the box (the engagement dialogs, which React may draw)
   function openModal(html) {
     const modal = document.getElementById("bwModal");
-    document.getElementById("bwModalBox").innerHTML = html;
+    const box = document.getElementById("bwModalBox");
+    if (typeof html === "function") html(box);
+    else box.innerHTML = html;
     modalReturnFocus = document.activeElement;
     modal.classList.remove("hidden");
     const first = modal.querySelector("input, select, textarea, button");
