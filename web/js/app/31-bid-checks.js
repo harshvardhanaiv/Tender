@@ -70,13 +70,21 @@ function isPreMarketNotice(row) {
   if (_PM_PIN.test(body.slice(0, 400))) return !soft;
   return false;
 }
-// The banner shown on the tender page when the notice is not open for bids.
-function preMarketBannerHtml(row, compact, view) {
+// The banner shown on the tender page when the notice is not open for bids: { compact, emails } (up to 3 registration
+// addresses found in the notice). The workspace makes its box (.ws-extra--notice) and draws the insides with React
+// (NoticeBanner in frontend/src/screens/Labels.tsx) or noticeBannerInnerHtml().
+function preMarketBannerModel(row, compact) {
   const text = [row && row.description, row && row.title].filter(Boolean).join(" ");
   const emails = Array.from(new Set((text.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []))).slice(0, 3);
-  const how = emails.length ? ` Register by emailing ${emails.map(esc).join(" and ")}.` : "";
-  return `<div class="ws-extra ws-extra--notice" data-notice="pre_market" data-view="${view || ""}"><strong>Notice, not open for bids</strong>
-    <p class="ws-extra__p">This is a pre-market notice: there are no tender documents and nothing to submit yet.${compact ? "" : ` What to do: register for the briefing if you want to attend,${how ? "" : " by the route the notice gives,"} raise your questions there, and watch for the tender itself.`}${compact ? "" : how}</p></div>`;
+  return { compact: !!compact, emails };
+}
+function noticeBannerInnerHtml(m) {
+  const how = m.emails.length ? ` Register by emailing ${m.emails.map(esc).join(" and ")}.` : "";
+  return `<strong>Notice, not open for bids</strong>
+    <p class="ws-extra__p">This is a pre-market notice: there are no tender documents and nothing to submit yet.${m.compact ? "" : ` What to do: register for the briefing if you want to attend,${how ? "" : " by the route the notice gives,"} raise your questions there, and watch for the tender itself.`}${m.compact ? "" : how}</p>`;
+}
+function preMarketBannerHtml(row, compact, view) {
+  return `<div class="ws-extra ws-extra--notice" data-notice="pre_market" data-view="${view || ""}">${noticeBannerInnerHtml(preMarketBannerModel(row, compact))}</div>`;
 }
 
 // The "Before we write your bid" box (fix plan M15): expected documents, portal steps, deadline, past bids, cost.
@@ -719,33 +727,51 @@ function saveBidPrices(v, fromServer) {
 function bidPricesPayload(row) { const v = loadBidPrices(row); return { prices: v.prices || {}, price_text: v.text || "" }; }
 const _PRICE_COL_RE = /unit\s*price|price|rate|total|amount/i;
 const _QTY_COL_RE = /\b(qty|quantity|units?)\b/i;
+// The "Your prices" card: { blocks: [{ sheet, rows: [{ label, qty, key, value }] }], text } from the buyer's price
+// schedules (at most 3, 30 lines each) and the prices saved for this bid. React draws it in the built app (BidPrices in
+// Labels.tsx); renderBidPricesCard() wires the button after each draw, and applyBidPrices() reads the boxes.
+function bidPricesModel(sch, saved) {
+  return {
+    blocks: sch.map((s, si) => {
+      const header = (s.header || []).map(String);
+      const q = header.findIndex(h => _QTY_COL_RE.test(h));
+      const labelCols = header.map((h, i) => i).filter(i => !_PRICE_COL_RE.test(header[i])).slice(0, 3).filter(i => i !== q);
+      const rows = (s.rows || []).map((r, ri) => [r, ri]).filter(([r]) => (r || []).some(c => String(c || "").trim())).slice(0, 30);
+      return {
+        sheet: String(s.sheet || "Price schedule"),
+        rows: rows.map(([r, ri]) => {
+          const label = labelCols.map(i => String(r[i] || "").trim()).filter(Boolean).join(" - ");
+          const k = `${si}:${ri}`;
+          return { label: label || "Line " + (ri + 1), aria: label || "line " + (ri + 1), qty: q >= 0 ? String(r[q] || "") : "", key: k,
+            value: String(saved.prices && saved.prices[k] != null ? saved.prices[k] : "") };
+        }),
+      };
+    }),
+    text: String(saved.text || ""),
+  };
+}
+
+function bidPricesHtml(m) {
+  const blocks = m.blocks.map((b) => {
+    const body = b.rows.map((r) => `<tr><td>${esc(r.label)}</td><td class="n">${esc(r.qty)}</td>
+        <td><input type="text" inputmode="decimal" class="bid-price-in" data-k="${esc(r.key)}" value="${esc(r.value)}" placeholder="0.00" aria-label="Unit price for ${esc(r.aria)}" /></td></tr>`).join("");
+    return `<div class="bid-step-meta" style="margin-top:8px;font-weight:600;">${esc(b.sheet)}</div>
+      <div class="bid-tblwrap"><table class="bid-plan bid-prices"><thead><tr><th>Line item</th><th>Qty</th><th>Your unit price (GBP)</th></tr></thead><tbody>${body}</tbody></table></div>`;
+  }).join("");
+  return `<div style="font-weight:700;">Your prices</div>
+    <div class="bid-step-meta">The buyer's price schedule is in this draft with every unit price left for you. Type your prices, or paste lines such as "Laptop 14in: 650", then put them in the draft. TenderFlow never makes up a price. Free, and kept for this bid.</div>
+    ${blocks}
+    <textarea id="bidPriceText" rows="3" style="width:100%;box-sizing:border-box;margin-top:8px;font:inherit;font-size:13px;" placeholder="Or paste: item name: price (one per line)">${esc(m.text)}</textarea>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px;">
+      <button type="button" id="btnApplyBidPrices" class="btn btn--small">Put prices in the draft</button>
+      <span id="bidPricesStatus" class="bid-step-meta" role="status"></span></div>`;
+}
+
 function renderBidPricesCard() {
   const old = $("bidPricesCard");
   const sch = (_lastProposal && Array.isArray(_lastProposal.price_schedules)) ? _lastProposal.price_schedules.slice(0, 3) : [];
   if (!sch.length || !$("bidModalBody")) { if (old) old.remove(); return; }
-  const saved = loadBidPrices();
-  const blocks = sch.map((s, si) => {
-    const header = (s.header || []).map(String);
-    const q = header.findIndex(h => _QTY_COL_RE.test(h));
-    const labelCols = header.map((h, i) => i).filter(i => !_PRICE_COL_RE.test(header[i])).slice(0, 3).filter(i => i !== q);
-    const rows = (s.rows || []).map((r, ri) => [r, ri]).filter(([r]) => (r || []).some(c => String(c || "").trim())).slice(0, 30);
-    const body = rows.map(([r, ri]) => {
-      const label = labelCols.map(i => String(r[i] || "").trim()).filter(Boolean).join(" - ");
-      const k = `${si}:${ri}`;
-      const v = saved.prices && saved.prices[k] != null ? saved.prices[k] : "";
-      return `<tr><td>${esc(label || "Line " + (ri + 1))}</td><td class="n">${q >= 0 ? esc(String(r[q] || "")) : ""}</td>
-        <td><input type="text" inputmode="decimal" class="bid-price-in" data-k="${k}" value="${esc(String(v))}" placeholder="0.00" aria-label="Unit price for ${esc(label || "line " + (ri + 1))}" /></td></tr>`;
-    }).join("");
-    return `<div class="bid-step-meta" style="margin-top:8px;font-weight:600;">${esc(s.sheet || "Price schedule")}</div>
-      <div class="bid-tblwrap"><table class="bid-plan bid-prices"><thead><tr><th>Line item</th><th>Qty</th><th>Your unit price (GBP)</th></tr></thead><tbody>${body}</tbody></table></div>`;
-  }).join("");
-  const html = `<div style="font-weight:700;">Your prices</div>
-    <div class="bid-step-meta">The buyer's price schedule is in this draft with every unit price left for you. Type your prices, or paste lines such as "Laptop 14in: 650", then put them in the draft. TenderFlow never makes up a price. Free, and kept for this bid.</div>
-    ${blocks}
-    <textarea id="bidPriceText" rows="3" style="width:100%;box-sizing:border-box;margin-top:8px;font:inherit;font-size:13px;" placeholder="Or paste: item name: price (one per line)">${esc(saved.text || "")}</textarea>
-    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px;">
-      <button type="button" id="btnApplyBidPrices" class="btn btn--small">Put prices in the draft</button>
-      <span id="bidPricesStatus" class="bid-step-meta" role="status"></span></div>`;
+  const m = bidPricesModel(sch, loadBidPrices());
   let card = old;
   if (!card) {
     card = document.createElement("div");
@@ -756,7 +782,7 @@ function renderBidPricesCard() {
     if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(card, anchor.nextSibling);
     else $("bidModalBody").appendChild(card);
   }
-  card.innerHTML = html;
+  if (!window.TFDraw || !window.TFDraw("bidPrices", card, m)) card.innerHTML = bidPricesHtml(m);
   $("btnApplyBidPrices")?.addEventListener("click", applyBidPrices);
 }
 // Release 13: "Things to confirm". Every [NEEDS INPUT], [CONFIRM] and other bracketed gap in the draft, in one list. Each row

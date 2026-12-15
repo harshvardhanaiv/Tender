@@ -45,19 +45,33 @@
 
   var done = {};
 
+  // The card's insides: { n, total, pct, steps: [{ key, title, hint, done }] }. React draws it in the built app
+  // (GettingStarted in frontend/src/screens/Labels.tsx); render() wires the buttons after each draw.
+  function model(doneMap) {
+    var n = STEPS.filter(function (s) { return doneMap[s.key]; }).length;
+    return {
+      n: n, total: STEPS.length, pct: Math.round((n / STEPS.length) * 100),
+      steps: STEPS.map(function (s) { return { key: s.key, title: s.title, hint: s.hint, done: !!doneMap[s.key] }; })
+    };
+  }
+  function esc(v) {
+    return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; });
+  }
+  function viewHtml(m) {
+    return '<div class="gs__top"><b>Get started</b><span>' + m.n + ' of ' + m.total + ' done</span>' +
+      '<div class="gs__bar"><i style="width:' + m.pct + '%"></i></div>' +
+      '<button type="button" class="gs__x" aria-label="Hide getting started" title="Hide">×</button></div>' +
+      '<div class="gs__list">' + m.steps.map(function (s) {
+        return '<button type="button" class="gs__step' + (s.done ? " is-done" : "") + '" data-step="' + esc(s.key) + '"' + (s.done ? " disabled" : "") + '>' +
+          '<span class="gs__tick">' + (s.done ? "✓" : "") + '</span><span><b>' + esc(s.title) + '</b><small>' + esc(s.hint) + '</small></span></button>';
+      }).join("") + '</div>';
+  }
+
   function render(host) {
-    var n = STEPS.filter(function (s) { return done[s.key]; }).length;
     var el = host.querySelector(".gs");
     if (!el) { el = document.createElement("div"); el.className = "gs"; el.setAttribute("role", "region"); el.setAttribute("aria-label", "Getting started"); host.appendChild(el); }
-    el.innerHTML =
-      '<div class="gs__top"><b>Get started</b><span>' + n + ' of ' + STEPS.length + ' done</span>' +
-      '<div class="gs__bar"><i style="width:' + Math.round((n / STEPS.length) * 100) + '%"></i></div>' +
-      '<button type="button" class="gs__x" aria-label="Hide getting started" title="Hide">×</button></div>' +
-      '<div class="gs__list">' + STEPS.map(function (s) {
-        var d = !!done[s.key];
-        return '<button type="button" class="gs__step' + (d ? " is-done" : "") + '" data-step="' + s.key + '"' + (d ? " disabled" : "") + '>' +
-          '<span class="gs__tick">' + (d ? "✓" : "") + '</span><span><b>' + s.title + '</b><small>' + s.hint + '</small></span></button>';
-      }).join("") + '</div>';
+    var m = model(done);
+    if (!(typeof window.TFDraw === "function" && window.TFDraw("gettingStarted", el, m))) el.innerHTML = viewHtml(m);
     el.querySelector(".gs__x").addEventListener("click", function () { setHidden(); el.remove(); });
     Array.prototype.forEach.call(el.querySelectorAll(".gs__step:not(.is-done)"), function (b) {
       b.addEventListener("click", function () {
@@ -92,5 +106,7 @@
     setInterval(function () { if (!document.hidden && document.getElementById("tenderSearchHead") && !hidden()) refresh(); }, 15000);
   }
 
+  var api = { model: model, viewHtml: viewHtml };
+  if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 })();
