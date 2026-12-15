@@ -25,6 +25,7 @@ import { EoHistory, EoParts, EoStatus } from "./EmailOutreach";
 import { insideForeign } from "./foreign";
 import { GrantsBoard } from "./GrantsBoard";
 import { PricingPacks, PricingPlans } from "./PricingPage";
+import { RadarHeader, RadarPanel, RadarResults } from "./BuyerRadar";
 import { HistoryEmpty, HistoryList, HistoryState, RecentViews } from "./History";
 import { BuyerFeed, BuyerRadar, SupplierList, WatchButton } from "./Intelligence";
 import { BuyerHiddenNote, BuyerState, SupplierGroup, SupplierHints, SupplierPager, SupplierState } from "./IntelStates";
@@ -155,6 +156,9 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   grantsBoard: (p) => <GrantsBoard m={p as any} />,
   pricingPlans: (p) => <PricingPlans m={p} />,
   pricingPacks: (p) => <PricingPacks m={p} />,
+  bwRadarHeader: (p) => <RadarHeader m={p} />,
+  bwRadarResults: (p) => <RadarResults m={p} />,
+  bwRadarPanel: (p) => <RadarPanel m={p} />,
   // the policy templates, certificate guides and starter packs window (PolicyLib.tsx): each new view (a list, a form, a
   // guide) is drawn afresh; within one, busy, an error or a note redraws only what changed, and typed boxes keep their text
   policyLib: (p) => <PolicyLib key={p.nonce} m={p} />,

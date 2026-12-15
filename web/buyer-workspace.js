@@ -277,12 +277,7 @@
   }
 
   // category picker: a combobox with suggestions
-  function pickerHtml(id, placeholder) {
-    return `<div class="bw-picker" data-picker="${esc(id)}">
-      <svg class="bw-picker__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <input class="bw-input bw-picker__input" type="search" role="combobox" aria-expanded="false" aria-controls="${esc(id)}-list" aria-autocomplete="list" autocomplete="off" placeholder="${esc(placeholder)}" aria-label="Search for a category or CPV code">
-      <ul class="bw-suggest hidden" id="${esc(id)}-list" role="listbox"></ul></div>`;
-  }
+  function pickerHtml(id, placeholder) { return pickerViewHtml(id, placeholder); }
   function suggestionItems(data, text) {
     const items = [];
     (data.presets || []).forEach((p) => items.push({ group: "Categories", label: p.label, meta: p.hint, spec: { preset: p.preset } }));
@@ -347,101 +342,167 @@
     input.addEventListener("blur", () => setTimeout(close, 120));
   }
 
-  // ── Market Radar: pure renderers ────────────────────────────────────────────────────────────
+  // ── Market Radar: models and views ──────────────────────────────────────────────────────────
+  // Phase 3 step 11: each part of Market Radar is a plain model (all text already formatted) drawn by React
+  // (frontend/src/screens/BuyerRadar.tsx) when its screens file is loaded, or by the view below, which writes the HTML
+  // these renderers always wrote. The old names (valueCell, awardLine, peersTableHtml, ...) are kept as wrappers.
   const ROUTE_HINT = "How the contract was awarded, as stated in the notice";
+  const CEILING_HINT = "A framework value is a ceiling shared by every supplier appointed, not what one buyer spent";
 
-  function valueCell(v, isCeiling) {
-    if (v == null) return '<span class="bw-faint">Value not published</span>';
-    return isCeiling ? `${fmtMoney(v)} <span class="bw-badge bw-badge--warn" title="A framework value is a ceiling shared by every supplier appointed, not what one buyer spent">Framework ceiling</span>` : fmtMoney(v);
+  /** null: no published value; otherwise the money text and whether it is a framework ceiling */
+  function valueModel(v, isCeiling) { return v == null ? null : { text: fmtMoney(v), ceiling: Boolean(isCeiling) }; }
+  function valueViewHtml(m) {
+    if (!m) return '<span class="bw-faint">Value not published</span>';
+    return m.ceiling ? `${m.text} <span class="bw-badge bw-badge--warn" title="${CEILING_HINT}">Framework ceiling</span>` : m.text;
   }
-  function awardLine(a) {
-    const bits = [a.supplier ? esc(displayName(a.supplier)) : "Supplier not stated", valueCell(a.value, a.value_is_ceiling)];
+  function valueCell(v, isCeiling) { return valueViewHtml(valueModel(v, isCeiling)); }
+
+  function awardModel(a) {
     const when = a.started || a.signed;
     // why it is here: the notice's CPV code or a title word; and, when one published value is carried by several supplier
     // rows, that this row is only its share of it (the notice value counts once in every total)
     const shared = a.shared_with > 1 && a.notice_value ? `share of a ${fmtMoney(a.notice_value)} notice with ${fmtInt(a.shared_with)} suppliers` : null;
-    const meta = [a.route && a.route !== "Not stated" ? esc(a.route) : null, when ? `started ${fmtDate(when)}` : null, a.ends ? `ends ${fmtDate(a.ends)}` : null,
-      shared, a.matched_by ? `in this category by ${esc(a.matched_by)}` : null].filter(Boolean).join(" · ");
-    const link = safeUrl(a.url);
-    const title = link ? `<a class="bw-link" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(a.title || "Notice")}</a>` : esc(a.title || "Notice");
-    return `<li>${title}<span class="bw-sub">${bits.join(" · ")}${meta ? " · " + meta : ""}</span></li>`;
+    const meta = [a.route && a.route !== "Not stated" ? a.route : null, when ? `started ${fmtDate(when)}` : null, a.ends ? `ends ${fmtDate(a.ends)}` : null,
+      shared, a.matched_by ? `in this category by ${a.matched_by}` : null].filter(Boolean).join(" · ");
+    return { title: String(a.title || "Notice"), link: safeUrl(a.url), supplier: a.supplier ? displayName(a.supplier) : "Supplier not stated",
+      value: valueModel(a.value, a.value_is_ceiling), meta };
   }
+  function awardViewHtml(m) {
+    const title = m.link ? `<a class="bw-link" href="${esc(m.link)}" target="_blank" rel="noopener noreferrer">${esc(m.title)}</a>` : esc(m.title);
+    return `<li>${title}<span class="bw-sub">${[esc(m.supplier), valueViewHtml(m.value)].join(" · ")}${m.meta ? " · " + esc(m.meta) : ""}</span></li>`;
+  }
+  function awardLine(a) { return awardViewHtml(awardModel(a)); }
 
-  function peersTableHtml(rows) {
+  function peerRowModel(p) {
+    const latest = p.latest || {};
+    return {
+      key: String(p.key ?? ""), buyer: displayName(p.buyer), isMe: Boolean(p.is_me), typeLabel: String(p.type_label ?? ""),
+      awards: fmtInt(p.awards), frameworks: p.frameworks ? `${fmtInt(p.frameworks)} framework${p.frameworks === 1 ? "" : "s"}` : null,
+      supplier: p.main_supplier ? displayName(p.main_supplier) : null,
+      similarKey: p.main_supplier && p.main_supplier_key ? String(p.main_supplier_key) : null,
+      profile: p.main_supplier && p.main_supplier_id ? { id: String(p.main_supplier_id), name: String(p.main_supplier) } : null,
+      title: latest.title ? String(latest.title) : null, value: valueModel(latest.value, latest.value_is_ceiling),
+      date: p.latest_signed ? `awarded ${fmtDate(p.latest_signed)}` : (latest.started ? `started ${fmtDate(latest.started)}` : ""),
+      route: String(latest.route || "Not stated"), insights: Boolean(S.insights),
+      ...peerDetailState(String(p.key ?? "")),
+    };
+  }
+  /** Whether a buyer's Contracts row is open and what it shows: null (nothing yet), loading, an error or the awards.
+   *  Only the React page keeps rows open across draws; the HTML page opens and fills them in place (togglePeerAwards). */
+  function peerDetailState(key) {
+    const open = Boolean(radar.open[key]);
+    const awards = radar.awards[key];
+    return { open, detail: !open ? null : awards ? { kind: "list", ...peerAwardsModel(awards) } : (radar.detail[key] || null) };
+  }
+  function peerDetailViewHtml(d) {
+    if (!d) return "";
+    if (d.kind === "loading") return skeleton(2);
+    if (d.kind === "error") return `<div class="bw-note bw-note--bad">${esc(d.message)}</div>`;
+    return peerAwardsViewHtml(d);
+  }
+  function pagerModel(peers) {
+    return { total: plural(peers.total, "buyer"), page: peers.page, pages: peers.pages };
+  }
+  /** The buyers table and its pager (#peersBody) */
+  function peersBodyModel(peers) { return { rows: peers.rows.map(peerRowModel), pager: pagerModel(peers), busy: Boolean(radar.peersBusy) }; }
+
+  function peersTableViewHtml(rows) {
     if (!rows.length) return '<div class="bw-empty"><strong>No buyers match</strong>Try a wider authority type or time window.</div>';
     const body = rows.map((p) => {
-      const latest = p.latest || {};
-      const titleText = latest.title ? esc(latest.title) : '<span class="bw-faint">Title not published</span>';
-      const dateText = p.latest_signed ? `awarded ${fmtDate(p.latest_signed)}` : (latest.started ? `started ${fmtDate(latest.started)}` : '');
-      const subBit = [valueCell(latest.value, latest.value_is_ceiling), dateText].filter(Boolean).join(" · ");
+      const titleText = p.title ? esc(p.title) : '<span class="bw-faint">Title not published</span>';
+      const subBit = [valueViewHtml(p.value), p.date].filter(Boolean).join(" · ");
       return `<tr class="bw-peer" data-key="${esc(p.key)}">
-        <td class="bw-cell-main" data-label="Buyer"><span class="bw-name">${esc(displayName(p.buyer))}</span>${p.is_me ? ' <span class="bw-badge bw-badge--accent">Your organisation</span>' : ""}
-          <span class="bw-sub">${esc(p.type_label)}</span></td>
-        <td class="num" data-label="Awards">${fmtInt(p.awards)}${p.frameworks ? `<span class="bw-sub">${fmtInt(p.frameworks)} framework${p.frameworks === 1 ? "" : "s"}</span>` : ""}</td>
-        <td data-label="Main supplier">${p.main_supplier ? esc(displayName(p.main_supplier)) : '<span class="bw-faint">–</span>'}${p.main_supplier && p.main_supplier_key ? `<button class="bw-btn bw-btn--sm bw-row-btn" type="button" data-action="similar-suppliers" data-supplier="${esc(p.main_supplier_key)}">View similar suppliers</button>` : ""}${p.main_supplier && p.main_supplier_id ? `<button class="bw-btn bw-btn--sm bw-row-btn" type="button" data-action="company-profile" data-supplier-id="${esc(p.main_supplier_id)}" data-name="${esc(p.main_supplier)}">Company profile</button>` : ""}</td>
+        <td class="bw-cell-main" data-label="Buyer"><span class="bw-name">${esc(p.buyer)}</span>${p.isMe ? ' <span class="bw-badge bw-badge--accent">Your organisation</span>' : ""}
+          <span class="bw-sub">${esc(p.typeLabel)}</span></td>
+        <td class="num" data-label="Awards">${p.awards}${p.frameworks ? `<span class="bw-sub">${p.frameworks}</span>` : ""}</td>
+        <td data-label="Main supplier">${p.supplier ? esc(p.supplier) : '<span class="bw-faint">–</span>'}${p.similarKey ? `<button class="bw-btn bw-btn--sm bw-row-btn" type="button" data-action="similar-suppliers" data-supplier="${esc(p.similarKey)}">View similar suppliers</button>` : ""}${p.profile ? `<button class="bw-btn bw-btn--sm bw-row-btn" type="button" data-action="company-profile" data-supplier-id="${esc(p.profile.id)}" data-name="${esc(p.profile.name)}">Company profile</button>` : ""}</td>
         <td data-label="Latest contract">${titleText}
           <span class="bw-sub">${subBit}</span></td>
-        <td data-label="Route"><span class="bw-badge" title="${ROUTE_HINT}">${esc(latest.route || "Not stated")}</span></td>
-        <td class="num"><div class="bw-row-actions"><button class="bw-link" type="button" data-action="peer-toggle" data-key="${esc(p.key)}" aria-expanded="false">Contracts</button>${S.insights ? `<button class="bw-btn bw-btn--sm" type="button" data-action="peer-insights" data-key="${esc(p.key)}" title="Opens the buyer's figures and writes a short AI summary of them">Insights (AI)</button>` : ""}</div></td>
+        <td data-label="Route"><span class="bw-badge" title="${ROUTE_HINT}">${esc(p.route)}</span></td>
+        <td class="num"><div class="bw-row-actions"><button class="bw-link" type="button" data-action="peer-toggle" data-key="${esc(p.key)}" aria-expanded="${p.open}">${p.open ? "Hide" : "Contracts"}</button>${p.insights ? `<button class="bw-btn bw-btn--sm" type="button" data-action="peer-insights" data-key="${esc(p.key)}" title="Opens the buyer's figures and writes a short AI summary of them">Insights (AI)</button>` : ""}</div></td>
       </tr>
-      <tr class="bw-detail hidden" data-detail="${esc(p.key)}"><td colspan="6"><div class="bw-detail__body"></div></td></tr>`;
+      <tr class="bw-detail${p.open ? "" : " hidden"}" data-detail="${esc(p.key)}"><td colspan="6"><div class="bw-detail__body">${peerDetailViewHtml(p.detail)}</div></td></tr>`;
     }).join("");
     return `<div class="bw-table-wrap"><table class="bw-table bw-table--stack"><thead><tr>
       <th>Buyer</th><th class="num">Awards</th><th>Main supplier</th><th>Latest contract</th><th>Route</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
   }
+  function peersTableHtml(rows) { return peersTableViewHtml(rows.map(peerRowModel)); }
 
-  function pagerHtml(peers) {
-    if (peers.pages <= 1) return `<div class="bw-pager"><span>${plural(peers.total, "buyer")}</span></div>`;
-    return `<div class="bw-pager"><span>${plural(peers.total, "buyer")} · page ${peers.page} of ${peers.pages}</span>
-      <span class="bw-actions" style="margin:0"><button class="bw-btn bw-btn--sm" data-action="peers-page" data-page="${peers.page - 1}" ${peers.page <= 1 ? "disabled" : ""}>Previous</button>
-      <button class="bw-btn bw-btn--sm" data-action="peers-page" data-page="${peers.page + 1}" ${peers.page >= peers.pages ? "disabled" : ""}>Next</button></span></div>`;
+  function pagerViewHtml(m) {
+    if (m.pages <= 1) return `<div class="bw-pager"><span>${m.total}</span></div>`;
+    return `<div class="bw-pager"><span>${m.total} · page ${m.page} of ${m.pages}</span>
+      <span class="bw-actions" style="margin:0"><button class="bw-btn bw-btn--sm" data-action="peers-page" data-page="${m.page - 1}" ${m.page <= 1 ? "disabled" : ""}>Previous</button>
+      <button class="bw-btn bw-btn--sm" data-action="peers-page" data-page="${m.page + 1}" ${m.page >= m.pages ? "disabled" : ""}>Next</button></span></div>`;
   }
+  function pagerHtml(peers) { return pagerViewHtml(pagerModel(peers)); }
+  function peersBodyViewHtml(m) { return peersTableViewHtml(m.rows) + pagerViewHtml(m.pager); }
 
-  function peersPanelHtml(data, view) {
-    const p = data.peers;
+  const PEER_SORTS = [["recent", "Most recent award"], ["awards", "Most awards"], ["value", "Highest contract value"], ["name", "Name"]];
+  function peersPanelModel(data, view) {
+    return { search: String(view.search || ""), sort: data.peers.sort, body: peersBodyModel(data.peers) };
+  }
+  function peersPanelViewHtml(m) {
     return `<div class="bw-toolbar">
-        <input class="bw-input" type="search" id="peerSearch" placeholder="Find a buyer by name" value="${esc(view.search || "")}" aria-label="Find a buyer by name">
+        <input class="bw-input" type="search" id="peerSearch" placeholder="Find a buyer by name" value="${esc(m.search)}" aria-label="Find a buyer by name">
         <label class="bw-muted" for="peerSort" style="font-size:13px">Sort by</label>
         <select class="bw-select" id="peerSort" aria-label="Sort buyers">
-          ${[["recent", "Most recent award"], ["awards", "Most awards"], ["value", "Highest contract value"], ["name", "Name"]].map(([v, l]) => `<option value="${v}" ${p.sort === v ? "selected" : ""}>${l}</option>`).join("")}
+          ${PEER_SORTS.map(([v, l]) => `<option value="${v}" ${m.sort === v ? "selected" : ""}>${l}</option>`).join("")}
         </select>
       </div>
-      <div id="peersBody">${peersTableHtml(p.rows)}${pagerHtml(p)}</div>
+      <div id="peersBody"${m.body.busy ? ' style="opacity: 0.55;"' : ""}>${peersBodyViewHtml(m.body)}</div>
       <p class="bw-hint">One row per buyer, with spelling variants of a council's name merged. “Contracts” lists that buyer's awards in this category. Framework and call-off values are shared ceilings and are never counted as spend.</p>`;
   }
+  function peersPanelHtml(data, view) { return peersPanelViewHtml(peersPanelModel(data, view)); }
 
-  function priceBandBadge(band) {
-    if (!band) return '<span class="bw-faint">–</span>';
-    return `<span class="bw-badge bw-badge--info" title="Relative to the other suppliers in this category (tertiles of average contract value)">${esc(band)}</span>`;
-  }
-  function suppliersPanelHtml(data) {
+  function suppliersPanelModel(data) {
     const rows = data.suppliers.rows;
-    if (!rows.length) return '<div class="bw-empty"><strong>No suppliers found</strong>There are no named suppliers in this view.</div>';
+    if (!rows.length) return { empty: true };
     const top = rows.slice(0, 12);
     const max = Math.max(...top.map((s) => s.buyers), 1);
-    const bars = top.map((s) => `<div class="bw-bar"><div class="bw-bar__label" title="${esc(displayName(s.supplier))}">${esc(displayName(s.supplier))}</div>
-      <div class="bw-bar__track"><div class="bw-bar__fill" style="width:${(s.buyers / max * 100).toFixed(1)}%"></div></div><div class="bw-bar__val">${fmtInt(s.buyers)}</div></div>`).join("");
-    const hasRepeat = rows.some((s) => s.repeat_rate != null);
-    const hasPriceBand = rows.some((s) => s.price_band != null);
-    const body = rows.map((s) => `<tr>
-      <td class="bw-cell-main" data-label="Supplier"><span class="bw-name">${esc(displayName(s.supplier))}</span>
-        ${s.latest_signed ? `<span class="bw-sub">latest award ${fmtDate(s.latest_signed)}</span>` : ""}</td>
-      <td class="num" data-label="Buyers">${fmtInt(s.buyers)}</td>
-      <td class="num" data-label="Contracts">${fmtInt(s.contracts)}</td>
-      <td class="num" data-label="Frameworks">${fmtInt(s.framework_appointments)}</td>
-      <td class="num" data-label="Total value">${s.total_value == null ? "–" : fmtMoney(s.total_value)}</td>
-      <td class="num" data-label="Average contract">${s.avg_contract == null ? "–" : fmtMoney(s.avg_contract)}${s.valued_contracts ? `<span class="bw-sub">${fmtInt(s.valued_contracts)} with a value</span>` : ""}</td>
-      <td class="num" data-label="Average term">${s.avg_term_months == null ? "–" : `${trimNum(s.avg_term_months / 12, 1)} yrs`}</td>
-      ${hasRepeat ? `<td class="num" data-label="Repeat business">${s.repeat_rate == null ? "–" : fmtPct(s.repeat_rate)}</td>` : ""}
-      ${hasPriceBand ? `<td data-label="Price band">${priceBandBadge(s.price_band)}</td>` : ""}</tr>`).join("");
+    return {
+      empty: false, total: plural(data.suppliers.total, "supplier"), topCount: top.length,
+      bars: top.map((s) => ({ name: displayName(s.supplier), width: `${(s.buyers / max * 100).toFixed(1)}%`, value: fmtInt(s.buyers) })),
+      hasRepeat: rows.some((s) => s.repeat_rate != null), hasPriceBand: rows.some((s) => s.price_band != null),
+      rows: rows.map((s) => ({
+        name: displayName(s.supplier), latest: s.latest_signed ? `latest award ${fmtDate(s.latest_signed)}` : null,
+        buyers: fmtInt(s.buyers), contracts: fmtInt(s.contracts), frameworks: fmtInt(s.framework_appointments),
+        total: s.total_value == null ? "–" : fmtMoney(s.total_value), avg: s.avg_contract == null ? "–" : fmtMoney(s.avg_contract),
+        valued: s.valued_contracts ? `${fmtInt(s.valued_contracts)} with a value` : null,
+        term: s.avg_term_months == null ? "–" : `${trimNum(s.avg_term_months / 12, 1)} yrs`,
+        repeat: s.repeat_rate == null ? "–" : fmtPct(s.repeat_rate), band: s.price_band ? String(s.price_band) : null,
+      })),
+    };
+  }
+  const PRICE_BAND_HINT = "Relative to the other suppliers in this category (tertiles of average contract value)";
+  const REPEAT_HINT = "Share of this supplier's buyers that awarded them more than one contract in this category (shown from 3 buyers)";
+  function priceBandBadge(band) {
+    if (!band) return '<span class="bw-faint">–</span>';
+    return `<span class="bw-badge bw-badge--info" title="${PRICE_BAND_HINT}">${esc(band)}</span>`;
+  }
+  function suppliersPanelViewHtml(m) {
+    if (m.empty) return '<div class="bw-empty"><strong>No suppliers found</strong>There are no named suppliers in this view.</div>';
+    const bars = m.bars.map((s) => `<div class="bw-bar"><div class="bw-bar__label" title="${esc(s.name)}">${esc(s.name)}</div>
+      <div class="bw-bar__track"><div class="bw-bar__fill" style="width:${s.width}"></div></div><div class="bw-bar__val">${s.value}</div></div>`).join("");
+    const body = m.rows.map((s) => `<tr>
+      <td class="bw-cell-main" data-label="Supplier"><span class="bw-name">${esc(s.name)}</span>
+        ${s.latest ? `<span class="bw-sub">${s.latest}</span>` : ""}</td>
+      <td class="num" data-label="Buyers">${s.buyers}</td>
+      <td class="num" data-label="Contracts">${s.contracts}</td>
+      <td class="num" data-label="Frameworks">${s.frameworks}</td>
+      <td class="num" data-label="Total value">${s.total}</td>
+      <td class="num" data-label="Average contract">${s.avg}${s.valued ? `<span class="bw-sub">${s.valued}</span>` : ""}</td>
+      <td class="num" data-label="Average term">${s.term}</td>
+      ${m.hasRepeat ? `<td class="num" data-label="Repeat business">${s.repeat}</td>` : ""}
+      ${m.hasPriceBand ? `<td data-label="Price band">${priceBandBadge(s.band)}</td>` : ""}</tr>`).join("");
     return `<div class="bw-card"><h2 class="bw-card__title">Adoption: how many different buyers use each supplier</h2>
-        <p class="bw-card__sub">${plural(data.suppliers.total, "supplier")} in this view; the ${top.length} used by the most buyers.</p>${bars}</div>
+        <p class="bw-card__sub">${m.total} in this view; the ${m.topCount} used by the most buyers.</p>${bars}</div>
       <div class="bw-card"><h2 class="bw-card__title">Full comparison</h2>
         <div class="bw-table-wrap"><table class="bw-table bw-table--stack"><thead><tr><th>Supplier</th><th class="num">Buyers</th><th class="num">Contracts</th><th class="num">Frameworks</th>
-          <th class="num">Total value</th><th class="num">Avg contract</th><th class="num">Avg term</th>${hasRepeat ? `<th class="num" title="Share of this supplier's buyers that awarded them more than one contract in this category (shown from 3 buyers)">Repeat business</th>` : ""}${hasPriceBand ? `<th>Price band</th>` : ""}</tr></thead>
+          <th class="num">Total value</th><th class="num">Avg contract</th><th class="num">Avg term</th>${m.hasRepeat ? `<th class="num" title="${REPEAT_HINT}">Repeat business</th>` : ""}${m.hasPriceBand ? `<th>Price band</th>` : ""}</tr></thead>
           <tbody>${body}</tbody></table></div>
         <p class="bw-hint">Totals and averages use only direct contracts with a published value. “Repeat business” is the share of a supplier's buyers who awarded them more than one contract here. Price band compares suppliers within this category; it is not an absolute price tier. There are no ratings: award notices do not contain any.</p></div>`;
   }
+  function suppliersPanelHtml(data) { return suppliersPanelViewHtml(suppliersPanelModel(data)); }
 
   function niceTicks(lo, hi) {
     const all = [];
@@ -452,65 +513,105 @@
     return all.length > 8 ? all.filter((v) => Math.abs(v / Math.pow(10, Math.floor(Math.log10(v))) - 1) < 1e-9) : all;
   }
   const SMALL_SAMPLE = 20;   // fewer contracts than this are drawn as dots, not as a 10th to 90th percentile band
-  function costPanelHtml(cost, basis) {
+  function costPanelModel(cost, basis) {
     const hasAnnual = Boolean(cost.overall.annual);
     const use = basis === "annual" && !hasAnnual ? "total" : basis;
     const single = cost.by_type.length === 1 ? { ...cost.overall, label: cost.by_type[0].label } : null;
     const blocks = (single ? [single] : [cost.overall, ...cost.by_type]).filter((b) => b[use]);
-    const seg = `<div class="bw-seg" role="group" aria-label="Value basis">
-      <button type="button" data-action="cost-basis" data-basis="annual" aria-pressed="${use === "annual"}" ${hasAnnual ? "" : "disabled"}>Annual value</button>
-      <button type="button" data-action="cost-basis" data-basis="total" aria-pressed="${use === "total"}">Total contract value</button></div>`;
-    if (!blocks.length) {
-      return `<div class="bw-card"><div class="bw-head__row"><h2 class="bw-card__title">Typical contract values</h2>${seg}</div>
-        <div class="bw-empty"><strong>Not enough published values</strong>Fewer than 5 direct contracts in this view state a value, so no range is shown. Try a wider time window or all public bodies.</div></div>`;
-    }
+    const head = { hasAnnual, annual: use === "annual" };
+    if (!blocks.length) return { ...head, empty: true };
     const lo = Math.min(...blocks.map((b) => b[use].p10)) / 1.6;
     const hi = Math.max(...blocks.map((b) => b[use].p90)) * 1.6;
     const L = Math.log10(Math.max(lo, 1)), H = Math.log10(Math.max(hi, 2));
     const pos = (v) => clamp((Math.log10(Math.max(v, 1)) - L) / (H - L) * 100, 0, 100);
+    const yr = use === "annual" ? " a year" : "";
     const rows = blocks.map((b) => {
       const r = b[use];
       const n = use === "annual" ? b.annualised : b.contracts;
+      const label = String(b.label ?? "");
       if (n < SMALL_SAMPLE) {  // too few contracts for a 10th to 90th percentile band: show them as dots (re-test 3 W5)
-        const dots = [["smallest", r.min], ["typical", r.median], ["largest", r.max]].map(([what, v]) =>
-          `<div class="bw-range__dot${what === "typical" ? " bw-range__dot--mid" : ""}" title="${what} ${esc(fmtMoney(v))}" style="left:${pos(v).toFixed(1)}%"></div>`).join("");
-        return `<div class="bw-range"><div class="bw-range__head"><b>${esc(b.label)}</b>
-          <span>Only ${plural(n, "contract")}: treat as indicative. Smallest ${fmtMoney(r.min)}, typical ${fmtMoney(r.median)}, largest ${fmtMoney(r.max)}${use === "annual" ? " a year" : ""}</span></div>
-          <div class="bw-range__track" role="img" aria-label="${esc(b.label)}: ${n} contracts between ${fmtMoney(r.min)} and ${fmtMoney(r.max)}, typical ${fmtMoney(r.median)}">${dots}</div>
+        return { kind: "dots", label,
+          head: `Only ${plural(n, "contract")}: treat as indicative. Smallest ${fmtMoney(r.min)}, typical ${fmtMoney(r.median)}, largest ${fmtMoney(r.max)}${yr}`,
+          aria: `${label}: ${n} contracts between ${fmtMoney(r.min)} and ${fmtMoney(r.max)}, typical ${fmtMoney(r.median)}`,
+          dots: [["smallest", r.min], ["typical", r.median], ["largest", r.max]].map(([what, v]) =>
+            ({ mid: what === "typical", title: `${what} ${fmtMoney(v)}`, left: `${pos(v).toFixed(1)}%` })) };
+      }
+      return { kind: "band", label,
+        head: `${fmtMoney(r.p10)} to ${fmtMoney(r.p90)}${yr} · typical ${fmtMoney(r.median)}`,
+        aria: `${label}: ${fmtMoney(r.p10)} to ${fmtMoney(r.p90)}, typical ${fmtMoney(r.median)}`,
+        fill: { left: `${pos(r.p10).toFixed(1)}%`, width: `${Math.max(pos(r.p90) - pos(r.p10), 0.8).toFixed(1)}%` },
+        mid: `${pos(r.median).toFixed(1)}%`,
+        foot: `${plural(n, "contract")}${use === "annual" ? ` with a stated term (of ${fmtInt(b.contracts)} with a value)` : ""} · smallest ${fmtMoney(r.min)}, largest ${fmtMoney(r.max)}` };
+    });
+    return { ...head, empty: false, rows,
+      axis: niceTicks(Math.pow(10, L), Math.pow(10, H)).map((v) => ({ left: `${pos(v).toFixed(1)}%`, text: fmtMoney(v) })),
+      frameworks: fmtInt(cost.excluded_frameworks), noValue: fmtInt(cost.excluded_no_value),
+      outliers: cost.excluded_outliers ? plural(cost.excluded_outliers, "very large award") : null };
+  }
+  function costPanelViewHtml(m) {
+    const seg = `<div class="bw-seg" role="group" aria-label="Value basis">
+      <button type="button" data-action="cost-basis" data-basis="annual" aria-pressed="${m.annual}" ${m.hasAnnual ? "" : "disabled"}>Annual value</button>
+      <button type="button" data-action="cost-basis" data-basis="total" aria-pressed="${!m.annual}">Total contract value</button></div>`;
+    if (m.empty) {
+      return `<div class="bw-card"><div class="bw-head__row"><h2 class="bw-card__title">Typical contract values</h2>${seg}</div>
+        <div class="bw-empty"><strong>Not enough published values</strong>Fewer than 5 direct contracts in this view state a value, so no range is shown. Try a wider time window or all public bodies.</div></div>`;
+    }
+    const rows = m.rows.map((r) => {
+      if (r.kind === "dots") {
+        const dots = r.dots.map((d) =>
+          `<div class="bw-range__dot${d.mid ? " bw-range__dot--mid" : ""}" title="${esc(d.title)}" style="left:${d.left}"></div>`).join("");
+        return `<div class="bw-range"><div class="bw-range__head"><b>${esc(r.label)}</b>
+          <span>${r.head}</span></div>
+          <div class="bw-range__track" role="img" aria-label="${esc(r.aria)}">${dots}</div>
           <div class="bw-range__foot">Too few contracts for a range: the dots are the smallest, typical and largest.</div></div>`;
       }
-      return `<div class="bw-range"><div class="bw-range__head"><b>${esc(b.label)}</b>
-          <span>${fmtMoney(r.p10)} to ${fmtMoney(r.p90)}${use === "annual" ? " a year" : ""} · typical ${fmtMoney(r.median)}</span></div>
-        <div class="bw-range__track" role="img" aria-label="${esc(b.label)}: ${fmtMoney(r.p10)} to ${fmtMoney(r.p90)}, typical ${fmtMoney(r.median)}">
-          <div class="bw-range__fill" style="left:${pos(r.p10).toFixed(1)}%;width:${Math.max(pos(r.p90) - pos(r.p10), 0.8).toFixed(1)}%"></div>
-          <div class="bw-range__mid" style="left:${pos(r.median).toFixed(1)}%"></div></div>
-        <div class="bw-range__foot">${plural(n, "contract")}${use === "annual" ? ` with a stated term (of ${fmtInt(b.contracts)} with a value)` : ""} · smallest ${fmtMoney(r.min)}, largest ${fmtMoney(r.max)}</div></div>`;
+      return `<div class="bw-range"><div class="bw-range__head"><b>${esc(r.label)}</b>
+          <span>${r.head}</span></div>
+        <div class="bw-range__track" role="img" aria-label="${esc(r.aria)}">
+          <div class="bw-range__fill" style="left:${r.fill.left};width:${r.fill.width}"></div>
+          <div class="bw-range__mid" style="left:${r.mid}"></div></div>
+        <div class="bw-range__foot">${r.foot}</div></div>`;
     }).join("");
-    const axis = niceTicks(Math.pow(10, L), Math.pow(10, H)).map((v) => `<span style="left:${pos(v).toFixed(1)}%">${fmtMoney(v)}</span>`).join("");
-    return `<div class="bw-card"><div class="bw-head__row"><h2 class="bw-card__title">${use === "annual" ? "Typical annual value" : "Typical total contract value"}</h2>${seg}</div>
-        <p class="bw-card__sub">${use === "annual"
+    const axis = m.axis.map((t) => `<span style="left:${t.left}">${t.text}</span>`).join("");
+    return `<div class="bw-card"><div class="bw-head__row"><h2 class="bw-card__title">${m.annual ? "Typical annual value" : "Typical total contract value"}</h2>${seg}</div>
+        <p class="bw-card__sub">${m.annual
           ? "Notice value divided by the stated contract term, for contracts that publish start and end dates."
           : "The total value published in the award notice, whatever the term."}</p>
         ${rows}<div class="bw-axis" aria-hidden="true">${axis}</div>
         <div class="bw-legend"><span>■ Bar: the middle 80% of contracts (10th to 90th percentile)</span><span>▍ Marker: median</span><span>Log scale</span></div></div>
       <div class="bw-card"><h2 class="bw-card__title">What this does not tell you</h2>
         <p class="bw-card__sub" style="margin:0">Award notices publish one total value. They do not split licence or service charges from support, maintenance, implementation or data migration, so none of those are shown here.
-          ${fmtInt(cost.excluded_frameworks)} framework or call-off awards (shared ceilings) and ${fmtInt(cost.excluded_no_value)} awards without a value are left out.${cost.excluded_outliers ? ` The typical range also excludes ${plural(cost.excluded_outliers, "very large award")} of £250m or more.` : ""}
+          ${m.frameworks} framework or call-off awards (shared ceilings) and ${m.noValue} awards without a value are left out.${m.outliers ? ` The typical range also excludes ${m.outliers} of £250m or more.` : ""}
           Ask shortlisted suppliers for a worked total cost of ownership as part of your own process.</p></div>`;
   }
+  function costPanelHtml(cost, basis) { return costPanelViewHtml(costPanelModel(cost, basis)); }
 
-  function kpiHtml(summary) {
+  function kpiModel(summary) {
     const cov = summary.coverage || {};
+    return { awards: fmtInt(summary.awards), frameworks: fmtInt(summary.frameworks), buyers: fmtInt(summary.buyers), suppliers: fmtInt(summary.suppliers),
+      value: summary.total_value == null ? "–" : fmtMoney(summary.total_value),
+      coverage: cov.with_value == null ? "" : `${fmtPct(cov.with_value)} of awards state a direct value` };
+  }
+  function kpiViewHtml(m) {
     return `<div class="bw-grid bw-grid--4">
-      <div class="bw-stat"><div class="bw-stat__label">Awards</div><div class="bw-stat__value">${fmtInt(summary.awards)}</div><div class="bw-stat__hint">${fmtInt(summary.frameworks)} frameworks or call-offs</div></div>
-      <div class="bw-stat"><div class="bw-stat__label">Buyers</div><div class="bw-stat__value">${fmtInt(summary.buyers)}</div><div class="bw-stat__hint">distinct public bodies</div></div>
-      <div class="bw-stat"><div class="bw-stat__label">Suppliers</div><div class="bw-stat__value">${fmtInt(summary.suppliers)}</div><div class="bw-stat__hint">named in the notices</div></div>
-      <div class="bw-stat"><div class="bw-stat__label">Published value</div><div class="bw-stat__value">${summary.total_value == null ? "–" : fmtMoney(summary.total_value)}</div>
-        <div class="bw-stat__hint">${cov.with_value == null ? "" : `${fmtPct(cov.with_value)} of awards state a direct value`}</div></div></div>`;
+      <div class="bw-stat"><div class="bw-stat__label">Awards</div><div class="bw-stat__value">${m.awards}</div><div class="bw-stat__hint">${m.frameworks} frameworks or call-offs</div></div>
+      <div class="bw-stat"><div class="bw-stat__label">Buyers</div><div class="bw-stat__value">${m.buyers}</div><div class="bw-stat__hint">distinct public bodies</div></div>
+      <div class="bw-stat"><div class="bw-stat__label">Suppliers</div><div class="bw-stat__value">${m.suppliers}</div><div class="bw-stat__hint">named in the notices</div></div>
+      <div class="bw-stat"><div class="bw-stat__label">Published value</div><div class="bw-stat__value">${m.value}</div>
+        <div class="bw-stat__hint">${m.coverage}</div></div></div>`;
+  }
+  function kpiHtml(summary) { return kpiViewHtml(kpiModel(summary)); }
+
+  /** The awards listed under a buyer when its Contracts button is opened */
+  function peerAwardsModel(d) {
+    return { awards: d.awards.map(awardModel), more: d.total_awards > d.shown ? `Showing the ${d.shown} most recent of ${fmtInt(d.total_awards)}.` : null };
+  }
+  function peerAwardsViewHtml(m) {
+    return `<ul class="bw-detail-list">${m.awards.map(awardViewHtml).join("")}</ul>${m.more ? `<p class="bw-hint">${m.more}</p>` : ""}`;
   }
 
   // ── Market Radar: view ──────────────────────────────────────────────────────────────────────
-  const radar = { data: null, spec: null, filters: null, tab: "peers", basis: "annual", peers: { search: "", sort: "recent", page: 1 }, awards: {}, controller: null };
+  const radar = { data: null, headerModel: null, resultsModel: null, open: {}, detail: {}, peersBusy: false, spec: null, filters: null, tab: "peers", basis: "annual", peers: { search: "", sort: "recent", page: 1 }, awards: {}, controller: null };
 
   function defaultAuthority(org) {
     if (!org) return "all";
@@ -533,59 +634,114 @@
     return p;
   }
 
-  function selectHtml(id, label, options, value) {
-    return `<label class="bw-filters__field"><span>${esc(label)}</span><select class="bw-select" id="${id}">${options.map((o) => `<option value="${esc(o.id)}" ${o.id === value ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select></label>`;
+  function selectModel(id, label, options, value) {
+    return { id, label, value: String(value ?? ""), options: options.map((o) => ({ value: String(o.id ?? ""), label: String(o.label ?? "") })) };
+  }
+  function selectViewHtml(m) {
+    return `<label class="bw-filters__field"><span>${esc(m.label)}</span><select class="bw-select" id="${m.id}">${m.options.map((o) => `<option value="${esc(o.value)}" ${o.value === m.value ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select></label>`;
+  }
+  function selectHtml(id, label, options, value) { return selectViewHtml(selectModel(id, label, options, value)); }
+
+  const PICKER_LABEL = "Search for a category or CPV code";
+  function pickerViewHtml(id, placeholder) {
+    return `<div class="bw-picker" data-picker="${esc(id)}">
+      <svg class="bw-picker__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input class="bw-input bw-picker__input" type="search" role="combobox" aria-expanded="false" aria-controls="${esc(id)}-list" aria-autocomplete="list" autocomplete="off" placeholder="${esc(placeholder)}" aria-label="${PICKER_LABEL}">
+      <ul class="bw-suggest hidden" id="${esc(id)}-list" role="listbox"></ul></div>`;
   }
 
-  function radarHeaderHtml(opts, hasCategory) {
+  /** The top of Market Radar: the category picker and the category chips; #radarResults below is filled separately */
+  function radarHeaderModel(opts, hasCategory) {
     const chips = [...S.watchlist.map((c) => ({ spec: specOf(c), label: c.label, star: true })), ...opts.presets.map((p) => ({ spec: { preset: p.preset }, label: p.label }))];
     const seen = new Set();
     const unique = chips.filter((c) => { const k = JSON.stringify(c.spec); if (seen.has(k)) return false; seen.add(k); return true; });
+    return { hasCategory: Boolean(hasCategory), chips: unique.map((c) => ({ spec: JSON.stringify(c.spec), label: String(c.label ?? ""), star: Boolean(c.star) })) };
+  }
+  function radarHeaderViewHtml(m) {
     return `<div class="bw-page"><div class="bw-head"><h1>Market Radar</h1>
       <p>Research a category before you write the specification: who else has bought it, from whom, how, and for roughly what. Built from published contract award notices.</p></div>
       <div class="bw-card"><h2 class="bw-card__title">What are you researching?</h2>
         <p class="bw-card__sub">Pick a category, or search for one: “CRM system”, “grounds maintenance”, or a CPV code such as 50720000.</p>
-        ${pickerHtml("radarPicker", "Search a category or CPV code…")}
-        <details class="bw-chipwall"${hasCategory ? "" : " open"}><summary class="bw-link">${hasCategory ? "Show all categories" : "Popular categories"}</summary>
-        <div class="bw-chips" style="margin-top:12px">${unique.map((c) => `<button type="button" class="bw-chip" data-action="radar-pick" data-spec='${esc(JSON.stringify(c.spec))}'>${c.star ? "★ " : ""}${esc(c.label)}</button>`).join("")}</div></details></div>
+        ${pickerViewHtml("radarPicker", "Search a category or CPV code…")}
+        <details class="bw-chipwall"${m.hasCategory ? "" : " open"}><summary class="bw-link">${m.hasCategory ? "Show all categories" : "Popular categories"}</summary>
+        <div class="bw-chips" style="margin-top:12px">${m.chips.map((c) => `<button type="button" class="bw-chip" data-action="radar-pick" data-spec='${esc(c.spec)}'>${c.star ? "★ " : ""}${esc(c.label)}</button>`).join("")}</div></details></div>
       <div id="radarResults"></div></div>`;
   }
+  function radarHeaderHtml(opts, hasCategory) { return radarHeaderViewHtml(radarHeaderModel(opts, hasCategory)); }
 
-  function radarResultsHtml(data, opts) {
+  const RADAR_TABS = [["peers", "Peer benchmarking"], ["suppliers", "Supplier comparison"], ["cost", "Cost benchmark"]];
+  /** Filters, figures and tabs of one category; the tab's panel (#radarPanel) is filled separately */
+  function radarResultsModel(data, opts) {
     const f = radar.filters;
-    const cat = data.category;
-    const isFollowed = followed(cat);
     const sameType = S.org && f.authority === defaultAuthority(S.org);
+    return {
+      category: String(data.category.label ?? ""), followed: followed(data.category),
+      authority: selectModel("fAuthority", "Authority type", opts.authority_types, f.authority),
+      window: selectModel("fWindow", "Awarded", opts.windows, f.window), direct: f.scope === "direct",
+      org: S.org && sameType ? { name: String(S.org.name ?? ""), type: String(S.org.type_label ?? "") } : null,
+      truncated: Boolean(data.truncated), kpi: kpiModel(data.summary), empty: data.summary.awards === 0, tab: radar.tab,
+      note: data.summary.awards === 0 ? "" : `${data.notes.values} ${data.notes.size} Based on notices published ${data.filters.window_label.toLowerCase()}; analysed ${fmtDate(data.computed_at)}.`,
+    };
+  }
+  function radarResultsViewHtml(m) {
     const filters = `<div class="bw-filters">
-      <div class="bw-filters__field"><span>Category</span><span class="bw-cat-pill"><span title="${esc(cat.label)}">${esc(cat.label)}</span><button type="button" data-action="radar-clear" aria-label="Clear category">×</button></span></div>
-      ${selectHtml("fAuthority", "Authority type", opts.authority_types, f.authority)}
-      ${selectHtml("fWindow", "Awarded", opts.windows, f.window)}
-      <label class="bw-filters__check"><input type="checkbox" id="fScope" ${f.scope === "direct" ? "checked" : ""}> Direct contracts only</label>
+      <div class="bw-filters__field"><span>Category</span><span class="bw-cat-pill"><span title="${esc(m.category)}">${esc(m.category)}</span><button type="button" data-action="radar-clear" aria-label="Clear category">×</button></span></div>
+      ${selectViewHtml(m.authority)}
+      ${selectViewHtml(m.window)}
+      <label class="bw-filters__check"><input type="checkbox" id="fScope" ${m.direct ? "checked" : ""}> Direct contracts only</label>
       <span class="bw-filters__grow"></span>
       <button type="button" class="bw-btn" data-action="radar-plan">Plan a market engagement</button>
-      <button type="button" class="bw-btn bw-follow" data-action="radar-follow" aria-pressed="${isFollowed}">${isFollowed ? "★ Following" : "☆ Follow category"}</button></div>
-      ${S.org && sameType ? `<p class="bw-hint" style="margin:-8px 0 14px">Showing buyers of the same type as ${esc(S.org.name)} (${esc(S.org.type_label)}). Choose “All public bodies” to see everyone.</p>` : ""}`;
-    const trunc = data.truncated ? '<div class="bw-note bw-note--warn">This category is very broad, so only the most recent 60,000 awards are analysed. Narrow it with a CPV code or search words for a complete picture.</div>' : "";
-    const empty = data.summary.awards === 0
+      <button type="button" class="bw-btn bw-follow" data-action="radar-follow" aria-pressed="${m.followed}">${m.followed ? "★ Following" : "☆ Follow category"}</button></div>
+      ${m.org ? `<p class="bw-hint" style="margin:-8px 0 14px">Showing buyers of the same type as ${esc(m.org.name)} (${esc(m.org.type)}). Choose “All public bodies” to see everyone.</p>` : ""}`;
+    const trunc = m.truncated ? '<div class="bw-note bw-note--warn">This category is very broad, so only the most recent 60,000 awards are analysed. Narrow it with a CPV code or search words for a complete picture.</div>' : "";
+    const empty = m.empty
       ? '<div class="bw-card"><div class="bw-empty"><strong>No awards found</strong>Nothing in the published award notices matches this category, authority type and time window. Try a wider window, “All public bodies”, or different words.</div></div>' : "";
-    const tabs = [["peers", "Peer benchmarking"], ["suppliers", "Supplier comparison"], ["cost", "Cost benchmark"]];
-    return `${filters}${trunc}${kpiHtml(data.summary)}${empty}
-      ${data.summary.awards === 0 ? "" : `<div class="bw-tabs" role="tablist" aria-label="Market Radar views">${tabs.map(([id, label]) => `<button type="button" role="tab" class="bw-tab" id="tab-${id}" aria-controls="panel-${id}" aria-selected="${radar.tab === id}" tabindex="${radar.tab === id ? 0 : -1}" data-action="radar-tab" data-tab="${id}">${label}</button>`).join("")}</div>
-      <div id="radarPanel" role="tabpanel" aria-labelledby="tab-${radar.tab}"></div>
-      <p class="bw-hint" style="margin-top:18px">${esc(data.notes.values)} ${esc(data.notes.size)} Based on notices published ${data.filters.window_label.toLowerCase()}; analysed ${esc(fmtDate(data.computed_at))}.</p>`}`;
+    return `${filters}${trunc}${kpiViewHtml(m.kpi)}${empty}
+      ${m.empty ? "" : `<div class="bw-tabs" role="tablist" aria-label="Market Radar views">${RADAR_TABS.map(([id, label]) => `<button type="button" role="tab" class="bw-tab" id="tab-${id}" aria-controls="panel-${id}" aria-selected="${m.tab === id}" tabindex="${m.tab === id ? 0 : -1}" data-action="radar-tab" data-tab="${id}">${label}</button>`).join("")}</div>
+      <div id="radarPanel" role="tabpanel" aria-labelledby="tab-${m.tab}"></div>
+      <p class="bw-hint" style="margin-top:18px">${esc(m.note)}</p>`}`;
   }
+  function radarResultsHtml(data, opts) { return radarResultsViewHtml(radarResultsModel(data, opts)); }
+
+  /** The open tab of Market Radar */
+  function radarPanelModel(data) {
+    if (radar.tab === "suppliers") return { tab: "suppliers", suppliers: suppliersPanelModel(data) };
+    if (radar.tab === "cost") return { tab: "cost", cost: costPanelModel(data.cost, radar.basis) };
+    return { tab: "peers", peers: peersPanelModel(data, radar.peers) };
+  }
+  function radarPanelViewHtml(m) {
+    return m.tab === "suppliers" ? suppliersPanelViewHtml(m.suppliers) : m.tab === "cost" ? costPanelViewHtml(m.cost) : `<div class="bw-card">${peersPanelViewHtml(m.peers)}</div>`;
+  }
+
+  // React draws into el when its screens file is loaded (true); otherwise the view writes the HTML.
+  function draw(name, el, m, view) {
+    if (typeof root.TFDraw === "function" && root.TFDraw(name, el, m)) return;
+    el.innerHTML = view(m);
+  }
+  const byReact = (el) => Boolean(el && el.dataset && el.dataset.react);
 
   function paintRadarPanel() {
     const panel = document.getElementById("radarPanel");
     if (!panel || !radar.data) return;
     const data = radar.data;
-    panel.setAttribute("aria-labelledby", `tab-${radar.tab}`);
-    panel.innerHTML = radar.tab === "suppliers" ? suppliersPanelHtml(data) : radar.tab === "cost" ? costPanelHtml(data.cost, radar.basis) : `<div class="bw-card">${peersPanelHtml(data, radar.peers)}</div>`;
-    document.querySelectorAll("#bwMain [data-action='radar-tab']").forEach((b) => {
-      const on = b.dataset.tab === radar.tab;
-      b.setAttribute("aria-selected", String(on));
-      b.tabIndex = on ? 0 : -1;
-    });
+    const results = document.getElementById("radarResults");
+    if (byReact(results)) {
+      // React draws the tab buttons (and the panel's aria-labelledby) from the model
+      radar.resultsModel = { ...radar.resultsModel, tab: radar.tab };
+      draw("bwRadarResults", results, radar.resultsModel, radarResultsViewHtml);
+    } else {
+      panel.setAttribute("aria-labelledby", `tab-${radar.tab}`);
+      document.querySelectorAll("#bwMain [data-action='radar-tab']").forEach((b) => {
+        const on = b.dataset.tab === radar.tab;
+        b.setAttribute("aria-selected", String(on));
+        b.tabIndex = on ? 0 : -1;
+      });
+    }
+    paintPanelOnly();
+  }
+  function paintPanelOnly() {
+    const panel = document.getElementById("radarPanel");
+    if (panel && radar.data) draw("bwRadarPanel", panel, radarPanelModel(radar.data), radarPanelViewHtml);
   }
 
   async function loadRadar(ctx, opts) {
@@ -599,14 +755,20 @@
       data = await api(`/api/market-radar/analysis${radarQuery(radar.spec, radar.filters, { sort: radar.peers.sort, per_page: 25 })}`, { signal });
     } catch (err) {
       if (err && err.name === "AbortError") return;
-      if (ctx.isCurrent()) results.innerHTML = `<div class="bw-card"><div class="bw-empty"><strong>That did not load</strong>${esc(err.message)}<div class="bw-actions" style="justify-content:center"><button class="bw-btn" data-action="retry">Try again</button></div></div></div>`;
+      const now = document.getElementById("radarResults");
+      if (ctx.isCurrent() && now) now.innerHTML = `<div class="bw-card"><div class="bw-empty"><strong>That did not load</strong>${esc(err.message)}<div class="bw-actions" style="justify-content:center"><button class="bw-btn" data-action="retry">Try again</button></div></div></div>`;
       return;
     }
     if (!ctx.isCurrent()) return;
+    const box = document.getElementById("radarResults");   // React may have drawn the page again meanwhile
+    if (!box) return;
     radar.data = data;
     radar.peers.page = 1;
     radar.awards = {};
-    results.innerHTML = radarResultsHtml(data, opts);
+    radar.open = {};
+    radar.detail = {};
+    radar.resultsModel = radarResultsModel(data, opts);
+    draw("bwRadarResults", box, radar.resultsModel, radarResultsViewHtml);
     paintRadarPanel();
   }
 
@@ -614,8 +776,10 @@
     const opts = await ensureOptions();
     if (!ctx.isCurrent()) return;
     radar.spec = specFromParams(ctx.params);
-    ctx.main.innerHTML = radarHeaderHtml(opts, Boolean(radar.spec));
-    bindPicker(ctx.main, (spec) => navigate(buildHash(["radar"], radarParams(spec, radarFilters(new URLSearchParams()), "peers"))));
+    radar.headerModel = radarHeaderModel(opts, Boolean(radar.spec));
+    radar.data = null;
+    draw("bwRadarHeader", ctx.main, radar.headerModel, radarHeaderViewHtml);
+    bindPicker(ctx.main, radarPick);
     S.lastCategory = radar.spec;   // a new engagement started afterwards begins on this category
     if (!radar.spec) { radar.data = null; return; }
     radar.filters = radarFilters(ctx.params);
@@ -625,20 +789,63 @@
     await loadRadar(ctx, opts);
   }
 
+  const radarPick = (spec) => navigate(buildHash(["radar"], radarParams(spec, radarFilters(new URLSearchParams()), "peers")));
+
+  // A page drawn before React's screens file arrived is drawn again with React once it has ("tf:react-screens").
+  // "tf:react-ready" (React's door is open) only starts fetching that file.
+  function repaintRadar() {
+    const main = document.getElementById("bwMain");
+    if (!main || parseHash().parts[0] !== "radar" || !radar.headerModel || main.dataset.react === "bwRadarHeader") return;
+    if (!(typeof root.TFDraw === "function" && root.TFDraw("bwRadarHeader", main, radar.headerModel))) return;
+    bindPicker(main, radarPick);
+    const box = document.getElementById("radarResults");
+    if (box && radar.data && radar.resultsModel) { draw("bwRadarResults", box, radar.resultsModel, radarResultsViewHtml); paintPanelOnly(); }
+    else if (box && radar.spec) box.innerHTML = `<div class="bw-card">${skeleton(5)}</div>`;
+  }
+  if (typeof root.addEventListener === "function") {
+    root.addEventListener("tf:react-screens", repaintRadar);
+    root.addEventListener("tf:react-ready", () => { if (root.TFReact && parseHash().parts[0] === "radar") root.TFReact.draw("", document.createElement("div"), null); });
+  }
+
   async function refreshPeers() {
     const body = document.getElementById("peersBody");
     if (!body || !radar.data) return;
+    if (byReact(document.getElementById("radarPanel"))) {
+      // React draws the dimmed table, the new page and (closed) Contracts rows from the model
+      radar.peersBusy = true;
+      paintPanelOnly();
+      try {
+        const page = await api(`/api/market-radar/peers${radarQuery(radar.spec, radar.filters, { sort: radar.peers.sort, search: radar.peers.search, page: radar.peers.page, per_page: 25 })}`);
+        radar.data.peers = page;
+        radar.peers.page = page.page;
+        radar.open = {};
+      } catch (err) { toast(err.message, true); }
+      radar.peersBusy = false;
+      paintPanelOnly();
+      return;
+    }
     body.style.opacity = "0.55";
     try {
       const page = await api(`/api/market-radar/peers${radarQuery(radar.spec, radar.filters, { sort: radar.peers.sort, search: radar.peers.search, page: radar.peers.page, per_page: 25 })}`);
       radar.data.peers = page;
       radar.peers.page = page.page;
-      body.innerHTML = peersTableHtml(page.rows) + pagerHtml(page);
+      body.innerHTML = peersBodyViewHtml(peersBodyModel(page));
     } catch (err) { toast(err.message, true); }
     body.style.opacity = "";
   }
 
   async function togglePeerAwards(key, button) {
+    if (byReact(document.getElementById("radarPanel"))) {
+      const open = !radar.open[key];
+      radar.open[key] = open;
+      if (open && !radar.awards[key]) radar.detail[key] = { kind: "loading" };
+      paintPanelOnly();
+      if (!open || radar.awards[key]) return;
+      try { radar.awards[key] = await api(`/api/market-radar/peers/awards${radarQuery(radar.spec, radar.filters, { buyer: key })}`); }
+      catch (err) { radar.detail[key] = { kind: "error", message: err.message }; }
+      paintPanelOnly();
+      return;
+    }
     const row = document.querySelector(`tr[data-detail="${CSS.escape(key)}"]`);
     if (!row) return;
     const open = row.classList.toggle("hidden") === false;
@@ -651,10 +858,8 @@
       try { radar.awards[key] = await api(`/api/market-radar/peers/awards${radarQuery(radar.spec, radar.filters, { buyer: key })}`); }
       catch (err) { box.innerHTML = `<div class="bw-note bw-note--bad">${esc(err.message)}</div>`; return; }
     }
-    const d = radar.awards[key];
-    box.innerHTML = `<ul class="bw-detail-list">${d.awards.map(awardLine).join("")}</ul>${d.total_awards > d.shown ? `<p class="bw-hint">Showing the ${d.shown} most recent of ${fmtInt(d.total_awards)}.</p>` : ""}`;
+    box.innerHTML = peerAwardsViewHtml(peerAwardsModel(radar.awards[key]));
   }
-
 
   // ── Market Radar: Insights and similar-suppliers drawer ─────────────────────────────────────
   const AUTHORITY_ROUTE = { 1: "Competitive", 0: "Direct award" };
@@ -1076,6 +1281,12 @@
     }
   }
   function radarRefreshFollow() {
+    const results = document.getElementById("radarResults");
+    if (byReact(results) && radar.resultsModel && radar.data) {
+      radar.resultsModel = { ...radar.resultsModel, followed: followed(radar.data.category) };
+      paintRadarPanel();
+      return;
+    }
     const btn = document.querySelector("[data-action='radar-follow']");
     if (!btn || !radar.data) return;
     const on = followed(radar.data.category);
@@ -1205,6 +1416,9 @@
   Object.assign(BW, {
     esc, fmtInt, fmtMoney, fmtDate, fmtPct, plural, qs, api, ApiError, ensureOptions, toast, openModal, closeModal, copyText, download,
     parseHash, buildHash, navigate, replaceHash, route, skeleton, errorHtml, pickerHtml, bindPicker, specOf,
+    valueModel, awardModel, peersBodyModel, peersPanelModel, suppliersPanelModel, costPanelModel, kpiModel, peerAwardsModel, radarHeaderModel,
+    radarPanelModel, peersBodyViewHtml, peersPanelViewHtml, suppliersPanelViewHtml, costPanelViewHtml, kpiViewHtml, peerAwardsViewHtml,
+    radarHeaderViewHtml, radarResultsViewHtml, radarPanelViewHtml, selectModel, radarResultsModel, _radar: radar,
     insightFactsHtml, insightNarrativeHtml, similarSuppliersHtml, notAwardedHtml, similarTabsHtml, companyProfileHtml, peersTableHtml, suppliersPanelHtml, costPanelHtml, kpiHtml, renewalsTableHtml, activityTableHtml, niceTicks, valueCell, awardLine,
     specFromParams, specToParams, specFromKey, defaultAuthority, safeUrl, trimNum, clamp,
   });

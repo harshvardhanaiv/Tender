@@ -97,8 +97,8 @@ async function main() {
     const dest = path.join(OUT, path.relative(SRC, page));
     const pageDir = "/" + path.relative(SRC, path.dirname(page)).split(path.sep).join("/");
     let html = await fs.readFile(dest, "utf8");
-    // the app page (index.html at the top) and the public pricing page load the React part after their own scripts
-    if (pageDir === "/" && ["index.html", "pricing.html"].includes(path.basename(page)) && html.includes("</body>")) {
+    // the app page (index.html at the top), the public pricing page and the buyer workspace load the React part after their own scripts
+    if (pageDir === "/" && ["index.html", "pricing.html", "buyer-workspace.html"].includes(path.basename(page)) && html.includes("</body>")) {
       html = html.replace("</body>", `  <script type="module" src="/react/islands.js"></script>\n</body>`);
     }
     html = html.replace(/\b(src|href)="((?!https?:|\/\/|data:)[^"?#]+\.(?:js|css))(?:\?[^"#]*)?"/g, (m, attr, url) => {
