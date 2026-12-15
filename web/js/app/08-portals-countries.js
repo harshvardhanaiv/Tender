@@ -102,18 +102,9 @@ function getScopeValue() {
   return validSelected.join(",");
 }
 
+// state.scope is the portals the search asks for (the hidden sidebar's <select id="scope"> used to hold a copy).
 function syncNativeScope() {
-  const sel = $("scope");
-  if (!sel) return;
-  const v = getScopeValue();
-  let opt = Array.from(sel.options).find(o => o.value === v);
-  if (!opt) {
-    opt = document.createElement("option");
-    opt.value = v;
-    sel.appendChild(opt);
-  }
-  sel.value = v;
-  state.scope = v;
+  state.scope = getScopeValue();
 }
 
 function buildPickerLabel() {
@@ -667,18 +658,6 @@ function reconcilePortalCatalogue() {
 }
 
 function initPortalPicker() {
-  // Populate native select for compatibility
-  const sel = $("scope");
-  if (sel) {
-    sel.innerHTML = '<option value="all">All portals</option>';
-    for (const p of PORTALS) {
-      const opt = document.createElement("option");
-      opt.value = p.id;
-      opt.textContent = p.label;
-      sel.appendChild(opt);
-    }
-  }
-
   loadPortalPrefs();
 
   // Initial rendering

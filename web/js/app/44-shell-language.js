@@ -186,12 +186,10 @@ function setLanguage(lang) {
     if (!window.TFDraw || !window.TFDraw("langFlag", flagEl, { lang })) flagEl.innerHTML = langFlagHtml(lang);
   }
 
-  const qEl = $("q");
-  if (qEl && qEl.value) {
-    qEl.value = translateKeyword(qEl.value, lang);
-  }
   if (state.q) {
     state.q = translateKeyword(state.q, lang);
+    const qEl = $("rmSearchKeywordInput");
+    if (qEl) qEl.value = state.q;
   }
 
   translatePage();
@@ -359,26 +357,24 @@ function initAll() {
       if (typeof applyLinkFilters === "function") applyLinkFilters(SearchUrl.filtersFromSearch(location.search), true);
       if (want.scope) {
         state.keywordScope = want.scope;
-        if ($("keywordScopeSelect")) $("keywordScopeSelect").value = want.scope;
         if ($("rmKeywordScopeSelect")) $("rmKeywordScopeSelect").value = want.scope;
         if (typeof updateScopeLabelAndHint === "function") updateScopeLabelAndHint(want.scope);
       }
     }
 
     if (qVal) {
-      const qInput = document.getElementById("q") || document.getElementById("rmSearchKeywordInput");
-      if (qInput) {
-        qInput.value = qVal;
-        setTimeout(async () => {
-          state._resumeOnLoad = true;
-          // the results saved in this browser are read from storage first, so they show at once
-          if (typeof SearchCache !== "undefined" && SearchCache.ready) await Promise.race([SearchCache.ready, new Promise((r) => setTimeout(r, 1500))]);
-          if (typeof search === "function") search();
-          // The tab buttons and ticks are redrawn by later start-up code; show the link's own tab (a mode=all link opened on Opportunities).
-          syncStatusFilterUI();
-          setTimeout(syncStatusFilterUI, 1500);
-        }, 300);
-      }
+      const qInput = document.getElementById("rmSearchKeywordInput");
+      state.q = qVal;
+      if (qInput) qInput.value = qVal;
+      setTimeout(async () => {
+        state._resumeOnLoad = true;
+        // the results saved in this browser are read from storage first, so they show at once
+        if (typeof SearchCache !== "undefined" && SearchCache.ready) await Promise.race([SearchCache.ready, new Promise((r) => setTimeout(r, 1500))]);
+        if (typeof search === "function") search();
+        // The tab buttons and ticks are redrawn by later start-up code; show the link's own tab (a mode=all link opened on Opportunities).
+        syncStatusFilterUI();
+        setTimeout(syncStatusFilterUI, 1500);
+      }, 300);
     }
   } catch (err) {
     console.error("Error parsing URL search params:", err);

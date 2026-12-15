@@ -71,12 +71,12 @@ function syncSearchUrl() {
 
 async function search() {
   state._cacheOpenToken++; // invalidate any in-flight background refresh from a cached-search open
-  let q = ($("rmSearchKeywordInput")?.value || $("q")?.value || state.q || "").trim();
+  let q = ($("rmSearchKeywordInput")?.value || state.q || "").trim();
   // A search from a link, a saved search or a button can carry more than the box allows
   const capped = typeof SearchCache !== "undefined" && SearchCache.capQuery ? SearchCache.capQuery(q) : { text: q, dropped: [] };
   q = capped.text;
   if (!q || (q.length < 2 && !/^[\u0080-\uFFFF]$/.test(q))) {
-    const qEl = $("rmSearchKeywordInput") || $("q");
+    const qEl = $("rmSearchKeywordInput");
     if (qEl) {
       qEl.classList.add("input--invalid");
       qEl.focus();
@@ -106,8 +106,6 @@ async function search() {
   updateSearchPanelSummary();
   
   // Retain and synchronize the search keyword across search input fields
-  const qEl = $("q");
-  if (qEl) qEl.value = q;
   if ($("rmSearchKeywordInput")) $("rmSearchKeywordInput").value = q;
   if ($("rmSearchInput")) $("rmSearchInput").value = q;
   updateTermCount();

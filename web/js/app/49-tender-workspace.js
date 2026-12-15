@@ -309,10 +309,9 @@ function wsExtraBlock(tag, cls, data, name, m, html) {
   };
 })();
 
-// Instant hover/focus tooltip setup for search input #q and search chips
+// Instant hover tooltip for the search chips (the full search when the chip's text is cut short)
 (function initQHoverTooltip() {
   function setup() {
-    const qEl = $("q");
     const tooltip = $("qHoverTooltip");
     if (!tooltip) return;
 
@@ -375,30 +374,6 @@ function wsExtraBlock(tag, cls, data, name, m, html) {
       tooltip.style.top = `${Math.round(top)}px`;
       tooltip.style.left = `${Math.round(left)}px`;
       tooltip.style.visibility = "visible";
-    }
-
-    // Tooltip handlers for search input #q
-    if (qEl) {
-      const showQTooltip = () => {
-        const val = (qEl.value || "").trim();
-        if (val) {
-          positionTooltip(qEl, val);
-        } else {
-          hideTooltip();
-        }
-      };
-
-      qEl.addEventListener("mouseenter", showQTooltip);
-      qEl.addEventListener("focus", showQTooltip);
-      qEl.addEventListener("mouseleave", () => {
-        if (document.activeElement !== qEl) hideTooltip();
-      });
-      qEl.addEventListener("blur", hideTooltip);
-      qEl.addEventListener("input", () => {
-        if (activeTarget === qEl || document.activeElement === qEl) {
-          showQTooltip();
-        }
-      });
     }
 
     // Tooltip handlers for search chips (event delegation on document)

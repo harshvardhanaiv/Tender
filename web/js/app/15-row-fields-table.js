@@ -490,7 +490,7 @@ function handleTableColumnSort(colId) {
   }, 50);
 }
 
-// ── Scope label + hint bar ────────────────────────────────────────────────
+// ── Scope label ────────────────────────────────────────────────────────────
 const SCOPE_LABEL_KEYS = {
   all:      "label_all_fields",
   title:    "scope_label_title",
@@ -498,19 +498,8 @@ const SCOPE_LABEL_KEYS = {
   buyer:    "scope_label_buyer",
 };
 
-const SCOPE_HINT_KEYS = {
-  supplier: "scope_hint_supplier",
-  buyer:    "scope_hint_buyer",
-  title:    null,
-  all:      null,
-};
-
 function updateScopeLabelAndHint(scope) {
   // Update the visible text inside the custom segment button
-  const labelEl = $("searchScopeText");
-  if (labelEl) {
-    labelEl.textContent = t(SCOPE_LABEL_KEYS[scope] || "label_all_fields");
-  }
   const labelElRm = $("searchScopeTextRm");
   if (labelElRm) {
     labelElRm.textContent = t(SCOPE_LABEL_KEYS[scope] || "label_all_fields");
@@ -520,23 +509,6 @@ function updateScopeLabelAndHint(scope) {
   document.querySelectorAll(".search-scope-dropdown-item").forEach(el => {
     el.classList.toggle("active", el.dataset.scopeValue === scope);
   });
-
-  // Update the hint bar below the search input
-  const hintBar = $("scopeHintBar");
-  if (!hintBar) return;
-  const hintKey = SCOPE_HINT_KEYS[scope];
-  const hint = hintKey ? t(hintKey) : null;
-  if (hint) {
-    hintBar.innerHTML =
-      `<svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">` +
-      `<circle cx="6" cy="6" r="5.5" stroke="currentColor" stroke-opacity="0.5"/>` +
-      `<path d="M6 5v3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>` +
-      `<circle cx="6" cy="3.75" r="0.6" fill="currentColor"/>` +
-      `</svg>${hint}`;
-    hintBar.classList.remove("hidden");
-  } else {
-    hintBar.classList.add("hidden");
-  }
 }
 
 function setKeywordScope(scope, syncInputPrefix = false) {
@@ -547,10 +519,6 @@ function setKeywordScope(scope, syncInputPrefix = false) {
   // Persist so scope survives page refresh
   lsSet(LS_KEYWORD_SCOPE, state.keywordScope);
 
-  const select1 = $("keywordScopeSelect");
-  if (select1 && select1.value !== state.keywordScope) {
-    select1.value = state.keywordScope;
-  }
   const select2 = $("rmKeywordScopeSelect");
   if (select2 && select2.value !== state.keywordScope) {
     select2.value = state.keywordScope;
@@ -566,10 +534,9 @@ function setKeywordScope(scope, syncInputPrefix = false) {
       inputEl.value = parsed.query;
       inputEl.title = parsed.query;
     };
-    syncInput($("q"));
     syncInput($("rmSearchKeywordInput"));
     syncInput($("rmSearchInput"));
-    state.q = ($("q")?.value || $("rmSearchKeywordInput")?.value || state.q || "").trim();
+    state.q = ($("rmSearchKeywordInput")?.value || state.q || "").trim();
   }
 
   const newTableScope = getActiveTableScope();
@@ -595,8 +562,6 @@ function syncKeywordScopeFromInput(val) {
     if (state.keywordScope !== parsed.scope) {
       state.keywordScope = parsed.scope;
       lsSet(LS_KEYWORD_SCOPE, state.keywordScope);
-      const s1 = $("keywordScopeSelect");
-      if (s1) s1.value = parsed.scope;
       const s2 = $("rmKeywordScopeSelect");
       if (s2) s2.value = parsed.scope;
       updateScopeLabelAndHint(parsed.scope);

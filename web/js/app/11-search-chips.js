@@ -77,7 +77,7 @@ $("portalSummary")?.addEventListener("click", (e) => {
 
 // Whether a chip is the search in the box now (it is marked search-chip--active): its words or its label are what is typed.
 function chipActiveTest() {
-  const rawVal = ($("rmSearchKeywordInput")?.value || $("q")?.value || state.q || "").trim();
+  const rawVal = ($("rmSearchKeywordInput")?.value || state.q || "").trim();
   const parsed = parseKeywordQuery(rawVal, state.keywordScope || "all");
   const activeQueryClean = (parsed.query || "").trim().toLowerCase();
   const rawValLower = rawVal.toLowerCase();
@@ -276,7 +276,7 @@ function updateTermCount() {
 }
 // Terms (comma separated) of what is in the search box right now.
 function _currentSearchTerms() {
-  const raw = ($("rmSearchInput")?.value || $("rmSearchKeywordInput")?.value || $("q")?.value || state.q || "").trim();
+  const raw = ($("rmSearchInput")?.value || $("rmSearchKeywordInput")?.value || state.q || "").trim();
   const q = parseKeywordQuery(raw, state.keywordScope || "all").query || "";
   return String(q).split(/[,;]+/).map((t) => t.trim().replace(/\s+/g, " ")).filter(Boolean);
 }
@@ -445,13 +445,10 @@ function _primeSearchInputsForChip(q, scope) {
   const displayQ = translateKeyword(q, state.lang);
   state.q = displayQ;
   state.searchedQ = displayQ;
-  if ($("q")) $("q").value = displayQ;
   if ($("rmSearchKeywordInput")) $("rmSearchKeywordInput").value = displayQ;
   if ($("rmSearchInput")) $("rmSearchInput").value = displayQ;
   if (scope) {
     setKeywordScope(scope, true);
-    const sel = $("scope");
-    if (sel && Array.from(sel.options).some((o) => o.value === scope)) sel.value = scope;
   }
   if (typeof updateActiveSearchKeywordBadge === "function") {
     updateActiveSearchKeywordBadge();

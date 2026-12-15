@@ -372,33 +372,8 @@
 
         <!-- SEARCH KEYWORDS -->
         <div class="filter-sidebar__section" id="keywordsSection" style="position:relative;">
-          <div id="qHoverTooltip" class="q-hover-tooltip hidden"></div>
           <div class="filter-sidebar__section-label">SEARCH KEYWORDS</div>
-          <div class="sidebar-search-wrap">
-            <svg class="sidebar-search-icon" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" width="14" height="14">
-              <circle cx="8.5" cy="8.5" r="5.5" stroke="currentColor" stroke-width="1.6"/>
-              <line x1="13" y1="13" x2="17.5" y2="17.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-            </svg>
-            <input id="q" class="sidebar-search-input" placeholder="e.g. software, cyber security"
-              data-i18n-placeholder="placeholder_keywords" autocomplete="off" />
-            <div class="search-scope-divider"></div>
-            <div class="search-scope-segment" id="searchScopeSegment">
-              <span class="search-scope-text" id="searchScopeText">All fields</span>
-              <svg class="search-scope-chevron" width="10" height="10" viewBox="0 0 10 10" fill="none">
-                <path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </div>
-            <select id="keywordScopeSelect" class="keyword-scope-select-hidden" aria-label="Search field scope">
-              <option value="all">All fields</option>
-              <option value="title">Title</option>
-              <option value="supplier">Supplier / Winner</option>
-              <option value="buyer">Buyer / Authority</option>
-            </select>
-          </div>
           <div id="searchChips" class="search-chips hidden"></div>
-
-          <!-- Scope hint — shown when Supplier/Winner or Buyer/Authority scope is active -->
-          <div id="scopeHintBar" class="scope-hint-bar hidden"></div>
 
           <div id="filterExplanation" class="muted filter-explanation sidebar-hint hidden" style="display:none !important;" data-i18n="filter_exp_all"></div>
         </div>
@@ -419,11 +394,6 @@
             </div>
           </div>
         </div>
-
-        <!-- Hidden native select kept for backward-compat reads in JS -->
-        <select id="scope" class="input" style="display:none" aria-hidden="true" tabindex="-1">
-          <option value="all">All portals</option>
-        </select>
 
         <!-- COUNTRIES SECTION -->
         <div class="filter-sidebar__section" id="countriesSection">
@@ -599,6 +569,8 @@
         </div>
       </div>
     </aside>
+    <!-- Hover tooltip for the search chips (49-tender-workspace.js moves it to <body>) -->
+    <div id="qHoverTooltip" class="q-hover-tooltip hidden"></div>
 
     <!-- Collapse toggle tab on right edge -->
     <button class="filter-sidebar__collapse-btn" id="btnToggleSidebar" type="button"
@@ -3770,7 +3742,7 @@
   <script src="/message-center.js?v=4"></script>
   <script src="/key-people.js?v=2"></script>
   <script src="/scoring-view.js?v=4"></script>
-  <script src="/app.js?v=469"></script>
+  <script src="/app.js?v=470"></script>
   <script src="/planning.js?v=30"></script>
   <script src="/funding.js?v=13"></script>
   <script src="/grants-board.js?v=2"></script>
@@ -3788,7 +3760,7 @@
   <script src="/pages.js?v=18" defer></script>
   <script src="/shell.js?v=10"></script>
   <script src="/search-filters.js?v=20"></script>
-  <script src="/getting-started.js?v=2"></script>
+  <script src="/getting-started.js?v=3"></script>
   <script src="/team.js?v=16"></script>
   <script src="/team-roles.js?v=7"></script>
   <script>

@@ -76,8 +76,6 @@ async function loadCurrentUser() {
     // Sync scope dropdown label and hint with restored/default scope
     if (typeof updateScopeLabelAndHint === "function") {
       updateScopeLabelAndHint(state.keywordScope || "all");
-      const s1 = $("keywordScopeSelect");
-      if (s1) s1.value = state.keywordScope || "all";
       const s2 = $("rmKeywordScopeSelect");
       if (s2) s2.value = state.keywordScope || "all";
     }

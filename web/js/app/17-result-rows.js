@@ -404,7 +404,7 @@ function suggestedSearchTerms(meta, limit = 4) {
 document.addEventListener("click", (e) => {
   const chip = e.target.closest && e.target.closest("[data-suggested-search]");
   if (!chip) return;
-  const box = $("rmSearchKeywordInput") || $("q");
+  const box = $("rmSearchKeywordInput");
   if (box) box.value = chip.dataset.suggestedSearch;
   state.q = chip.dataset.suggestedSearch;
   setProfileSearch(chip.dataset.suggestedSearch, chip.dataset.profileName || "");
@@ -574,7 +574,7 @@ async function quickStartSubmit(container) {
     }
     // Their own words are the search: "a, b, c" already means "a or b or c" in the search box.
     const terms = sell.split(/[,;\n]+/).map((s) => s.trim()).filter((s) => s.length >= 2).slice(0, 3).join(", ");
-    const box = $("rmSearchKeywordInput") || $("q");
+    const box = $("rmSearchKeywordInput");
     if (box) box.value = terms;
     state.q = terms;
     setProfileSearch(terms, result.name || name || "");

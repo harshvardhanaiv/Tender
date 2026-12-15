@@ -4,14 +4,14 @@ function updateFilterSidebarSummary() {
   const parts = [];
 
   // Keywords
-  const q = (state.q || $("q")?.value || "").trim();
+  const q = (state.q || "").trim();
   if (q) {
     parts.push(`"${q}"`);
   }
 
   // Portal Scope
   const scope = (typeof buildPickerLabel === "function" ? buildPickerLabel() : null)
-    || $("scope")?.selectedOptions?.[0]?.text || state.scope || "All";
+    || state.scope || "All";
   if (scope && scope !== "All portals" && scope !== "All") {
     parts.push(scope);
   }
@@ -197,7 +197,7 @@ function updateFocusPillSummaries() {
   const moreText = $("pillMoreText");
   if (moreText) {
     let extraCount = 0;
-    const q = (state.q || $("q")?.value || "").trim();
+    const q = (state.q || "").trim();
     if (q) extraCount++;
     if (state.statusFilter && state.statusFilter !== "all" && state.statusFilter !== "opportunities") extraCount++;
     if (state.dateFilterActive && state.dateFilterPreset !== "all") extraCount++;
@@ -327,8 +327,6 @@ function initRightmoveFocusFilters() {
   const handleKeywordChange = (val) => {
     state.q = val;
     if (typeof syncKeywordScopeFromInput === "function") syncKeywordScopeFromInput(val);
-    const sidebarQ = $("q");
-    if (sidebarQ && sidebarQ.value !== val) sidebarQ.value = val;
     if (rmInput && rmInput.value !== val) rmInput.value = val;
     if (rmKeywordInput && rmKeywordInput.value !== val) rmKeywordInput.value = val;
     updateTermCount();
@@ -659,12 +657,9 @@ function resetAllFilters() {
   state.searchedQ = "";
   state.keywordScope = "all";
   lsSet(LS_KEYWORD_SCOPE, "all");
-  if ($("keywordScopeSelect")) $("keywordScopeSelect").value = "all";
   if ($("rmKeywordScopeSelect")) $("rmKeywordScopeSelect").value = "all";
   if (typeof updateScopeLabelAndHint === "function") updateScopeLabelAndHint("all");
   _resetCollapsedMatchGroups();
-  const qInput = $("q");
-  if (qInput) qInput.value = "";
   if ($("rmSearchInput")) $("rmSearchInput").value = "";
   if ($("rmSearchKeywordInput")) $("rmSearchKeywordInput").value = "";
   updateTermCount();
