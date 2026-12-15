@@ -1,6 +1,8 @@
 // Team roles tabs (team-roles.js): Roles, Members (with roles on) and Activity. Each part draws exactly the markup of
 // the matching pure view in web/team-roles.js (rolesHtml, membersRolesHtml, activityHtml); team-roles.js still loads
 // the data, keeps the picked role, tab and unsaved ticks, opens the dialogs and adds its listeners after each draw.
+import { Fragment } from "react";
+import { keepOut } from "./foreign";
 import { initials } from "./Team";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -228,5 +230,76 @@ export function TeamActivity({ members, actUser, activity }: ActivityView) {
         </table>
       ) : <div className="tm-empty"><b>Nothing yet</b>Changes to roles, permissions, people and invitations are listed here.</div>}
     </>
+  );
+}
+
+/** The bar that says an invitation is waiting (team-roles.js inviteBarHtml) */
+export function TeamInviteBar() {
+  return (
+    <>
+      <span>You have an invitation to join a team.</span>
+      <button type="button" style={{ border: 0, borderRadius: "8px", padding: "8px 14px", font: "inherit", fontWeight: 700, cursor: "pointer" }}>Open Team</button>
+      <button type="button" aria-label="Close" style={{ border: 0, background: "none", color: "#fff", fontSize: "20px", cursor: "pointer" }}>×</button>
+    </>
+  );
+}
+
+type PermItem = { key: string; label: string; credits: boolean; has: string; editable: boolean; st: string; fromRole: boolean; canAllow: boolean; allowed: boolean };
+type Field = { t: string; label?: string; key?: string; max?: number; placeholder?: string; value?: string; text?: string; options?: { value: string; text: string; selected?: boolean }[];
+  sum?: string; groups?: { name: string; items: PermItem[] }[] };
+
+/** One person's permissions in the form dialog (team-roles.js permsFieldHtml): Use role / Allow / Remove per permission */
+function PermsField({ f }: { f: Field }) {
+  return (
+    <>
+      <p className="tm-muted" style={{ margin: "0 0 10px" }} data-sum="">{str(f.sum)}</p>
+      {(f.groups || []).map((g, i) => (
+        <div key={i} className="tr-grp">
+          <div className="tr-grp__h"><span>{str(g.name)}</span></div>
+          {g.items.map((c) => (
+            <div key={c.key} className="tr-perm">
+              <span>{str(c.label)}{c.credits ? <>{" "}<em className="tr-cr" style={{ fontStyle: "normal" }}>uses credits</em></> : null}</span>
+              <span className="tr-has">{str(c.has)}</span>
+              {c.editable ? (
+                <span className="tr-tri" data-k={str(c.key)}>
+                  <button type="button" data-v="role" className={c.st === "role" ? "is-on" : ""}>Use role</button>
+                  {c.fromRole ? null : <button type="button" data-v="grant" className={c.st === "grant" ? "is-on" : ""} disabled={!c.canAllow} title={c.canAllow ? undefined : "You don't have this permission yourself"}>Allow</button>}
+                  {c.fromRole ? <button type="button" data-v="deny" className={"is-deny" + (c.st === "deny" ? " is-on" : "")}>Remove</button> : null}
+                </span>
+              ) : <span className="tr-has">{c.allowed ? "✓ Allowed" : "Not allowed"}</span>}
+            </div>
+          ))}
+        </div>
+      ))}
+    </>
+  );
+}
+/** A small form dialog in the Team panel (team-roles.js formHtml): name and description, or the role people move to.
+ *  The boxes are the reader's; the old code reads them and writes the error line. */
+export function TeamForm({ title, fields, okLabel, boxClass }: { title: string; fields: Field[]; okLabel: string; boxClass?: string }) {
+  const field = (f: Field, i: number) => {
+    if (f.t === "p") return <p key={i}>{str(f.text)}</p>;
+    if (f.t === "perms") return <PermsField key={i} f={f} />;
+    const data = { ["data-" + f.key]: "" };
+    const ctl = f.t === "select" ? (
+      <select className="tm-sel" {...data} style={f.label ? { width: "100%", marginTop: "6px" } : { width: "100%" }}
+        defaultValue={(f.options || []).find((o) => o.selected)?.value}>
+        {(f.options || []).map((o, n) => <option key={n} value={str(o.value)}>{str(o.text)}</option>)}
+      </select>
+    ) : (
+      <input className="tm-in" {...data} maxLength={f.max} style={{ width: "100%", marginTop: "6px" }} placeholder={f.placeholder || undefined} defaultValue={f.value ?? undefined} />
+    );
+    return f.label ? <label key={i} style={{ display: "block", fontWeight: 600, fontSize: "14px", margin: "0 0 6px" }}>{str(f.label)}{ctl}</label> : <Fragment key={i}>{ctl}</Fragment>;
+  };
+  return (
+    <div className={"tm-dlg__box" + (boxClass ? " " + boxClass : "")} role="dialog" aria-modal="true" aria-label={str(title)}>
+      <h3>{str(title)}</h3>
+      {fields.map(field)}
+      <div className="tm-err" data-err="" ref={keepOut}></div>
+      <div className="tm-row" style={{ justifyContent: "flex-end", margin: "10px 0 0" }}>
+        <button type="button" className="tm-btn" data-no="">Cancel</button>
+        <button type="button" className="tm-btn tm-btn--p" data-yes="">{str(okLabel)}</button>
+      </div>
+    </div>
   );
 }

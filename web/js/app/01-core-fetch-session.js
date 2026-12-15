@@ -206,7 +206,7 @@ async function seedOriginFromProfile() {
       st.locationLabel = pc;
       st._seededLabel = pc;
       const lbl = $(lblId);
-      if (lbl) lbl.textContent = `Measuring distance from ${pc} (your company profile)`;
+      if (lbl) tfLocationNote(lbl, `Measuring distance from ${pc} (your company profile)`);
       // the dropdown said "London (Default)" while the distance was measured from the profile postcode (N5)
       const sel = $(selId);
       if (sel) {

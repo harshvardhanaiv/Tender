@@ -71,10 +71,11 @@ async function loadBidWinningBids(checkIds = null) {
     if (reqId !== _bidWinningBidsReqId) return;
 
     const items = (data && data.items) || [];
-    checklist.innerHTML = "";
+    bindWinningBidsChecklist(checklist);
 
     if ($("bidPastLibEmpty")) $("bidPastLibEmpty").hidden = items.length > 0;
     if (!items.length) {
+      drawWinningBids(checklist, []);
       container.classList.add("hidden");
       return;
     }
@@ -86,39 +87,7 @@ async function loadBidWinningBids(checkIds = null) {
     const selectedIds = orderedIds.filter(id => existingIds.has(id)).slice(0, BID_WINNING_BIDS_MAX);
     const checkedIds = new Set(selectedIds);
 
-    items.forEach((it, idx) => {
-      const isChecked = checkedIds.has(String(it.id)) ? "checked" : "";
-      const meta = [it.buyer, it.contract_year].filter(Boolean).map(esc).join(" · ");
-      const row = document.createElement("label");
-      row.className = "bid-libitem";
-      row.title = it.file_name || it.title || "";
-      const lost = String(it.outcome || "") === "lost";
-      row.innerHTML = `
-        <input type="checkbox" id="winning-bid-${it.id}" class="bid-winning-bid-checkbox" data-id="${it.id}" ${isChecked} />
-        <div class="t">${esc(it.title)}<span>${meta ? meta + " · " : ""}uploaded ${formatDocDateTime(it.uploaded_at)}${lost ? " · tone and layout only, no reusable text" : ""}</span></div>
-        ${_outcomeBadge(it.outcome)}
-        <button type="button" class="bid-lib-del btn-winning-bid-delete" title="Delete from my library" aria-label="Delete ${esc(it.title)} from my library">🗑️</button>
-      `;
-
-      row.querySelector(".bid-winning-bid-checkbox").addEventListener("change", (e) => {
-        if (e.target.checked && document.querySelectorAll(".bid-winning-bid-checkbox:checked").length > BID_WINNING_BIDS_MAX) {
-          e.target.checked = false;
-          showAlert(`You can reference up to ${BID_WINNING_BIDS_MAX} winning bids at a time. Untick one first.`);
-          return;
-        }
-        const stepCheck = $("bidStepCheck5");
-        if (stepCheck && stepCheck.disabled && e.target.checked) stepCheck.checked = true;
-        saveSelectedWinningBidIds();
-        updateBidStepSummary(5);
-        saveBidStepCheckStates();
-      });
-      row.querySelector(".btn-winning-bid-delete").addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        deleteBidWinningBid(it.id, it.title);
-      });
-      checklist.appendChild(row);
-    });
+    drawWinningBids(checklist, winningBidsModel(items, checkedIds));
   } catch (err) {
     console.error("Error loading winning bids:", err);
   } finally {
@@ -128,6 +97,54 @@ async function loadBidWinningBids(checkIds = null) {
       updateBidStepSummary(5);
     }
   }
+}
+
+// The past bids in the bid window's step 5 as plain rows; drawn by winningBidsHtml() or by React (Documents.tsx, WinningBids)
+function winningBidsModel(items, checkedIds) {
+  return items.map((it) => ({
+    id: String(it.id), checked: checkedIds.has(String(it.id)), title: String(it.title ?? ""), tip: String(it.file_name || it.title || ""),
+    line: [it.buyer, it.contract_year].filter(Boolean).map(String).join(" · "), uploaded: String(formatDocDateTime(it.uploaded_at) ?? ""),
+    lost: String(it.outcome || "") === "lost", outcome: it.outcome === "won" ? "won" : it.outcome === "lost" ? "lost" : "pend",
+  }));
+}
+function winningBidsHtml(rows) {
+  return rows.map((r) => `<label class="bid-libitem" title="${esc(r.tip)}">` +
+    `<input type="checkbox" id="winning-bid-${esc(r.id)}" class="bid-winning-bid-checkbox" data-id="${esc(r.id)}"${r.checked ? " checked" : ""} />` +
+    `<div class="t">${esc(r.title)}<span>${esc((r.line ? r.line + " · " : "") + "uploaded " + r.uploaded + (r.lost ? " · tone and layout only, no reusable text" : ""))}</span></div>` +
+    `<span class="bid-badge ${r.outcome}">${r.outcome === "won" ? "Won" : r.outcome === "lost" ? "Lost" : "Outcome pending"}</span>` +
+    `<button type="button" class="bid-lib-del btn-winning-bid-delete" data-del="${esc(r.id)}" title="Delete from my library" aria-label="Delete ${esc(r.title)} from my library">🗑️</button></label>`).join("");
+}
+let _winningBidRows = [];   // the rows last drawn (Delete asks about the bid by its title)
+function drawWinningBids(el, rows) {
+  _winningBidRows = rows;
+  if (!window.TFDraw || !window.TFDraw("winningBids", el, { rows })) el.innerHTML = winningBidsHtml(rows);
+}
+// One listener for every row ever drawn here: the tick (with the cap) and Delete
+function bindWinningBidsChecklist(checklist) {
+  if (checklist.dataset.bound) return;
+  checklist.dataset.bound = "1";
+  checklist.addEventListener("change", (e) => {
+    const box = e.target.closest && e.target.closest(".bid-winning-bid-checkbox");
+    if (!box) return;
+    if (box.checked && document.querySelectorAll(".bid-winning-bid-checkbox:checked").length > BID_WINNING_BIDS_MAX) {
+      box.checked = false;
+      showAlert(`You can reference up to ${BID_WINNING_BIDS_MAX} winning bids at a time. Untick one first.`);
+      return;
+    }
+    const stepCheck = $("bidStepCheck5");
+    if (stepCheck && stepCheck.disabled && box.checked) stepCheck.checked = true;
+    saveSelectedWinningBidIds();
+    updateBidStepSummary(5);
+    saveBidStepCheckStates();
+  });
+  checklist.addEventListener("click", (e) => {
+    const del = e.target.closest && e.target.closest(".btn-winning-bid-delete");
+    if (!del) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const row = _winningBidRows.find((r) => r.id === del.dataset.del);
+    deleteBidWinningBid(del.dataset.del, row ? row.title : "");
+  });
 }
 
 async function deleteBidWinningBid(bidId, title) {
@@ -240,13 +257,11 @@ async function uploadBidUserDoc(file) {
   const fileInput = $("bidUserDocUploadInput");
   if (!btn) return;
   
-  const originalText = btn.innerHTML;
-  
   // Set guard and disable UI
   _isUploadingUserDoc = true;
   btn.disabled = true;
   if (fileInput) fileInput.disabled = true;
-  btn.innerHTML = `<span class="fit-card__spinner" style="width:10px; height:10px; border-width:1.5px; margin-right:4px; display:inline-block; vertical-align:middle;"></span>Uploading…`;
+  drawAddDocButton(btn, true);
 
   const formData = new FormData();
   formData.append("file", file);
@@ -276,8 +291,16 @@ async function uploadBidUserDoc(file) {
       fileInput.disabled = false;
       fileInput.value = "";
     }
-    btn.innerHTML = originalText;
+    drawAddDocButton(btn, false);
   }
+}
+
+// The bid window's "Add Document" button: its label, or a spinner while a file uploads
+function addDocButtonHtml(v) {
+  return v.busy ? `<span class="fit-card__spinner" style="width:10px; height:10px; border-width:1.5px; margin-right:4px; display:inline-block; vertical-align:middle;"></span>Uploading…` : "＋ Add Document";
+}
+function drawAddDocButton(btn, busy) {
+  if (!window.TFDraw || !window.TFDraw("addDocButton", btn, { busy })) btn.innerHTML = addDocButtonHtml({ busy });
 }
 
 function openDocPreviewModal(filename, text) {
@@ -288,11 +311,7 @@ function openDocPreviewModal(filename, text) {
 
   const contentDiv = $("docPreviewContent");
   if (contentDiv) {
-    if (text && text.trim()) {
-      contentDiv.textContent = text;
-    } else {
-      contentDiv.innerHTML = `<em style="color: var(--muted);">No readable text could be extracted from this file. It may be empty or in an unsupported format.</em>`;
-    }
+    drawDocPreview(contentDiv, text && text.trim() ? { kind: "text", text } : { kind: "empty" });
   }
   const previewModal = $("docPreviewModal");
   // Can be triggered from inside abModal/userDocumentsModal/bidModal —
@@ -311,10 +330,7 @@ async function previewUserDocument(docId, profileId = null, filename = "") {
 
   const contentDiv = $("docPreviewContent");
   if (contentDiv) {
-    contentDiv.innerHTML = `<div style="display:flex; justify-content:center; align-items:center; height:100px;">
-      <span class="fit-card__spinner" style="width:24px; height:24px; border-width:2.5px;"></span>
-      <span style="margin-left:8px; font-size:13px; color:var(--muted);">Extracting content…</span>
-    </div>`;
+    drawDocPreview(contentDiv, { kind: "loading" });
   }
   const title = $("docPreviewModalTitle");
   if (title) title.textContent = filename || "Document Preview";
@@ -330,7 +346,7 @@ async function previewUserDocument(docId, profileId = null, filename = "") {
 
     if (sub) sub.textContent = "PDF Viewer";
     if (contentDiv) {
-      contentDiv.innerHTML = `<iframe src="${downloadUrl}" style="width:100%; height:550px; border:none; border-radius:6px; background:#fff;"></iframe>`;
+      drawDocPreview(contentDiv, { kind: "pdf", url: downloadUrl });
     }
     return;
   }
@@ -346,11 +362,23 @@ async function previewUserDocument(docId, profileId = null, filename = "") {
     if (data.ok) {
       openDocPreviewModal(data.filename, data.preview_text);
     } else {
-      if (contentDiv) contentDiv.innerHTML = `<div style="color: #b91c1c; font-weight:600;">Error: ${esc(data.error)}</div>`;
+      if (contentDiv) drawDocPreview(contentDiv, { kind: "error", text: data.error });
     }
   } catch (err) {
-    if (contentDiv) contentDiv.innerHTML = `<div style="color: #b91c1c; font-weight:600;">Error: ${esc(err.message)}</div>`;
+    if (contentDiv) drawDocPreview(contentDiv, { kind: "error", text: err.message });
   }
+}
+
+// What the document preview window shows: { kind: "loading" | "text" | "empty" | "pdf" | "error", text, url }
+function docPreviewHtml(v) {
+  if (v.kind === "loading") return `<div style="display:flex; justify-content:center; align-items:center; height:100px;"><span class="fit-card__spinner" style="width:24px; height:24px; border-width:2.5px;"></span><span style="margin-left:8px; font-size:13px; color:var(--muted);">Extracting content…</span></div>`;
+  if (v.kind === "empty") return `<em style="color: var(--muted);">No readable text could be extracted from this file. It may be empty or in an unsupported format.</em>`;
+  if (v.kind === "pdf") return `<iframe src="${esc(v.url)}" style="width:100%; height:550px; border:none; border-radius:6px; background:#fff;"></iframe>`;
+  if (v.kind === "error") return `<div style="color: #b91c1c; font-weight:600;">Error: ${esc(v.text)}</div>`;
+  return esc(v.text);
+}
+function drawDocPreview(el, v) {
+  if (!window.TFDraw || !window.TFDraw("docPreview", el, v)) el.innerHTML = docPreviewHtml(v);
 }
 
 // Fills the Documents company box from `profiles` in one go (client feedback R3.4: it was cleared, then filled after a network
@@ -431,7 +459,7 @@ async function loadUserDocuments() {
   // Companies already known are listed at once; the list and the documents are then fetched together, not one after the other.
   if (Array.isArray(state.companyProfiles) && state.companyProfiles.length) populateUserDocsCompanyFilter(state.companyProfiles);
   if (!(state.userDocuments || []).length) {
-    list.innerHTML = `<div class="profile-doc-loading"><span class="fit-card__spinner" style="margin-right:8px; vertical-align: middle;"></span>Loading documents…</div>`;
+    drawDocsState(list, { kind: "loading" });
   } else {
     filterAndRenderUserDocuments();
   }
@@ -457,12 +485,21 @@ async function loadUserDocuments() {
       state.userDocuments = data.documents || [];
       filterAndRenderUserDocuments();
     } else {
-      list.innerHTML = `<div class="profile-doc-error">Error: ${esc(data.error)}</div>`;
+      drawDocsState(list, { kind: "error", text: data.error });
     }
     await profP;
   } catch (err) {
-    if (seq === _userDocsLoadSeq) list.innerHTML = `<div class="profile-doc-error">Error: ${esc(err.message)}</div>`;
+    if (seq === _userDocsLoadSeq) drawDocsState(list, { kind: "error", text: err.message });
   }
+}
+// The documents list while it loads, or why it could not
+function docsStateHtml(v) {
+  return v.kind === "loading"
+    ? `<div class="profile-doc-loading"><span class="fit-card__spinner" style="margin-right:8px; vertical-align: middle;"></span>Loading documents…</div>`
+    : `<div class="profile-doc-error">Error: ${esc(v.text)}</div>`;
+}
+function drawDocsState(el, v) {
+  if (!window.TFDraw || !window.TFDraw("docsState", el, v)) el.innerHTML = docsStateHtml(v);
 }
 
 // Status, bar length and wording for a document's expiry date (Documents page)
@@ -579,16 +616,20 @@ async function deleteUserDocument(docId, filename, type, profileId) {
   }
 }
 
-const PROFILE_UPLOAD_ZONE_DEFAULT_HTML = `
-  <span class="profile-upload-zone__icon">📤</span>
-  <div class="profile-upload-zone__text">
-    Drag &amp; drop files here or <span class="profile-upload-zone__link">browse</span>
-  </div>
-  <div class="profile-upload-zone__sub">
-    Supports PDF, Word, TXT, Excel, ZIP up to 500MB
-  </div>
-  <input type="file" id="profileFileInput" style="display:none" multiple />
-`;
+// The Documents page's upload zone: the drop target (with its file box), or the file being uploaded
+function uploadZoneHtml(v) {
+  if (v.uploading != null) {
+    return `<div class="cp-upload-loading"><div class="fit-card__spinner" style="margin-bottom:12px; width:28px; height:28px; border-width:3px;"></div>` +
+      `<div style="font-weight:600; font-size:13px;">Uploading ${esc(v.uploading)}…</div>` +
+      `<div style="color:var(--muted); font-size:11px; margin-top:4px;">Please do not close this window</div></div>`;
+  }
+  return `<span class="profile-upload-zone__icon">📤</span><div class="profile-upload-zone__text">Drag &amp; drop files here or <span class="profile-upload-zone__link">browse</span></div>` +
+    `<div class="profile-upload-zone__sub">Supports PDF, Word, TXT, Excel, ZIP up to 500MB</div><input type="file" id="profileFileInput" style="display:none" multiple />`;
+}
+function drawUploadZone(zone, uploading) {
+  const v = { uploading };
+  if (!window.TFDraw || !window.TFDraw("uploadZone", zone, v)) zone.innerHTML = uploadZoneHtml(v);
+}
 
 async function uploadUserDocument(file) {
   if (file.size > 500 * 1024 * 1024) {
@@ -620,13 +661,7 @@ async function uploadUserDocument(file) {
   }
 
   if (zone) {
-    zone.innerHTML = `
-      <div class="cp-upload-loading">
-        <div class="fit-card__spinner" style="margin-bottom:12px; width:28px; height:28px; border-width:3px;"></div>
-        <div style="font-weight:600; font-size:13px;">Uploading ${esc(file.name)}…</div>
-        <div style="color:var(--muted); font-size:11px; margin-top:4px;">Please do not close this window</div>
-      </div>
-    `;
+    drawUploadZone(zone, file.name);
   }
 
   const formData = new FormData();
@@ -664,7 +699,7 @@ async function uploadUserDocument(file) {
     await showAlert("Upload error: " + err.message);
   } finally {
     if (zone) {
-      zone.innerHTML = PROFILE_UPLOAD_ZONE_DEFAULT_HTML;
+      drawUploadZone(zone, null);
     }
     profileBindUploadTriggers();
     await loadUserDocuments();

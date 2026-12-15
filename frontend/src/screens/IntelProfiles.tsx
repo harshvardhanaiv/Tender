@@ -5,6 +5,7 @@
 // data-supplier-name and data-open-notice.
 import { Fragment, type ReactNode } from "react";
 import { css } from "../format";
+import { keepOut } from "./foreign";
 import { WatchButton, type Watch } from "./Intelligence";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -184,7 +185,7 @@ export function SupplierPanel(m: any) {
               {` contracts with a stated route without open competition (${s(m.nonComp.ratio)}%).${m.nonComp.unknown ? ` ${s(m.nonComp.unknown)} more do not state a route.` : ""}`}</div>
           </div>
         ) : null}
-        <div id="supplierGroupBox" data-supplier-id={s(m.id)} />
+        <div ref={keepOut} id="supplierGroupBox" data-supplier-id={s(m.id)} />
       </div>
 
       <div style={css("display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:14px; margin-bottom:24px;")}>

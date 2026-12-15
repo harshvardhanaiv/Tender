@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
-import { TeamComments, TeamInvite, TeamMembers, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "../src/screens/Team";
+import { TeamAsk, TeamComments, TeamFrame, TeamIntegrations, TeamInvite, TeamMembers, TeamNote, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "../src/screens/Team";
 import { sameHtml } from "./htmlsame";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -69,4 +69,25 @@ test("comments, tasks and members", () => {
 test("nothing from the server is drawn as markup", () => {
   const html = renderToStaticMarkup(<TeamPipeline items={items} members={members} open={{}} canShare canUpdate />) + renderToStaticMarkup(<TeamTasks tasks={tasks} items={items} members={members} canManage />);
   assert.ok(!html.includes("<img"));
+});
+
+test("the panel frame, the confirm box, the loading / error line and the Integrations page", () => {
+  for (const title of ["Team workspace", "Integrations", evil]) for (const page of [true, false]) {
+    same(<TeamFrame title={title} sub={page ? evil : ""} page={page} />, TM.frameHtml({ title, sub: page ? evil : "", page }), "frame " + title);
+  }
+  for (const okLabel of ["", "Delete role", evil]) for (const danger of [false, true]) {
+    same(<TeamAsk title={evil} message={evil} okLabel={okLabel} danger={danger} />, TM.askHtml({ title: evil, message: evil, okLabel, danger }), "ask " + okLabel);
+  }
+  for (const kind of ["loading", "error"]) same(<TeamNote kind={kind} text={evil} />, TM.noteHtml({ kind, text: evil }), "note " + kind);
+  let n = 0;
+  for (const d of [{}, { calendar_url: "/api/calendar/abc.ics?x=" + encodeURIComponent(evil), webhook: { url: evil } }, { calendar_url: "/c.ics", webhook: null }]) {
+    const base = S(TM.integrationsModel(d, "https://app.example"));
+    for (const extra of [{}, { menu: true, copied: true, copyNote: "Link copied", msg: { text: evil, bad: true } }, { msg: { text: "Saved.", bad: false } }]) {
+      const v = { ...base, ...extra };
+      same(<TeamIntegrations v={v} />, TM.integrationsHtml(v), `integrations ${n++}`);
+    }
+  }
+  const v = S(TM.integrationsModel({ calendar_url: "/c.ics" }, "http://app.example"));
+  assert.equal(v.webcal, "webcal://app.example/c.ics");
+  assert.equal(v.google, "https://calendar.google.com/calendar/r?cid=" + encodeURIComponent("webcal://app.example/c.ics"));
 });
