@@ -61,7 +61,6 @@ function restoreSidebarSections() {
     "countriesSection",
     "portalsSection",
     "ukCountyFilterSection",
-    "valueSection",
     "saveSearchSection"
   ];
 
@@ -393,8 +392,6 @@ function initRightmoveFocusFilters() {
     state.valueMin = ok ? minVal : null;
     state.valueMax = ok ? maxVal : null;
     state.valueIncludeUnstated = $("rmValueUnstated")?.checked !== false;
-    if ($("valueMin")) $("valueMin").value = minVal !== null ? minVal : "";
-    if ($("valueMax")) $("valueMax").value = maxVal !== null ? maxVal : "";
     if (typeof renderRows === "function") renderRows();
     updateRightmoveResultsCount();
   };
@@ -705,10 +702,8 @@ function resetAllFilters() {
   if ($("rmValueUnstated")) $("rmValueUnstated").checked = true;
   state.valueMin = null;
   state.valueMax = null;
-  ["rmValueMin", "rmValueMax", "valueMin", "valueMax"].forEach((id) => { if ($(id)) $(id).value = ""; });
+  ["rmValueMin", "rmValueMax"].forEach((id) => { if ($(id)) $(id).value = ""; });
   checkValueRange(null, null);
-  const btnClear = $("btnClearValue");
-  if (btnClear) btnClear.disabled = true;
 
   // 8. A search that is cleared leaves no results and no search in the address: the old rows were scored for a profile that is now "No profile",
   // and q= in the URL would bring the search back on refresh (Re-test 8 T4)

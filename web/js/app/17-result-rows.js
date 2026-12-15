@@ -674,11 +674,11 @@ function relaxFilter(key) {
     if (typeof applyDistanceControls === "function") applyDistanceControls();
   }
   if (keys.includes("valuemax")) {
-    ["rmValueMax", "valueMax"].forEach((id) => { if ($(id)) $(id).value = ""; });
+    if ($("rmValueMax")) $("rmValueMax").value = "";
     state.valueMax = null;
   }
   if (keys.includes("value")) {
-    ["rmValueMin", "rmValueMax", "valueMin", "valueMax"].forEach((id) => { if ($(id)) $(id).value = ""; });
+    ["rmValueMin", "rmValueMax"].forEach((id) => { if ($(id)) $(id).value = ""; });
     state.valueMin = null;
     state.valueMax = null;
   }

@@ -309,24 +309,7 @@ function initStatusPills() {
 
 initStatusPills();
 
-function initValueRangeStep() {
-  const valMin = $("valueMin");
-  const valMax = $("valueMax");
-  const forceMin1000 = (input) => {
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "ArrowUp" && !input.value) {
-        e.preventDefault();
-        input.value = 1000;
-        input.dispatchEvent(new Event("input"));
-      }
-    });
-  };
-  if (valMin) forceMin1000(valMin);
-  if (valMax) forceMin1000(valMax);
-}
-
 // Run pill initialization
 initDatePills();
 initStatusPills();
-initValueRangeStep();
 

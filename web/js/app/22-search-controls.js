@@ -309,29 +309,6 @@ function checkValueRange(min, max) {
   return ok;
 }
 
-function applyValueFilter() {
-  const minRaw = $("valueMin")?.value;
-  const maxRaw = $("valueMax")?.value;
-  const minVal = minRaw !== "" && minRaw != null ? Number(minRaw) : null;
-  const maxVal = maxRaw !== "" && maxRaw != null ? Number(maxRaw) : null;
-  const ok = checkValueRange(minVal, maxVal);
-  state.valueMin = ok ? minVal : null;
-  state.valueMax = ok ? maxVal : null;
-  const btnClear = $("btnClearValue");
-  if (btnClear) btnClear.disabled = state.valueMin == null && state.valueMax == null;
-  renderRows();
-  updateResultsTotal();
-}
-$("valueMin")?.addEventListener("change", applyValueFilter);
-$("valueMin")?.addEventListener("input", applyValueFilter);
-$("valueMax")?.addEventListener("change", applyValueFilter);
-$("valueMax")?.addEventListener("input", applyValueFilter);
-$("btnClearValue")?.addEventListener("click", () => {
-  if ($("valueMin")) $("valueMin").value = "";
-  if ($("valueMax")) $("valueMax").value = "";
-  applyValueFilter();
-});
-
 // Save current search
 $("btnSaveSearch")?.addEventListener("click", saveCurrentSearch);
 
