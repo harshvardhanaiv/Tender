@@ -474,8 +474,8 @@ function showAnalyseFailure(task, errorHtml) {
   try { key = task && task.row ? rowKey(task.row) : ""; } catch (e) { key = ""; }
   if (prev && key && prev._rowKey === key) {
     const shown = prev._shown || {};
-    $("modalBody").innerHTML = errorHtml.replace("</div>", `<p style="margin:8px 0 0;font-size:13px;color:#7f1d1d;">Your last result is kept below.</p></div>`)
-      + renderAnalysis(prev, task.row, shown.docCount || 0, shown.docNames || [], true);
+    showAnalysis($("modalBody"), prev, task.row, shown.docCount || 0, shown.docNames || [], true,
+      errorHtml.replace("</div>", `<p style="margin:8px 0 0;font-size:13px;color:#7f1d1d;">Your last result is kept below.</p></div>`));
     try { wireQuestionnaireButtons(); } catch (e) { /* buttons wire on the next open */ }
   } else {
     $("modalBody").innerHTML = errorHtml;
