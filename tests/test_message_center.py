@@ -71,7 +71,8 @@ def test_page_wiring():
     assert 'id="messageCenterPanel"' in html and "/message-center.js" in html and "/scoring-view.js" in html
     app = joined_text("app.js")
     assert "TFMessageCenter.open" in app and "bidplan:" in app
-    assert "summaryScoringHtml(s, row)" in app and "ScoringView.section" in app
+    # The Summary draws the scoring card from summaryScoringInner (its model/view split for React)
+    assert "summaryScoringInner(s, row)" in app and "ScoringView.section" in app
     assert "html: pre.html" in app and "options.html" in app
     srv = read("server.py")
     assert '"key": "scoring"' in srv and '"scoring_criteria": _clean_scoring_criteria' in srv
