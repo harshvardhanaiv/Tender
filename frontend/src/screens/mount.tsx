@@ -6,9 +6,11 @@ import { AnswerBankFileBadges, AnswerBankList, AnswerBankTabs } from "./AnswerBa
 import { Billing, type BillingHost } from "./Billing";
 import { Clarifications } from "./Clarifications";
 import { Deep, DeepPrompt } from "./Deep";
+import { BidPlan, BidPlanItems, BidPlanTop, BptDelegate } from "./BidPlan";
 import { BidResult } from "./BidResult";
 import { BidFiles, BidUserDocs, BrandKitCard, PastPanel, Readiness, WillUse } from "./BidSetup";
 import { BidState } from "./BidState";
+import { BidTodos } from "./BidTodos";
 import { CompanyLookupResults, CompanyProfiles } from "./CompanyProfiles";
 import { Connections } from "./Connections";
 import { CreditHistory } from "./CreditHistory";
@@ -217,6 +219,15 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   bidUserDocs: (p) => <BidUserDocs {...p} />,
   bidReadiness: (p) => <Readiness {...p} />,
   bidPastPanel: (p) => <PastPanel {...p} />,
+  // the internal bid plan: its frame (or reading / error line), the bar with the delegates, the list of sections and
+  // items, and the Delegate window. No fresh key: the old code draws again after each tick, note or edit, and boxes being
+  // typed in keep their text (BidPlan.tsx)
+  bidPlan: (p) => <BidPlan {...p} />,
+  bidPlanTop: (p) => <BidPlanTop {...p} />,
+  bidPlanItems: (p) => <BidPlanItems {...p} />,
+  bptDelegate: (p) => <BptDelegate {...p} />,
+  // the "Things to confirm" card's insides; no fresh key, so a box being typed in keeps its text (BidTodos.tsx)
+  bidTodos: (p) => <BidTodos {...p} />,
 };
 
 /** True if tooltips.js made this change (it moves a button's title into data-tip, names an icon-only button, and points
