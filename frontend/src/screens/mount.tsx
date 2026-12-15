@@ -7,7 +7,7 @@ import { Billing, type BillingHost } from "./Billing";
 import { CompanyLookupResults, CompanyProfiles } from "./CompanyProfiles";
 import { Connections } from "./Connections";
 import { CreditHistory } from "./CreditHistory";
-import { DocChips, UserDocs } from "./Documents";
+import { AddDocButton, DocChips, DocPreview, DocsState, UploadZone, UserDocs, WinningBids } from "./Documents";
 import { FundingChips, FundingDetail, FundingEmpty, FundingList, FundingPager } from "./Funding";
 import { FundingAi } from "./FundingAi";
 import { CampaignsPane, ConnChips, PerformancePane, SignalsPane } from "./Growth";
@@ -76,6 +76,11 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   abFileBadges: (p) => <AnswerBankFileBadges key={++fresh} {...p} />,
   docChips: (p) => <DocChips key={++fresh} {...p} />,
   userDocs: (p) => <UserDocs key={++fresh} {...p} />,
+  winningBids: (p) => <WinningBids key={++fresh} {...p} />,
+  addDocButton: (p) => <AddDocButton key={++fresh} {...p} />,
+  docPreview: (p) => <DocPreview key={++fresh} {...p} />,
+  docsState: (p) => <DocsState key={++fresh} {...p} />,
+  uploadZone: (p) => <UploadZone key={++fresh} {...p} />,
   profileCountries: (p) => <ProfileCountries key={++fresh} {...p} />,
   teamStart: (p) => <TeamStart key={++fresh} {...p} />,
   teamInvite: (p) => <TeamInvite key={++fresh} {...p} />,
@@ -93,7 +98,8 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   // a new nonce each time the page opens; within one, the copy tick, the calendar menu and the message redraw in place
   teamIntegrations: (p) => <TeamIntegrations key={p.nonce} v={p} />,
   teamInviteBar: () => <TeamInviteBar key={++fresh} />,
-  teamForm: (p) => <TeamForm key={++fresh} {...p} />,
+  // a new nonce per dialog; within one, Use role / Allow / Remove redraw only the buttons that changed (focus stays)
+  teamForm: (p) => <TeamForm key={p.nonce} {...p} />,
   supplierList: (p) => <SupplierList key={++fresh} {...p} />,
   buyerFeed: (p) => <BuyerFeed key={++fresh} {...p} />,
   buyerRadar: (p) => <BuyerRadar key={++fresh} {...p} />,

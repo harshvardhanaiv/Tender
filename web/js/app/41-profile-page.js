@@ -1849,8 +1849,10 @@ function subInviteEnsureModal() {
       subInviteRows().forEach(r => { if (r.email) { if (t.checked) _subInvite.picked.add(r.supplier_id); else _subInvite.picked.delete(r.supplier_id); } });
       subInviteRenderList();
     } else if (t.classList.contains("sub-invite__pick")) {
+      // The tick follows the list of picked suppliers, not the box: React puts a controlled box back before this
+      // change event, so t.checked would still read the old state
       const id = Number(t.dataset.id);
-      if (t.checked) _subInvite.picked.add(id); else _subInvite.picked.delete(id);
+      if (_subInvite.picked.has(id)) _subInvite.picked.delete(id); else _subInvite.picked.add(id);
       if (subInviteDraw()) return;   // React draws the tick (it is controlled) and the count
       const c = $("subInviteCount");
       if (c) c.textContent = _subInvite.picked.size ? `${_subInvite.picked.size} selected` : "None selected";

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DocChips, UserDocs } from "../src/screens/Documents";
+import { AddDocButton, DocChips, DocPreview, DocsState, UploadZone, UserDocs, WinningBids } from "../src/screens/Documents";
 import { fromAppJs } from "./appjs";
 import { sameHtml } from "./htmlsame";
 
@@ -37,4 +37,21 @@ test("nothing from the server is drawn as markup", () => {
   const html = renderToStaticMarkup(<UserDocs rows={rows} />) + renderToStaticMarkup(<DocChips chips={[{ value: evil, label: evil, count: 1, on: true }]} />);
   assert.ok(!html.includes("<img"));
   assert.ok(!D.userDocsListHtml({ rows }).includes("<img") && !D.docChipsHtml({ chips: [{ value: evil, label: evil, count: 1, on: true }] }).includes("<img"));
+});
+
+test("past bids, the Add Document button, the preview, the list's loading / error line and the upload zone", () => {
+  const W = fromAppJs(["formatDocDateTime", "winningBidsModel", "winningBidsHtml", "addDocButtonHtml", "docPreviewHtml", "docsStateHtml", "uploadZoneHtml"]);
+  const items = [{ id: 1, title: "Roads bid", buyer: "Leeds", contract_year: 2025, uploaded_at: "2026-01-02 10:11:12.123", outcome: "won", file_name: "roads.docx" },
+    { id: 2, title: evil, buyer: evil, uploaded_at: null, outcome: "lost" }, { id: 3, title: "", outcome: null, file_name: "" }];
+  for (const checked of [new Set<string>(), new Set(["1", "3"])]) {
+    const rows = W.winningBidsModel(items, checked).map((r: any) => ({ ...r }));
+    sameHtml(renderToStaticMarkup(<WinningBids rows={rows} />), W.winningBidsHtml(rows), "past bids", { space: true });
+  }
+  assert.equal(W.winningBidsHtml([]), "");
+  for (const busy of [false, true]) sameHtml(renderToStaticMarkup(<AddDocButton busy={busy} />), W.addDocButtonHtml({ busy }), "add " + busy);
+  for (const v of [{ kind: "loading" }, { kind: "empty" }, { kind: "pdf", url: "/api/user-documents/4/download?inline=true&x=" + evil }, { kind: "error", text: evil }, { kind: "text", text: "Line 1\n" + evil }]) {
+    sameHtml(renderToStaticMarkup(<DocPreview {...v} />), W.docPreviewHtml(v), "preview " + v.kind);
+  }
+  for (const v of [{ kind: "loading" }, { kind: "error", text: evil }]) sameHtml(renderToStaticMarkup(<DocsState {...v} />), W.docsStateHtml(v), "state " + v.kind);
+  for (const uploading of [null, evil]) sameHtml(renderToStaticMarkup(<UploadZone uploading={uploading} />), W.uploadZoneHtml({ uploading }), "zone");
 });

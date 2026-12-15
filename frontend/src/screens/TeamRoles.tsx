@@ -244,12 +244,42 @@ export function TeamInviteBar() {
   );
 }
 
-type Field = { t: string; label?: string; key: string; max?: number; placeholder?: string; value?: string; text?: string; options?: { value: string; text: string; selected?: boolean }[] };
+type PermItem = { key: string; label: string; credits: boolean; has: string; editable: boolean; st: string; fromRole: boolean; canAllow: boolean; allowed: boolean };
+type Field = { t: string; label?: string; key?: string; max?: number; placeholder?: string; value?: string; text?: string; options?: { value: string; text: string; selected?: boolean }[];
+  sum?: string; groups?: { name: string; items: PermItem[] }[] };
+
+/** One person's permissions in the form dialog (team-roles.js permsFieldHtml): Use role / Allow / Remove per permission */
+function PermsField({ f }: { f: Field }) {
+  return (
+    <>
+      <p className="tm-muted" style={{ margin: "0 0 10px" }} data-sum="">{str(f.sum)}</p>
+      {(f.groups || []).map((g, i) => (
+        <div key={i} className="tr-grp">
+          <div className="tr-grp__h"><span>{str(g.name)}</span></div>
+          {g.items.map((c) => (
+            <div key={c.key} className="tr-perm">
+              <span>{str(c.label)}{c.credits ? <>{" "}<em className="tr-cr" style={{ fontStyle: "normal" }}>uses credits</em></> : null}</span>
+              <span className="tr-has">{str(c.has)}</span>
+              {c.editable ? (
+                <span className="tr-tri" data-k={str(c.key)}>
+                  <button type="button" data-v="role" className={c.st === "role" ? "is-on" : ""}>Use role</button>
+                  {c.fromRole ? null : <button type="button" data-v="grant" className={c.st === "grant" ? "is-on" : ""} disabled={!c.canAllow} title={c.canAllow ? undefined : "You don't have this permission yourself"}>Allow</button>}
+                  {c.fromRole ? <button type="button" data-v="deny" className={"is-deny" + (c.st === "deny" ? " is-on" : "")}>Remove</button> : null}
+                </span>
+              ) : <span className="tr-has">{c.allowed ? "✓ Allowed" : "Not allowed"}</span>}
+            </div>
+          ))}
+        </div>
+      ))}
+    </>
+  );
+}
 /** A small form dialog in the Team panel (team-roles.js formHtml): name and description, or the role people move to.
  *  The boxes are the reader's; the old code reads them and writes the error line. */
-export function TeamForm({ title, fields, okLabel }: { title: string; fields: Field[]; okLabel: string }) {
+export function TeamForm({ title, fields, okLabel, boxClass }: { title: string; fields: Field[]; okLabel: string; boxClass?: string }) {
   const field = (f: Field, i: number) => {
     if (f.t === "p") return <p key={i}>{str(f.text)}</p>;
+    if (f.t === "perms") return <PermsField key={i} f={f} />;
     const data = { ["data-" + f.key]: "" };
     const ctl = f.t === "select" ? (
       <select className="tm-sel" {...data} style={f.label ? { width: "100%", marginTop: "6px" } : { width: "100%" }}
@@ -262,7 +292,7 @@ export function TeamForm({ title, fields, okLabel }: { title: string; fields: Fi
     return f.label ? <label key={i} style={{ display: "block", fontWeight: 600, fontSize: "14px", margin: "0 0 6px" }}>{str(f.label)}{ctl}</label> : <Fragment key={i}>{ctl}</Fragment>;
   };
   return (
-    <div className="tm-dlg__box" role="dialog" aria-modal="true" aria-label={str(title)}>
+    <div className={"tm-dlg__box" + (boxClass ? " " + boxClass : "")} role="dialog" aria-modal="true" aria-label={str(title)}>
       <h3>{str(title)}</h3>
       {fields.map(field)}
       <div className="tm-err" data-err="" ref={keepOut}></div>

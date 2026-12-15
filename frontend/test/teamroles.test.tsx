@@ -91,6 +91,10 @@ test("the invitation bar and the small form dialogs", () => {
       { t: "select", label: "", key: "m", options: TR.roleOptionList(roles, 3).map((o: any) => ({ ...o })) }] },
     { title: "Delete?", okLabel: evil, fields: [{ t: "select", label: "", key: "m", options: [] }] },
   ];
+  const item = (o: any) => ({ key: "k", label: "Read", credits: false, has: "Role: yes", editable: true, st: "role", fromRole: true, canAllow: true, allowed: true, ...o });
+  forms.push({ title: evil + "'s permissions", okLabel: "Save", boxClass: "tr-dlg", fields: [{ t: "perms", sum: evil, groups: [
+    { name: evil, items: [item({}), item({ key: "a", st: "deny", credits: true }), item({ key: "b", fromRole: false, st: "grant", has: "Role: no" }), item({ key: evil, fromRole: false, canAllow: false, st: "role" })] },
+    { name: "Viewer", items: [item({ editable: false, allowed: false }), item({ key: "z", editable: false, has: "Owner: yes" })] }] }] });
   for (const v of forms) same(<TeamForm {...v} />, TR.formHtml(v), "form " + v.title);
   assert.deepEqual(TR.roleOptionList(roles, 3).map((o: any) => o.value + (o.selected ? "*" : "")), ["2", "3*", "4"]);
   assert.deepEqual(TR.roleOptionList(roles, null).map((o: any) => o.value), ["2", "4"]);
