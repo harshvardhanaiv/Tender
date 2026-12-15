@@ -623,6 +623,65 @@ function renderBidPlan(plan) {
     </div>`;
 }
 
+// What #bidModalBody shows for the plan, as data: the frame round the tracker (kind "plan"), the reading line, the error
+// line, or the ask for tender documents. bidPlanViewHtml draws it; React draws the same (frontend/src/screens/BidPlan.tsx).
+// renderBidPlan above stays for a page without the tracker script: it lists the plan without tick boxes.
+function bidPlanModel(plan, saved) {
+  plan = plan || {};
+  return {
+    kind: "plan", saved: Boolean(saved),
+    head: [plan.title, plan.buyer, plan.reference].filter(Boolean).map(String).join(" · "),
+    warnings: (plan.warnings || []).map(String),
+    preMarket: plan.notice_kind === "pre_market",
+    flagNote: (plan.dates || []).some(d => d.action && !d.passed),
+    empty: Boolean(plan.empty),
+    read: (plan.documents_read || []).length ? plan.documents_read.join("; ") : "",
+  };
+}
+function bidPlanViewHtml(m) {
+  if (m.kind === "loading") return `<div style="padding:24px;text-align:center;color:var(--muted,#64748b);">Reading the tender documents to build your plan. This takes up to a minute.</div>`;
+  if (m.kind === "needsDocs") return `<div style="padding:18px 20px;border:1px solid #f1d9a8;background:#fdf6e6;border-radius:12px;">
+           <div style="font-weight:700;margin-bottom:4px;">Add the tender documents to build the plan</div>
+           <div style="color:#5b6785;margin-bottom:12px;">The portal notice for this tender is too short to plan from, and no documents could be fetched automatically. Upload the ITT or instructions (PDF, Word, Excel, TXT), or paste the text, then click Bid plan again.</div>
+           <button type="button" id="btnPlanAddDocs" class="btn btn--small" style="background:#c58a1b;color:#1b1303;border:0;font-weight:700;">Add tender documents</button>
+         </div>`;
+  if (m.kind === "error") return `<div style="padding:16px;color:#991b1b;">${esc(m.message)} You can still generate the bid.</div>`;
+  return `
+    <div class="bid-plan" style="padding:14px 4px;font-size:13px;line-height:1.5;">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap;">
+        <h3 style="margin:0;font-size:15px;">🗺 Bid plan</h3>
+        <span style="font-size:11.5px;color:var(--muted,#64748b);">Internal. Not part of the submission.${m.saved ? ` <button type="button" class="bpt-btn" id="btnBidPlanRebuild" title="Read the tender documents again and rebuild the plan. Ticks and notes stay with items that are unchanged.">↻ Rebuild from documents</button>` : ""}</span>
+      </div>
+      ${m.head ? `<div style="color:var(--muted,#64748b);margin-top:2px;">${esc(m.head)}</div>` : ""}
+      ${m.warnings.length ? `<div style="margin-top:10px;padding:8px 12px;border-radius:8px;background:#fef3c7;color:#78350f;"><ul style="margin:0 0 0 16px;padding:0;">${m.warnings.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+      ${m.preMarket ? `<div style="margin-top:10px;padding:8px 12px;border-radius:8px;background:#e0f2fe;color:#075985;"><strong>Notice, not open for bids.</strong> Nothing can be submitted yet, so there are no files to prepare.</div>` : ""}
+      <div id="bidPlanTrackTop"></div><div id="bidPlanTrack"></div>
+      ${m.flagNote ? `<div style="font-size:11.5px;color:var(--muted,#64748b);margin-top:4px;">⚑ = you have to do something by this date.</div>` : ""}
+      ${m.empty ? `<p>The documents did not state what to submit. Upload the buyer's invitation to tender or instructions and run the plan again.</p>` : ""}
+      ${m.read ? `<div style="margin-top:14px;font-size:11.5px;color:var(--muted,#64748b);">Read: ${esc(m.read)}</div>` : ""}
+    </div>`;
+}
+// Put a plan (or its reading / error line) in #bidModalBody. plan: the plan itself, for kind "plan".
+function showBidPlan(m, plan) {
+  const body = $("bidModalBody");
+  if (!body) return;
+  if (m.kind === "plan" && !window.BidPlanTracker) { body.innerHTML = renderBidPlan(Object.assign({}, plan, { _saved: m.saved })); return; }
+  if (typeof window.TFDraw === "function" && window.TFDraw("bidPlan", body, m)) return;
+  body.innerHTML = bidPlanViewHtml(m);
+}
+// The plan's two buttons, for every draw of it
+document.addEventListener("click", (e) => {
+  const t = e.target && e.target.closest ? e.target.closest("#btnBidPlanRebuild, #btnPlanAddDocs") : null;
+  if (!t) return;
+  if (t.id === "btnBidPlanRebuild") { runBidPlan(null, true); return; }
+  const card = $("bidStepCard4");
+  if (card) {
+    if (card.classList.contains("is-collapsed") && typeof window.toggleBidStep === "function") window.toggleBidStep(4);
+    card.scrollIntoView({ behavior: "smooth", block: "center" });
+    setTimeout(() => $("bidTenderText")?.focus(), 350);
+  }
+});
+
 // Bid plan tracker (owner side): tick boxes and notes on every item, Edit on every section, and delegating items or
 // sections to a team member or anyone by email. The delegate gets a private link (plan.html) and the owner can be
 // emailed when they tick or add notes. Saved per tender on the server, so it is there when the bid is reopened.
@@ -652,7 +711,6 @@ async function initBidPlanTracker(plan, loaded, save) {
   T.injectCss();
   const key = _bidRow ? rowKey(_bidRow) : "";
   _bpt = { key, plan, state: (loaded && loaded.state) || { items: {}, sections: {} }, delegates: (loaded && loaded.delegates) || [] };
-  $("btnBidPlanRebuild")?.addEventListener("click", () => runBidPlan(null, true));
   drawBidPlanTracker();
   if (key && save) {
     try {
@@ -683,70 +741,112 @@ function bptCompanyDocsNote() {
   const prof = (state.companyProfiles || []).find(p => String(p.id) === pid);
   const dl = _bidRow && (_bidRow.newer_deadline_elsewhere?.date || _bidRow.submission_deadline);
   const m = String(dl || "").match(/(\d{4})-(\d{2})-(\d{2})/);
-  return T.docsOnFileHtml(_bptDocs.docs, prof ? prof.name : "", m ? new Date(+m[1], +m[2] - 1, +m[3]) : null, new Date());
+  const args = [_bptDocs.docs, prof ? prof.name : "", m ? new Date(+m[1], +m[2] - 1, +m[3]) : null, new Date()];
+  return T.docsOnFileText ? { ondocs: T.docsOnFileText(...args) } : T.docsOnFileHtml(...args);
 }
 // A document added, re-dated or deleted in the bid page is read again for the note.
 function bptForgetCompanyDocs() { _bptDocs = { pid: "", docs: null, busy: false }; }
-function drawBidPlanTracker() {
-  const T = window.BidPlanTracker;
-  const host = $("bidPlanTrack"), top = $("bidPlanTrackTop");
-  if (!T || !host || !_bpt) return;
-  const p = T.progress(_bpt.plan, _bpt.state);
-  const can = Boolean(_bpt.key);
-  const dels = _bpt.delegates || [];
-  if (top) {
-    top.innerHTML = `<div class="bpt-top">
-        <span><strong>${p.done} of ${p.total}</strong> done</span>
-        <span class="bpt-bar" aria-hidden="true"><i style="width:${p.total ? Math.round(100 * p.done / p.total) : 0}%"></i></span>
-        ${can ? `<button type="button" class="bpt-btn bpt-btn--primary" id="btnBptDelegate">👤 Delegate…</button>` : `<span class="bpt-hint">Ticks and notes are kept once the plan belongs to a tender.</span>`}
+// The bar above the list: how much is done, the Delegate button and who has a link. bptTopHtml draws it; React too.
+function bptTopModel() {
+  const p = window.BidPlanTracker.progress(_bpt.plan, _bpt.state);
+  return {
+    done: p.done, total: p.total, pct: p.total ? Math.round(100 * p.done / p.total) : 0, can: Boolean(_bpt.key),
+    delegates: (_bpt.delegates || []).map(d => ({
+      token: String(d.token || ""), name: String(d.name || ""), email: String(d.email || ""), edit: d.role === "edit",
+      parts: (d.items || []).length, seen: d.last_seen ? window.BidPlanTracker.when(d.last_seen) : "",
+      notify: Boolean(d.notify_owner), link: String(d.link || ""),
+    })),
+  };
+}
+function bptTopHtml(m) {
+  return `<div class="bpt-top">
+        <span><strong>${m.done} of ${m.total}</strong> done</span>
+        <span class="bpt-bar" aria-hidden="true"><i style="width:${m.pct}%"></i></span>
+        ${m.can ? `<button type="button" class="bpt-btn bpt-btn--primary" id="btnBptDelegate">👤 Delegate…</button>` : `<span class="bpt-hint">Ticks and notes are kept once the plan belongs to a tender.</span>`}
       </div>
-      ${dels.length ? `<div class="bpt-dels" aria-label="Delegates">${dels.map(d => `
+      ${m.delegates.length ? `<div class="bpt-dels" aria-label="Delegates">${m.delegates.map(d => `
         <div class="bpt-del" data-token="${esc(d.token)}">
           <span><strong>${esc(d.name || d.email)}</strong>${d.name ? ` <span class="bpt-hint">${esc(d.email)}</span>` : ""}
-            · ${d.role === "edit" ? "can edit" : "can tick and add notes"} · ${(d.items || []).length} part${(d.items || []).length === 1 ? "" : "s"}
-            · <span class="bpt-hint">${d.last_seen ? "opened " + esc(window.BidPlanTracker.when(d.last_seen)) : "not opened yet"}</span></span>
+            · ${d.edit ? "can edit" : "can tick and add notes"} · ${d.parts} part${d.parts === 1 ? "" : "s"}
+            · <span class="bpt-hint">${d.seen ? "opened " + esc(d.seen) : "not opened yet"}</span></span>
           <span class="bpt-sec__tools">
-            <label class="bpt-hint" title="Email me when they tick an item or add a note"><input type="checkbox" data-bpt-notify ${d.notify_owner ? "checked" : ""} /> Email me updates</label>
+            <label class="bpt-hint" title="Email me when they tick an item or add a note"><input type="checkbox" data-bpt-notify ${d.notify ? "checked" : ""} /> Email me updates</label>
             <button type="button" class="bpt-btn" data-bpt-copy="${esc(d.link)}">Copy link</button>
             <button type="button" class="bpt-btn" data-bpt-remind="1">Email reminder</button>
             <button type="button" class="bpt-btn" data-bpt-remove="1">Remove</button>
           </span>
         </div>`).join("")}</div>` : ""}`;
-    $("btnBptDelegate")?.addEventListener("click", () => openBptDelegate(null));
-    top.querySelectorAll(".bpt-del").forEach(row => {
-      const token = row.dataset.token;
-      row.querySelector("[data-bpt-notify]")?.addEventListener("change", e => {
-        _bptCall("PATCH", `/api/bid-plan/tracker/delegates/${encodeURIComponent(token)}`, { notify_owner: e.target.checked })
-          .then(() => { const d = dels.find(x => x.token === token); if (d) d.notify_owner = e.target.checked; })
-          .catch(err => showToast(err.message, "error"));
-      });
-      row.querySelector("[data-bpt-copy]")?.addEventListener("click", e => {
-        const link = e.target.getAttribute("data-bpt-copy");
-        (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject()).then(() => showToast("Link copied"))
-          .catch(() => window.prompt("Copy the link:", link));
-      });
-      row.querySelector("[data-bpt-remind]")?.addEventListener("click", async () => {
-        try {
-          const d = await _bptCall("POST", `/api/bid-plan/tracker/delegates/${encodeURIComponent(token)}/remind`);
-          showToast(d.emailed ? "Reminder emailed" : "The email could not be sent. Copy the link and send it yourself.", d.emailed ? "success" : "error");
-        } catch (err) { showToast(err.message, "error"); }
-      });
-      row.querySelector("[data-bpt-remove]")?.addEventListener("click", async () => {
-        const d = dels.find(x => x.token === token) || {};
-        const ok = window.showConfirm ? await window.showConfirm(`${d.name || d.email}'s link will stop working. Their ticks and notes stay on the plan.`, "Remove this delegate?", { okText: "Remove", cancelText: "Keep" }) : confirm("Remove this delegate?");
-        if (!ok) return;
-        try {
-          await _bptCall("DELETE", `/api/bid-plan/tracker/delegates/${encodeURIComponent(token)}`);
-          _bpt.delegates = dels.filter(x => x.token !== token);
-          drawBidPlanTracker();
-        } catch (err) { showToast(err.message, "error"); }
-      });
-    });
+}
+// The bar's buttons: one listener each for the bar, whichever way it was drawn
+function bindBptTop(top) {
+  if (top._bptWired) return;
+  top._bptWired = true;
+  top.addEventListener("change", (e) => {
+    const box = e.target.closest && e.target.closest("[data-bpt-notify]");
+    const row = box && box.closest(".bpt-del");
+    if (!row || !_bpt) return;
+    const token = row.dataset.token;
+    _bptCall("PATCH", `/api/bid-plan/tracker/delegates/${encodeURIComponent(token)}`, { notify_owner: box.checked })
+      .then(() => { const d = (_bpt.delegates || []).find(x => x.token === token); if (d) d.notify_owner = box.checked; })
+      .catch(err => showToast(err.message, "error"));
+  });
+  top.addEventListener("click", async (e) => {
+    const b = e.target.closest && e.target.closest("button");
+    if (!b || !top.contains(b) || !_bpt) return;
+    if (b.id === "btnBptDelegate") { openBptDelegate(null); return; }
+    const row = b.closest(".bpt-del");
+    if (!row) return;
+    const token = row.dataset.token;
+    if (b.hasAttribute("data-bpt-copy")) {
+      const link = b.getAttribute("data-bpt-copy");
+      (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject()).then(() => showToast("Link copied"))
+        .catch(() => window.prompt("Copy the link:", link));
+    } else if (b.hasAttribute("data-bpt-remind")) {
+      try {
+        const d = await _bptCall("POST", `/api/bid-plan/tracker/delegates/${encodeURIComponent(token)}/remind`);
+        showToast(d.emailed ? "Reminder emailed" : "The email could not be sent. Copy the link and send it yourself.", d.emailed ? "success" : "error");
+      } catch (err) { showToast(err.message, "error"); }
+    } else if (b.hasAttribute("data-bpt-remove")) {
+      const d = (_bpt.delegates || []).find(x => x.token === token) || {};
+      const ok = window.showConfirm ? await window.showConfirm(`${d.name || d.email}'s link will stop working. Their ticks and notes stay on the plan.`, "Remove this delegate?", { okText: "Remove", cancelText: "Keep" }) : confirm("Remove this delegate?");
+      if (!ok) return;
+      try {
+        await _bptCall("DELETE", `/api/bid-plan/tracker/delegates/${encodeURIComponent(token)}`);
+        _bpt.delegates = (_bpt.delegates || []).filter(x => x.token !== token);
+        drawBidPlanTracker();
+      } catch (err) { showToast(err.message, "error"); }
+    }
+  });
+}
+// The list of sections and items (BidPlanTracker.listModel); React draws it in the built app, BidPlanTracker.render
+// otherwise. Either way BidPlanTracker.wire handles its ticks and buttons and calls back here to draw again.
+function drawBptList(host, opts) {
+  const T = window.BidPlanTracker;
+  host._bptOpts = opts;
+  host._bptRedraw = () => drawBptList(host, host._bptOpts);
+  if (typeof window.TFDraw === "function" && T.listModel && T.wire) {
+    host._bptSecs = T.sections(opts.plan, opts.state || {});
+    if (window.TFDraw("bidPlanItems", host, T.listModel(opts, { editing: host._bptEditing || null, note: host._bptNote || null }))) {
+      T.wire(host);
+      return;
+    }
+  }
+  T.render(host, opts);
+}
+function drawBidPlanTracker() {
+  const T = window.BidPlanTracker;
+  const host = $("bidPlanTrack"), top = $("bidPlanTrackTop");
+  if (!T || !host || !_bpt) return;
+  const can = Boolean(_bpt.key);
+  if (top) {
+    const m = bptTopModel();
+    if (!(typeof window.TFDraw === "function" && window.TFDraw("bidPlanTop", top, m))) top.innerHTML = bptTopHtml(m);
+    bindBptTop(top);
   }
   const _docsNote = bptCompanyDocsNote();
-  T.render(host, {
-    plan: _bpt.plan, state: _bpt.state, delegates: dels, canEdit: can, canTick: can, owner: can,
-    extra: (item, sec) => (sec === "steps" && _docsNote !== null && T.GATHER_STEP && T.GATHER_STEP.test(String(item.text || "")) ? _docsNote : ""),
+  drawBptList(host, {
+    plan: _bpt.plan, state: _bpt.state, delegates: _bpt.delegates || [], canEdit: can, canTick: can, owner: can,
+    extra: (item, sec) => (sec === "steps" && _docsNote !== null && T.GATHER_STEP && T.GATHER_STEP.test(String(item.text || "")) ? _docsNote : null),
     onItem: async (id, patch) => {
       try {
         const d = await _bptCall("POST", "/api/bid-plan/tracker/item", Object.assign({ tender_key: _bpt.key, id }, patch));
@@ -773,22 +873,25 @@ async function _bptTeamMembers() {
   } catch (e) { _bptTeam = []; }
   return _bptTeam;
 }
-// what: {items: [ids], title} from an item's or section's Delegate button, or null (the top button: pick sections)
-async function openBptDelegate(what) {
-  const T = window.BidPlanTracker;
-  if (!T || !_bpt || !_bpt.key) return;
-  const members = await _bptTeamMembers();
-  const secs = T.sections(_bpt.plan, _bpt.state);
+// The Delegate window as data: one item or section (what), or a pick of sections (the top button)
+function bptDelegateModel(what, members, secs) {
   const pickSections = !what;
-  const box = document.createElement("div");
-  box.className = "bpt-dlg";
-  box.innerHTML = `<div class="bpt-dlg__box" role="dialog" aria-modal="true" aria-labelledby="bptDlgTitle">
-      <h3 id="bptDlgTitle">Delegate ${pickSections ? "part of the bid plan" : "this " + (what.items[0].startsWith("section:") ? "section" : "item")}</h3>
-      ${pickSections ? `<div class="bpt-hint">Pick the sections they should work on.</div>
-        ${secs.map(s => `<label class="bpt-opt"><input type="checkbox" data-sec="${esc(s.key)}" /> ${esc(s.title)} <span class="bpt-hint">(${s.items.length})</span></label>`).join("")}`
-        : `<div style="padding:6px 8px;background:var(--surface-2,#f8fafc);border-radius:8px;">${esc(what.title || _bptLabel(what.items[0]))}</div>`}
-      ${members.length ? `<label>Team member
-        <select id="bptWho"><option value="">Someone else (enter their email)</option>${members.map(m => `<option value="${esc(m.username)}">${esc(m.username)}</option>`).join("")}</select></label>` : ""}
+  return {
+    pickSections,
+    kind: pickSections ? "" : (what.items[0].startsWith("section:") ? "section" : "item"),
+    label: pickSections ? "" : String(what.title || _bptLabel(what.items[0]) || ""),
+    sections: pickSections ? secs.map(s => ({ key: String(s.key), title: String(s.title), count: s.items.length })) : [],
+    members: (members || []).map(x => String(x.username)),
+  };
+}
+function bptDelegateHtml(m) {
+  return `<div class="bpt-dlg__box" role="dialog" aria-modal="true" aria-labelledby="bptDlgTitle">
+      <h3 id="bptDlgTitle">Delegate ${m.pickSections ? "part of the bid plan" : "this " + m.kind}</h3>
+      ${m.pickSections ? `<div class="bpt-hint">Pick the sections they should work on.</div>
+        ${m.sections.map(s => `<label class="bpt-opt"><input type="checkbox" data-sec="${esc(s.key)}" /> ${esc(s.title)} <span class="bpt-hint">(${s.count})</span></label>`).join("")}`
+        : `<div style="padding:6px 8px;background:var(--surface-2,#f8fafc);border-radius:8px;">${esc(m.label)}</div>`}
+      ${m.members.length ? `<label>Team member
+        <select id="bptWho"><option value="">Someone else (enter their email)</option>${m.members.map(u => `<option value="${esc(u)}">${esc(u)}</option>`).join("")}</select></label>` : ""}
       <label>Email<input type="email" id="bptEmail" placeholder="name@company.co.uk" autocomplete="off" /></label>
       <label>Name <span class="bpt-hint">(optional)</span><input type="text" id="bptName" maxlength="80" autocomplete="off" /></label>
       <label>What they can do</label>
@@ -803,6 +906,18 @@ async function openBptDelegate(what) {
         <button type="button" class="bpt-btn" data-x="1">Cancel</button>
         <button type="button" class="bpt-btn bpt-btn--primary" id="bptDlgGo">Delegate</button>
       </div></div>`;
+}
+// what: {items: [ids], title} from an item's or section's Delegate button, or null (the top button: pick sections)
+async function openBptDelegate(what) {
+  const T = window.BidPlanTracker;
+  if (!T || !_bpt || !_bpt.key) return;
+  const members = await _bptTeamMembers();
+  const secs = T.sections(_bpt.plan, _bpt.state);
+  const pickSections = !what;
+  const m = bptDelegateModel(what, members, secs);
+  const box = document.createElement("div");
+  box.className = "bpt-dlg";
+  if (!(typeof window.TFDraw === "function" && window.TFDraw("bptDelegate", box, m))) box.innerHTML = bptDelegateHtml(m);
   document.body.appendChild(box);
   const close = () => { box.remove(); document.removeEventListener("keydown", onKey); };
   const onKey = (e) => { if (e.key === "Escape") close(); };
@@ -1242,7 +1357,6 @@ function syncBrandStep() {
 
 async function runBidPlan(ev, rebuild = false) {
   if (_bidPlanBusy) return;
-  const body = $("bidModalBody");
   const btn = $("btnBidPlan");
   // A plan built before (with its ticks, notes and delegates) opens at once; "Rebuild from documents" reads them again.
   if (!rebuild && _bidRow && window.BidPlanTracker) {
@@ -1251,7 +1365,7 @@ async function runBidPlan(ev, rebuild = false) {
       const d = await r.json().catch(() => ({}));
       if (r.ok && d.ok && d.plan) {
         _lastBidPlanQuestions = Array.isArray(d.plan.questions) ? d.plan.questions : [];
-        if (body) body.innerHTML = renderBidPlan(Object.assign({}, d.plan, { _saved: true }));
+        showBidPlan(bidPlanModel(d.plan, true), d.plan);
         initBidPlanTracker(d.plan, d, false);
         revealBidResults();
         return;
@@ -1267,7 +1381,7 @@ async function runBidPlan(ev, rebuild = false) {
   _bidPlanBusy = true;
   const label = btn ? btn.textContent : "";
   if (btn) { btn.disabled = true; btn.textContent = "⏳ Reading the tender…"; }
-  if (body) body.innerHTML = `<div style="padding:24px;text-align:center;color:var(--muted,#64748b);">Reading the tender documents to build your plan. This takes up to a minute.</div>`;
+  showBidPlan({ kind: "loading" });
   revealBidResults();
   try {
     const res = await fetch("/api/bid-plan", {
@@ -1278,26 +1392,12 @@ async function runBidPlan(ev, rebuild = false) {
     if (!res.ok || !data.ok) throw new Error(data.error || "The plan could not be built.");
     _lastBidPlanQuestions = Array.isArray(data.plan?.questions) ? data.plan.questions : [];
     _lastStyleData = null;   // the Answer plan tab reads the new questions next time (release 12)
-    if (body) body.innerHTML = renderBidPlan(Object.assign({}, data.plan, { _saved: Boolean(_bidRow) }));
+    showBidPlan(bidPlanModel(data.plan, Boolean(_bidRow)), data.plan);
     try { initBidPlanTracker(data.plan, null, true); } catch (e) { console.warn("bid plan tracker:", e); }
     revealBidResults();
   } catch (e) {
     const needsDocs = /not enough tender text/i.test(e.message || "");
-    if (body) body.innerHTML = needsDocs
-      ? `<div style="padding:18px 20px;border:1px solid #f1d9a8;background:#fdf6e6;border-radius:12px;">
-           <div style="font-weight:700;margin-bottom:4px;">Add the tender documents to build the plan</div>
-           <div style="color:#5b6785;margin-bottom:12px;">The portal notice for this tender is too short to plan from, and no documents could be fetched automatically. Upload the ITT or instructions (PDF, Word, Excel, TXT), or paste the text, then click Bid plan again.</div>
-           <button type="button" id="btnPlanAddDocs" class="btn btn--small" style="background:#c58a1b;color:#1b1303;border:0;font-weight:700;">Add tender documents</button>
-         </div>`
-      : `<div style="padding:16px;color:#991b1b;">${esc(e.message || "The plan could not be built.")} You can still generate the bid.</div>`;
-    $("btnPlanAddDocs")?.addEventListener("click", () => {
-      const card = $("bidStepCard4");
-      if (card) {
-        if (card.classList.contains("is-collapsed") && typeof window.toggleBidStep === "function") window.toggleBidStep(4);
-        card.scrollIntoView({ behavior: "smooth", block: "center" });
-        setTimeout(() => $("bidTenderText")?.focus(), 350);
-      }
-    });
+    showBidPlan(needsDocs ? { kind: "needsDocs" } : { kind: "error", message: String(e.message || "The plan could not be built.") });
     revealBidResults();
   } finally {
     _bidPlanBusy = false;
