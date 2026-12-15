@@ -21,6 +21,7 @@ import { FundingAi } from "./FundingAi";
 import { CampaignsPane, ConnChips, GrowthToast, PerformancePane, SignalsPane } from "./Growth";
 import { BuilderPane } from "./GrowthBuilder";
 import { CallsPane, InboxPane, ServicesCpv, ServicesList, SocialPane } from "./GrowthChannels";
+import { EoHistory, EoParts, EoStatus } from "./EmailOutreach";
 import { insideForeign } from "./foreign";
 import { GrantsBoard } from "./GrantsBoard";
 import { HistoryEmpty, HistoryList, HistoryState, RecentViews } from "./History";
@@ -154,6 +155,11 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   // the policy templates, certificate guides and starter packs window (PolicyLib.tsx): each new view (a list, a form, a
   // guide) is drawn afresh; within one, busy, an error or a note redraws only what changed, and typed boxes keep their text
   policyLib: (p) => <PolicyLib key={p.nonce} m={p} />,
+  // My Profile › Email (Outreach): the status line, the result box and the history (EmailOutreach.tsx); nothing in them
+  // takes typing, so React changes only what changed
+  eoStatus: (p) => <EoStatus m={p} />,
+  eoParts: (p) => <EoParts parts={p.parts} />,
+  eoHistory: (p) => <EoHistory m={p} />,
   fundingList: (p) => <FundingList {...p} />,
   fundingDetail: (p) => <FundingDetail {...p} />,
   fundingPager: (p) => <FundingPager key={++fresh} {...p} />,
