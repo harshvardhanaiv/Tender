@@ -176,7 +176,7 @@
       await views[name].fn({ parts, params, main, isCurrent: () => token === routeToken });
     } catch (err) {
       if (err && err.name === "AbortError") return;
-      if (token === routeToken) main.innerHTML = errorHtml(err);
+      if (token === routeToken) draw("bwError", main, errorModel(err), errorViewHtml);
     }
     if (token === routeToken && name !== lastViewName) {
       lastViewName = name;
@@ -186,10 +186,16 @@
     }
   }
 
-  function errorHtml(err) {
-    return `<div class="bw-page"><div class="bw-card"><div class="bw-empty"><strong>That did not load</strong>${esc(err && err.message ? err.message : "Unexpected error")}
-      <div class="bw-actions" style="justify-content:center"><button class="bw-btn" data-action="retry">Try again</button></div></div></div></div>`;
+  /** The card that takes the page when it cannot be shown: a load that failed (with Try again), or the workspace switched off */
+  function errorModel(err) {
+    return { title: "That did not load", message: String(err && err.message ? err.message : "Unexpected error"), retry: true };
   }
+  const OFF_MODEL = { title: "The buyer workspace is not available", message: "It has been switched off for this site.", retry: false };
+  function errorViewHtml(m) {
+    return `<div class="bw-page"><div class="bw-card"><div class="bw-empty"><strong>${esc(m.title)}</strong>${esc(m.message)}${m.retry ? `
+      <div class="bw-actions" style="justify-content:center"><button class="bw-btn" data-action="retry">Try again</button></div>` : ""}</div></div></div>`;
+  }
+  function errorHtml(err) { return errorViewHtml(errorModel(err)); }
   const skeleton = (rows = 4) => `<div aria-hidden="true">${Array.from({ length: rows }, () => '<span class="bw-skel bw-skel--tall"></span>').join("")}</div>`;
 
   // ── masthead, theme ─────────────────────────────────────────────────────────────────────────
@@ -802,9 +808,23 @@
     if (box && radar.data && radar.resultsModel) { draw("bwRadarResults", box, radar.resultsModel, radarResultsViewHtml); paintPanelOnly(); }
     else if (box && radar.spec) box.innerHTML = `<div class="bw-card">${skeleton(5)}</div>`;
   }
+  // The same for the other pages and an open drawer. The pages with a search box are drawn again by their own render
+  // function, which also gives the new box its listeners; the dashboard from the model it last drew.
+  function repaintPage() {
+    const main = document.getElementById("bwMain");
+    const drawer = document.getElementById("bwDrawer");
+    if (drawer && !drawer.classList.contains("hidden") && lastDrawer && !byReact(document.getElementById("bwDrawerBody"))) drawBody(lastDrawer);
+    if (!main || byReact(main)) return;
+    const page = parseHash().parts[0] || "dashboard";
+    const ctx = { main, params: parseHash().params, isCurrent: () => true };
+    if (page === "radar") repaintRadar();
+    else if (page === "watchlist") renderWatchlist(ctx);
+    else if (page === "settings") renderSettings(ctx);
+    else if (page === "dashboard" && lastDashboard && main.querySelector(".bw-head h1")?.textContent === "Dashboard") draw("bwDashboard", main, lastDashboard, dashboardViewHtml);
+  }
   if (typeof root.addEventListener === "function") {
-    root.addEventListener("tf:react-screens", repaintRadar);
-    root.addEventListener("tf:react-ready", () => { if (root.TFReact && parseHash().parts[0] === "radar") root.TFReact.draw("", document.createElement("div"), null); });
+    root.addEventListener("tf:react-screens", repaintPage);
+    root.addEventListener("tf:react-ready", () => { if (root.TFReact) root.TFReact.draw("", document.createElement("div"), null); });
   }
 
   async function refreshPeers() {
@@ -862,154 +882,255 @@
   }
 
   // ── Market Radar: Insights and similar-suppliers drawer ─────────────────────────────────────
+  // Phase 3 step 11: the drawer's body is a model (drawerModel kinds: loading, error, insights, profile, similar) drawn by
+  // React (frontend/src/screens/BuyerPages.tsx) or by drawerViewHtml(); the old *Html names are wrappers.
   const AUTHORITY_ROUTE = { 1: "Competitive", 0: "Direct award" };
 
   function statTile(label, value, sub) {
     return `<div class="bw-stat"><div class="bw-stat__label">${esc(label)}</div><div class="bw-stat__value bw-stat__value--sm">${value}</div>${sub ? `<div class="bw-stat__hint">${esc(sub)}</div>` : ""}</div>`;
   }
   function drawerSection(title, inner) { return `<section class="bw-drawer__section"><h3>${esc(title)}</h3>${inner}</section>`; }
+  const named = (name, sub) => ({ name, sub });
 
   // The factual half of the Insights drawer: Buyer Intelligence profile + the buyer's awards in this category.
-  function insightFactsHtml(d) {
+  function insightFactsModel(d) {
     const p = d.profile, st = p && p.stats, c = d.in_category;
+    return {
+      stats: st ? [
+        { label: "Authority type", value: String(d.type_label || p.buyer_type || "–"), sub: "" },
+        { label: "Contracts on record", value: fmtInt(st.total_contracts), sub: st.earliest_award ? `${fmtDate(st.earliest_award)} to ${fmtDate(st.latest_award)}` : "" },
+        { label: "Published spend", value: st.total_spend ? fmtMoney(st.total_spend) : null, sub: "excludes framework ceilings" },
+        { label: "Suppliers used", value: fmtInt(st.unique_suppliers), sub: (st.competitive_awards || st.direct_awards) ? `${fmtInt(st.competitive_awards)} competitive · ${fmtInt(st.direct_awards)} direct` : "" },
+      ] : null,
+      category: `In ${d.category.label}`,
+      summary: `${plural(c.awards, "award")}${c.frameworks ? ` (${plural(c.frameworks, "framework appointment")})` : ""} from ${plural(c.suppliers, "supplier")}${c.total_value ? `, ${fmtMoney(c.total_value)} published value` : ""}.`,
+      awards: c.recent_awards.map(awardModel),
+      more: c.awards > c.shown ? `Showing the ${c.shown} most recent; use Contracts for the full list.` : null,
+      suppliers: p && p.top_suppliers.length ? p.top_suppliers.map((s) => named(displayName(s.supplier),
+        `${plural(s.contracts, "contract")}${s.value ? ` · ${fmtMoney(s.value)}` : ""}${s.framework_appointments ? ` · ${plural(s.framework_appointments, "framework appointment")}` : ""}`)) : null,
+      sectors: p && p.sectors.length ? p.sectors.map((x) => named(String(x.label || x.cpv), plural(x.awards, "award"))) : null,
+      history: p && p.recent_awards.length ? p.recent_awards.map((a) => awardModel({ ...a, route: AUTHORITY_ROUTE[a.competitive] || null })) : null,
+    };
+  }
+  const namedListHtml = (rows) => `<ul class="bw-detail-list">${rows.map((s) => `<li>${esc(s.name)}<span class="bw-sub">${esc(s.sub)}</span></li>`).join("")}</ul>`;
+  function insightFactsViewHtml(m) {
     const parts = [];
-    if (st) {
-      const route = (st.competitive_awards || st.direct_awards) ? `${fmtInt(st.competitive_awards)} competitive · ${fmtInt(st.direct_awards)} direct` : "";
+    if (m.stats) {
+      const t = m.stats.map((s) => statTile(s.label, s.value == null ? '<span class="bw-faint">Not published</span>' : esc(s.value), s.sub));
       parts.push(`<div class="bw-drawer__stats">
-        ${statTile("Authority type", esc(d.type_label || p.buyer_type || "–"))}
-        ${statTile("Contracts on record", fmtInt(st.total_contracts), st.earliest_award ? `${fmtDate(st.earliest_award)} to ${fmtDate(st.latest_award)}` : "")}
-        ${statTile("Published spend", st.total_spend ? fmtMoney(st.total_spend) : '<span class="bw-faint">Not published</span>', "excludes framework ceilings")}
-        ${statTile("Suppliers used", fmtInt(st.unique_suppliers), route)}</div>`);
+        ${t[0]}
+        ${t[1]}
+        ${t[2]}
+        ${t[3]}</div>`);
     } else {
       parts.push('<div class="bw-note bw-note--info">The full buyer profile could not be loaded, so only this category’s figures are shown.</div>');
     }
-    parts.push(drawerSection(`In ${d.category.label}`, `<p class="bw-hint" style="margin:0 0 6px">${plural(c.awards, "award")}${c.frameworks ? ` (${plural(c.frameworks, "framework appointment")})` : ""} from ${plural(c.suppliers, "supplier")}${c.total_value ? `, ${fmtMoney(c.total_value)} published value` : ""}.</p>
-      <ul class="bw-detail-list">${c.recent_awards.map(awardLine).join("")}</ul>${c.awards > c.shown ? `<p class="bw-hint">Showing the ${c.shown} most recent; use Contracts for the full list.</p>` : ""}`));
-    if (p) {
-      if (p.top_suppliers.length) parts.push(drawerSection("Main suppliers", `<ul class="bw-detail-list">${p.top_suppliers.map((s) => `<li>${esc(displayName(s.supplier))}<span class="bw-sub">${plural(s.contracts, "contract")}${s.value ? ` · ${fmtMoney(s.value)}` : ""}${s.framework_appointments ? ` · ${plural(s.framework_appointments, "framework appointment")}` : ""}</span></li>`).join("")}</ul>`));
-      if (p.sectors.length) parts.push(drawerSection("Frequent sectors", `<ul class="bw-detail-list">${p.sectors.map((x) => `<li>${esc(x.label || x.cpv)}<span class="bw-sub">${plural(x.awards, "award")}</span></li>`).join("")}</ul>`));
-      if (p.recent_awards.length) parts.push(drawerSection("Recent award history (all categories)", `<ul class="bw-detail-list">${p.recent_awards.map((a) => awardLine({ ...a, route: AUTHORITY_ROUTE[a.competitive] || null })).join("")}</ul>`));
-    }
+    parts.push(drawerSection(m.category, `<p class="bw-hint" style="margin:0 0 6px">${esc(m.summary)}</p>
+      <ul class="bw-detail-list">${m.awards.map(awardViewHtml).join("")}</ul>${m.more ? `<p class="bw-hint">${m.more}</p>` : ""}`));
+    if (m.suppliers) parts.push(drawerSection("Main suppliers", namedListHtml(m.suppliers)));
+    if (m.sectors) parts.push(drawerSection("Frequent sectors", namedListHtml(m.sectors)));
+    if (m.history) parts.push(drawerSection("Recent award history (all categories)", `<ul class="bw-detail-list">${m.history.map(awardViewHtml).join("")}</ul>`));
     return parts.join("");
   }
+  function insightFactsHtml(d) { return insightFactsViewHtml(insightFactsModel(d)); }
 
   // The AI half. `r` is the /peers/insight reply; null while it is still being written.
-  function insightNarrativeHtml(r) {
+  function insightNarrativeModel(r) {
+    if (!r) return { kind: "wait" };
+    if (r.available) return { kind: "text", narrative: String(r.narrative ?? ""), provider: String(r.provider || "AI"), basis: (r.based_on || []).map(String) };
+    if (r.reason === "thin") return { kind: "thin", message: String(r.message ?? "") };
+    return { kind: "none", message: String(r.message || "Insight unavailable right now.") };
+  }
+  function insightNarrativeViewHtml(m) {
     const head = "AI insight";
-    if (!r) return drawerSection(head, `<div class="bw-insight bw-insight--wait" role="status">Writing a summary from the figures in this panel…</div>`);
-    if (r.available) {
-      const basis = (r.based_on || []).map((f) => `<li>${esc(f)}</li>`).join("");
-      return drawerSection(head, `<div class="bw-insight"><p>${esc(r.narrative)}</p>
-        <p class="bw-hint" style="margin:8px 0 0">Written by ${esc(r.provider || "AI")} from published award notices only. Check the figures against the contracts listed here.</p>
+    if (m.kind === "wait") return drawerSection(head, `<div class="bw-insight bw-insight--wait" role="status">Writing a summary from the figures in this panel…</div>`);
+    if (m.kind === "text") {
+      const basis = m.basis.map((f) => `<li>${esc(f)}</li>`).join("");
+      return drawerSection(head, `<div class="bw-insight"><p>${esc(m.narrative)}</p>
+        <p class="bw-hint" style="margin:8px 0 0">Written by ${esc(m.provider)} from published award notices only. Check the figures against the contracts listed here.</p>
         ${basis ? `<details class="bw-insight__basis"><summary>Facts it was given</summary><ul>${basis}</ul></details>` : ""}</div>`);
     }
-    if (r.reason === "thin") return drawerSection(head, `<div class="bw-note bw-note--info" style="margin:0">${esc(r.message)}</div>`);
-    return drawerSection(head, `<p class="bw-hint" style="margin:0">${esc(r.message || "Insight unavailable right now.")} The figures above are unaffected.</p>`);
+    if (m.kind === "thin") return drawerSection(head, `<div class="bw-note bw-note--info" style="margin:0">${esc(m.message)}</div>`);
+    return drawerSection(head, `<p class="bw-hint" style="margin:0">${esc(m.message)} The figures above are unaffected.</p>`);
   }
+  function insightNarrativeHtml(r) { return insightNarrativeViewHtml(insightNarrativeModel(r)); }
 
-  const profileBtn = (r) => r.supplier_id ? `<button class="bw-link bw-link-btn" type="button" data-action="company-profile" data-supplier-id="${esc(r.supplier_id)}" data-name="${esc(r.supplier)}">Company profile</button>` : "";
+  const profileModel = (r) => (r.supplier_id ? { id: String(r.supplier_id), name: String(r.supplier ?? "") } : null);
+  const profileBtnHtml = (p) => p ? `<button class="bw-link bw-link-btn" type="button" data-action="company-profile" data-supplier-id="${esc(p.id)}" data-name="${esc(p.name)}">Company profile</button>` : "";
 
   const SOURCE_NOTE = { not_connected: "Not connected: no API key is configured.", not_found: "No confident match found.", no_reviews: "Listed, but no reviews yet.", error: "Unavailable right now." };
-  function ratingCardHtml(label, r) {
-    const head = `<div class="bw-stat__label">${esc(label)}</div>`;
+  function ratingCardModel(label, r) {
     if (!r || r.status !== "ok") {
-      const why = r && r.status === "error" && typeof r.detail === "string" && r.detail ? `<div class="bw-stat__hint">${esc(r.detail)}</div>` : "";
-      return `<div class="bw-stat">${head}<div class="bw-stat__value bw-stat__value--sm bw-faint">–</div><div class="bw-stat__hint">${esc(SOURCE_NOTE[r && r.status] || SOURCE_NOTE.error)}</div>${why}</div>`;
+      return { label, ok: false, note: SOURCE_NOTE[r && r.status] || SOURCE_NOTE.error,
+        why: r && r.status === "error" && typeof r.detail === "string" && r.detail ? r.detail : null };
     }
-    const link = safeUrl(r.url) ? ` <a class="bw-link" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">View</a>` : "";
-    return `<div class="bw-stat">${head}<div class="bw-stat__value">${esc(Number(r.rating).toFixed(1))} <small>/ 5</small></div><div class="bw-stat__hint">${fmtInt(r.count || 0)} reviews${link}</div></div>`;
+    return { label, ok: true, rating: Number(r.rating).toFixed(1), count: `${fmtInt(r.count || 0)} reviews`, link: safeUrl(r.url) };
   }
-  function companyProfileHtml(d) {
+  function ratingCardViewHtml(m) {
+    const head = `<div class="bw-stat__label">${esc(m.label)}</div>`;
+    if (!m.ok) {
+      const why = m.why ? `<div class="bw-stat__hint">${esc(m.why)}</div>` : "";
+      return `<div class="bw-stat">${head}<div class="bw-stat__value bw-stat__value--sm bw-faint">–</div><div class="bw-stat__hint">${esc(m.note)}</div>${why}</div>`;
+    }
+    const link = m.link ? ` <a class="bw-link" href="${esc(m.link)}" target="_blank" rel="noopener noreferrer">View</a>` : "";
+    return `<div class="bw-stat">${head}<div class="bw-stat__value">${esc(m.rating)} <small>/ 5</small></div><div class="bw-stat__hint">${m.count}${link}</div></div>`;
+  }
+  const dashes = (s) => String(s).replace(/-/g, " ");
+  function companyProfileModel(d) {
     const ch = d.companies_house || {};
-    let chHtml;
+    const number = { text: String(ch.company_number ?? ""), link: safeUrl(ch.url) };
+    let house;
     if (ch.status === "uncertain") {
-      const link = safeUrl(ch.url) ? `<a class="bw-link" href="${esc(ch.url)}" target="_blank" rel="noopener noreferrer">${esc(ch.company_number)}</a>` : esc(ch.company_number);
-      chHtml = `<div class="bw-empty"><strong>Companies House: match uncertain</strong>No registration number is held for ${esc(d.supplier.name)}, and the closest registered name, ${esc(ch.name || "")} (${link}${ch.company_status ? `, ${esc(String(ch.company_status).replace(/-/g, " "))}` : ""}), is not the same name. It may be a different company, so its details are not shown.</div>`;
+      house = { kind: "uncertain", supplier: String(d.supplier.name ?? ""), name: String(ch.name || ""), number, status: ch.company_status ? dashes(ch.company_status) : null };
     } else if (ch.status !== "ok") {
-      chHtml =`<div class="bw-empty"><strong>Companies House</strong>${esc(SOURCE_NOTE[ch.status] || SOURCE_NOTE.error)}</div>`;
+      house = { kind: "none", note: SOURCE_NOTE[ch.status] || SOURCE_NOTE.error };
     } else {
-      const link = safeUrl(ch.url) ? `<a class="bw-link" href="${esc(ch.url)}" target="_blank" rel="noopener noreferrer">${esc(ch.company_number)}</a>` : esc(ch.company_number);
-      const facts = [["Company", `${esc(ch.name || d.supplier.name)} (${link})`], ["Status", esc(ch.company_status || "–")], ["Incorporated", ch.incorporated ? fmtDate(ch.incorporated) : "–"],
-        ["Last accounts made up to", ch.last_accounts ? fmtDate(ch.last_accounts) : "None filed"], ["Next accounts due", ch.accounts_next_due ? fmtDate(ch.accounts_next_due) : "–"],
-        ["Last confirmation statement", ch.last_confirmation_statement ? fmtDate(ch.last_confirmation_statement) : "–"]]
-        .map(([k, v]) => `<tr><th scope="row">${k}</th><td>${v}</td></tr>`).join("");
-      const match = ch.matched_by === "name" ? `<p class="bw-hint">Matched to Companies House by name (high confidence), as no registration number is held.</p>` : "";
-      const filings = ch.filings_error ? `<p class="bw-hint">Filing history unavailable right now.</p>` : ch.filings.length
-        ? `<ul class="bw-plainlist">${ch.filings.map((f) => `<li><span class="bw-name">${esc(String(f.description || "Filing").replace(/-/g, " "))}</span><span class="bw-sub">${f.date ? fmtDate(f.date) : ""}${f.category ? ` · ${esc(String(f.category).replace(/-/g, " "))}` : ""}</span></li>`).join("")}</ul>`
-        : `<p class="bw-hint">No filings returned.</p>`;
       const active = (ch.owners || []).filter((o) => !o.ceased), ceased = (ch.owners || []).length - active.length;
-      const owners = ch.owners_error ? `<p class="bw-hint">Owners unavailable right now.</p>` : active.length
-        ? `<ul class="bw-plainlist">${active.map((o) => `<li><span class="bw-name">${esc(o.name || "Name withheld")}</span><span class="bw-sub">${esc(o.control.join("; ") || "Significant control")}${o.since ? ` · since ${fmtDate(o.since)}` : ""}</span></li>`).join("")}</ul>${ceased ? `<p class="bw-hint">${plural(ceased, "former owner")} not shown.</p>` : ""}`
+      house = {
+        kind: "ok", name: String(ch.name || d.supplier.name || ""), number,
+        facts: [["Status", String(ch.company_status || "–")], ["Incorporated", ch.incorporated ? fmtDate(ch.incorporated) : "–"],
+          ["Last accounts made up to", ch.last_accounts ? fmtDate(ch.last_accounts) : "None filed"], ["Next accounts due", ch.accounts_next_due ? fmtDate(ch.accounts_next_due) : "–"],
+          ["Last confirmation statement", ch.last_confirmation_statement ? fmtDate(ch.last_confirmation_statement) : "–"]],
+        byName: ch.matched_by === "name",
+        filings: ch.filings_error ? null : ch.filings.map((f) => named(dashes(f.description || "Filing"), `${f.date ? fmtDate(f.date) : ""}${f.category ? ` · ${dashes(f.category)}` : ""}`)),
+        owners: ch.owners_error ? null : active.map((o) => named(String(o.name || "Name withheld"), `${o.control.join("; ") || "Significant control"}${o.since ? ` · since ${fmtDate(o.since)}` : ""}`)),
+        ceased: ceased ? `${plural(ceased, "former owner")} not shown.` : null,
+      };
+    }
+    return { google: ratingCardModel("Google rating", d.google), house };
+  }
+  const numberHtml = (n) => (n.link ? `<a class="bw-link" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.text)}</a>` : esc(n.text));
+  const plainListHtml = (rows) => `<ul class="bw-plainlist">${rows.map((r) => `<li><span class="bw-name">${esc(r.name)}</span><span class="bw-sub">${esc(r.sub)}</span></li>`).join("")}</ul>`;
+  function companyProfileViewHtml(m) {
+    const h = m.house;
+    let chHtml;
+    if (h.kind === "uncertain") {
+      chHtml = `<div class="bw-empty"><strong>Companies House: match uncertain</strong>No registration number is held for ${esc(h.supplier)}, and the closest registered name, ${esc(h.name)} (${numberHtml(h.number)}${h.status ? `, ${esc(h.status)}` : ""}), is not the same name. It may be a different company, so its details are not shown.</div>`;
+    } else if (h.kind === "none") {
+      chHtml = `<div class="bw-empty"><strong>Companies House</strong>${esc(h.note)}</div>`;
+    } else {
+      const facts = [["Company", `${esc(h.name)} (${numberHtml(h.number)})`], ...h.facts.map(([k, v]) => [k, esc(v)])]
+        .map(([k, v]) => `<tr><th scope="row">${k}</th><td>${v}</td></tr>`).join("");
+      const match = h.byName ? `<p class="bw-hint">Matched to Companies House by name (high confidence), as no registration number is held.</p>` : "";
+      const filings = h.filings == null ? `<p class="bw-hint">Filing history unavailable right now.</p>` : h.filings.length ? plainListHtml(h.filings) : `<p class="bw-hint">No filings returned.</p>`;
+      const owners = h.owners == null ? `<p class="bw-hint">Owners unavailable right now.</p>` : h.owners.length
+        ? `${plainListHtml(h.owners)}${h.ceased ? `<p class="bw-hint">${h.ceased}</p>` : ""}`
         : `<p class="bw-hint">No persons with significant control are registered.</p>`;
       chHtml = `<div class="bw-table-wrap"><table class="bw-table"><tbody>${facts}</tbody></table></div>${match}
         <h3 class="bw-drawer__sub">Latest filings</h3>${filings}<h3 class="bw-drawer__sub">Owners (persons with significant control)</h3>${owners}`;
     }
-    return `<div class="bw-grid bw-grid--1">${ratingCardHtml("Google rating", d.google)}</div>${chHtml}
+    return `<div class="bw-grid bw-grid--1">${ratingCardViewHtml(m.google)}</div>${chHtml}
       <p class="bw-hint">Sources: Companies House and Google Places. Shown as published, not verified by TenderFlow.</p>`;
   }
+  function ratingCardHtml(label, r) { return ratingCardViewHtml(ratingCardModel(label, r)); }
+  function companyProfileHtml(d) { return companyProfileViewHtml(companyProfileModel(d)); }
 
-  async function openCompanyProfile(id, name) {
-    const seq = ++drawerSeq;
-    openDrawer(`Company profile: ${displayName(name || "supplier")}`, skeleton(3));
-    try {
-      const d = await api(`/api/market-radar/company-profile?supplier_id=${encodeURIComponent(id)}`);
-      if (seq !== drawerSeq) return;
-      document.getElementById("bwDrawerBody").innerHTML = companyProfileHtml(d);
-    } catch (err) {
-      if (seq === drawerSeq) document.getElementById("bwDrawerBody").innerHTML = `<div class="bw-note bw-note--bad">${esc(err.message)}</div>`;
-    }
+  function similarSuppliersModel(d) {
+    const name = displayName(d.supplier), cat = String(d.category.label ?? "");
+    return {
+      cat,
+      basis: d.basis === "cpv"
+        ? `Ranked by awards under the same CPV classes as ${name} in ${cat}${d.cpv.length ? `: ${d.cpv.slice(0, 5).map((c) => (d.cpv_labels && d.cpv_labels[c] ? `${c} ${d.cpv_labels[c]}` : c)).join("; ")}` : ""}.`
+        : `${name}’s notices carry no CPV code, so every other supplier in ${cat} is listed, ranked by awards.`,
+      // Few matches in the chosen view: the server widened the search and says how (Re-test 8 W1)
+      widened: d.widened ? String(d.widened) : null,
+      rows: d.rows.map((r) => ({
+        name: displayName(r.supplier), cpv: r.shared_cpv.length ? `CPV ${r.shared_cpv.join(", ")}` : null, profile: profileModel(r),
+        awards: fmtInt(r.shared_awards), of: r.awards > r.shared_awards ? `of ${fmtInt(r.awards)}` : null,
+        value: r.shared_value ? fmtMoney(r.shared_value) : null, buyers: fmtInt(r.buyers),
+      })),
+      shown: d.total > d.rows.length ? `Showing ${d.rows.length} of ${fmtInt(d.total)}. ` : "",
+    };
   }
-
-  function similarSuppliersHtml(d) {
-    const basis = d.basis === "cpv"
-      ? `Ranked by awards under the same CPV classes as ${esc(displayName(d.supplier))} in ${esc(d.category.label)}${d.cpv.length ? `: ${d.cpv.slice(0, 5).map((c) => esc(d.cpv_labels && d.cpv_labels[c] ? `${c} ${d.cpv_labels[c]}` : c)).join("; ")}` : ""}.`
-      : `${esc(displayName(d.supplier))}’s notices carry no CPV code, so every other supplier in ${esc(d.category.label)} is listed, ranked by awards.`;
-    // Few matches in the chosen view: the server widened the search and says how (Re-test 8 W1)
-    const widened = d.widened ? `<div class="bw-note" role="status">Few similar suppliers matched your current filters, so this list uses ${esc(d.widened)}.</div>` : "";
-    if (!d.rows.length) return `<p class="bw-hint">${basis}</p><div class="bw-empty"><strong>No similar suppliers found</strong>Even with all public bodies and wider CPV codes, no other supplier in ${esc(d.category.label)} has awards under the same kind of work.</div>`;
-    const rows = d.rows.map((r) => `<tr><td class="bw-cell-main" data-label="Supplier"><span class="bw-name">${esc(displayName(r.supplier))}</span>${r.shared_cpv.length ? `<span class="bw-sub">CPV ${esc(r.shared_cpv.join(", "))}</span>` : ""}${profileBtn(r)}</td>
-      <td class="num" data-label="Awards">${fmtInt(r.shared_awards)}${r.awards > r.shared_awards ? `<span class="bw-sub">of ${fmtInt(r.awards)}</span>` : ""}</td>
-      <td class="num" data-label="Value">${r.shared_value ? fmtMoney(r.shared_value) : '<span class="bw-faint">–</span>'}</td>
-      <td class="num" data-label="Buyers">${fmtInt(r.buyers)}</td></tr>`).join("");
-    return `${widened}<p class="bw-hint" style="margin-top:0">${basis}</p>
+  function similarSuppliersViewHtml(m) {
+    const widened = m.widened ? `<div class="bw-note" role="status">Few similar suppliers matched your current filters, so this list uses ${esc(m.widened)}.</div>` : "";
+    if (!m.rows.length) return `<p class="bw-hint">${esc(m.basis)}</p><div class="bw-empty"><strong>No similar suppliers found</strong>Even with all public bodies and wider CPV codes, no other supplier in ${esc(m.cat)} has awards under the same kind of work.</div>`;
+    const rows = m.rows.map((r) => `<tr><td class="bw-cell-main" data-label="Supplier"><span class="bw-name">${esc(r.name)}</span>${r.cpv ? `<span class="bw-sub">${esc(r.cpv)}</span>` : ""}${profileBtnHtml(r.profile)}</td>
+      <td class="num" data-label="Awards">${r.awards}${r.of ? `<span class="bw-sub">${r.of}</span>` : ""}</td>
+      <td class="num" data-label="Value">${r.value ? r.value : '<span class="bw-faint">–</span>'}</td>
+      <td class="num" data-label="Buyers">${r.buyers}</td></tr>`).join("");
+    return `${widened}<p class="bw-hint" style="margin-top:0">${esc(m.basis)}</p>
       <div class="bw-table-wrap"><table class="bw-table bw-table--stack"><thead><tr><th>Supplier</th><th class="num" title="Awards under the shared CPV classes">Awards</th><th class="num" title="Published value of those awards, framework ceilings excluded">Value</th><th class="num">Buyers</th></tr></thead><tbody>${rows}</tbody></table></div>
-      <p class="bw-hint">${d.total > d.rows.length ? `Showing ${d.rows.length} of ${fmtInt(d.total)}. ` : ""}Values are published notice values, not invoiced spend.</p>`;
+      <p class="bw-hint">${m.shown}Values are published notice values, not invoiced spend.</p>`;
   }
+  function similarSuppliersHtml(d) { return similarSuppliersViewHtml(similarSuppliersModel(d)); }
 
-  function similarTabsHtml(tab, inner) {
+  function similarTabsViewHtml(tab, inner) {
     const t = [["awarded", "Awarded"], ["notawarded", "Not awarded"]];
     return `<div class="bw-tabs" role="tablist" aria-label="Supplier groups">${t.map(([id, label]) => `<button type="button" role="tab" class="bw-tab" data-action="similar-tab" data-tab="${id}" aria-selected="${tab === id}">${label}</button>`).join("")}</div>
       <div role="tabpanel">${inner}</div>`;
   }
+  const similarTabsHtml = similarTabsViewHtml;
 
-  function notAwardedHtml(d) {
-    const cat = esc(d.category.label);
-    const sub = (r, extra) => { const bits = [r.region, r.sme ? "SME" : "", extra].filter(Boolean); return bits.length ? `<span class="bw-sub">${esc(bits.join(" · "))}</span>` : ""; };
-    const more = (g) => g.total > g.rows.length && d.limit < 100 ? `<p class="bw-hint">Showing ${g.rows.length} of ${fmtInt(g.total)}. <button type="button" class="bw-link bw-link-btn" style="display:inline" data-action="not-awarded-more">Show more</button></p>` : (g.total > g.rows.length ? `<p class="bw-hint">Showing ${g.rows.length} of ${fmtInt(g.total)}.</p>` : "");
+  function notAwardedModel(d) {
+    const sub = (r, extra) => { const bits = [r.region, r.sme ? "SME" : "", extra].filter(Boolean); return bits.length ? bits.join(" · ") : null; };
+    const more = (g) => g.total > g.rows.length ? { text: `Showing ${g.rows.length} of ${fmtInt(g.total)}.`, button: d.limit < 100 } : null;
     const el = d.elsewhere, rg = d.registered;
-    const groups = el.groups && el.groups.length ? ` (CPV ${el.groups.map((g) => esc(g.label ? `${g.cpv} ${g.label}` : g.cpv)).join("; ")})` : "";
-    const elHtml = !el.groups || !el.groups.length
-      ? `<p class="bw-hint">This category is defined by search words only, so there is no CPV group to look under.</p>`
-      : el.rows.length ? `<ul class="bw-plainlist">${el.rows.map((r) => `<li><span class="bw-name">${esc(displayName(r.supplier))}</span>${sub(r, `${plural(r.notices, "notice")} in related codes${r.latest ? `, latest ${fmtDate(r.latest)}` : ""}`)}${profileBtn(r)}</li>`).join("")}</ul>${more(el)}`
-      : `<p class="bw-hint">No other supplier has notices under the related CPV groups.</p>`;
-    const rgHtml = !rg.terms || !rg.terms.length
-      ? `<p class="bw-hint">No words in this category to match company names on.</p>`
-      : rg.rows.length ? `<ul class="bw-plainlist">${rg.rows.map((r) => `<li><span class="bw-name">${esc(displayName(r.supplier))}</span>${sub(r)}${profileBtn(r)}</li>`).join("")}</ul>${more(rg)}`
-      : `<p class="bw-hint">No registered supplier without awards has these words in its name.</p>`;
-    return `<p class="bw-hint" style="margin-top:0">Suppliers with no award in ${cat}. Both lists come from the supplier register and the published notices.</p>
+    const hasGroups = Boolean(el.groups && el.groups.length), hasTerms = Boolean(rg.terms && rg.terms.length);
+    return {
+      cat: String(d.category.label ?? ""),
+      groups: hasGroups ? ` (CPV ${el.groups.map((g) => (g.label ? `${g.cpv} ${g.label}` : g.cpv)).join("; ")})` : "",
+      terms: hasTerms ? rg.terms.join(", ") : "none",
+      elsewhere: !hasGroups ? { kind: "nogroups" } : el.rows.length ? { kind: "list", more: more(el), rows: el.rows.map((r) =>
+        ({ name: displayName(r.supplier), sub: sub(r, `${plural(r.notices, "notice")} in related codes${r.latest ? `, latest ${fmtDate(r.latest)}` : ""}`), profile: profileModel(r) })) } : { kind: "empty" },
+      registered: !hasTerms ? { kind: "noterms" } : rg.rows.length ? { kind: "list", more: more(rg), rows: rg.rows.map((r) =>
+        ({ name: displayName(r.supplier), sub: sub(r), profile: profileModel(r) })) } : { kind: "empty" },
+    };
+  }
+  function notAwardedViewHtml(m) {
+    const more = (g) => !g ? "" : g.button
+      ? `<p class="bw-hint">${g.text} <button type="button" class="bw-link bw-link-btn" style="display:inline" data-action="not-awarded-more">Show more</button></p>`
+      : `<p class="bw-hint">${g.text}</p>`;
+    const list = (g) => `<ul class="bw-plainlist">${g.rows.map((r) => `<li><span class="bw-name">${esc(r.name)}</span>${r.sub ? `<span class="bw-sub">${esc(r.sub)}</span>` : ""}${profileBtnHtml(r.profile)}</li>`).join("")}</ul>${more(g.more)}`;
+    const el = m.elsewhere, rg = m.registered;
+    const elHtml = el.kind === "nogroups" ? `<p class="bw-hint">This category is defined by search words only, so there is no CPV group to look under.</p>`
+      : el.kind === "list" ? list(el) : `<p class="bw-hint">No other supplier has notices under the related CPV groups.</p>`;
+    const rgHtml = rg.kind === "noterms" ? `<p class="bw-hint">No words in this category to match company names on.</p>`
+      : rg.kind === "list" ? list(rg) : `<p class="bw-hint">No registered supplier without awards has these words in its name.</p>`;
+    return `<p class="bw-hint" style="margin-top:0">Suppliers with no award in ${esc(m.cat)}. Both lists come from the supplier register and the published notices.</p>
       <h3 class="bw-drawer__sub" style="margin-top:6px">Awarded elsewhere, none in this category</h3>
-      <p class="bw-hint" style="margin-top:0">Have notices under related CPV groups${groups}, so they work nearby.</p>${elHtml}
+      <p class="bw-hint" style="margin-top:0">Have notices under related CPV groups${esc(m.groups)}, so they work nearby.</p>${elHtml}
       <h3 class="bw-drawer__sub">Registered, no awards anywhere</h3>
-      <p class="bw-hint" style="margin-top:0">Matched to this category by words in the company name only (${rg.terms && rg.terms.length ? esc(rg.terms.join(", ")) : "none"}), so a name can mislead.</p>${rgHtml}`;
+      <p class="bw-hint" style="margin-top:0">Matched to this category by words in the company name only (${esc(m.terms)}), so a name can mislead.</p>${rgHtml}`;
+  }
+  function notAwardedHtml(d) { return notAwardedViewHtml(notAwardedModel(d)); }
+
+  /** What the drawer's body shows: loading, error {message}, insights {facts, narrative}, profile {...}, or
+   *  similar {tab, inner}, where inner is awarded {...}, notawarded {...}, loading or error */
+  function drawerViewHtml(m) {
+    if (m.kind === "loading") return skeleton(3);
+    if (m.kind === "error") return `<div class="bw-note bw-note--bad">${esc(m.message)}</div>`;
+    if (m.kind === "insights") return insightFactsViewHtml(m.facts) + insightNarrativeViewHtml(m.narrative);
+    if (m.kind === "profile") return companyProfileViewHtml(m.profile);
+    const inner = m.inner.kind === "awarded" ? similarSuppliersViewHtml(m.inner.list) : m.inner.kind === "notawarded" ? notAwardedViewHtml(m.inner.list) : drawerViewHtml(m.inner);
+    return similarTabsViewHtml(m.tab, inner);
+  }
+  let lastDrawer = null;
+  function drawBody(m) {
+    const body = document.getElementById("bwDrawerBody");
+    lastDrawer = m;
+    if (body) draw("bwDrawer", body, m, drawerViewHtml);
+  }
+
+  async function openCompanyProfile(id, name) {
+    const seq = ++drawerSeq;
+    openDrawer(`Company profile: ${displayName(name || "supplier")}`, { kind: "loading" });
+    try {
+      const d = await api(`/api/market-radar/company-profile?supplier_id=${encodeURIComponent(id)}`);
+      if (seq !== drawerSeq) return;
+      drawBody({ kind: "profile", profile: companyProfileModel(d) });
+    } catch (err) {
+      if (seq === drawerSeq) drawBody({ kind: "error", message: err.message });
+    }
   }
 
   let drawerReturnFocus = null;
   let drawerSeq = 0;
-  function openDrawer(title, html) {
+  function openDrawer(title, m) {
     const el = document.getElementById("bwDrawer");
     if (el.classList.contains("hidden")) drawerReturnFocus = document.activeElement;
     document.getElementById("bwDrawerTitle").textContent = title;
-    document.getElementById("bwDrawerBody").innerHTML = html;
+    drawBody(m);
     el.classList.remove("hidden");
     el.querySelector("[data-action='drawer-close']").focus();
   }
@@ -1026,14 +1147,15 @@
   async function openInsights(key) {
     const seq = ++drawerSeq;
     const peer = (radar.data && radar.data.peers.rows.find((p) => p.key === key)) || {};
-    openDrawer(`Insights: ${displayName(peer.buyer || "buyer")}`, skeleton(3));
-    const body = () => (seq === drawerSeq ? document.getElementById("bwDrawerBody") : null);
+    openDrawer(`Insights: ${displayName(peer.buyer || "buyer")}`, { kind: "loading" });
+    const live = () => seq === drawerSeq;
     let d;
     try { d = await api(`/api/market-radar/peers/profile${radarQuery(radar.spec, radar.filters, { buyer: key })}`); }
-    catch (err) { const b = body(); if (b) b.innerHTML = `<div class="bw-note bw-note--bad">${esc(err.message)}</div>`; return; }
-    if (seq !== drawerSeq) return;
+    catch (err) { if (live()) drawBody({ kind: "error", message: err.message }); return; }
+    if (!live()) return;
     document.getElementById("bwDrawerTitle").textContent = `Insights: ${displayName(d.buyer)}`;
-    const paint = (r) => { const b = body(); if (b) b.innerHTML = insightFactsHtml(d) + insightNarrativeHtml(r); };
+    const facts = insightFactsModel(d);
+    const paint = (r) => { if (live()) drawBody({ kind: "insights", facts, narrative: insightNarrativeModel(r) }); };
     paint(null);
     let r;
     try { r = await api(`/api/market-radar/peers/insight${radarQuery(radar.spec, radar.filters, { buyer: key })}`, { method: "POST" }); }
@@ -1041,49 +1163,54 @@
     paint(r);
   }
 
-  const sim = { seq: 0, supplierKey: null, awarded: null, notAwarded: null, tab: "awarded", limit: 25 };
+  const sim = { seq: 0, supplierKey: null, awarded: null, notAwarded: null, error: null, tab: "awarded", limit: 25 };
   function paintSimilar() {
-    const body = document.getElementById("bwDrawerBody");
-    if (!body || sim.seq !== drawerSeq) return;
-    const inner = sim.tab === "awarded" ? similarSuppliersHtml(sim.awarded) : (sim.notAwarded ? notAwardedHtml(sim.notAwarded) : skeleton(3));
-    body.innerHTML = similarTabsHtml(sim.tab, inner);
+    if (sim.seq !== drawerSeq) return;
+    const inner = sim.tab === "awarded" ? { kind: "awarded", list: similarSuppliersModel(sim.awarded) }
+      : sim.notAwarded ? { kind: "notawarded", list: notAwardedModel(sim.notAwarded) }
+      : sim.error ? { kind: "error", message: sim.error } : { kind: "loading" };
+    drawBody({ kind: "similar", tab: sim.tab, inner });
   }
   async function loadNotAwarded() {
     const seq = sim.seq;
+    sim.error = null;
     try {
       const d = await api(`/api/market-radar/not-awarded-suppliers${radarQuery(radar.spec, radar.filters, { limit: sim.limit })}`);
       if (seq !== sim.seq || seq !== drawerSeq) return;
       sim.notAwarded = d;
       paintSimilar();
     } catch (err) {
-      const body = document.getElementById("bwDrawerBody");
-      if (seq === drawerSeq && body) body.innerHTML = similarTabsHtml("notawarded", `<div class="bw-note bw-note--bad">${esc(err.message)}</div>`);
+      if (seq !== drawerSeq) return;
+      sim.error = err.message;
+      if (sim.tab === "notawarded") paintSimilar();
     }
   }
   function switchSimilarTab(tab) {
     if (tab === sim.tab) return;
     sim.tab = tab;
+    if (tab === "notawarded" && !sim.notAwarded) sim.error = null;
     paintSimilar();
     if (tab === "notawarded" && !sim.notAwarded) loadNotAwarded();
   }
   function moreNotAwarded() {
     sim.limit = Math.min(100, sim.limit + 25);
     sim.notAwarded = null;
+    sim.error = null;
     paintSimilar();
     loadNotAwarded();
   }
   async function openSimilarSuppliers(supplierKey) {
     const seq = ++drawerSeq;
-    Object.assign(sim, { seq, supplierKey, awarded: null, notAwarded: null, tab: "awarded", limit: 25 });
+    Object.assign(sim, { seq, supplierKey, awarded: null, notAwarded: null, error: null, tab: "awarded", limit: 25 });
     const peer = radar.data && radar.data.peers.rows.find((p) => p.main_supplier_key === supplierKey);
-    openDrawer(`Similar to ${displayName((peer && peer.main_supplier) || "supplier")}`, skeleton(3));
+    openDrawer(`Similar to ${displayName((peer && peer.main_supplier) || "supplier")}`, { kind: "loading" });
     try {
       const d = await api(`/api/market-radar/similar-suppliers${radarQuery(radar.spec, radar.filters, { supplier: supplierKey })}`);
       if (seq !== drawerSeq) return;
       sim.awarded = d;
       paintSimilar();
     } catch (err) {
-      if (seq === drawerSeq) document.getElementById("bwDrawerBody").innerHTML = `<div class="bw-note bw-note--bad">${esc(err.message)}</div>`;
+      if (seq === drawerSeq) drawBody({ kind: "error", message: err.message });
     }
   }
 
@@ -1096,25 +1223,44 @@
     return years >= 0.5 && years <= 30 ? String(years) : "";
   }
 
-  function renewalsTableHtml(items) {
-    const rows = items.map((r) => `<tr>
-      <td class="bw-cell-main" data-label="Contract"><span class="bw-name">${safeUrl(r.url) ? `<a class="bw-link" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.title || "Notice")}</a>` : esc(r.title || "Notice")}</span>
-        <span class="bw-sub">${esc(r.supplier || "Supplier not stated")}</span></td>
-      <td class="num" data-label="Value">${valueCell(r.value, r.value_is_ceiling)}</td>
-      <td data-label="Ends">${fmtDate(r.ends)}<span class="bw-sub">${r.days_left == null ? "" : `in ${plural(r.days_left, "day")}`}</span></td>
-      <td data-label="Route"><span class="bw-badge">${esc(r.route || "Not stated")}</span></td>
-      <td class="num"><button class="bw-btn bw-btn--sm" type="button" data-action="plan-from" data-title="${esc("Re-procurement: " + (r.title || ""))}" data-cpv="${esc(r.cpv || "")}" data-value="${r.value && !r.value_is_ceiling ? Math.round(r.value) : ""}" data-term="${esc(termYears(r.started, r.ends))}" data-incumbent="${esc(r.supplier || "")}">Plan engagement</button></td></tr>`).join("");
-    return `<div class="bw-table-wrap"><table class="bw-table bw-table--stack"><thead><tr><th>Contract</th><th class="num">Value</th><th>Ends</th><th>Route</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  function renewalRowModel(r) {
+    return {
+      title: String(r.title || "Notice"), link: safeUrl(r.url), supplier: String(r.supplier || "Supplier not stated"),
+      value: valueModel(r.value, r.value_is_ceiling), ends: fmtDate(r.ends), days: r.days_left == null ? "" : `in ${plural(r.days_left, "day")}`,
+      route: String(r.route || "Not stated"),
+      plan: { title: "Re-procurement: " + (r.title || ""), cpv: String(r.cpv || ""), value: r.value && !r.value_is_ceiling ? String(Math.round(r.value)) : "",
+        term: termYears(r.started, r.ends), incumbent: String(r.supplier || "") },
+    };
   }
-  function activityTableHtml(items) {
-    const rows = items.map((r) => `<tr>
-      <td class="bw-cell-main" data-label="Buyer"><span class="bw-name">${esc(displayName(r.buyer))}</span><span class="bw-sub">${esc(r.title || "")}</span></td>
-      <td data-label="Category">${r.category ? `<a class="bw-link" href="${esc(buildHash(["radar"], specToParams(specFromKey(r.category_key))))}">${esc(r.category)}</a>` : "–"}</td>
-      <td data-label="Supplier">${esc(r.supplier || "Supplier not stated")}</td>
-      <td class="num" data-label="Value">${valueCell(r.value, r.value_is_ceiling)}</td>
-      <td data-label="Awarded">${fmtDate(r.signed)}</td></tr>`).join("");
-    return `<div class="bw-table-wrap"><table class="bw-table bw-table--stack"><thead><tr><th>Buyer</th><th>Category</th><th>Supplier</th><th class="num">Value</th><th>Awarded</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  function renewalsTableViewHtml(rows) {
+    const body = rows.map((r) => `<tr>
+      <td class="bw-cell-main" data-label="Contract"><span class="bw-name">${r.link ? `<a class="bw-link" href="${esc(r.link)}" target="_blank" rel="noopener noreferrer">${esc(r.title)}</a>` : esc(r.title)}</span>
+        <span class="bw-sub">${esc(r.supplier)}</span></td>
+      <td class="num" data-label="Value">${valueViewHtml(r.value)}</td>
+      <td data-label="Ends">${r.ends}<span class="bw-sub">${r.days}</span></td>
+      <td data-label="Route"><span class="bw-badge">${esc(r.route)}</span></td>
+      <td class="num"><button class="bw-btn bw-btn--sm" type="button" data-action="plan-from" data-title="${esc(r.plan.title)}" data-cpv="${esc(r.plan.cpv)}" data-value="${r.plan.value}" data-term="${esc(r.plan.term)}" data-incumbent="${esc(r.plan.incumbent)}">Plan engagement</button></td></tr>`).join("");
+    return `<div class="bw-table-wrap"><table class="bw-table bw-table--stack"><thead><tr><th>Contract</th><th class="num">Value</th><th>Ends</th><th>Route</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
   }
+  function renewalsTableHtml(items) { return renewalsTableViewHtml(items.map(renewalRowModel)); }
+
+  function activityRowModel(r) {
+    return {
+      buyer: displayName(r.buyer), title: String(r.title || ""),
+      category: r.category ? { label: String(r.category), href: buildHash(["radar"], specToParams(specFromKey(r.category_key))) } : null,
+      supplier: String(r.supplier || "Supplier not stated"), value: valueModel(r.value, r.value_is_ceiling), signed: fmtDate(r.signed),
+    };
+  }
+  function activityTableViewHtml(rows) {
+    const body = rows.map((r) => `<tr>
+      <td class="bw-cell-main" data-label="Buyer"><span class="bw-name">${esc(r.buyer)}</span><span class="bw-sub">${esc(r.title)}</span></td>
+      <td data-label="Category">${r.category ? `<a class="bw-link" href="${esc(r.category.href)}">${esc(r.category.label)}</a>` : "–"}</td>
+      <td data-label="Supplier">${esc(r.supplier)}</td>
+      <td class="num" data-label="Value">${valueViewHtml(r.value)}</td>
+      <td data-label="Awarded">${r.signed}</td></tr>`).join("");
+    return `<div class="bw-table-wrap"><table class="bw-table bw-table--stack"><thead><tr><th>Buyer</th><th>Category</th><th>Supplier</th><th class="num">Value</th><th>Awarded</th></tr></thead><tbody>${body}</tbody></table></div>`;
+  }
+  function activityTableHtml(items) { return activityTableViewHtml(items.map(activityRowModel)); }
 
   // ── first-run checklist ──────────────────────────────────────────────────────────────────────
   // Four steps, each ticked from the user's own data (never a stored flag), so it stays right across devices. The user can hide
@@ -1133,69 +1279,106 @@
     );
     return steps;
   }
-  function gettingStartedHtml(d, org, verification) {
+  /** null when hidden (by the user, or for good once every step is done) */
+  function gettingStartedModel(d, org, verification) {
     const steps = gettingStartedSteps(d, org, verification);
     const n = steps.filter((x) => x.done).length;
-    if (n === steps.length) { gsSetHidden(); return ""; }
-    if (gsHidden()) return "";
+    if (n === steps.length) { gsSetHidden(); return null; }
+    if (gsHidden()) return null;
     const next = steps.find((x) => !x.done);
-    return `<section class="bw-gs" aria-label="Getting started"><div class="bw-gs__top"><h2>Get started</h2><span>${n} of ${steps.length} done</span>
-      <div class="bw-gs__bar" role="progressbar" aria-valuemin="0" aria-valuemax="${steps.length}" aria-valuenow="${n}"><i style="width:${Math.round((n / steps.length) * 100)}%"></i></div>
-      <button type="button" class="bw-gs__x" data-action="gs-hide" aria-label="Hide getting started" title="Hide">×</button></div>
-      <ol class="bw-gs__list">${steps.map((x, i) => `<li class="bw-gs__step${x.done ? " is-done" : ""}${next && next.key === x.key ? " is-next" : ""}">
-        <a ${x.done ? 'tabindex="-1" aria-disabled="true"' : `href="${x.href}"`}><span class="bw-gs__tick">${x.done ? "✓" : i + 1}</span><span><b>${esc(x.title)}</b><small>${esc(x.hint)}</small></span></a></li>`).join("")}</ol></section>`;
+    return { done: n, total: steps.length, width: `${Math.round((n / steps.length) * 100)}%`,
+      steps: steps.map((x, i) => ({ key: x.key, title: x.title, hint: x.hint, href: x.href, done: x.done, next: Boolean(next && next.key === x.key), number: String(i + 1) })) };
   }
+  function gettingStartedViewHtml(m) {
+    if (!m) return "";
+    return `<section class="bw-gs" aria-label="Getting started"><div class="bw-gs__top"><h2>Get started</h2><span>${m.done} of ${m.total} done</span>
+      <div class="bw-gs__bar" role="progressbar" aria-valuemin="0" aria-valuemax="${m.total}" aria-valuenow="${m.done}"><i style="width:${m.width}"></i></div>
+      <button type="button" class="bw-gs__x" data-action="gs-hide" aria-label="Hide getting started" title="Hide">×</button></div>
+      <ol class="bw-gs__list">${m.steps.map((x) => `<li class="bw-gs__step${x.done ? " is-done" : ""}${x.next ? " is-next" : ""}">
+        <a ${x.done ? 'tabindex="-1" aria-disabled="true"' : `href="${x.href}"`}><span class="bw-gs__tick">${x.done ? "✓" : x.number}</span><span><b>${esc(x.title)}</b><small>${esc(x.hint)}</small></span></a></li>`).join("")}</ol></section>`;
+  }
+  function gettingStartedHtml(d, org, verification) { return gettingStartedViewHtml(gettingStartedModel(d, org, verification)); }
   BW.gettingStartedSteps = gettingStartedSteps;
   BW.gettingStartedHtml = gettingStartedHtml;
 
-  async function renderDashboard(ctx) {
-    ctx.main.innerHTML = `<div class="bw-page"><div class="bw-head"><h1>Dashboard</h1><p>${S.org ? `Procurement view for ${esc(S.org.name)}.` : "Choose your organisation to see your own contract renewals and the peers you are compared with."}</p></div>${skeleton(4)}</div>`;
-    const d = await api("/api/buyer-workspace/dashboard");
-    if (!ctx.isCurrent()) return;
-    if (d.organisation) S.org = d.organisation;
+  const dashIntro = () => (S.org ? `Procurement view for ${S.org.name}.` : "Choose your organisation to see your own contract renewals and the peers you are compared with.");
+  /** The dashboard: {loading, intro} while it loads, then the checklist, figures, renewals, peer awards and recent engagements */
+  function dashboardModel(d) {
+    if (!d) return { loading: true, intro: dashIntro() };
     const renewals = d.renewals;
-    const stat = (label, value, hint, href) => `<${href ? `a href="${href}"` : "div"} class="bw-stat${href ? " bw-stat--link" : ""}"><div class="bw-stat__label">${label}</div><div class="bw-stat__value">${value}</div><div class="bw-stat__hint">${hint}</div></${href ? "a" : "div"}>`;
     const unavailable = new Set(d.unavailable || []);
+    const stat = (label, value, hint, href) => ({ label, value, hint, href });
+    const peers = S.org && d.watchlist.count;
+    return {
+      loading: false, intro: dashIntro(), gs: gettingStartedModel(d, S.org, S.verification), chooseOrg: !S.org,
+      stats: [
+        stat("Contracts ending in the next 6 months", renewals ? fmtInt(renewals.count) : "–", renewals ? "from published award notices" : (unavailable.has("renewals") ? "could not be loaded" : "choose your organisation"), null),
+        stat("Active engagements", fmtInt(d.engagements.active), d.engagements.total ? `${fmtInt(d.engagements.total)} in total` : "none started", "#/engagements"),
+        stat("Categories followed", fmtInt(d.watchlist.count), d.watchlist.count ? "you are watching these" : "follow one in Market Radar", "#/watchlist"),
+        stat("Peer awards in the last 6 months", peers ? fmtInt(d.peer_activity.length) + (d.peer_activity.length >= 8 ? "+" : "") : "–", S.org ? "in categories you follow" : "needs an organisation", "#/radar"),
+      ],
+      renewals: renewals ? { rows: renewals.items.map(renewalRowModel), more: renewals.count > renewals.items.length ? `Showing the next ${renewals.items.length} of ${fmtInt(renewals.count)}.` : null } : null,
+      activity: peers ? { rows: d.peer_activity.map(activityRowModel), empty: unavailable.has("peer_activity") ? "Could not be loaded just now." : "No peer awards in these categories lately." } : null,
+      recent: d.engagements.recent.map((e) => ({ id: String(e.id), title: String(e.title ?? ""), status: String(e.status ?? ""), updated: `updated ${fmtDate(e.updated_at)}` })),
+    };
+  }
+  function dashboardViewHtml(m) {
+    const head = `<div class="bw-page"><div class="bw-head"><h1>Dashboard</h1><p>${esc(m.intro)}</p></div>`;
+    if (m.loading) return `${head}${skeleton(4)}</div>`;
+    const stat = (s) => `<${s.href ? `a href="${s.href}"` : "div"} class="bw-stat${s.href ? " bw-stat--link" : ""}"><div class="bw-stat__label">${s.label}</div><div class="bw-stat__value">${s.value}</div><div class="bw-stat__hint">${s.hint}</div></${s.href ? "a" : "div"}>`;
     const html = [
-      `<div class="bw-page"><div class="bw-head"><h1>Dashboard</h1><p>${S.org ? `Procurement view for ${esc(S.org.name)}.` : "Choose your organisation to see your own contract renewals and the peers you are compared with."}</p></div>`,
-      gettingStartedHtml(d, S.org, S.verification),
-      S.org ? "" : `<div class="bw-note bw-note--info"><strong>Choose your organisation.</strong> It lets TenderFlow show the contracts you have ending soon and compare you with similar buyers. <a class="bw-link" href="#/settings">Choose it now</a></div>`,
+      head,
+      gettingStartedViewHtml(m.gs),
+      m.chooseOrg ? `<div class="bw-note bw-note--info"><strong>Choose your organisation.</strong> It lets TenderFlow show the contracts you have ending soon and compare you with similar buyers. <a class="bw-link" href="#/settings">Choose it now</a></div>` : "",
       `<div class="bw-grid bw-grid--4">`,
-      stat("Contracts ending in the next 6 months", renewals ? fmtInt(renewals.count) : "–", renewals ? "from published award notices" : (unavailable.has("renewals") ? "could not be loaded" : "choose your organisation"), null),
-      stat("Active engagements", fmtInt(d.engagements.active), d.engagements.total ? `${fmtInt(d.engagements.total)} in total` : "none started", "#/engagements"),
-      stat("Categories followed", fmtInt(d.watchlist.count), d.watchlist.count ? "you are watching these" : "follow one in Market Radar", "#/watchlist"),
-      stat("Peer awards in the last 6 months", S.org && d.watchlist.count ? fmtInt(d.peer_activity.length) + (d.peer_activity.length >= 8 ? "+" : "") : "–", S.org ? "in categories you follow" : "needs an organisation", "#/radar"),
+      ...m.stats.map(stat),
       `</div>`,
     ];
-    if (renewals) {
+    if (m.renewals) {
       html.push(`<div class="bw-card"><h2 class="bw-card__title">Contracts ending in the next 6 months</h2><p class="bw-card__sub">Your own awards that publish an end date. Planning market engagement early gives you time to shape the next specification.</p>
-        ${renewals.items.length ? renewalsTableHtml(renewals.items) : '<div class="bw-empty">None of your published awards end in the next six months.</div>'}
-        ${renewals.count > renewals.items.length ? `<p class="bw-hint">Showing the next ${renewals.items.length} of ${fmtInt(renewals.count)}.</p>` : ""}</div>`);
+        ${m.renewals.rows.length ? renewalsTableViewHtml(m.renewals.rows) : '<div class="bw-empty">None of your published awards end in the next six months.</div>'}
+        ${m.renewals.more ? `<p class="bw-hint">${m.renewals.more}</p>` : ""}</div>`);
     }
-    if (S.org && d.watchlist.count) {
+    if (m.activity) {
       html.push(`<div class="bw-card"><h2 class="bw-card__title">Recent awards by peers in your followed categories</h2><p class="bw-card__sub">Buyers of the same type as you, awarded in the last six months.</p>
-        ${d.peer_activity.length ? activityTableHtml(d.peer_activity) : `<div class="bw-empty">${unavailable.has("peer_activity") ? "Could not be loaded just now." : "No peer awards in these categories lately."}</div>`}</div>`);
+        ${m.activity.rows.length ? activityTableViewHtml(m.activity.rows) : `<div class="bw-empty">${m.activity.empty}</div>`}</div>`);
     }
     html.push(`<div class="bw-card bw-card--soft"><div class="bw-head__row"><div><h2 class="bw-card__title">Planning a new purchase?</h2><p class="bw-card__sub" style="margin:0">See which buyers like you have bought it, from whom, and for roughly what, before you write the spec.</p></div>
       <a class="bw-btn bw-btn--primary" href="#/radar">Open Market Radar</a></div></div>`);
-    if (d.engagements.recent.length) {
-      html.push(`<div class="bw-card"><h2 class="bw-card__title">Recent engagements</h2><ul class="bw-detail-list">${d.engagements.recent.map((e) => `<li><a class="bw-link" href="#/engagements/${e.id}">${esc(e.title)}</a> <span class="bw-badge">${esc(e.status)}</span> <span class="bw-faint">updated ${fmtDate(e.updated_at)}</span></li>`).join("")}</ul></div>`);
+    if (m.recent.length) {
+      html.push(`<div class="bw-card"><h2 class="bw-card__title">Recent engagements</h2><ul class="bw-detail-list">${m.recent.map((e) => `<li><a class="bw-link" href="#/engagements/${esc(e.id)}">${esc(e.title)}</a> <span class="bw-badge">${esc(e.status)}</span> <span class="bw-faint">${e.updated}</span></li>`).join("")}</ul></div>`);
     }
     html.push("</div>");
-    ctx.main.innerHTML = html.join("");
+    return html.join("");
   }
 
+  async function renderDashboard(ctx) {
+    draw("bwDashboard", ctx.main, dashboardModel(null), dashboardViewHtml);
+    const d = await api("/api/buyer-workspace/dashboard");
+    if (!ctx.isCurrent()) return;
+    if (d.organisation) S.org = d.organisation;
+    lastDashboard = dashboardModel(d);
+    draw("bwDashboard", ctx.main, lastDashboard, dashboardViewHtml);
+  }
+  let lastDashboard = null;
+
   // ── followed categories ─────────────────────────────────────────────────────────────────────
-  function renderWatchlist(ctx) {
-    const list = S.watchlist;
-    ctx.main.innerHTML = `<div class="bw-page"><div class="bw-head"><h1>Followed categories</h1>
+  function watchlistModel() {
+    return { count: plural(S.watchlist.length, "category", "categories"),
+      items: S.watchlist.map((c) => ({ key: String(c.key ?? ""), label: String(c.label ?? ""), href: buildHash(["radar"], specToParams(specOf(c))) })) };
+  }
+  function watchlistViewHtml(m) {
+    return `<div class="bw-page"><div class="bw-head"><h1>Followed categories</h1>
       <p>Categories you follow feed the peer activity on your dashboard. You can follow up to 12.</p></div>
-      <div class="bw-card"><h2 class="bw-card__title">Follow a category</h2>${pickerHtml("watchPicker", "Search a category or CPV code…")}</div>
-      <div class="bw-card"><h2 class="bw-card__title">You follow ${plural(list.length, "category", "categories")}</h2>
-        ${list.length ? `<ul class="bw-detail-list">${list.map((c) => `<li style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap">
-            <a class="bw-link" href="${buildHash(["radar"], specToParams(specOf(c)))}">${esc(c.label)}</a>
+      <div class="bw-card"><h2 class="bw-card__title">Follow a category</h2>${pickerViewHtml("watchPicker", "Search a category or CPV code…")}</div>
+      <div class="bw-card"><h2 class="bw-card__title">You follow ${m.count}</h2>
+        ${m.items.length ? `<ul class="bw-detail-list">${m.items.map((c) => `<li style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap">
+            <a class="bw-link" href="${c.href}">${esc(c.label)}</a>
             <button class="bw-btn bw-btn--sm" data-action="unfollow" data-key="${esc(c.key)}">Stop following</button></li>`).join("")}</ul>`
         : '<div class="bw-empty"><strong>Nothing followed yet</strong>Search above, or follow a category from Market Radar.</div>'}</div></div>`;
+  }
+  function renderWatchlist(ctx) {
+    draw("bwWatchlist", ctx.main, watchlistModel(), watchlistViewHtml);
     bindPicker(ctx.main, async (spec) => {
       try {
         if (S.watchlist.some((c) => JSON.stringify(specOf(c)) === JSON.stringify(spec))) { toast("You already follow that category."); return; }
@@ -1207,33 +1390,51 @@
   }
 
   // ── organisation ────────────────────────────────────────────────────────────────────────────
-  function renderSettings(ctx) {
+  function settingsModel() {
     const org = S.org;
-    ctx.main.innerHTML = `<div class="bw-page"><div class="bw-head"><h1>My organisation</h1>
+    return { org: org ? { name: displayName(org.name), sub: `${org.type_label ?? ""}${org.contracts ? ` · ${plural(org.contracts, "published contract")}` : ""}` } : null };
+  }
+  function settingsViewHtml(m) {
+    return `<div class="bw-page"><div class="bw-head"><h1>My organisation</h1>
       <p>Tell TenderFlow which buyer you work for. It is used to find the buyers you are compared with, list your own contracts that are ending, and fill in new engagements.</p></div>
       <div class="bw-card"><h2 class="bw-card__title">Current organisation</h2>
-        ${org ? `<p style="margin:0 0 4px"><b>${esc(displayName(org.name))}</b></p><p class="bw-card__sub" style="margin:0">${esc(org.type_label)}${org.contracts ? ` · ${plural(org.contracts, "published contract")}` : ""}</p>
+        ${m.org ? `<p style="margin:0 0 4px"><b>${esc(m.org.name)}</b></p><p class="bw-card__sub" style="margin:0">${esc(m.org.sub)}</p>
           <div class="bw-actions"><button class="bw-btn bw-btn--sm" data-action="org-clear">Clear</button></div>` : '<p class="bw-card__sub" style="margin:0">None chosen yet.</p>'}</div>
       <div class="bw-card"><h2 class="bw-card__title">Find your organisation</h2>
         <p class="bw-card__sub">Search by name, for example “Camden” or “Leeds City Council”.</p>
         <input class="bw-input" id="orgSearch" type="search" placeholder="Start typing a buyer's name" autocomplete="off" aria-label="Search for your organisation">
         <div id="orgResults" style="margin-top:12px"></div></div>
       <p class="bw-hint">Your organisation is stored with your account and is not shown to other users. Peer comparisons use published award notices only.</p></div>`;
+  }
+  /** Under the organisation search box: nothing, the matching buyers, none, or an error */
+  function orgResultsModel(res, error) {
+    if (error) return { kind: "error", message: String(error) };
+    if (!res) return { kind: "blank" };
+    return res.results.length
+      ? { kind: "list", rows: res.results.map((o) => ({ name: displayName(o.name), raw: String(o.name ?? ""), sub: `${o.type_label ?? ""} · ${plural(o.contracts, "published contract")}` })) }
+      : { kind: "none" };
+  }
+  function orgResultsViewHtml(m) {
+    if (m.kind === "blank") return "";
+    if (m.kind === "error") return `<div class="bw-note bw-note--bad">${esc(m.message)}</div>`;
+    if (m.kind === "none") return '<div class="bw-empty">No buyers match that name.</div>';
+    return `<ul class="bw-detail-list">${m.rows.map((o) => `<li style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><span><b>${esc(o.name)}</b> <span class="bw-sub">${esc(o.sub)}</span></span>
+              <button class="bw-btn bw-btn--sm bw-btn--primary" data-action="org-use" data-name="${esc(o.raw)}">Use this organisation</button></li>`).join("")}</ul>`;
+  }
+  function renderSettings(ctx) {
+    draw("bwSettings", ctx.main, settingsModel(), settingsViewHtml);
     const input = ctx.main.querySelector("#orgSearch");
-    const box = ctx.main.querySelector("#orgResults");
+    const results = (m) => { const box = ctx.main.querySelector("#orgResults"); if (box) draw("bwOrgResults", box, m, orgResultsViewHtml); };
     let seq = 0;
     const run = debounce(async () => {
       const text = input.value.trim();
       const mine = ++seq;
-      if (text.length < 2) { box.innerHTML = ""; return; }
+      if (text.length < 2) { results(orgResultsModel(null)); return; }
       try {
         const res = await api(`/api/buyer-workspace/organisations${qs({ q: text })}`);
         if (mine !== seq) return;
-        box.innerHTML = res.results.length
-          ? `<ul class="bw-detail-list">${res.results.map((o) => `<li style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><span><b>${esc(displayName(o.name))}</b> <span class="bw-sub">${esc(o.type_label)} · ${plural(o.contracts, "published contract")}</span></span>
-              <button class="bw-btn bw-btn--sm bw-btn--primary" data-action="org-use" data-name="${esc(o.name)}">Use this organisation</button></li>`).join("")}</ul>`
-          : '<div class="bw-empty">No buyers match that name.</div>';
-      } catch (err) { if (mine === seq) box.innerHTML = `<div class="bw-note bw-note--bad">${esc(err.message)}</div>`; }
+        results(orgResultsModel(res));
+      } catch (err) { if (mine === seq) results(orgResultsModel(null, err.message)); }
     }, 250);
     input.addEventListener("input", run);
   }
@@ -1359,8 +1560,8 @@
       S.verification = ws.verification || { verified: true };
       updateMasthead();
     } catch (err) {
-      if (err.status === 404) { document.getElementById("bwMain").innerHTML = '<div class="bw-page"><div class="bw-card"><div class="bw-empty"><strong>The buyer workspace is not available</strong>It has been switched off for this site.</div></div></div>'; return; }
-      document.getElementById("bwMain").innerHTML = errorHtml(err);
+      if (err.status === 404) { draw("bwError", document.getElementById("bwMain"), OFF_MODEL, errorViewHtml); return; }
+      draw("bwError", document.getElementById("bwMain"), errorModel(err), errorViewHtml);
       return;
     }
     route();
@@ -1419,6 +1620,9 @@
     valueModel, awardModel, peersBodyModel, peersPanelModel, suppliersPanelModel, costPanelModel, kpiModel, peerAwardsModel, radarHeaderModel,
     radarPanelModel, peersBodyViewHtml, peersPanelViewHtml, suppliersPanelViewHtml, costPanelViewHtml, kpiViewHtml, peerAwardsViewHtml,
     radarHeaderViewHtml, radarResultsViewHtml, radarPanelViewHtml, selectModel, radarResultsModel, _radar: radar,
+    insightFactsModel, insightNarrativeModel, companyProfileModel, similarSuppliersModel, notAwardedModel, drawerViewHtml, dashboardModel, dashboardViewHtml,
+    watchlistModel, watchlistViewHtml, settingsModel, settingsViewHtml, orgResultsModel, orgResultsViewHtml, errorModel, errorViewHtml, OFF_MODEL,
+    renewalRowModel, activityRowModel, gettingStartedModel,
     insightFactsHtml, insightNarrativeHtml, similarSuppliersHtml, notAwardedHtml, similarTabsHtml, companyProfileHtml, peersTableHtml, suppliersPanelHtml, costPanelHtml, kpiHtml, renewalsTableHtml, activityTableHtml, niceTicks, valueCell, awardLine,
     specFromParams, specToParams, specFromKey, defaultAuthority, safeUrl, trimNum, clamp,
   });

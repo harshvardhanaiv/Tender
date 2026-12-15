@@ -26,6 +26,7 @@ import { insideForeign } from "./foreign";
 import { GrantsBoard } from "./GrantsBoard";
 import { PricingPacks, PricingPlans } from "./PricingPage";
 import { RadarHeader, RadarPanel, RadarResults } from "./BuyerRadar";
+import { Dashboard, Drawer, ErrorCard, OrgResults, Settings, Watchlist } from "./BuyerPages";
 import { HistoryEmpty, HistoryList, HistoryState, RecentViews } from "./History";
 import { BuyerFeed, BuyerRadar, SupplierList, WatchButton } from "./Intelligence";
 import { BuyerHiddenNote, BuyerState, SupplierGroup, SupplierHints, SupplierPager, SupplierState } from "./IntelStates";
@@ -156,7 +157,14 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   grantsBoard: (p) => <GrantsBoard m={p as any} />,
   pricingPlans: (p) => <PricingPlans m={p} />,
   pricingPacks: (p) => <PricingPacks m={p} />,
-  bwRadarHeader: (p) => <RadarHeader m={p} />,
+  // the category and organisation search boxes get the old code's listeners after each draw: new boxes each time
+  bwRadarHeader: (p) => <RadarHeader key={++fresh} m={p} />,
+  bwWatchlist: (p) => <Watchlist key={++fresh} m={p} />,
+  bwSettings: (p) => <Settings key={++fresh} m={p} />,
+  bwOrgResults: (p) => <OrgResults m={p} />,
+  bwDashboard: (p) => <Dashboard m={p} />,
+  bwDrawer: (p) => <Drawer m={p} />,
+  bwError: (p) => <ErrorCard m={p} />,
   bwRadarResults: (p) => <RadarResults m={p} />,
   bwRadarPanel: (p) => <RadarPanel m={p} />,
   // the policy templates, certificate guides and starter packs window (PolicyLib.tsx): each new view (a list, a form, a
