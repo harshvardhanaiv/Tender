@@ -172,21 +172,26 @@ function flagSrc(code, countryName) {
 
 const FLAG_IMG_STYLE = "vertical-align: middle; margin-right: 6px; border-radius: 2px; box-shadow: 0 0 1px rgba(0,0,0,0.3); display: inline-block; object-fit: cover;";
 
-function getFlagImgHtml(code, countryName) {
-  if (!code) return "🌐";
-  return `<img src="${esc(flagSrc(code, countryName))}" width="20" height="12" alt="${esc(countryName)}" style="${FLAG_IMG_STYLE}">`;
+// A flag as a plain model ({src, alt}, or null for the globe), so React draws the same picture (frontend SearchFilters.tsx)
+function flagModel(code, countryName) {
+  return code ? { src: flagSrc(code, countryName), alt: countryName } : null;
 }
+function flagViewHtml(f) {
+  if (!f) return "🌐";
+  return `<img src="${esc(f.src)}" width="20" height="12" alt="${esc(f.alt)}" style="${FLAG_IMG_STYLE}">`;
+}
+function getFlagImgHtml(code, countryName) { return flagViewHtml(flagModel(code, countryName)); }
 
-function getPortalFlagImgHtml(p) {
-  if (!p) return "🌐";
+function portalFlagModel(p) {
+  if (!p) return null;
   let countryName = p.country;
   if (p.id === "pcs") countryName = "Scotland";
   else if (p.id === "sell2wales") countryName = "Wales";
   else if (p.id === "etenders_ni") countryName = "Northern Ireland";
   else if (p.id === "procontract" || p.id === "yortender" || p.id === "nepo_open") countryName = "England";
-
-  return getFlagImgHtml(p.code, countryName);
+  return flagModel(p.code, countryName);
 }
+function getPortalFlagImgHtml(p) { return flagViewHtml(portalFlagModel(p)); }
 
 let _profileSelectedCountries = null;
 

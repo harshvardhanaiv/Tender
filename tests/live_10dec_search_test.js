@@ -77,7 +77,7 @@ check("Clear all leaves the account's countries alone; the Countries chip offers
   const reset = fn("resetAllFilters");
   assert.ok(!/state\.managedCountries = \[\.\.\.DEFAULT_MANAGED_COUNTRIES\]/.test(reset));
   assert.ok(!/managed_countries/.test(reset));
-  assert.match(fn("renderRightmoveFocusFilters"), /all\.filter\(c => !activeCountries\.includes\(c\.name\)\)/);
+  assert.match(fn("rmCountryPillsModel"), /all\.filter\(c => !activeCountries\.includes\(c\.name\)\)/);
   assert.match(app, /is the only country on\. Tick another country first/);
 });
 
@@ -88,7 +88,7 @@ check("county Clear means every county, and an empty saved list too", () => {
   assert.match(app, /window\.clearCountyFilter = function \(\) \{\n  state\.selectedUkCounties = allCountyNames\(\);/);
   assert.match(fn("onCountySelectionChanged"), /if \(!Array\.isArray\(state\.selectedUkCounties\) \|\| !state\.selectedUkCounties\.length\) state\.selectedUkCounties = allCountyNames\(\);/);
   assert.match(fn("loadPrefs"), /Array\.isArray\(savedCounties\) && savedCounties\.length/);
-  const picker = fn("renderRmCountyMultiSelect");
+  const picker = fn("rmCountyModel");
   assert.match(picker, /const selected = activeCountySelection\(\);/);
   assert.match(picker, /_activeCountyRegionFilter !== "all" && !searchText/);
 });
