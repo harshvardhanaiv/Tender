@@ -60,7 +60,6 @@ function restoreSidebarSections() {
     "keywordsSection",
     "countriesSection",
     "portalsSection",
-    "ukCountyFilterSection",
     "saveSearchSection"
   ];
 
@@ -658,9 +657,7 @@ function resetAllFilters() {
   state.selectedUkCounties = typeof UK_COUNTIES !== "undefined" ? UK_COUNTIES.map(c => c.name) : [];
   lsSet(LS_UK_COUNTIES, state.selectedUkCounties);
   state._portalsSectionExpanded = false;
-  state._countySectionExpanded = false;
   if (typeof updatePortalsAccordionState === "function") updatePortalsAccordionState();
-  if (typeof updateCountyAccordionState === "function") updateCountyAccordionState();
   if (typeof updateUkCountyFilterVisibility === "function") updateUkCountyFilterVisibility();
 
   _selectedPortals = null;

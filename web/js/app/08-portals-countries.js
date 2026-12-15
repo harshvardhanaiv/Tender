@@ -357,23 +357,6 @@ function updatePortalsAccordionState() {
   }
 }
 
-window.toggleCountyAccordion = function () {
-  state._countySectionExpanded = !state._countySectionExpanded;
-  updateCountyAccordionState();
-};
-
-function updateCountyAccordionState() {
-  const bodyEl = $("countyFilterBody");
-  const chevronEl = $("countyChevron");
-  const isExpanded = !!state._countySectionExpanded;
-  if (bodyEl) {
-    bodyEl.classList.toggle("hidden", !isExpanded);
-  }
-  if (chevronEl) {
-    chevronEl.textContent = isExpanded ? "▲" : "▼";
-  }
-}
-
 function renderPortalsInCountries() {
   const container = $("portalsList");
   if (!container) return;
@@ -664,7 +647,7 @@ function initPortalPicker() {
   renderCountryBadges();
   renderManageCountriesList("");
   renderPortalsInCountries();
-  setupCountyFilterUI();
+  updateUkCountyFilterVisibility();
 
   // Open profile countries section listener
   $("btnOpenCountriesProfile")?.addEventListener("click", () => {

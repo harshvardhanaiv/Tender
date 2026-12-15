@@ -395,50 +395,6 @@
           </div>
         </div>
 
-        <!-- UK COUNTY FILTER SECTION (Only visible when United Kingdom is selected) -->
-        <div class="filter-sidebar__section hidden" id="ukCountyFilterSection" style="margin-top:16px;">
-          <div class="filter-sidebar__section-header" id="countySectionHeader" onclick="toggleCountyAccordion()" style="display:flex; justify-content:space-between; align-items:center; cursor:pointer; user-select:none;">
-            <div style="display:flex; align-items:center; gap:5px;">
-              <span class="filter-sidebar__section-label" style="margin-bottom:0;">COUNTY</span>
-              <span class="badge badge--subtle" style="font-size:10px; padding:1px 5px; border-radius:10px; background:var(--surface-2); color:var(--muted); font-weight:500;">optional</span>
-            </div>
-            <div style="display:flex; align-items:center; gap:6px;">
-              <span id="countyFilterCount" class="filter-sidebar__counter" style="font-size:11px; color:var(--muted); font-weight:500;">140 Counties Selected</span>
-              <span id="countyChevron" style="font-size:9.5px; color:var(--muted);">▼</span>
-            </div>
-          </div>
-
-          <div id="countyFilterBody" class="county-filter-body hidden" style="margin-top:8px;">
-            <div style="display:flex; justify-content:flex-end; align-items:center; gap:8px; font-size:11px; margin-bottom:8px;">
-              <button id="btnSelectAllCountyFilter" type="button" style="background:none; border:none; color:var(--primary); font-size:11px; font-weight:600; cursor:pointer; padding:0; white-space:nowrap;">Select all</button>
-              <span id="countyFilterActionSep" style="color:var(--muted); font-size:11px;">·</span>
-              <button id="btnClearCountyFilter" type="button" style="background:none; border:none; color:var(--primary); font-size:11px; font-weight:600; cursor:pointer; padding:0; white-space:nowrap;">Clear</button>
-            </div>
-
-            <!-- County Search Input -->
-            <div class="sidebar-search-wrap" style="margin-bottom:8px;">
-              <svg class="sidebar-search-icon" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" width="14" height="14">
-                <circle cx="8.5" cy="8.5" r="5.5" stroke="currentColor" stroke-width="1.6"/>
-                <line x1="13" y1="13" x2="17.5" y2="17.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-              </svg>
-              <input id="countyFilterSearchInput" class="sidebar-search-input" placeholder="Search county..." autocomplete="off" />
-            </div>
-
-            <!-- Four Region Dropdowns Container -->
-            <div id="countyFilterList" style="display:flex; flex-direction:column; gap:4px;">
-              <!-- Rendered by JS -->
-            </div>
-
-            <!-- Location Not Stated Toggle -->
-            <div style="margin-top:10px; padding-top:8px; border-top:1px stroke var(--border, #e2e8f0);">
-              <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:var(--text); cursor:pointer;">
-                <input type="checkbox" id="chkHideUnstatedLocation" style="cursor:pointer;" />
-                <span>Hide notices with location not stated</span>
-              </label>
-            </div>
-          </div>
-        </div>
-
         <!-- STATUS/WARNINGS -->
         <div id="serverWarning" class="source-errors hidden" role="alert" style="margin: 0 0 8px 0"></div>
         <div id="sourceErrors" class="source-errors hidden" role="alert" style="margin: 0 0 8px 0"></div>
@@ -3629,14 +3585,14 @@
   <script src="/message-center.js?v=4"></script>
   <script src="/key-people.js?v=2"></script>
   <script src="/scoring-view.js?v=4"></script>
-  <script src="/app.js?v=473"></script>
+  <script src="/app.js?v=474"></script>
   <script src="/planning.js?v=30"></script>
   <script src="/funding.js?v=13"></script>
   <script src="/grants-board.js?v=2"></script>
   <script src="/funding-ai.js?v=9"></script>
   <script src="/policy-lib.js?v=5"></script>
   <script src="/responsive-fixes.js?v=1" defer></script>
-  <script src="/tooltips.js?v=6"></script>
+  <script src="/tooltips.js?v=7"></script>
   <script src="/connections.js?v=29"></script>
   <script src="/growth-view.js?v=37"></script>
   <script src="/growth-services.js?v=5"></script>

@@ -220,7 +220,6 @@ function renderUnstatedHiddenHint(n) {
       if (!e.target.closest("button")) return;
       state.hideLocationNotStated = false;
       lsSet(LS_HIDE_UNSTATED_LOCATION, false);
-      if ($("chkHideUnstatedLocation")) $("chkHideUnstatedLocation").checked = false;
       renderRows();
       updateResultsTotal();
     });

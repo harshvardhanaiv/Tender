@@ -30,40 +30,17 @@ const rowsOf = () => [
   { source: "find_tender", title: "C", location: "UK" },
 ];
 
-function page() {
-  const handlers = {};
-  const box = { checked: false, addEventListener: (ev, fn) => { handlers[ev] = fn; } };
-  const saved = [];
-  const calls = { render: 0 };
-  const sandbox = {
-    state: { hideLocationNotStated: false },
-    $: (id) => (id === "chkHideUnstatedLocation" ? box : null),
-    lsSet: (k, v) => saved.push([k, v]),
-    LS_HIDE_UNSTATED_LOCATION: "tf_hide_unstated_location",
-    renderRows: () => { calls.render += 1; },
-    isLocationUnstated: ctx.window.isLocationUnstated,
-    typeof: undefined,
-  };
-  return { handlers, box, saved, calls, sandbox };
-}
-
 test("uk_counties.js exposes isLocationUnstated", () => {
   assert.equal(typeof ctx.window.isLocationUnstated, "function");
   assert.equal(ctx.window.isLocationUnstated({ location: "UK" }), true);
   assert.equal(ctx.window.isLocationUnstated({ location: "Kent" }), false);
 });
 
-test("ticking the box sets the state, saves it and re-renders; unticking restores", () => {
-  const p = page();
-  const code = cutFunction("setupCountyFilterUI").replace(/\n  if \(searchInput\)[\s\S]*$/, "\n}");
-  vm.createContext(p.sandbox);
-  vm.runInContext(code + "\nsetupCountyFilterUI();", p.sandbox);
-  p.box.checked = true; p.handlers.change();
-  assert.equal(p.sandbox.state.hideLocationNotStated, true);
-  assert.deepEqual(p.saved.at(-1), ["tf_hide_unstated_location", true]);
-  assert.equal(p.calls.render, 1);
-  p.box.checked = false; p.handlers.change();
-  assert.equal(p.sandbox.state.hideLocationNotStated, false);
+test("the hidden sidebar's tick is gone; the 'show them' note turns the setting off and saves it", () => {
+  const app = require("../frontend/joined-files.cjs").readJoined("app.js");
+  assert.ok(!/chkHideUnstatedLocation/.test(app));
+  assert.ok(!/id="chkHideUnstatedLocation"/.test(read("index.html")));
+  assert.match(app, /state\.hideLocationNotStated = false;\n      lsSet\(LS_HIDE_UNSTATED_LOCATION, false\);/);
 });
 
 test("filteredAndSortedRows drops unstated rows only while the toggle is on and a county filter is active", () => {
