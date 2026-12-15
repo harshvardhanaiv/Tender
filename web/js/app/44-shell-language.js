@@ -81,7 +81,7 @@ function translatePage() {
     if (val !== key) {
       const svg = el.querySelector("svg");
       if (svg) {
-        el.innerHTML = svg.outerHTML + val;
+        el.replaceChildren(svg, document.createTextNode(val));
       } else {
         el.textContent = val;
       }
@@ -159,12 +159,8 @@ function translateKeyword(keyword, targetLang) {
   return keyword;
 }
 
-function setLanguage(lang) {
-  state.lang = lang;
-  localStorage.setItem(storageKey("tf_lang"), lang);
-  savePrefsToServer({ lang });
-
-  const labels = { en: "EN", fr: "FR", nl: "NL" };
+// The flag beside the language picker. React draws it in the built app (LangFlag in frontend/src/screens/Labels.tsx).
+function langFlagHtml(lang) {
   // Inline SVGs, not emoji — Windows/Chrome renders flag emoji as plain "GB"/"FR"/"NL"
   // text (no flag glyphs shipped), so emoji can't be used here for an actual flag.
   const flags = {
@@ -172,13 +168,22 @@ function setLanguage(lang) {
     fr: '<svg viewBox="0 0 3 2" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="1" height="2" fill="#0055A4"/><rect width="1" height="2" x="1" fill="#FFFFFF"/><rect width="1" height="2" x="2" fill="#EF4135"/></svg>',
     nl: '<svg viewBox="0 0 3 2" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="3" height="2" fill="#21468B"/><rect width="3" height="1.333" fill="#FFFFFF"/><rect width="3" height="0.667" fill="#AE1C28"/></svg>',
   };
+  return flags[lang] || flags.en;
+}
+
+function setLanguage(lang) {
+  state.lang = lang;
+  localStorage.setItem(storageKey("tf_lang"), lang);
+  savePrefsToServer({ lang });
+
+  const labels = { en: "EN", fr: "FR", nl: "NL" };
   const labelEl = $("currentLangLabel");
   if (labelEl) {
     labelEl.textContent = labels[lang] || "EN";
   }
   const flagEl = $("currentLangFlag");
   if (flagEl) {
-    flagEl.innerHTML = flags[lang] || flags.en;
+    if (!window.TFDraw || !window.TFDraw("langFlag", flagEl, { lang })) flagEl.innerHTML = langFlagHtml(lang);
   }
 
   const qEl = $("q");

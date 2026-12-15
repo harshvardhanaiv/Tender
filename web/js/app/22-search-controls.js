@@ -1,4 +1,22 @@
 // ── Expand Details Modal ───────────────────────────────────────────────────
+// The pipeline's full-screen button icon (arrows in when expanded, out when not). React draws it in the built app
+// (PipelineExpandIcon in frontend/src/screens/Labels.tsx).
+function pipelineExpandIconHtml(expanded) {
+  if (expanded) {
+    return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 14h6v6"></path>
+        <path d="M20 10h-6V4"></path>
+        <path d="M14 10l7-7"></path>
+        <path d="M3 21l7-7"></path>
+      </svg>`;
+  }
+  return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M15 3h6v6"></path>
+        <path d="M9 21H3v-6"></path>
+        <path d="M21 3l-7 7"></path>
+        <path d="M3 21l7-7"></path>
+      </svg>`;
+}
 let _pipelineIsExpanded = false;
 function togglePipelineFullscreen() {
   const modal = document.querySelector("#dashboardModal .modal");
@@ -10,23 +28,7 @@ function togglePipelineFullscreen() {
   if (btn) {
     btn.title = _pipelineIsExpanded ? "Collapse view" : "Expand to fullscreen for better view";
   }
-  if (icon) {
-    if (_pipelineIsExpanded) {
-      icon.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M4 14h6v6"></path>
-        <path d="M20 10h-6V4"></path>
-        <path d="M14 10l7-7"></path>
-        <path d="M3 21l7-7"></path>
-      </svg>`;
-    } else {
-      icon.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M15 3h6v6"></path>
-        <path d="M9 21H3v-6"></path>
-        <path d="M21 3l-7 7"></path>
-        <path d="M3 21l7-7"></path>
-      </svg>`;
-    }
-  }
+  if (icon && (!window.TFDraw || !window.TFDraw("pipelineExpandIcon", icon, { expanded: _pipelineIsExpanded }))) icon.innerHTML = pipelineExpandIconHtml(_pipelineIsExpanded);
 }
 
 function openExpandModal() {

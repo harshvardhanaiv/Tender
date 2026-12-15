@@ -232,14 +232,14 @@ async function executeProposalTask(task) {
   if (btnPause) {
     btnPause.disabled = false;
     btnPause.classList.remove("is-paused");
-    btnPause.innerHTML = `<span class="pause-icon">⏸</span> Pause`;
+    drawBidLabel(btnPause, "pause");
   }
 
   const btnStop = $("btnStopBidAssistant");
   if (btnStop) {
     btnStop.disabled = false;
     btnStop.classList.remove("hidden");
-    btnStop.innerHTML = `<span class="stop-sq">⏹</span> Stop Generation`;
+    drawBidLabel(btnStop, "stop");
     btnStop.onclick = () => stopTask(task.id);
   }
 

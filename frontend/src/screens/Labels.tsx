@@ -54,3 +54,59 @@ export function AdminUsers({ rows }: { rows: AdminRow[] }) {
     </>
   );
 }
+
+// ── Phase 3 step 12: pipelineUndoHtml() (06-pipeline-tracking.js), bidLabelHtml() (28-bid-modal.js),
+// pipelineExpandIconHtml() (22-search-controls.js) and langFlagHtml() (44-shell-language.js) ──
+
+/** The "Removed … from your pipeline" notice; showPipelineUndo() wires Undo after each draw (drawn afresh). */
+export function PipelineUndo({ title }: { title: string }) {
+  return (
+    <>
+      <span>Removed{title ? <>{" "}<strong>{s(title)}</strong></> : null} from your pipeline</span>
+      <button type="button" className="pipeline-undo-toast__btn">Undo</button>
+    </>
+  );
+}
+
+/** The inside of the bid footer's Pause/Resume and Stop buttons */
+export function BidLabel({ kind }: { kind: "pause" | "resume" | "stop" }) {
+  if (kind === "stop") return <><span className="stop-sq">⏹</span> Stop Generation</>;
+  return <><span className="pause-icon">{kind === "resume" ? "▶" : "⏸"}</span> {kind === "resume" ? "Resume" : "Pause"}</>;
+}
+
+/** The pipeline's full-screen button icon: pipelineExpandIconHtml() in 22-search-controls.js */
+export function PipelineExpandIcon({ expanded }: { expanded: boolean }) {
+  const d = expanded ? ["M4 14h6v6", "M20 10h-6V4", "M14 10l7-7", "M3 21l7-7"] : ["M15 3h6v6", "M9 21H3v-6", "M21 3l-7 7", "M3 21l7-7"];
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      {d.map((p) => <path key={p} d={p}></path>)}
+    </svg>
+  );
+}
+
+/** The flag beside the language picker (inline SVG: Windows shows flag emoji as letters) */
+export function LangFlag({ lang }: { lang: string }) {
+  if (lang === "fr") {
+    return (
+      <svg viewBox="0 0 3 2" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <rect width="1" height="2" fill="#0055A4" /><rect width="1" height="2" x="1" fill="#FFFFFF" /><rect width="1" height="2" x="2" fill="#EF4135" />
+      </svg>
+    );
+  }
+  if (lang === "nl") {
+    return (
+      <svg viewBox="0 0 3 2" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <rect width="3" height="2" fill="#21468B" /><rect width="3" height="1.333" fill="#FFFFFF" /><rect width="3" height="0.667" fill="#AE1C28" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 60 30" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <rect width="60" height="30" fill="#00247D" />
+      <path d="M0,0 L60,30 M60,0 L0,30" stroke="#FFFFFF" strokeWidth="6" />
+      <path d="M0,0 L60,30 M60,0 L0,30" stroke="#CF142B" strokeWidth="2" />
+      <path d="M30,0 V30 M0,15 H60" stroke="#FFFFFF" strokeWidth="10" />
+      <path d="M30,0 V30 M0,15 H60" stroke="#CF142B" strokeWidth="6" />
+    </svg>
+  );
+}
