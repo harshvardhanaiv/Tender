@@ -599,14 +599,14 @@ function updateDetailsWatchlistButton() {
   const btnDetails = $("btnWatchlistDetails");
   if (btnDetails) {
     btnDetails.classList.toggle("hidden", !key);
-    btnDetails.innerHTML = isWatching ? "★" : "☆";
+    btnDetails.textContent = isWatching ? "★" : "☆";
     btnDetails.title = isWatching ? "Remove from watchlist" : "Add to watchlist";
     btnDetails.classList.toggle("watchlist-btn--active", isWatching);
   }
 
   const btnExpand = $("btnWatchlistExpand");
   if (btnExpand) {
-    btnExpand.innerHTML = isWatching ? "★" : "☆";
+    btnExpand.textContent = isWatching ? "★" : "☆";
     btnExpand.title = isWatching ? "Remove from watchlist" : "Add to watchlist";
     btnExpand.classList.toggle("watchlist-btn--active", isWatching);
   }
@@ -623,7 +623,7 @@ function updateFitColumnVisibility() {
     const arrow = !on ? " ↕" : state.sort === "fit_deep_desc" ? " ↓" : state.sort === "fit_deep_asc" ? " ↑" : " ↕";
     const label = thFit.querySelector(".fit-sort-label");
     if (label) {
-      label.innerHTML = `${t("th_ai_fit")}${arrow}`;
+      label.textContent = `${t("th_ai_fit")}${arrow}`;
     }
     thFit.classList.toggle("th--sorted", on && (state.sort === "fit_deep_desc" || state.sort === "fit_deep_asc"));
   }

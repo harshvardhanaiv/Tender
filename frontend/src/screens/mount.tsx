@@ -25,9 +25,9 @@ import { EoHistory, EoParts, EoStatus } from "./EmailOutreach";
 import { insideForeign } from "./foreign";
 import { GrantsBoard } from "./GrantsBoard";
 import { PricingPacks, PricingPlans } from "./PricingPage";
-import { RadarHeader, RadarPanel, RadarResults } from "./BuyerRadar";
+import { RadarHeader, RadarPanel, RadarResults, RadarState, Suggestions, VerifyNote } from "./BuyerRadar";
 import { Dashboard, Drawer, ErrorCard, OrgResults, Settings, Watchlist } from "./BuyerPages";
-import { DeleteEngagement, EngagementDetail, EngagementList, NewEngagement } from "./BuyerEngagement";
+import { BadNote, DeleteEngagement, EngagementDetail, EngagementList, NewEngagement } from "./BuyerEngagement";
 import { HistoryEmpty, HistoryList, HistoryState, RecentViews } from "./History";
 import { BuyerFeed, BuyerRadar, SupplierList, WatchButton } from "./Intelligence";
 import { BuyerHiddenNote, BuyerState, SupplierGroup, SupplierHints, SupplierPager, SupplierState } from "./IntelStates";
@@ -39,15 +39,21 @@ import { PipelineBoard } from "./PipelineBoard";
 import { PlanningDetail, PlanningList } from "./Planning";
 import { PolicyLib } from "./PolicyLib";
 import { PlanningCount, PlanningEmpty, PlanningMessage, PlanningStats } from "./PlanningFrame";
-import { AdminUsers, BusyIcon, ExpandIcon, ProfileSaveLabel } from "./Labels";
-import { LocationNote } from "./LocationNote";
+import { AdminUsers, BidLabel, BusyIcon, ExpandIcon, LangFlag, PipelineExpandIcon, PipelineUndo, ProfileSaveLabel } from "./Labels";
+import { LocationNote, PinBox } from "./LocationNote";
 import { ProfileCountries } from "./Profile";
 import { SearchCards, SearchDups, SearchPager, SearchRows } from "./Search";
 import { HiddenHint, ResultsTotal, SearchLine, SearchWait, TableCols, TableHead } from "./SearchFrame";
-import { PortalSummary, RmCountryPills, RmCountyChips, RmCountyOptions, RmCountyTabs, RmPortalPills, SearchChips } from "./SearchFilters";
+import { PortalSummary, RmCountryPills, RmCountyChips, RmCountyOptions, RmCountyTabs, RmPortalPills, SavedSearches, SearchChips } from "./SearchFilters";
 import { Summary, SummaryPrompt } from "./Summary";
 import { TenderDetails } from "./TenderDetails";
 import { TopbarValue } from "./Topbar";
+import { AnalyseFailure, DocStatus, WsError, WsLoading, WsPlaceholder } from "./WsStates";
+import { ScoringCard } from "./Scoring";
+import { WsBar } from "./WsBar";
+import { DocAlerts, DocDates } from "./DocDates";
+import { DialogText, PromptCard } from "./Dialogs";
+import { Recipients } from "./Recipients";
 import { TeamAsk, TeamComments, TeamFrame, TeamIntegrations, TeamInvite, TeamMembers, TeamNote, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
 import { TeamActivity, TeamForm, TeamInviteBar, TeamRoleMembers, TeamRoles } from "./TeamRoles";
 
@@ -152,6 +158,11 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   planningEmpty: (p) => <PlanningEmpty key={++fresh} {...p} />,
   // a fresh key: each write changes the line, as innerHTML did, so location-pin.js (which watches it) sees every choice
   locationNote: (p) => <LocationNote key={++fresh} {...p} />,
+  pinBox: (p) => <PinBox key={++fresh} {...p} />,
+  pipelineUndo: (p) => <PipelineUndo key={++fresh} {...p} />,
+  bidLabel: (p) => <BidLabel {...p} />,
+  pipelineExpandIcon: (p) => <PipelineExpandIcon {...p} />,
+  langFlag: (p) => <LangFlag {...p} />,
   // no fresh key either: saving a grant redraws only its Save buttons, which keep their focus
   // Pipeline › Grants (GrantsBoard.tsx); no fresh key: a changed stage or reminder redraws only what changed, and the
   // notes box keeps what was typed
@@ -168,6 +179,10 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   bwError: (p) => <ErrorCard m={p} />,
   bwRadarResults: (p) => <RadarResults m={p} />,
   bwRadarPanel: (p) => <RadarPanel m={p} />,
+  bwRadarState: (p) => <RadarState m={p} />,
+  bwSuggest: (p) => <Suggestions m={p} />,
+  bwVerifyNote: (p) => <VerifyNote m={p} />,
+  bwBadNote: (p) => <BadNote m={p} />,
   // Market engagement (BuyerEngagement.tsx): each draw is a fresh one, as the old innerHTML was, so the boxes the page's
   // listeners read start from the model and the old code's class toggles (the custom category box, the supplier-day row) hold
   bwEngList: (p) => <EngagementList key={++fresh} m={p} />,
@@ -229,6 +244,20 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   // no fresh key: the portal chips keep spinning and the line keeps its scroll; a clicked pill, tab or county box keeps its focus
   portalSummary: (p) => <PortalSummary {...p} />,
   searchChips: (p) => <SearchChips {...p} />,
+  savedSearches: (p) => <SavedSearches key={++fresh} {...p} />,
+  // the workspace's states: a loading view is drawn again in place on each tick of its timer
+  wsLoading: (p) => <WsLoading {...p} />,
+  wsError: (p) => <WsError key={++fresh} {...p} />,
+  wsPlaceholder: (p) => <WsPlaceholder key={++fresh} {...p} />,
+  docStatus: (p) => <DocStatus key={++fresh} {...p} />,
+  analyseFailure: (p) => <AnalyseFailure key={++fresh} {...p} />,
+  scoringCard: (p) => <ScoringCard key={++fresh} {...p} />,
+  wsBar: (p) => <WsBar key={++fresh} {...p} />,
+  docAlerts: (p) => <DocAlerts key={++fresh} {...p} />,
+  docDates: (p) => <DocDates key={++fresh} {...p} />,
+  dialogText: (p) => <DialogText key={++fresh} {...p} />,
+  promptCard: (p) => <PromptCard key={++fresh} {...p} />,
+  recipients: (p) => <Recipients key={++fresh} {...p} />,
   rmCountryPills: (p) => <RmCountryPills {...p} />,
   rmPortalPills: (p) => <RmPortalPills {...p} />,
   rmCountyChips: (p) => <RmCountyChips {...p} />,

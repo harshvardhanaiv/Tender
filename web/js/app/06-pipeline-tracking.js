@@ -277,6 +277,13 @@ async function untrackTender(key) {
 
 // Removing a tender from the Pipeline can be undone for a few seconds (client feedback R3.7): Undo puts it back with its
 // stage, notes, score, company and where it was added from.
+// The "Removed … from your pipeline" notice: { title } (already shortened; "" for none). React draws it in the built app
+// (PipelineUndo in frontend/src/screens/Labels.tsx); showPipelineUndo() wires the Undo button after each draw.
+function pipelineUndoHtml(m) {
+  return `<span>Removed${m.title ? ` <strong>${esc(m.title)}</strong>` : ""} from your pipeline</span>`
+    + `<button type="button" class="pipeline-undo-toast__btn">Undo</button>`;
+}
+
 let _pipelineUndoTimer = null;
 function showPipelineUndo(key, item) {
   document.getElementById("pipelineUndoToast")?.remove();
@@ -286,8 +293,8 @@ function showPipelineUndo(key, item) {
   el.className = "pipeline-undo-toast";
   el.setAttribute("role", "status");
   const title = String(item.title || "").trim();
-  el.innerHTML = `<span>Removed${title ? ` <strong>${esc(title.length > 60 ? title.slice(0, 57) + "…" : title)}</strong>` : ""} from your pipeline</span>`
-    + `<button type="button" class="pipeline-undo-toast__btn">Undo</button>`;
+  const m = { title: title.length > 60 ? title.slice(0, 57) + "…" : title };
+  if (!window.TFDraw || !window.TFDraw("pipelineUndo", el, m)) el.innerHTML = pipelineUndoHtml(m);
   el.querySelector("button").addEventListener("click", async () => {
     clearTimeout(_pipelineUndoTimer);
     el.remove();

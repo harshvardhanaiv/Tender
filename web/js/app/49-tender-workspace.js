@@ -398,6 +398,32 @@
 
 // ── Tender workspace: Summary, Clarifications, Bid response and Deep analysis open as full pages ──
 // The existing overlays keep their content and logic (see workspace.css); this adds one header with the tender and four tabs.
+
+// The header (.ws-bar) from a plain model: { crumb, title, company, buyer, source, deadline: { kind: "notice" } |
+// { kind: "when", text, title } | { kind: "none" }, tabs: [{ view, label, selected, title }] }. React draws it in the
+// built app (WsBar in frontend/src/screens/WsBar.tsx); buildBar() below adds the listeners after each draw.
+function wsBarHtml(m) {
+  const d = m.deadline;
+  const when = d.kind === "notice" ? `<span class="ws-chip ws-chip--notice" title="A pre-market notice: nothing can be submitted yet">Notice · not open for bids</span>`
+    : d.kind === "when" ? `<span class="ws-chip ws-chip--when"${d.title ? ` title="${esc(d.title)}"` : ""}>Closes ${esc(d.text)}</span>`
+      : `<span class="ws-chip">No deadline stated</span>`;
+  return `
+      <div class="ws-bar__top">
+        <button type="button" class="ws-bar__back" data-ws-back>&larr; Back to results</button>
+        <span class="ws-bar__crumb">Tender search / ${esc(m.crumb)}</span>
+      </div>
+      <h1 class="ws-bar__title">${esc(m.title)}</h1>
+      <div class="ws-bar__chips">
+        ${m.company ? `<span class="ws-chip ws-chip--company" data-ws-company title="Every tab of this tender (Summary, Clarifications, Bid response) is worked on as this company. Change it in the company box of the Bid response tab.">Bidding as: <strong>${esc(m.company)}</strong></span>` : ""}
+        ${m.buyer ? `<span class="ws-chip">${esc(m.buyer)}</span>` : ""}
+        ${m.source ? `<span class="ws-chip">${esc(m.source)}</span>` : ""}
+        ${when}
+      </div>
+      <div class="ws-tabs" role="tablist" aria-label="Tender views">
+        ${m.tabs.map(t => `<button type="button" class="ws-tab" role="tab" data-ws-view="${esc(t.view)}" aria-selected="${t.selected}" title="${esc(t.title)}">${esc(t.label)}</button>`).join("")}
+      </div>`;
+}
+
 (function () {
   // 8 Dec re-test T3: the Summary tab runs as soon as it opens, so its cost is on the tab
   // The tab's tooltip. The prices can arrive after the header is drawn, so it is filled again on hover (round 2: the
@@ -409,9 +435,6 @@
       : "The tender's key facts, fit and deadlines. A saved Summary is shown again free.";
     if (view === "analysis") return "A deeper read of the tender documents, section by section.";
     return cost ? `A run here uses ${cost}; opening the page is free.` : "Opening the page is free; you are told the cost before a run.";
-  }
-  function wsTabCost(view) {
-    return ` title="${esc(wsTabHow(view))}"`;
   }
   const VIEWS = [
     ["summary", "Summary", "btnSummary"],
@@ -520,22 +543,20 @@
     const rawWhen = row && row.submission_deadline ? String(row.submission_deadline).trim() : "";
     const when = /^[-–—.\s]*$|^(unknown|not stated|n\/a)/i.test(rawWhen) ? "" : rawWhen;
     const notice = isPreMarketNotice(row);
-    bar.innerHTML = `
-      <div class="ws-bar__top">
-        <button type="button" class="ws-bar__back" data-ws-back>&larr; Back to results</button>
-        <span class="ws-bar__crumb">Tender search / ${esc(String((row && row.title) || (row && (row.reference || row.resource_id)) || "").slice(0, 70))}</span>
-      </div>
-      <h1 class="ws-bar__title">${esc((row && row.title) || "Tender")}</h1>
-      <div class="ws-bar__chips">
-        ${wsCompanyChip(row)}
-        ${(() => { const b = (row && row.contracting_authority) || (typeof _lastProposal !== "undefined" && _lastProposal && _lastProposal.buyer_name) || ""; return b ? `<span class="ws-chip">${esc(b)}</span>` : ""; })()}
-        ${row && row.source_label ? `<span class="ws-chip">${esc(row.source_label)}</span>` : (row && row.source ? `<span class="ws-chip">${esc(row.source)}</span>` : "")}
-        ${notice ? `<span class="ws-chip ws-chip--notice" title="A pre-market notice: nothing can be submitted yet">Notice · not open for bids</span>`
-          : (when ? `<span class="ws-chip ws-chip--when"${row && row.form_deadline && row.deadline_source === "documents" ? ` title="From the tender documents (you entered ${esc(enteredDate(row.form_deadline))})"` : row && row.deadline_source === "user" ? ` title="The date you set with Change deadline"` : row && row.deadline_source === "summary" ? ` title="From the tender summary"` : ""}>Closes ${esc(typeof noticeDate === "function" ? noticeDate(when) : when)}</span>` : `<span class="ws-chip">No deadline stated</span>`)}
-      </div>
-      <div class="ws-tabs" role="tablist" aria-label="Tender views">
-        ${VIEWS.map(v => `<button type="button" class="ws-tab" role="tab" data-ws-view="${v[0]}" aria-selected="${v[0] === view}"${wsTabCost(v[0])}>${v[1]}</button>`).join("")}
-      </div>`;
+    const whenTitle = row && row.form_deadline && row.deadline_source === "documents" ? `From the tender documents (you entered ${enteredDate(row.form_deadline)})`
+      : row && row.deadline_source === "user" ? "The date you set with Change deadline"
+        : row && row.deadline_source === "summary" ? "From the tender summary" : "";
+    const m = {
+      crumb: String((row && row.title) || (row && (row.reference || row.resource_id)) || "").slice(0, 70),
+      title: String((row && row.title) || "Tender"),
+      company: String(wsCompanyName(row) || ""),
+      buyer: String((row && row.contracting_authority) || (typeof _lastProposal !== "undefined" && _lastProposal && _lastProposal.buyer_name) || ""),
+      source: String((row && (row.source_label || row.source)) || ""),
+      deadline: notice ? { kind: "notice" }
+        : when ? { kind: "when", text: String(typeof noticeDate === "function" ? noticeDate(when) : when), title: whenTitle } : { kind: "none" },
+      tabs: VIEWS.map(v => ({ view: v[0], label: v[1], selected: v[0] === view, title: wsTabHow(v[0]) })),
+    };
+    if (!window.TFDraw || !window.TFDraw("wsBar", bar, m)) bar.innerHTML = wsBarHtml(m);
     bar.querySelector("[data-ws-back]").addEventListener("click", () => closeOverlay(overlay.id));
     bar.querySelectorAll("[data-ws-view]").forEach(b => b.addEventListener("mouseenter", () => { b.setAttribute(b.hasAttribute("title") ? "title" : "data-tip", wsTabHow(b.dataset.wsView)); }));
     bar.querySelectorAll("[data-ws-view]").forEach(b => b.addEventListener("click", () => {

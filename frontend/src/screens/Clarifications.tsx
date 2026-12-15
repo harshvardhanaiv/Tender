@@ -72,7 +72,7 @@ function DocBadge({ d }: { d: any }) {
   return <div className="analysis-doc-badge analysis-doc-badge--none">ℹ️ No tender documents found on portal — analysis based on tender description</div>;
 }
 
-function TenderPack({ p }: { p: any }) {
+export function TenderPack({ p }: { p: any }) {
   const links: any[] = p.links || [];
   const docs: any[] = p.docs || [];
   return (

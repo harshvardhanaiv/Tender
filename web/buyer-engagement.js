@@ -165,12 +165,15 @@
     const m = newModel(prefill);
     openModal((box) => draw("bwEngNew", box, m, newViewHtml));
   }
-  // #engNewError is filled here, outside the model (React leaves its insides alone)
+  // #engNewError: the dialog's error line ({ text }, nothing when empty), drawn into React's box by React (BadNote) or here
+  function badNoteViewHtml(m) {
+    return m.text ? `<div class="bw-note bw-note--bad">${esc(m.text)}</div>` : "";
+  }
   async function createPlan() {
     if (!planningAllowed()) return;
     const box = document.getElementById("bwModalBox");
     const errorBox = box.querySelector("#engNewError");
-    errorBox.innerHTML = "";
+    draw("bwBadNote", errorBox, { text: "" }, badNoteViewHtml);
     const body = {
       title: box.querySelector("#engTitle").value.trim(),
       category: readCategory(box),
@@ -178,14 +181,14 @@
       term_years: box.querySelector("#engTerm").value || null,
       engagement_type: box.querySelector("#engType").value,
     };
-    if (body.category.q === "") { errorBox.innerHTML = '<div class="bw-note bw-note--bad">Enter a CPV code or some words to describe the category.</div>'; return; }
+    if (body.category.q === "") { draw("bwBadNote", errorBox, { text: "Enter a CPV code or some words to describe the category." }, badNoteViewHtml); return; }
     try {
       const plan = await api("/api/market-engagement", { method: "POST", body });
       closeModal();
       toast("Engagement created");
       navigate(`#/engagements/${plan.id}`);
     } catch (err) {
-      errorBox.innerHTML = `<div class="bw-note bw-note--bad">${esc(err.message)}</div>`;
+      draw("bwBadNote", errorBox, { text: txt(err.message) }, badNoteViewHtml);
     }
   }
 
@@ -631,6 +634,7 @@
   BW.engagement = {
     detail, prefillSpec, stepSummary, planCard, miniSteps, statusBadge, stepSuppliers, stepNotice, stepResponses, stepHandover, stepScope, detailHtml, categoryFields, readCategory, sameCategory,
     stepSummaryText, planCardModel, listModel, listViewHtml, categoryModel, newModel, newViewHtml, deleteViewHtml, detailModel, detailViewHtml,
+    badNoteViewHtml,
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = BW.engagement;

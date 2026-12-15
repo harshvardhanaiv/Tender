@@ -522,11 +522,13 @@ $("btnReadyBid")?.addEventListener("click", () => {
 // The result on screen: its box, the run and what the reader chose (the output tab, the import message)
 let _clarUi = null;
 
-function showAnalysis(body, a, row, docCount = 0, docNames = [], savedRun = false, beforeHtml = "") {
+// before: a failed run's red box above the last good result (analyseFailureHtml's model), or nothing
+function showAnalysis(body, a, row, docCount = 0, docNames = [], savedRun = false, before = null) {
   if (!body) return;
   clarAnalysisShown(a, row, docCount, docNames);
   _clarOut = null;   // the email and portal text of this run arrive with loadClarOutputs()
-  body.innerHTML = beforeHtml + `<div class="ws-clar-view"></div>`;
+  body.innerHTML = (before ? `<div class="ws-clar-before"></div>` : "") + `<div class="ws-clar-view"></div>`;
+  if (before) drawAnalyseFailure(body.firstElementChild, before);
   const el = body.lastElementChild;
   // which documents are the reader's own, as they were when the run was shown (later uploads are for the next run)
   const uploaded = (state.uploadedFiles || []).map(f => f.filename);
@@ -699,9 +701,6 @@ function tenderPackModel(pack) {
       return { name: String(d.name ?? ""), short: shortDocName(d.name), unread: d.status === "not_read", details: details.join(" · ") };
     }),
   };
-}
-function tenderPackHtml(pack) {
-  return tenderPackViewHtml(tenderPackModel(pack));
 }
 
 // Colchester review, Block 1: what was read, and what the pack refers to that was not uploaded (an upload prompt,

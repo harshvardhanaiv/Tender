@@ -274,6 +274,14 @@ const BID_ERROR_LOOK = {
   error: { bg: "#fef2f2", border: "#fecaca", title: "#b91c1c", text: "#b91c1c" },
 };
 const BID_PAUSE_HTML = (paused) => `<span class="pause-icon">${paused ? "▶" : "⏸"}</span> ${paused ? "Resume" : "Pause"}`;
+// The label inside the bid footer's Pause/Resume and Stop buttons: kind "pause", "resume" or "stop". React draws it in
+// the built app (BidLabel in frontend/src/screens/Labels.tsx).
+function bidLabelHtml(kind) {
+  return kind === "stop" ? `<span class="stop-sq">⏹</span> Stop Generation` : BID_PAUSE_HTML(kind === "resume");
+}
+function drawBidLabel(btn, kind) {
+  if (!window.TFDraw || !window.TFDraw("bidLabel", btn, { kind })) btn.innerHTML = bidLabelHtml(kind);
+}
 function bidStateViewHtml(m) {
   if (m.kind === "progress") {
     const stages = m.stages.map(s => `<div class="${s.look.item}"><span class="${s.look.icon}">${s.look.mark}</span><span>${esc(s.label)}</span></div>`).join("");
@@ -440,10 +448,10 @@ function updateActiveModalProgress(task) {
     footerPauseBtn.disabled = false;
     if (task.isPaused) {
       footerPauseBtn.classList.add("is-paused");
-      footerPauseBtn.innerHTML = '<span class="pause-icon">▶</span> Resume';
+      drawBidLabel(footerPauseBtn, "resume");
     } else {
       footerPauseBtn.classList.remove("is-paused");
-      footerPauseBtn.innerHTML = '<span class="pause-icon">⏸</span> Pause';
+      drawBidLabel(footerPauseBtn, "pause");
     }
   }
 
@@ -518,12 +526,12 @@ function stopTask(taskId) {
   if (btnPause) {
     btnPause.disabled = true;
     btnPause.classList.remove("is-paused");
-    btnPause.innerHTML = `<span class="pause-icon">⏸</span> Pause`;
+    drawBidLabel(btnPause, "pause");
   }
   const btnStop = $("btnStopBidAssistant");
   if (btnStop) {
     btnStop.disabled = true;
-    btnStop.innerHTML = `<span class="stop-sq">⏹</span> Stop Generation`;
+    drawBidLabel(btnStop, "stop");
   }
 
   if (_activeModalTaskId === task.id) {
@@ -560,12 +568,12 @@ function showProposalResultInModal(task) {
   if (btnPause) {
     btnPause.disabled = true;
     btnPause.classList.remove("is-paused");
-    btnPause.innerHTML = `<span class="pause-icon">⏸</span> Pause`;
+    drawBidLabel(btnPause, "pause");
   }
   const btnStop = $("btnStopBidAssistant");
   if (btnStop) {
     btnStop.disabled = true;
-    btnStop.innerHTML = `<span class="stop-sq">⏹</span> Stop Generation`;
+    drawBidLabel(btnStop, "stop");
   }
 }
 
@@ -585,12 +593,12 @@ function showModalError(errorMsg) {
   if (btnPause) {
     btnPause.disabled = true;
     btnPause.classList.remove("is-paused");
-    btnPause.innerHTML = `<span class="pause-icon">⏸</span> Pause`;
+    drawBidLabel(btnPause, "pause");
   }
   const btnStop = $("btnStopBidAssistant");
   if (btnStop) {
     btnStop.disabled = true;
-    btnStop.innerHTML = `<span class="stop-sq">⏹</span> Stop Generation`;
+    drawBidLabel(btnStop, "stop");
   }
 }
 

@@ -210,16 +210,22 @@
     return "high";
   }
 
-  // "38/100" with the explanation on hover, focus or tap.
-  function badge(d, opts) {
+  // "38/100" with the explanation on hover, focus or tap: { score, tone, large, id, lines }, or null without a score
+  function badgeModel(d, opts) {
     const s = scoreOf(d);
-    if (s == null) return "";
+    if (s == null) return null;
     const o = opts || {};
-    const lines = explain(d);
-    const id = "svTip" + Math.random().toString(36).slice(2, 8);
-    return `<span class="sv-score sv-score--${tone(s, d.verdict)}${o.large ? " sv-score--large" : ""}" tabindex="0" role="button" aria-describedby="${id}">`
+    return { score: s, tone: tone(s, d.verdict), large: !!o.large, id: "svTip" + Math.random().toString(36).slice(2, 8), lines: explain(d) };
+  }
+  function badgeHtml(m) {
+    if (!m) return "";
+    const s = m.score;
+    return `<span class="sv-score sv-score--${m.tone}${m.large ? " sv-score--large" : ""}" tabindex="0" role="button" aria-describedby="${m.id}">`
       + `<span class="sv-score__n">${s}</span><span class="sv-score__of">/100</span><span class="sv-score__i" aria-hidden="true">ⓘ</span>`
-      + `<span class="sv-tip" role="tooltip" id="${id}"><strong>How ${s}/100 was worked out</strong>${lines.map((l) => `<span class="sv-tip__l">${esc(l)}</span>`).join("")}</span></span>`;
+      + `<span class="sv-tip" role="tooltip" id="${m.id}"><strong>How ${s}/100 was worked out</strong>${m.lines.map((l) => `<span class="sv-tip__l">${esc(l)}</span>`).join("")}</span></span>`;
+  }
+  function badge(d, opts) {
+    return badgeHtml(badgeModel(d, opts));
   }
 
   // The full "Do not bid" explanation (dialogs and cards): verdict, score, reasons, then the workings.
@@ -240,14 +246,20 @@
     </div>`;
   }
 
-  function bar(share, earned) {
+  // A share bar: { w, e } (e null when the marks are not rated)
+  function barModel(share, earned) {
     const w = Math.max(0, Math.min(100, share));
-    const e = earned == null ? null : Math.max(0, Math.min(w, earned));
-    return `<span class="sv-bar" aria-hidden="true"><span class="sv-bar__w" style="width:${w}%"></span>${e == null ? "" : `<span class="sv-bar__e" style="width:${e}%"></span>`}</span>`;
+    return { w, e: earned == null ? null : Math.max(0, Math.min(w, earned)) };
+  }
+  function barHtml(m) {
+    return `<span class="sv-bar" aria-hidden="true"><span class="sv-bar__w" style="width:${m.w}%"></span>${m.e == null ? "" : `<span class="sv-bar__e" style="width:${m.e}%"></span>`}</span>`;
   }
 
-  // The scoring criteria section. opts: {criteria, decision, split, title, emptyNote, actionHtml}
-  function section(opts) {
+  // The scoring criteria section as a plain model (drawn by sectionViewHtml() here, or by React: ScoringCard in
+  // frontend/src/screens/Scoring.tsx). opts: {criteria, decision, split, title, emptyNote, unratedNote, action}, where
+  // action is { kind: "fit", company } (the free fit check button) or { kind: "note", text }. Null when there is nothing
+  // to show.
+  function sectionModel(opts) {
     const o = opts || {};
     const d = o.decision || null;
     const useDecision = d && Array.isArray(d.criteria) && d.criteria.length;
@@ -275,48 +287,48 @@
         if (pp && pp.weight != null && r.parentRow.weight == null) r.parentRow.weight = pp.weight;
       }
     });
-    if (!b.rows.length && !o.emptyNote) return "";
-    const head = `<div class="sv-head"><h3 class="sv-title">${esc(o.title || "Scoring criteria")}</h3>${useDecision ? badge(d) : ""}</div>`;
-    if (!b.rows.length) {
-      return `<div class="sv-card">${head}<p class="sv-note">${esc(o.emptyNote)}</p>${o.actionHtml || ""}</div>`;
-    }
+    if (!b.rows.length && !o.emptyNote) return null;
+    const a = o.action;
+    const action = a && a.kind === "fit" ? { kind: "fit", company: String(a.company || "") }
+      : a && a.kind === "note" ? { kind: "note", text: String(a.text || "") } : null;
+    const m = { title: String(o.title || "Scoring criteria"), badge: useDecision ? badgeModel(d) : null, action, empty: null,
+      split: "", groups: null, rated: false, rows: [], sw: null, comp: null, foot: "" };
+    if (!b.rows.length) { m.empty = String(o.emptyNote); return m; }
     const rated = b.rated > 0;
+    m.rated = rated;
     const statedNote = b.weighted
       ? (Math.abs(b.statedTotal - 100) > 1 ? ` The weights given add up to ${pts(b.statedTotal)}, so they are shown as shares of 100.` : "")
       : " The documents give no weights, so each criterion is shown as an equal share.";
-    const split = o.split ? `<p class="sv-split">${esc(o.split)}</p>` : "";
-    const groups = b.groups.length > 1 || !rated ? `<div class="sv-groups">${b.groups.map((g) => `<div class="sv-group">
-        <div class="sv-group__top"><span class="sv-group__name">${esc(g.name)}</span><span class="sv-group__pct">${b.weighted || b.rows.length > 1 ? pct(g.share) : ""}</span></div>
-        ${bar(g.share, g.rated === g.rows.length && rated ? g.earned : null)}
-        ${rated && g.rated === g.rows.length ? `<div class="sv-group__sub">likely ${pts(g.earned)} of ${pts(g.share)} marks</div>` : ""}</div>`).join("")}</div>` : "";
-    const wCell = (r) => {
-      const w = r.weight != null ? (r.approx ? "≈ " : "") + pct(r.weight) : b.weighted ? "not stated" : pct(r.share);
-      const inP = r.parentRow && r.weightInParent != null
-        ? `<div class="sv-ev">${r.approx ? "≈ " : ""}${pct(r.weightInParent)} of ${esc(r.parentRow.criterion)}</div>` : "";
-      return `<td class="sv-num">${w}${inP}</td>`;
-    };
-    const leafRow = (r) => `<tr class="${r.rating ? "sv-r--" + r.rating : ""}${r.parentRow ? " sv-sub" : ""}"><td><div class="sv-crit">${r.parentRow ? '<span class="sv-sub__mark" aria-hidden="true">↳</span>' : ""}${esc(r.criterion)}</div>${r.evidence && rated ? `<div class="sv-ev">${esc(r.evidence)}</div>` : ""}</td>
-        ${wCell(r)}
-        ${rated ? `<td><span class="sv-pill sv-pill--${esc(r.rating || "none")}">${esc(RATING_LABEL[r.rating] || "Not rated")}</span></td><td class="sv-num">${pts(r.earned)} / ${pts(r.share)}</td>`
-          : `<td>${esc(r.group)}</td>`}</tr>`;
+    m.split = o.split ? String(o.split) : "";
+    if (b.groups.length > 1 || !rated) {
+      m.groups = b.groups.map((g) => ({ name: String(g.name), pct: b.weighted || b.rows.length > 1 ? pct(g.share) : "",
+        bar: barModel(g.share, g.rated === g.rows.length && rated ? g.earned : null),
+        sub: rated && g.rated === g.rows.length ? `likely ${pts(g.earned)} of ${pts(g.share)} marks` : "" }));
+    }
+    const leafRow = (r) => ({ type: "leaf", cls: `${r.rating ? "sv-r--" + r.rating : ""}${r.parentRow ? " sv-sub" : ""}`, sub: !!r.parentRow,
+      crit: r.criterion, evidence: r.evidence && rated ? r.evidence : "",
+      weight: r.weight != null ? (r.approx ? "≈ " : "") + pct(r.weight) : b.weighted ? "not stated" : pct(r.share),
+      inParent: r.parentRow && r.weightInParent != null ? `${r.approx ? "≈ " : ""}${pct(r.weightInParent)} of ${r.parentRow.criterion}` : "",
+      rating: rated ? String(r.rating || "none") : "", ratingLabel: rated ? RATING_LABEL[r.rating] || "Not rated" : "",
+      marks: rated ? `${pts(r.earned)} / ${pts(r.share)}` : "", area: rated ? "" : String(r.group) });
     const headRow = (p, kids) => {
-      const share = kids.reduce((a, k) => a + (k.share || 0), 0);
+      const share = kids.reduce((x, k) => x + (k.share || 0), 0);
       const allRated = rated && kids.every((k) => k.rating);
-      const earned = kids.reduce((a, k) => a + (k.earned || 0), 0);
-      return `<tr class="sv-parent"><td><div class="sv-crit">${esc(p.criterion)}</div><div class="sv-ev">${kids.length} sub-criteri${kids.length === 1 ? "on" : "a"}</div></td>
-        <td class="sv-num">${p.weight != null ? pct(p.weight) : "not stated"}</td>
-        ${rated ? `<td></td><td class="sv-num">${allRated ? `${pts(earned)} / ${pts(share)}` : ""}</td>` : `<td>${esc(p.group || category(p))}</td>`}</tr>`;
+      const earned = kids.reduce((x, k) => x + (k.earned || 0), 0);
+      return { type: "parent", crit: p.criterion, kids: `${kids.length} sub-criteri${kids.length === 1 ? "on" : "a"}`,
+        weight: p.weight != null ? pct(p.weight) : "not stated", marks: rated && allRated ? `${pts(earned)} / ${pts(share)}` : "",
+        area: rated ? "" : String(p.group || category(p)) };
     };
     // sub-criteria the Summary lists under a criterion the fit check rated as a whole: shown for their weights, not rated
     const infoRows = (r) => {
-      if (r.parentRow) return "";
+      if (r.parentRow) return [];
       const pp = planParents.find((p) => near(p.criterion, r.criterion));
-      if (!pp || !pp.children || !pp.children.length) return "";
-      return pp.children.map((k) => `<tr class="sv-sub sv-sub--info"><td><div class="sv-crit"><span class="sv-sub__mark" aria-hidden="true">↳</span>${esc(k.criterion)}</div></td>
-        <td class="sv-num">${k.weight != null ? (k.approx ? "≈ " : "") + pct(k.weight) : "not stated"}${k.weightInParent != null ? `<div class="sv-ev">${k.approx ? "≈ " : ""}${pct(k.weightInParent)} of ${esc(r.criterion)}</div>` : ""}</td>
-        ${rated ? `<td colspan="2" class="sv-ev">part of ${esc(r.criterion)}</td>` : `<td>${esc(k.group)}</td>`}</tr>`).join("");
+      if (!pp || !pp.children || !pp.children.length) return [];
+      return pp.children.map((k) => ({ type: "info", crit: k.criterion,
+        weight: k.weight != null ? (k.approx ? "≈ " : "") + pct(k.weight) : "not stated",
+        inParent: k.weightInParent != null ? `${k.approx ? "≈ " : ""}${pct(k.weightInParent)} of ${r.criterion}` : "",
+        partOf: rated ? `part of ${r.criterion}` : "", area: rated ? "" : String(k.group) }));
     };
-    const body = [];
     const done = new Set();
     // in the buyer's order, as the Summary lists the criteria
     const at = (r) => { const i = plan.findIndex((x) => near(x.criterion, r.criterion)); return i < 0 ? 999 : i; };
@@ -326,27 +338,21 @@
         if (done.has(r.parentRow)) return;
         done.add(r.parentRow);
         const kids = ordered.filter((x) => x.parentRow === r.parentRow);
-        body.push(headRow(r.parentRow, kids) + kids.map(leafRow).join(""));
+        m.rows.push(headRow(r.parentRow, kids), ...kids.map(leafRow));
       } else {
-        body.push(leafRow(r) + infoRows(r));
+        m.rows.push(leafRow(r), ...infoRows(r));
       }
     });
-    const table = `<table class="sv-table"><thead><tr><th>Criterion</th><th>Weight</th>${rated ? "<th>Your evidence</th><th>Likely marks</th>" : "<th>Area</th>"}</tr></thead><tbody>
-      ${body.join("")}</tbody></table>`;
     const hasSubs = b.rows.some((r) => r.parentRow) || planParents.length;
     const subNote = hasSubs ? " Sub-criteria (↳) show their share of the total marks and, below it, their share of the main criterion." : "";
-    const approxNote = body.join("").includes("≈")
+    const approxNote = m.rows.some((r) => r.weight.includes("≈") || (r.inParent || "").includes("≈"))
       ? " ≈ marks a sub-criterion whose weight is not stated: its main criterion's weight is shared equally." : "";
-    let sw = "";
     if (rated) {
-      const li = (r, good) => `<li><strong>${esc(r.criterion)}</strong><span class="sv-muted">&nbsp;(${pct(r.share)} of the marks)</span>: ${good
+      const li = (r, good) => ({ crit: r.criterion, share: pct(r.share), text: good
         ? (r.rating === "strong" ? "you can show direct evidence, so expect most of these marks" : "related evidence only; add a case study to lift it")
-        : (r.rating === "none" ? `nothing in your data, so up to ${pts(r.lost)} marks are at risk` : `partial evidence, about ${pts(r.lost)} marks at risk`)}</li>`;
-      sw = `<div class="sv-sw">
-        <div class="sv-sw__col sv-sw__col--good"><div class="sv-sw__t">Strongest</div>${b.strongest.length ? `<ul>${b.strongest.map((r) => li(r, true)).join("")}</ul>` : `<p class="sv-muted">No criterion has evidence in your company data yet.</p>`}</div>
-        <div class="sv-sw__col sv-sw__col--bad"><div class="sv-sw__t">Weakest (most marks at risk)</div>${b.weakest.length ? `<ul>${b.weakest.map((r) => li(r, false)).join("")}</ul>` : `<p class="sv-muted">Nothing: every criterion has strong evidence.</p>`}</div></div>`;
+        : (r.rating === "none" ? `nothing in your data, so up to ${pts(r.lost)} marks are at risk` : `partial evidence, about ${pts(r.lost)} marks at risk`) });
+      m.sw = { strongest: b.strongest.map((r) => li(r, true)), weakest: b.weakest.map((r) => li(r, false)) };
     }
-    let comp = "";
     if (useDecision) {
       const c = compliance(d.mandatory);
       if (c.total) {
@@ -356,14 +362,69 @@
           ? `${c.notMet.length} not met: a fail on a pass/fail requirement usually excludes the bid before any marks are given.`
           : all ? "All met: you clear the compliance gate, so every mark above is open to you."
             : `${c.unclear.length} not shown in your company data. Add the evidence (certificate, policy, insurance) to Company profiles, or the bid may fail at this gate.`;
-        comp = `<div class="sv-comp sv-comp--${cls}"><div class="sv-comp__t">Compliance (pass/fail): ${c.met.length} of ${c.total} met</div><p>${esc(msg)}</p>
-          ${c.notMet.length || c.unclear.length ? `<ul>${c.notMet.map((m) => `<li>✗ ${esc(m.requirement)}${m.note ? ` <span class="sv-muted">(${esc(m.note)})</span>` : ""}</li>`).join("")}${c.unclear.map((m) => `<li>? ${esc(m.requirement)}${m.note ? ` <span class="sv-muted">(${esc(m.note)})</span>` : ""}</li>`).join("")}</ul>` : ""}</div>`;
+        const item = (mark) => (x) => ({ mark, text: String(x.requirement), note: x.note ? String(x.note) : "" });
+        m.comp = { cls, title: `Compliance (pass/fail): ${c.met.length} of ${c.total} met`, msg,
+          items: [...c.notMet.map(item("✗")), ...c.unclear.map(item("?"))] };
       }
     }
-    const foot = rated
-      ? `<p class="sv-note">Likely marks are an estimate from the evidence in your company data, not the buyer's marking. They show where to spend your writing time.${statedNote}${subNote}${approxNote}</p>`
-      : `<p class="sv-note">${esc(o.unratedNote || "Weights as the buyer's documents give them.")}${statedNote}${subNote}${approxNote}</p>`;
-    return tight(`<div class="sv-card">${head}${split}${groups}${table}${sw}${comp}${foot}${o.actionHtml || ""}</div>`);
+    m.foot = rated
+      ? `Likely marks are an estimate from the evidence in your company data, not the buyer's marking. They show where to spend your writing time.${statedNote}${subNote}${approxNote}`
+      : `${o.unratedNote || "Weights as the buyer's documents give them."}${statedNote}${subNote}${approxNote}`;
+    return m;
+  }
+
+  function sectionActionHtml(a) {
+    if (!a) return "";
+    if (a.kind === "fit") {
+      return `<div style="margin-top:10px"><button type="button" class="btn btn--small" data-sv-fit="1">Check where ${a.company ? esc(a.company) + " is" : "you are"} strongest and weakest (free)</button></div>`;
+    }
+    return `<p class="sv-note">${esc(a.text)}</p>`;
+  }
+
+  function sectionViewHtml(m) {
+    if (!m) return "";
+    const head = `<div class="sv-head"><h3 class="sv-title">${esc(m.title)}</h3>${badgeHtml(m.badge)}</div>`;
+    if (m.empty != null) return `<div class="sv-card">${head}<p class="sv-note">${esc(m.empty)}</p>${sectionActionHtml(m.action)}</div>`;
+    const rated = m.rated;
+    const split = m.split ? `<p class="sv-split">${esc(m.split)}</p>` : "";
+    const groups = m.groups ? `<div class="sv-groups">${m.groups.map((g) => `<div class="sv-group">
+        <div class="sv-group__top"><span class="sv-group__name">${esc(g.name)}</span><span class="sv-group__pct">${g.pct}</span></div>
+        ${barHtml(g.bar)}
+        ${g.sub ? `<div class="sv-group__sub">${g.sub}</div>` : ""}</div>`).join("")}</div>` : "";
+    const third = (r) => rated ? "" : `<td>${esc(r.area)}</td>`;
+    const rowHtml = (r) => {
+      if (r.type === "parent") {
+        return `<tr class="sv-parent"><td><div class="sv-crit">${esc(r.crit)}</div><div class="sv-ev">${r.kids}</div></td>
+        <td class="sv-num">${r.weight}</td>
+        ${rated ? `<td></td><td class="sv-num">${r.marks}</td>` : third(r)}</tr>`;
+      }
+      if (r.type === "info") {
+        return `<tr class="sv-sub sv-sub--info"><td><div class="sv-crit"><span class="sv-sub__mark" aria-hidden="true">↳</span>${esc(r.crit)}</div></td>
+        <td class="sv-num">${r.weight}${r.inParent ? `<div class="sv-ev">${esc(r.inParent)}</div>` : ""}</td>
+        ${rated ? `<td colspan="2" class="sv-ev">${esc(r.partOf)}</td>` : third(r)}</tr>`;
+      }
+      return `<tr class="${r.cls}"><td><div class="sv-crit">${r.sub ? '<span class="sv-sub__mark" aria-hidden="true">↳</span>' : ""}${esc(r.crit)}</div>${r.evidence ? `<div class="sv-ev">${esc(r.evidence)}</div>` : ""}</td>
+        <td class="sv-num">${r.weight}${r.inParent ? `<div class="sv-ev">${esc(r.inParent)}</div>` : ""}</td>
+        ${rated ? `<td><span class="sv-pill sv-pill--${esc(r.rating)}">${esc(r.ratingLabel)}</span></td><td class="sv-num">${r.marks}</td>` : third(r)}</tr>`;
+    };
+    const table = `<table class="sv-table"><thead><tr><th>Criterion</th><th>Weight</th>${rated ? "<th>Your evidence</th><th>Likely marks</th>" : "<th>Area</th>"}</tr></thead><tbody>
+      ${m.rows.map(rowHtml).join("")}</tbody></table>`;
+    let sw = "";
+    if (m.sw) {
+      const li = (x) => `<li><strong>${esc(x.crit)}</strong><span class="sv-muted">&nbsp;(${x.share} of the marks)</span>: ${x.text}</li>`;
+      sw = `<div class="sv-sw">
+        <div class="sv-sw__col sv-sw__col--good"><div class="sv-sw__t">Strongest</div>${m.sw.strongest.length ? `<ul>${m.sw.strongest.map(li).join("")}</ul>` : `<p class="sv-muted">No criterion has evidence in your company data yet.</p>`}</div>
+        <div class="sv-sw__col sv-sw__col--bad"><div class="sv-sw__t">Weakest (most marks at risk)</div>${m.sw.weakest.length ? `<ul>${m.sw.weakest.map(li).join("")}</ul>` : `<p class="sv-muted">Nothing: every criterion has strong evidence.</p>`}</div></div>`;
+    }
+    const comp = m.comp ? `<div class="sv-comp sv-comp--${m.comp.cls}"><div class="sv-comp__t">${m.comp.title}</div><p>${esc(m.comp.msg)}</p>
+          ${m.comp.items.length ? `<ul>${m.comp.items.map((x) => `<li>${x.mark} ${esc(x.text)}${x.note ? ` <span class="sv-muted">(${esc(x.note)})</span>` : ""}</li>`).join("")}</ul>` : ""}</div>` : "";
+    const foot = `<p class="sv-note">${esc(m.foot)}</p>`;
+    return tight(`<div class="sv-card">${head}${split}${groups}${table}${sw}${comp}${foot}${sectionActionHtml(m.action)}</div>`);
+  }
+
+  // The scoring criteria section as HTML (the Bid response's advice and the details panel keep using it)
+  function section(opts) {
+    return sectionViewHtml(sectionModel(opts));
   }
 
   const CSS = `
@@ -459,7 +520,8 @@
     document.addEventListener("focusin", placeTip);
   }
 
-  const api = { normalise, structure, category, breakdown, compliance, reasons, explain, scoreOf, badge, adviceHtml, section, injectCss, esc };
+  const api = { normalise, structure, category, breakdown, compliance, reasons, explain, scoreOf, badge, badgeModel, badgeHtml, adviceHtml,
+    section, sectionModel, sectionViewHtml, injectCss, esc };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) {
     root.ScoringView = api;

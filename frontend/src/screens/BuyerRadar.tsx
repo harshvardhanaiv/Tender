@@ -2,6 +2,7 @@
 // radarResultsModel, radarPanelModel) and draws it here through TFDraw("bwRadarHeader" | "bwRadarResults" |
 // "bwRadarPanel"), or with its *ViewHtml() views when React is not loaded; both draw the same HTML. Clicks, changes
 // and typing go to the page's own listeners on document (data-action, the element ids), as before.
+import { Fragment } from "react";
 import { keepOut } from "./foreign";
 import { KeptInput, KeptSelect, KeptTick } from "./kept";
 
@@ -343,4 +344,44 @@ export function RadarHeader({ m }: { m: { hasCategory: boolean; chips: { spec: s
       <div id="radarResults" ref={keepOut}></div>
     </div>
   );
+}
+
+// ── Phase 3 step 12 ──────────────────────────────────────────────────────────────────────────────────────────────────
+type SuggestRow = { head: string | null; id: string; index: number; selected: boolean; label: string; meta: string };
+/** The suggestions under a category box (the picker's <ul>): suggestViewHtml(suggestModel()) in buyer-workspace.js.
+ *  bindPicker() there handles the keys and the mouse (data-index). */
+export function Suggestions({ m }: { m: { empty: string | null; rows: SuggestRow[] } }) {
+  if (m.empty != null) return <li className="bw-suggest__empty">{m.empty}</li>;
+  return (
+    <>
+      {m.rows.map((r) => (
+        <Fragment key={r.index}>
+          {r.head != null ? <li className="bw-suggest__group" role="presentation">{r.head}</li> : null}
+          <li className="bw-suggest__item" role="option" id={r.id} data-index={r.index} aria-selected={r.selected}>
+            <span>{r.label}</span><span className="bw-suggest__meta">{r.meta}</span>
+          </li>
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+/** Market Radar's results box while it loads or when it failed: radarStateViewHtml() */
+export function RadarState({ m }: { m: { kind: "loading" } | { kind: "error"; message: string } }) {
+  if (m.kind === "error") {
+    return (
+      <div className="bw-card">
+        <div className="bw-empty">
+          <strong>That did not load</strong>{m.message}
+          <div className="bw-actions" style={{ justifyContent: "center" }}><button className="bw-btn" data-action="retry">Try again</button></div>
+        </div>
+      </div>
+    );
+  }
+  return <div className="bw-card"><Skeleton rows={5} /></div>;
+}
+
+/** The note above the engagement pages when the account is not a verified public body */
+export function VerifyNote({ m }: { m: { message: string } }) {
+  return <><strong>Planning an engagement needs a verified public-body account.</strong>{" " + m.message}</>;
 }

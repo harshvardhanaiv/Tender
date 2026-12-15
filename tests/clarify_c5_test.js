@@ -29,7 +29,7 @@ function sandbox(extra = {}) {
   const ctx = { state: { creditCosts: { analyse: 6, analyse_notice: 3 }, companyProfiles: [] }, esc, console, ...extra };
   vm.createContext(ctx);
   vm.runInContext([cutConst("const _KEEP_UPPER"), cut("tidyName"), cut("creditCostText"), cut("analyseRunLabel"),
-    cut("analyseCostTitle"), cut("analyseError"), cut("analyseErrorHtml"), cut("confirmFitBeforeSpend")].join("\n"), ctx);
+    cut("analyseCostTitle"), cut("analyseError"), cut("analyseErrorModel"), cut("analyseErrorHtml"), cut("confirmFitBeforeSpend")].join("\n"), ctx);
   return ctx;
 }
 

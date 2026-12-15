@@ -338,27 +338,31 @@ async function openPricingPortal() {
 
 let _currentRecipients = [];
 
-function renderEmailRecipientsList(recipients) {
-  _currentRecipients = recipients || [];
-  const container = document.getElementById("emailRecipientsList");
-  if (!container) return;
+// The notification recipients (Settings): { rows: [{ email, status: "verified" | "bounced" | "expired" | "unverified",
+// reason }] }; no rows reads "No notification recipients configured.". React draws it in the built app (Recipients in
+// frontend/src/screens/Recipients.tsx); the code below wires the code boxes and buttons after each draw.
+function recipientsModel(recipients) {
+  return {
+    rows: (recipients || []).map(r => ({
+      email: String(r.email ?? ""),
+      status: r.verified ? "verified" : r.hard_bounced ? "bounced" : r.is_expired ? "expired" : "unverified",
+      reason: String(r.bounce_reason || "Mailbox unavailable / rejected"),
+    })),
+  };
+}
 
-  if (_currentRecipients.length === 0) {
-    container.innerHTML = `<div style="font-size:12px; color:var(--muted); font-style:italic; padding:6px 0;">No notification recipients configured.</div>`;
-    return;
-  }
-
-  container.innerHTML = _currentRecipients.map(r => {
-    const isPrimary = !!r.primary;
-    const isVerified = !!r.verified;
-    const isBounced = !!r.hard_bounced;
-    const isExpired = !!r.is_expired;
+function recipientsHtml(m) {
+  if (!m.rows.length) return `<div style="font-size:12px; color:var(--muted); font-style:italic; padding:6px 0;">No notification recipients configured.</div>`;
+  return m.rows.map(r => {
+    const isVerified = r.status === "verified";
+    const isBounced = r.status === "bounced";
+    const isExpired = r.status === "expired";
 
     let badgeHtml = "";
     if (isVerified) {
       badgeHtml = `<span style="background:#dcfce7; color:#15803d; border:1px solid #bbf7d0; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600; display:inline-flex; align-items:center; gap:4px;">✓ Verified</span>`;
     } else if (isBounced) {
-      badgeHtml = `<span style="background:#fee2e2; color:#b91c1c; border:1px solid #fecaca; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600; display:inline-flex; align-items:center; gap:4px;" title="${esc(r.bounce_reason || 'Mailbox unavailable / rejected')}">⛔ Undeliverable</span>`;
+      badgeHtml = `<span style="background:#fee2e2; color:#b91c1c; border:1px solid #fecaca; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600; display:inline-flex; align-items:center; gap:4px;" title="${esc(r.reason)}">⛔ Undeliverable</span>`;
     } else if (isExpired) {
       badgeHtml = `<span style="background:#fee2e2; color:#b91c1c; border:1px solid #fecaca; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:600; display:inline-flex; align-items:center; gap:4px;">⚠ Code Expired</span>`;
     } else {
@@ -384,12 +388,8 @@ function renderEmailRecipientsList(recipients) {
               <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-digit-input" data-box="2">
               <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-digit-input" data-box="3">
             </div>
-            <button type="button" class="btn btn--primary btn-submit-otp" data-email="${esc(r.email)}" style="font-size:11px; padding:6px 14px; height:36px; font-weight:600;">
-              Verify Code
-            </button>
-            <button type="button" class="btn btn--secondary btn-resend-email-code" data-email="${esc(r.email)}" style="font-size:11px; padding:6px 12px; height:36px;">
-              Resend
-            </button>
+            <button type="button" class="btn btn--primary btn-submit-otp" data-email="${esc(r.email)}" style="font-size:11px; padding:6px 14px; height:36px; font-weight:600;">Verify Code</button>
+            <button type="button" class="btn btn--secondary btn-resend-email-code" data-email="${esc(r.email)}" style="font-size:11px; padding:6px 12px; height:36px;">Resend</button>
           </div>
           <div class="otp-feedback" data-email="${esc(r.email)}" style="font-size:11.5px; font-weight:500; display:none;"></div>
         </div>
@@ -413,6 +413,15 @@ function renderEmailRecipientsList(recipients) {
       </div>
     `;
   }).join("");
+}
+
+function renderEmailRecipientsList(recipients) {
+  _currentRecipients = recipients || [];
+  const container = document.getElementById("emailRecipientsList");
+  if (!container) return;
+  const m = recipientsModel(_currentRecipients);
+  if (!window.TFDraw || !window.TFDraw("recipients", container, m)) container.innerHTML = recipientsHtml(m);
+  if (!m.rows.length) return;
 
   // Wire OTP Inputs (auto-advance, backspace retreat, paste-to-fill)
   container.querySelectorAll(".otp-box-row").forEach(row => {

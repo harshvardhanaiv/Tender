@@ -372,9 +372,8 @@ function companyNameById(id) {
   const p = (state.companyProfiles || []).find(x => String(x.id) === String(id));
   return p ? String(p.name || "").trim() : "";
 }
-function wsCompanyChip(row) {
-  const name = row && typeof tenderCompanyId === "function" ? companyNameById(tenderCompanyId(row)) : "";
-  return name ? `<span class="ws-chip ws-chip--company" data-ws-company title="Every tab of this tender (Summary, Clarifications, Bid response) is worked on as this company. Change it in the company box of the Bid response tab.">Bidding as: <strong>${esc(name)}</strong></span>` : "";
+function wsCompanyName(row) {
+  return row && typeof tenderCompanyId === "function" ? companyNameById(tenderCompanyId(row)) : "";
 }
 function updateCompanyPill() {
   if (typeof document === "undefined") return;
@@ -468,17 +467,19 @@ async function runAnalyseJob(langParam, payload) {
 }
 
 // N2: after a failed run the last good result of the same tender stays on screen under the error, as in History
-function showAnalyseFailure(task, errorHtml) {
+// opts.retry adds "Retry Analysis" (#btnRetryAnalysis); the caller adds its listener.
+function showAnalyseFailure(task, opts = {}) {
   const prev = state.lastAnalysis;
   let key = "";
   try { key = task && task.row ? rowKey(task.row) : ""; } catch (e) { key = ""; }
+  const v = Object.assign(analyseErrorModel(task), { retry: !!opts.retry, kept: false });
   if (prev && key && prev._rowKey === key) {
     const shown = prev._shown || {};
-    showAnalysis($("modalBody"), prev, task.row, shown.docCount || 0, shown.docNames || [], true,
-      errorHtml.replace("</div>", `<p style="margin:8px 0 0;font-size:13px;color:#7f1d1d;">Your last result is kept below.</p></div>`));
+    v.kept = true;
+    showAnalysis($("modalBody"), prev, task.row, shown.docCount || 0, shown.docNames || [], true, v);
     try { wireQuestionnaireButtons(); } catch (e) { /* buttons wire on the next open */ }
   } else {
-    $("modalBody").innerHTML = errorHtml;
+    drawAnalyseFailure($("modalBody"), v);
   }
 }
 

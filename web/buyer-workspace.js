@@ -12,6 +12,7 @@
   const S = (BW.state = { me: null, csrf: "", org: null, watchlist: [], options: null, insights: false });
 
   // ── formatting ──────────────────────────────────────────────────────────────────────────────
+  const txt = (v) => String(v ?? "");
   function esc(value) {
     return String(value ?? "")
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -294,6 +295,21 @@
     if (text) items.push({ group: "Search", label: `Search award titles for “${text}”`, meta: "", spec: { q: text } });
     return items;
   }
+  // The suggestions under a category box: { empty } (a message) or { rows: [{ head, id, index, selected, label, meta }] },
+  // head being the group's name on its first row. React draws it in the built app (Suggestions in BuyerRadar.tsx).
+  function suggestModel(items, active, pickerId) {
+    if (!items.length) return { empty: "No matching categories. Try other words, or a CPV code.", rows: [] };
+    let group = "";
+    return {
+      empty: null,
+      rows: items.map((it, i) => ({ head: it.group !== group ? txt((group = it.group)) : null, id: `${pickerId}-opt-${i}`, index: i,
+        selected: i === active, label: txt(it.label), meta: txt(it.meta) })),
+    };
+  }
+  function suggestViewHtml(m) {
+    if (m.empty != null) return `<li class="bw-suggest__empty">${esc(m.empty)}</li>`;
+    return m.rows.map((r) => `${r.head != null ? `<li class="bw-suggest__group" role="presentation">${esc(r.head)}</li>` : ""}<li class="bw-suggest__item" role="option" id="${esc(r.id)}" data-index="${r.index}" aria-selected="${r.selected}"><span>${esc(r.label)}</span><span class="bw-suggest__meta">${esc(r.meta)}</span></li>`).join("");
+  }
   function bindPicker(rootEl, onPick) {
     const wrap = rootEl.querySelector("[data-picker]");
     if (!wrap) return;
@@ -303,14 +319,7 @@
 
     const close = () => { list.classList.add("hidden"); input.setAttribute("aria-expanded", "false"); active = -1; };
     const paint = () => {
-      if (!items.length) { list.innerHTML = '<li class="bw-suggest__empty">No matching categories. Try other words, or a CPV code.</li>'; }
-      else {
-        let group = "";
-        list.innerHTML = items.map((it, i) => {
-          const head = it.group !== group ? `<li class="bw-suggest__group" role="presentation">${esc((group = it.group))}</li>` : "";
-          return `${head}<li class="bw-suggest__item" role="option" id="${wrap.dataset.picker}-opt-${i}" data-index="${i}" aria-selected="${i === active}"><span>${esc(it.label)}</span><span class="bw-suggest__meta">${esc(it.meta)}</span></li>`;
-        }).join("");
-      }
+      draw("bwSuggest", list, suggestModel(items, active, wrap.dataset.picker), suggestViewHtml);
       list.classList.remove("hidden");
       input.setAttribute("aria-expanded", "true");
       if (active >= 0) input.setAttribute("aria-activedescendant", `${wrap.dataset.picker}-opt-${active}`); else input.removeAttribute("aria-activedescendant");
@@ -326,7 +335,7 @@
         active = -1;
         paint();
       } catch (err) {
-        if (mine === seq) { items = []; list.innerHTML = `<li class="bw-suggest__empty">${esc(err.message)}</li>`; list.classList.remove("hidden"); }
+        if (mine === seq) { items = []; draw("bwSuggest", list, { empty: txt(err.message), rows: [] }, suggestViewHtml); list.classList.remove("hidden"); }
       }
     }, 220);
 
@@ -753,9 +762,15 @@
     if (panel && radar.data) draw("bwRadarPanel", panel, radarPanelModel(radar.data), radarPanelViewHtml);
   }
 
+  // Market Radar's results box while it loads ({ kind: "loading" }) or when it failed ({ kind: "error", message }).
+  // React draws it in the built app (RadarState in BuyerRadar.tsx).
+  function radarStateViewHtml(m) {
+    if (m.kind === "error") return `<div class="bw-card"><div class="bw-empty"><strong>That did not load</strong>${esc(m.message)}<div class="bw-actions" style="justify-content:center"><button class="bw-btn" data-action="retry">Try again</button></div></div></div>`;
+    return `<div class="bw-card">${skeleton(5)}</div>`;
+  }
   async function loadRadar(ctx, opts) {
     const results = document.getElementById("radarResults");
-    results.innerHTML = `<div class="bw-card">${skeleton(5)}</div>`;
+    draw("bwRadarState", results, { kind: "loading" }, radarStateViewHtml);
     if (radar.controller) radar.controller.abort();
     radar.controller = new AbortController();
     const { signal } = radar.controller;
@@ -765,7 +780,7 @@
     } catch (err) {
       if (err && err.name === "AbortError") return;
       const now = document.getElementById("radarResults");
-      if (ctx.isCurrent() && now) now.innerHTML = `<div class="bw-card"><div class="bw-empty"><strong>That did not load</strong>${esc(err.message)}<div class="bw-actions" style="justify-content:center"><button class="bw-btn" data-action="retry">Try again</button></div></div></div>`;
+      if (ctx.isCurrent() && now) draw("bwRadarState", now, { kind: "error", message: txt(err.message) }, radarStateViewHtml);
       return;
     }
     if (!ctx.isCurrent()) return;
@@ -809,7 +824,7 @@
     bindPicker(main, radarPick);
     const box = document.getElementById("radarResults");
     if (box && radar.data && radar.resultsModel) { draw("bwRadarResults", box, radar.resultsModel, radarResultsViewHtml); paintPanelOnly(); }
-    else if (box && radar.spec) box.innerHTML = `<div class="bw-card">${skeleton(5)}</div>`;
+    else if (box && radar.spec) draw("bwRadarState", box, { kind: "loading" }, radarStateViewHtml);
   }
   // The same for the other pages and an open drawer. The pages with a search box are drawn again by their own render
   // function, which also gives the new box its listeners; the dashboard from the model it last drew.
@@ -1596,7 +1611,8 @@
     note.className = "bw-card";
     note.setAttribute("role", "note");
     note.style.cssText = "margin:12px 16px;border-left:4px solid #d97706;";
-    note.innerHTML = `<strong>Planning an engagement needs a verified public-body account.</strong> ${esc(v.message || "")}`;
+    const nm = { message: txt(v.message || "") };
+    draw("bwVerifyNote", note, nm, (m) => `<strong>Planning an engagement needs a verified public-body account.</strong> ${esc(m.message)}`);
     main.parentElement.insertBefore(note, main);
   }
 
@@ -1623,6 +1639,7 @@
     valueModel, awardModel, peersBodyModel, peersPanelModel, suppliersPanelModel, costPanelModel, kpiModel, peerAwardsModel, radarHeaderModel,
     radarPanelModel, peersBodyViewHtml, peersPanelViewHtml, suppliersPanelViewHtml, costPanelViewHtml, kpiViewHtml, peerAwardsViewHtml,
     radarHeaderViewHtml, radarResultsViewHtml, radarPanelViewHtml, selectModel, radarResultsModel, _radar: radar,
+    suggestModel, suggestViewHtml, radarStateViewHtml,
     insightFactsModel, insightNarrativeModel, companyProfileModel, similarSuppliersModel, notAwardedModel, drawerViewHtml, dashboardModel, dashboardViewHtml,
     watchlistModel, watchlistViewHtml, settingsModel, settingsViewHtml, orgResultsModel, orgResultsViewHtml, errorModel, errorViewHtml, OFF_MODEL,
     renewalRowModel, activityRowModel, gettingStartedModel,

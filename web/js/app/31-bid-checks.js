@@ -583,9 +583,9 @@ function analyseError(data, status) {
   return Object.assign(new Error(d.error || "The analysis couldn't finish. No credits were used."), { hint: d.hint || "", kind: "failed" });
 }
 
-function analyseErrorHtml(task) {
+function analyseErrorModel(task) {
   let msg = String(task.error || "");
-  let hint = task.errorHint || "";
+  let hint = String(task.errorHint || "");
   // a network failure or an old server's raw error: still plain English
   if (!task.errorKind) {
     const offline = /Failed to fetch|NetworkError|Load failed/i.test(msg);
@@ -593,8 +593,27 @@ function analyseErrorHtml(task) {
       : "Please try again; if it keeps happening, tell us the tender's name.";
     msg = offline ? "The analysis couldn't finish." : "The analysis couldn't finish. No credits were used.";
   }
+  return { msg, hint };
+}
+function analyseErrorHtml(task) {
+  const { msg, hint } = analyseErrorModel(task);
   return `<p style="color:#b91c1c;margin:0 0 6px 0;font-weight:600;font-size:14px;line-height:1.5;">${esc(msg)}</p>
     ${hint ? `<p style="color:#7f1d1d;margin:0 0 12px 0;font-size:13px;line-height:1.5;">${esc(hint)}</p>` : ""}`;
+}
+// The red box of a failed analysis: { msg, hint, retry, kept }. retry adds "Retry Analysis" (#btnRetryAnalysis, whose
+// listener the caller adds); kept says the last good result is shown below. React draws it in the built app
+// (AnalyseFailure in src/screens/WsStates.tsx).
+function analyseFailureHtml(v) {
+  return `<div style="background:#fef2f2;border:1px solid #fca5a5;padding:16px;border-radius:8px;margin-top:10px;">`
+    + `<p style="color:#b91c1c;margin:0 0 6px 0;font-weight:600;font-size:14px;line-height:1.5;">${esc(v.msg)}</p>`
+    + (v.hint ? `<p style="color:#7f1d1d;margin:0 0 12px 0;font-size:13px;line-height:1.5;">${esc(v.hint)}</p>` : "")
+    + (v.retry ? `<button id="btnRetryAnalysis" class="btn btn--primary" style="display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:6px 14px;">🔄 Retry Analysis</button>` : "")
+    + (v.kept ? `<p style="margin:8px 0 0;font-size:13px;color:#7f1d1d;">Your last result is kept below.</p>` : "")
+    + `</div>`;
+}
+function drawAnalyseFailure(el, v) {
+  if (!el) return;
+  if (!window.TFDraw || !window.TFDraw("analyseFailure", el, v)) el.innerHTML = analyseFailureHtml(v);
 }
 
 // Every bid download is charged (fix plan R6: 521 -> 518 with no warning), so each button says what it costs.

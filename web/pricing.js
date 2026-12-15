@@ -44,6 +44,13 @@
     );
   }
 
+  // A dialog's message: plain text lines with a line break between them, drawn by React (DialogText) when it can, as
+  // dialogTextHtml() in the app's js/app/13-format-dialogs.js draws it
+  function drawDialogText(el, message) {
+    const v = { lines: String(message ?? "").split("\n") };
+    if (!(typeof window.TFDraw === "function" && window.TFDraw("dialogText", el, v))) el.innerHTML = v.lines.map(esc).join("<br>");
+  }
+
   function showAlert(message, title = "Alert") {
     return new Promise((resolve) => {
       const modal = document.getElementById("customAlertModal");
@@ -58,7 +65,7 @@
       }
       
       if (titleEl) titleEl.innerText = title;
-      msgEl.innerHTML = esc(message).replace(/\n/g, "<br>");
+      drawDialogText(msgEl, message);
       
       modal.classList.remove("hidden");
       
@@ -100,7 +107,7 @@
       }
       
       if (titleEl) titleEl.innerText = title;
-      msgEl.innerHTML = esc(message).replace(/\n/g, "<br>");
+      drawDialogText(msgEl, message);
       
       modal.classList.remove("hidden");
       
@@ -461,7 +468,11 @@
         updateBalanceUI(me.balance ?? 0, userPlan);
         document.getElementById("planName").textContent = planLabel(userPlan);
         if (subscriptionLegacy) {
-          document.getElementById("legacyText").innerHTML = "<strong>Old billing plan detected.</strong> Plan switching won't prorate correctly until you cancel and subscribe again.";
+          // the page's HTML says nothing about an old plan until the account has one (Release 10 re-test)
+          const legacy = document.getElementById("legacyText");
+          const head = document.createElement("strong");
+          head.textContent = "Old billing plan detected.";
+          legacy.replaceChildren(head, " Plan switching won't prorate correctly until you cancel and subscribe again.");
           document.getElementById("legacyBanner").style.display = "block";
         } else if (subStatus === "active" || hasStripeCustomer) {
           document.getElementById("btnPortal").style.display = "inline-flex";

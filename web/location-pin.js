@@ -90,6 +90,19 @@
   }
 
   // ── the map ───────────────────────────────────────────────────────────────────────────────
+  // The dialog's box ({ step, max }: the distance slider's step and top, in miles). React draws it in the built app
+  // (PinBox in frontend/src/screens/LocationNote.tsx), leaving the map's box to Leaflet; openPicker() wires it.
+  function pinBoxHtml(v) {
+    var step = v.step, maxMiles = v.max;
+    return '<div class="tf-pin-modal__box" role="dialog" aria-modal="true" aria-label="Pin a location">' +
+      '<div class="tf-pin-modal__head"><b>Pin your location</b><button type="button" class="tf-pin-modal__x" aria-label="Close">×</button></div>' +
+      '<div class="tf-pin-modal__search"><input type="text" class="input" placeholder="Find a postcode or town, or click the map to drop a pin" aria-label="Find a postcode or town">' +
+      '<button type="button" class="btn btn--secondary tf-pin-find">Find</button></div>' +
+      '<div class="tf-pin-modal__radius"><label>Distance <b class="tf-pin-miles"></b></label><input type="range" class="tf-pin-range" min="' + step + '" max="' + maxMiles + '" step="' + step + '" aria-label="Distance from the pin in miles"><label class="tf-pin-any"><input type="checkbox" class="tf-pin-anyd"> Any distance</label></div>' +
+      '<div class="tf-pin-modal__map" tabindex="-1"></div>' +
+      '<div class="tf-pin-modal__foot"><span class="tf-pin-modal__hint">Click anywhere to drop a pin. Drag it to adjust.</span>' +
+      '<button type="button" class="btn btn--secondary tf-pin-cancel">Cancel</button><button type="button" class="btn btn--primary tf-pin-use" disabled>Use this location</button></div></div>';
+  }
   function openPicker(start, done, opts) {
     opts = opts || {};
     var maxMiles = opts.maxMiles > 0 ? opts.maxMiles : 100;
@@ -102,14 +115,8 @@
     var chosen = null;
     var wrap = document.createElement("div");
     wrap.className = "tf-pin-modal";
-    wrap.innerHTML = '<div class="tf-pin-modal__box" role="dialog" aria-modal="true" aria-label="Pin a location">' +
-      '<div class="tf-pin-modal__head"><b>Pin your location</b><button type="button" class="tf-pin-modal__x" aria-label="Close">×</button></div>' +
-      '<div class="tf-pin-modal__search"><input type="text" class="input" placeholder="Find a postcode or town, or click the map to drop a pin" aria-label="Find a postcode or town">' +
-      '<button type="button" class="btn btn--secondary tf-pin-find">Find</button></div>' +
-      '<div class="tf-pin-modal__radius"><label>Distance <b class="tf-pin-miles"></b></label><input type="range" class="tf-pin-range" min="' + step + '" max="' + maxMiles + '" step="' + step + '" aria-label="Distance from the pin in miles"><label class="tf-pin-any"><input type="checkbox" class="tf-pin-anyd"> Any distance</label></div>' +
-      '<div class="tf-pin-modal__map" tabindex="-1"></div>' +
-      '<div class="tf-pin-modal__foot"><span class="tf-pin-modal__hint">Click anywhere to drop a pin. Drag it to adjust.</span>' +
-      '<button type="button" class="btn btn--secondary tf-pin-cancel">Cancel</button><button type="button" class="btn btn--primary tf-pin-use" disabled>Use this location</button></div></div>';
+    var box = { step: step, max: maxMiles };
+    if (!(typeof root.TFDraw === "function" && root.TFDraw("pinBox", wrap, box))) wrap.innerHTML = pinBoxHtml(box);
     document.body.appendChild(wrap);
     var map = root.L.map(wrap.querySelector(".tf-pin-modal__map")).setView([from.lat, from.lon], valid(start) ? 11 : 6);
     root.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap contributors" }).addTo(map);
@@ -241,6 +248,6 @@
   if (typeof document !== "undefined") {
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
   }
-  root.TFLocation = { configure: configure, recall: recall, remember: remember, forget: forget, valid: valid, openPicker: openPicker, init: init };
+  root.TFLocation = { configure: configure, recall: recall, remember: remember, forget: forget, valid: valid, openPicker: openPicker, init: init, pinBoxHtml: pinBoxHtml };
   if (typeof module !== "undefined" && module.exports) module.exports = root.TFLocation;
 })(typeof window !== "undefined" ? window : globalThis);

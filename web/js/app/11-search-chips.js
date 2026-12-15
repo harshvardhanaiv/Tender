@@ -746,33 +746,44 @@ async function renameSavedSearch(searchId, newName) {
   }
 }
 
+// The Saved searches window's body. The model holds only plain text: kind "failed", "empty" or "list".
+function savedSearchesModel(saved, failed) {
+  if (!saved.length) return { kind: failed ? "failed" : "empty", rows: [] };
+  return {
+    kind: "list",
+    rows: saved.map(s => ({
+      id: s.id == null ? null : String(s.id),
+      label: String(s.name || s.q || ""),
+      q: String(s.q == null ? "" : s.q),
+      scope: String(s.scope || "all"),
+      scopeText: String(s.scope && s.scope !== "all" ? (SOURCES_LABEL[s.scope] || s.scope) : "All portals"),
+      alertOn: !!s.emailAlertsEnabled,
+    })),
+  };
+}
+
+function savedSearchesHtml(m) {
+  if (m.kind === "failed") return `<p class="muted" role="alert" style="margin:12px 0;">Your saved searches could not be loaded just now. Close this window and open it again.</p>`;
+  if (m.kind === "empty") return `<p class="muted" style="margin:12px 0;">No saved searches yet. Run a search and click <strong>☆</strong> to save it here.</p>`;
+  return m.rows.map(r => `<div class="saved-search-row" data-id="${esc(r.id ?? "")}">
+      <div class="saved-search-row__text">
+        <div style="font-weight:600;">${esc(r.label)}</div>
+        <div class="muted" style="font-size:12px;">Search: <code>${esc(r.q)}</code> · ${esc(r.scopeText)}</div>
+      </div>
+      <div class="saved-search-row__actions">
+        <button type="button" class="btn btn--small btn--primary" data-saved-run="${esc(r.id ?? "")}" data-q="${esc(r.q)}" data-scope="${esc(r.scope)}">Run</button>
+        ${r.id != null ? `<button type="button" class="btn btn--small btn--secondary" data-saved-rename="${esc(r.id)}">Rename</button>` : ""}
+        ${r.id != null ? `<button type="button" class="btn btn--small ${r.alertOn ? "btn--primary" : "btn--secondary"}" data-saved-alert="${esc(r.id)}" title="Toggle email alerts">${r.alertOn ? "🔔 Alerts on" : "🔕 Alerts off"}</button>` : ""}
+        <button type="button" class="btn btn--small btn--secondary" data-saved-delete="1" data-q="${esc(r.q)}" data-scope="${esc(r.scope)}" aria-label="Delete">Delete</button>
+      </div>
+    </div>`).join("");
+}
+
 function renderSavedSearchesModal() {
   const body = $("savedSearchesModalBody");
   if (!body) return;
-  const saved = state.savedSearches || [];
-  if (!saved.length) {
-    body.innerHTML = state.savedSearchesFailed
-      ? `<p class="muted" role="alert" style="margin:12px 0;">Your saved searches could not be loaded just now. Close this window and open it again.</p>`
-      : `<p class="muted" style="margin:12px 0;">No saved searches yet. Run a search and click <strong>☆</strong> to save it here.</p>`;
-    return;
-  }
-  body.innerHTML = saved.map(s => {
-    const label = s.name || s.q;
-    const alertOn = !!s.emailAlertsEnabled;
-    const scopeText = s.scope && s.scope !== "all" ? (SOURCES_LABEL[s.scope] || s.scope) : "All portals";
-    return `<div class="saved-search-row" data-id="${esc(s.id ?? "")}">
-      <div class="saved-search-row__text">
-        <div style="font-weight:600;">${esc(label)}</div>
-        <div class="muted" style="font-size:12px;">Search: <code>${esc(s.q)}</code> · ${esc(scopeText)}</div>
-      </div>
-      <div class="saved-search-row__actions">
-        <button type="button" class="btn btn--small btn--primary" data-saved-run="${esc(s.id ?? "")}" data-q="${esc(s.q)}" data-scope="${esc(s.scope || "all")}">Run</button>
-        ${s.id != null ? `<button type="button" class="btn btn--small btn--secondary" data-saved-rename="${esc(s.id)}">Rename</button>` : ""}
-        ${s.id != null ? `<button type="button" class="btn btn--small ${alertOn ? "btn--primary" : "btn--secondary"}" data-saved-alert="${esc(s.id)}" title="Toggle email alerts">${alertOn ? "🔔 Alerts on" : "🔕 Alerts off"}</button>` : ""}
-        <button type="button" class="btn btn--small btn--secondary" data-saved-delete="1" data-q="${esc(s.q)}" data-scope="${esc(s.scope || "all")}" aria-label="Delete">Delete</button>
-      </div>
-    </div>`;
-  }).join("");
+  const m = savedSearchesModel(state.savedSearches || [], !!state.savedSearchesFailed);
+  if (!window.TFDraw || !window.TFDraw("savedSearches", body, m)) body.innerHTML = savedSearchesHtml(m);
 }
 
 function openSavedSearchesModal() {
