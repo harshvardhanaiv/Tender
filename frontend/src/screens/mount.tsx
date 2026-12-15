@@ -24,6 +24,7 @@ import { ProfileCountries } from "./Profile";
 import { SearchCards, SearchDups, SearchPager, SearchRows } from "./Search";
 import { HiddenHint, ResultsTotal, SearchWait, TableCols, TableHead } from "./SearchFrame";
 import { PortalSummary, RmCountryPills, RmCountyChips, RmCountyOptions, RmCountyTabs, RmPortalPills, SearchChips } from "./SearchFilters";
+import { Summary, SummaryPrompt } from "./Summary";
 import { TenderDetails } from "./TenderDetails";
 import { TeamComments, TeamInvite, TeamMembers, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
 import { TeamActivity, TeamRoleMembers, TeamRoles } from "./TeamRoles";
@@ -137,6 +138,9 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   rmCountyChips: (p) => <RmCountyChips {...p} />,
   rmCountyTabs: (p) => <RmCountyTabs {...p} />,
   rmCountyOptions: (p) => <RmCountyOptions {...p} />,
+  // each Summary shown is a new box (showSummary), so it is drawn fresh; the scoring card inside is the old code's
+  summary: (p) => <Summary {...p} />,
+  summaryPrompt: (p) => <SummaryPrompt {...p} />,
 };
 
 /** True if tooltips.js made this change (it moves a button's title into data-tip, names an icon-only button, and points

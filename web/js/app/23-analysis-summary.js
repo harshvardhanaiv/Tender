@@ -390,10 +390,7 @@ async function openSummaryModal(row, isRefresh = false, opts = {}) {
       if (saved && saved.saved) data = saved;
       else {
         const cost = (saved && saved.cost) || 3;
-        $("modalBody").innerHTML = `<div class="ws-run-prompt" style="text-align:center;padding:28px 12px">
-          <p style="margin:0 0 12px;color:#475569">No Summary has been made for this tender yet. Nothing is charged until you press Run.</p>
-          <button type="button" class="btn btn--summary" id="btnRunSummaryNow">📋 Run Summary (${cost} credits)</button></div>`;
-        $("btnRunSummaryNow")?.addEventListener("click", () => openSummaryModal(row, false, { run: true }));
+        showSummaryPrompt($("modalBody"), cost, () => openSummaryModal(row, false, { run: true }));
         return;
       }
     }
@@ -411,8 +408,7 @@ async function openSummaryModal(row, isRefresh = false, opts = {}) {
     }
     if (data.summary && data.summary.tender_deadline) applyKeptDeadline(activeRow, data.summary.tender_deadline);
 
-    $("modalBody").innerHTML = (data.note ? `<div class="notice notice--info" style="margin:0 0 10px;padding:8px 12px;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px">${esc(data.note)}</div>` : "")
-      + renderSummary((window._lastSummaryData = data.summary), activeRow);
+    showSummary($("modalBody"), (window._lastSummaryData = data.summary), activeRow, data.note);
     window._lastSummaryCompany = String(data.company || "").trim();
     markSummaryCompany();
     // 8 Dec re-test T3: after a live run the Re-run button (with its cost) is offered, as on a Summary reopened from History.
@@ -472,32 +468,81 @@ function applySummaryDeadline(row, s) {
   return true;
 }
 function renderSummary(s, row) {
-  // 8 Dec UI refresh: the same layout as Clarifications. The key facts and the overview first, then the detail.
-  let html = getDeadlinePassedBannerHtml(row);
-  const kd = s.key_deadlines || {};
-  // Live test 14 Dec: a tender reopened from History has no deadline on its row, so the page header said "No deadline
-  // stated" under a Summary showing 15 January 2027. The Summary's date fills a row that has none, and the header redraws.
-  if (applySummaryDeadline(row, s)) {
-    setTimeout(() => { const t = $("modalTitle"); if (t) t.textContent = t.textContent; }, 0);  // the header listens to the title
+  if (applySummaryDeadline(row, s)) summaryDateToHeader();
+  return summaryViewHtml(summaryViewModel(s, row), summaryScoringInner(s, row));
+}
+// Live test 14 Dec: a tender reopened from History has no deadline on its row, so the page header said "No deadline
+// stated" under a Summary showing 15 January 2027. The Summary's date fills a row that has none, and the header redraws.
+function summaryDateToHeader() {
+  setTimeout(() => { const t = $("modalTitle"); if (t) t.textContent = t.textContent; }, 0);  // the header listens to the title
+}
+// Shows a Summary in body (the workspace's #modalBody). React draws it in the built app (src/screens/Summary.tsx), into a
+// box of its own: the old code adds its notes and banners to body around it. The scoring card is left to the old code.
+function showSummary(body, s, row, note) {
+  if (!body) return;
+  if (applySummaryDeadline(row, s)) summaryDateToHeader();
+  const m = summaryViewModel(s, row, note);
+  const scoring = summaryScoringInner(s, row);
+  body.innerHTML = `<div class="ws-summary-view"></div>`;
+  const el = body.firstElementChild;
+  if (window.TFDraw && window.TFDraw("summary", el, m)) {
+    const box = el.querySelector("#svSummaryScoring");
+    if (box) box.innerHTML = scoring || "";
+  } else {
+    el.innerHTML = summaryViewHtml(m, scoring);
   }
-  const kv =(k, v) => `<div class="ws-kv"><div class="ws-kv__k">${k}</div><div class="ws-kv__v">${esc(v || "—")}</div></div>`;
+}
+// "No Summary has been made yet": the Run button, nothing charged until it is pressed
+function showSummaryPrompt(body, cost, onRun) {
+  if (!body) return;
+  body.innerHTML = `<div class="ws-summary-view"></div>`;
+  const el = body.firstElementChild;
+  const m = { cost: String(cost) };
+  if (!window.TFDraw || !window.TFDraw("summaryPrompt", el, m)) el.innerHTML = summaryPromptViewHtml(m);
+  el.querySelector("#btnRunSummaryNow")?.addEventListener("click", onRun);
+}
+function summaryPromptViewHtml(m) {
+  return `<div class="ws-run-prompt" style="text-align:center;padding:28px 12px">
+          <p style="margin:0 0 12px;color:#475569">No Summary has been made for this tender yet. Nothing is charged until you press Run.</p>
+          <button type="button" class="btn btn--summary" id="btnRunSummaryNow">📋 Run Summary (${esc(m.cost)} credits)</button></div>`;
+}
+// Drawn by summaryViewHtml() and by React (src/screens/Summary.tsx). 8 Dec UI refresh: the same layout as
+// Clarifications. The key facts and the overview first, then the scoring card (old code), then the detail.
+function summaryViewModel(s, row, note) {
+  s = s || {};
+  const kd = s.key_deadlines || {};
+  const text = (v) => String(v || "—");
+  const list = (title, items) => ({ title, items: Array.isArray(items) ? items.map(x => String(x ?? "")) : [] });
+  return {
+    note: note ? String(note) : "",
+    deadline: deadlineBannerModel(row),
+    facts: [
+      { k: "Tender deadline", v: text(readableDeadline(kd.submission || (row && row.submission_deadline) || "")) },
+      { k: "Clarification deadline", v: text(readableDeadline(kd.clarification || "")) },
+      { k: "Contract duration", v: text(kd.duration || "") },
+      { k: "Estimated value", v: text(s.estimated_value || "") },
+    ],
+    overview: String(s.overview || "No overview available."),
+    scoring: Boolean(typeof window !== "undefined" && window.ScoringView),
+    lists: [list("Scope of work", s.scope_of_work), list("Requirements", s.requirements), list("Eligibility and criteria", s.eligibility)]
+      .filter(l => l.items.length),
+  };
+}
+function summaryViewHtml(m, scoringInner) {
+  let html = m.note ? `<div class="notice notice--info" style="margin:0 0 10px;padding:8px 12px;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px">${esc(m.note)}</div>` : "";
+  if (m.deadline) html += deadlineBannerViewHtml(m.deadline);
+  const kv = (f) => `<div class="ws-kv"><div class="ws-kv__k">${esc(f.k)}</div><div class="ws-kv__v">${esc(f.v)}</div></div>`;
   html += `<div class="ws-overview">
     <div class="ws-overview__grid">
-      ${kv("Tender deadline", readableDeadline(kd.submission || (row && row.submission_deadline) || ""))}
-      ${kv("Clarification deadline", readableDeadline(kd.clarification || ""))}
-      ${kv("Contract duration", kd.duration || "")}
-      ${kv("Estimated value", s.estimated_value || "")}
+      ${m.facts.map(kv).join("\n      ")}
     </div>
-    <p class="ws-overview__summary">${esc(s.overview || "No overview available.")}</p>
+    <p class="ws-overview__summary">${esc(m.overview)}</p>
   </div>`;
-  const list = (title, items) => items && items.length ? `<div class="analysis-section ws-section">
-      <h3>${title} <span class="ws-count">${items.length}</span></h3>
-      <ul class="analysis-list">${items.map(item => `<li>${esc(item)}</li>`).join("")}</ul>
-    </div>` : "";
-  html += summaryScoringHtml(s, row);
-  html += list("Scope of work", s.scope_of_work);
-  html += list("Requirements", s.requirements);
-  html += list("Eligibility and criteria", s.eligibility);
+  if (m.scoring) html += `<div id="svSummaryScoring">${scoringInner || ""}</div>`;
+  html += m.lists.map(l => `<div class="analysis-section ws-section">
+      <h3>${esc(l.title)} <span class="ws-count">${l.items.length}</span></h3>
+      <ul class="analysis-list">${l.items.map(item => `<li>${esc(item)}</li>`).join("")}</ul>
+    </div>`).join("");
   return html;
 }
 
@@ -505,8 +550,13 @@ function renderSummary(s, row) {
 // where the company is strongest and weakest and the pass/fail position (shown at once when it has run before).
 let _svRow = null;
 function summaryScoringHtml(s, row, decision) {
+  const inner = summaryScoringInner(s, row, decision);
+  return inner == null ? "" : `<div id="svSummaryScoring">${inner}</div>`;
+}
+// The scoring card's insides, or null without ScoringView
+function summaryScoringInner(s, row, decision) {
   const SV = typeof window !== "undefined" ? window.ScoringView : null;
-  if (!SV) return "";
+  if (!SV) return null;
   _svRow = row || null;
   const pid = row && typeof tenderCompanyId === "function" ? tenderCompanyId(row) : "";
   const dec = decision || (row && pid ? cachedBidCheck(row, pid) : null);
@@ -515,14 +565,13 @@ function summaryScoringHtml(s, row, decision) {
     ? `<div style="margin-top:10px"><button type="button" class="btn btn--small" data-sv-fit="1">Check where ${company ? esc(company) + " is" : "you are"} strongest and weakest (free)</button></div>`
     : (!pid ? `<p class="sv-note">Choose a company profile to see where you are strongest and weakest.</p>` : "");
   const crit = Array.isArray(s && s.scoring_criteria) ? s.scoring_criteria : [];
-  const inner = SV.section({
+  return SV.section({
     decision: dec, criteria: crit, split: (s && s.scoring_split) || "",
     title: "How bids are scored" + (dec && company ? ` · ${company}` : ""),
     unratedNote: "Weights as the buyer's documents give them.",
     emptyNote: "No scoring weights were found in this Summary. Summaries made before 10 Dec do not list them: Re-run to add them, or run the free check below, which reads them from the notice.",
     actionHtml: btn,
   });
-  return `<div id="svSummaryScoring">${inner}</div>`;
 }
 
 // The Summary as plain text for the fit check: overview, scope, requirements, eligibility and the scoring weights.
@@ -582,7 +631,7 @@ if (typeof document !== "undefined") {
     }
     // shown at once next time the Summary opens
     if (text) lsSet(bidCheckKey(row, pid, ""), { at: Date.now(), decision: dec });
-    box.outerHTML = summaryScoringHtml(s, row, dec);
+    box.innerHTML = summaryScoringInner(s, row, dec) || "";   // the box stays: React draws it in the built app
   });
 }
 
