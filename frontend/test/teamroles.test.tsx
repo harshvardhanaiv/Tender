@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
-import { TeamActivity, TeamRoleMembers, TeamRoles } from "../src/screens/TeamRoles";
+import { TeamActivity, TeamForm, TeamInviteBar, TeamRoleMembers, TeamRoles } from "../src/screens/TeamRoles";
 import { sameHtml } from "./htmlsame";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -78,4 +78,20 @@ test("nothing from the server is drawn as markup", () => {
   const v: any = { roles, sel: 4, tab: "perms", canRoles: true, canAssign: true, members, me: "bob@x.com", myRoleId: 2, catalogue, groups, perms: [], draft: [] };
   const html = renderToStaticMarkup(<TeamRoles {...v} />) + renderToStaticMarkup(<TeamRoleMembers members={members} roles={roles} invites={[]} canAdd canAssign />);
   assert.ok(!html.includes("<img"));
+});
+
+test("the invitation bar and the small form dialogs", () => {
+  same(<TeamInviteBar />, TR.inviteBarHtml(), "invite bar");
+  const roles = [{ id: 1, name: "Owner", locked: true }, { id: 2, name: evil }, { id: 3, name: "Hidden", hidden: true }, { id: 4, name: "Bid Writer" }];
+  const forms: any[] = [
+    { title: "New role", okLabel: "Create role", fields: [{ t: "input", label: "Name", key: "n", max: 60, placeholder: "e.g. Bid Writer" }, { t: "input", label: "What is it for? (optional)", key: "d", max: 300 },
+      { t: "select", label: "Start from", key: "c", options: [{ value: "", text: "No permissions" }].concat(roles.map((r) => ({ value: String(r.id), text: r.name + "'s permissions" }))) }] },
+    { title: evil, okLabel: "Save", fields: [{ t: "input", label: "Name", key: "n", max: 60, value: evil }, { t: "input", label: "What is it for?", key: "d", max: 300, value: "" }] },
+    { title: "Delete " + evil + "?", okLabel: "Move them and delete", fields: [{ t: "p", text: "2 people have this role. Choose the role they move to." },
+      { t: "select", label: "", key: "m", options: TR.roleOptionList(roles, 3).map((o: any) => ({ ...o })) }] },
+    { title: "Delete?", okLabel: evil, fields: [{ t: "select", label: "", key: "m", options: [] }] },
+  ];
+  for (const v of forms) same(<TeamForm {...v} />, TR.formHtml(v), "form " + v.title);
+  assert.deepEqual(TR.roleOptionList(roles, 3).map((o: any) => o.value + (o.selected ? "*" : "")), ["2", "3*", "4"]);
+  assert.deepEqual(TR.roleOptionList(roles, null).map((o: any) => o.value), ["2", "4"]);
 });

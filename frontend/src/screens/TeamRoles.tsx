@@ -1,6 +1,8 @@
 // Team roles tabs (team-roles.js): Roles, Members (with roles on) and Activity. Each part draws exactly the markup of
 // the matching pure view in web/team-roles.js (rolesHtml, membersRolesHtml, activityHtml); team-roles.js still loads
 // the data, keeps the picked role, tab and unsaved ticks, opens the dialogs and adds its listeners after each draw.
+import { Fragment } from "react";
+import { keepOut } from "./foreign";
 import { initials } from "./Team";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -228,5 +230,46 @@ export function TeamActivity({ members, actUser, activity }: ActivityView) {
         </table>
       ) : <div className="tm-empty"><b>Nothing yet</b>Changes to roles, permissions, people and invitations are listed here.</div>}
     </>
+  );
+}
+
+/** The bar that says an invitation is waiting (team-roles.js inviteBarHtml) */
+export function TeamInviteBar() {
+  return (
+    <>
+      <span>You have an invitation to join a team.</span>
+      <button type="button" style={{ border: 0, borderRadius: "8px", padding: "8px 14px", font: "inherit", fontWeight: 700, cursor: "pointer" }}>Open Team</button>
+      <button type="button" aria-label="Close" style={{ border: 0, background: "none", color: "#fff", fontSize: "20px", cursor: "pointer" }}>×</button>
+    </>
+  );
+}
+
+type Field = { t: string; label?: string; key: string; max?: number; placeholder?: string; value?: string; text?: string; options?: { value: string; text: string; selected?: boolean }[] };
+/** A small form dialog in the Team panel (team-roles.js formHtml): name and description, or the role people move to.
+ *  The boxes are the reader's; the old code reads them and writes the error line. */
+export function TeamForm({ title, fields, okLabel }: { title: string; fields: Field[]; okLabel: string }) {
+  const field = (f: Field, i: number) => {
+    if (f.t === "p") return <p key={i}>{str(f.text)}</p>;
+    const data = { ["data-" + f.key]: "" };
+    const ctl = f.t === "select" ? (
+      <select className="tm-sel" {...data} style={f.label ? { width: "100%", marginTop: "6px" } : { width: "100%" }}
+        defaultValue={(f.options || []).find((o) => o.selected)?.value}>
+        {(f.options || []).map((o, n) => <option key={n} value={str(o.value)}>{str(o.text)}</option>)}
+      </select>
+    ) : (
+      <input className="tm-in" {...data} maxLength={f.max} style={{ width: "100%", marginTop: "6px" }} placeholder={f.placeholder || undefined} defaultValue={f.value ?? undefined} />
+    );
+    return f.label ? <label key={i} style={{ display: "block", fontWeight: 600, fontSize: "14px", margin: "0 0 6px" }}>{str(f.label)}{ctl}</label> : <Fragment key={i}>{ctl}</Fragment>;
+  };
+  return (
+    <div className="tm-dlg__box" role="dialog" aria-modal="true" aria-label={str(title)}>
+      <h3>{str(title)}</h3>
+      {fields.map(field)}
+      <div className="tm-err" data-err="" ref={keepOut}></div>
+      <div className="tm-row" style={{ justifyContent: "flex-end", margin: "10px 0 0" }}>
+        <button type="button" className="tm-btn" data-no="">Cancel</button>
+        <button type="button" className="tm-btn tm-btn--p" data-yes="">{str(okLabel)}</button>
+      </div>
+    </div>
   );
 }

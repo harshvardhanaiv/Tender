@@ -29,8 +29,8 @@ import { ProfileCountries } from "./Profile";
 import { SearchCards, SearchDups, SearchPager, SearchRows } from "./Search";
 import { HiddenHint, ResultsTotal, SearchWait, TableCols, TableHead } from "./SearchFrame";
 import { TenderDetails } from "./TenderDetails";
-import { TeamComments, TeamInvite, TeamMembers, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
-import { TeamActivity, TeamRoleMembers, TeamRoles } from "./TeamRoles";
+import { TeamAsk, TeamComments, TeamFrame, TeamIntegrations, TeamInvite, TeamMembers, TeamNote, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
+import { TeamActivity, TeamForm, TeamInviteBar, TeamRoleMembers, TeamRoles } from "./TeamRoles";
 
 const roots = new WeakMap<Element, Root>();
 const watched = new WeakMap<Element, MutationObserver>();
@@ -87,6 +87,13 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   teamRoles: (p) => <TeamRoles key={++fresh} {...p} />,
   teamRoleMembers: (p) => <TeamRoleMembers key={++fresh} {...p} />,
   teamActivity: (p) => <TeamActivity key={++fresh} {...p} />,
+  teamFrame: (p) => <TeamFrame key={++fresh} {...p} />,
+  teamAsk: (p) => <TeamAsk key={++fresh} {...p} />,
+  teamNote: (p) => <TeamNote key={++fresh} {...p} />,
+  // a new nonce each time the page opens; within one, the copy tick, the calendar menu and the message redraw in place
+  teamIntegrations: (p) => <TeamIntegrations key={p.nonce} v={p} />,
+  teamInviteBar: () => <TeamInviteBar key={++fresh} />,
+  teamForm: (p) => <TeamForm key={++fresh} {...p} />,
   supplierList: (p) => <SupplierList key={++fresh} {...p} />,
   buyerFeed: (p) => <BuyerFeed key={++fresh} {...p} />,
   buyerRadar: (p) => <BuyerRadar key={++fresh} {...p} />,
