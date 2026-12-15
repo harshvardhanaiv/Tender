@@ -1,29 +1,5 @@
 initPortalPicker();
 
-async function checkServerHealth() {
-  const el = $("serverWarning");
-  if (!el) return;
-  try {
-    const res = await fetch("/api/health");
-    if (!res.ok) throw new Error("health check failed");
-    const data = await res.json();
-    if (data.apiVersion !== EXPECTED_API_VERSION || !data.multiPortal) {
-      el.classList.remove("hidden");
-      el.innerHTML =
-        "<strong>Outdated server.</strong> Stop any old Python process and run: <code>python server.py</code> then hard-refresh this page (Ctrl+F5).";
-      return;
-    }
-    el.classList.add("hidden");
-    el.innerHTML = "";
-  } catch {
-    el.classList.remove("hidden");
-    el.innerHTML =
-      "<strong>Cannot reach the API.</strong> Start the server with <code>python server.py</code> (not Streamlit).";
-  }
-}
-
-checkServerHealth();
-
 const SOURCE_FROM_URL = [
   ["etenders.gov.ie", "etenders_ie"],
   ["etendersni.gov.uk", "etenders_ni"],
@@ -87,10 +63,6 @@ function tenderPermalink(row) {
   const title = encodeURIComponent((row.title || "").trim());
   if (!id) return "/";
   return `/?source=${source}&id=${id}${title ? `&title=${title}` : ""}`;
-}
-
-function setStatus(text) {
-  $("status").textContent = text || "";
 }
 
 // Every county name: what "All Counties" means. An empty list used to be saved by the county Clear button; the server read it
@@ -297,98 +269,4 @@ function updateDeadlineAlert() {
   // Disabled as per user request to remove deadline alert banner
 }
 
-function getSourcePortalUrl(id) {
-  const map = {
-    etenders_ni: "https://etendersni.gov.uk",
-    boamp: "https://www.boamp.fr",
-    bund: "https://www.bund.de",
-    gebiz: "https://www.gebiz.gov.sg",
-    gets_nz: "https://www.gets.govt.nz",
-  };
-  return map[id] || "#";
-}
-
-function updateSourceErrors() {
-  const el = $("sourceErrors");
-  if (!el) return;
-  const errors = state.meta?.errors || {};
-  const progressMap = state.meta?.source_progress || {};
-
-  // Combine explicit error strings and portals marked as error/timeout
-  const combinedMap = { ...errors };
-  for (const [id, st] of Object.entries(progressMap)) {
-    if ((st === "error" || st === "timeout") && !combinedMap[id]) {
-      combinedMap[id] = `${SOURCES_LABEL[id] || id} did not respond (timed out). Results shown below are partial.`;
-    }
-  }
-
-  let html = "";
-  const errEntries = Object.entries(combinedMap).filter(([, msg]) => msg);
-  if (errEntries.length) {
-    const count = errEntries.length;
-    html += `<div style="padding: 10px 14px; background: #fffbe8; border: 1px solid #fde68a; border-radius: 8px; font-size: 13px; color: #92400e; margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">`;
-    html += `  <div style="display: flex; align-items: center; gap: 6px; font-weight: 600;">`;
-    html += `    <span style="font-size: 15px;">⚠️</span>`;
-    html += `    <span>${count} portal${count > 1 ? "s" : ""} did not respond (timed out or unavailable) — search results below are partial</span>`;
-    html += `  </div>`;
-    html += `  <button type="button" style="background: none; border: none; font-size: 11px; color: #b45309; cursor: pointer; font-weight: 700; text-decoration: underline;" onclick="const d = document.getElementById('srcErrDetailsList'); if (d) { d.classList.toggle('hidden'); this.textContent = d.classList.contains('hidden') ? 'Show details ▾' : 'Hide details ▴'; }">Show details ▾</button>`;
-    html += `</div>`;
-    html += `<div id="srcErrDetailsList" class="hidden" style="padding: 10px 14px; background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; font-size: 12px; color: #991b1b; margin-bottom: 12px;">`;
-    html += `  <ul style="margin: 0; padding-left: 18px;">`;
-    for (const [id, msg] of errEntries) {
-      const portalUrl = getSourcePortalUrl(id);
-      let friendly = esc(msg);
-      if (/captcha/i.test(msg)) {
-        friendly = `Protected by a CAPTCHA solver error or 60s timeout. Automated search was blocked. <a href="${portalUrl}" target="_blank" rel="noopener noreferrer" style="color: #b91c1c; font-weight: 700; text-decoration: underline;">Search ${esc(SOURCES_LABEL[id] || id)} manually ↗</a>`;
-      } else if (/429|rate-limit|rate_limit|rate limit/i.test(msg)) {
-        friendly = `Temporarily rate-limited by ${esc(SOURCES_LABEL[id] || id)} (HTTP 429). <a href="${portalUrl}" target="_blank" rel="noopener noreferrer" style="color: #b91c1c; font-weight: 700; text-decoration: underline;">Search ${esc(SOURCES_LABEL[id] || id)} manually ↗</a>`;
-      }
-      html += `<li style="margin-top: 4px;"><b>${esc(SOURCES_LABEL[id] || id)}</b>: ${friendly}</li>`;
-    }
-    html += `  </ul>`;
-    html += `</div>`;
-  }
-
-  if (!html) {
-    el.classList.add("hidden");
-    el.innerHTML = "";
-    return;
-  }
-  el.classList.remove("hidden");
-  el.innerHTML = html;
-}
-
-// Re-test 9 Dec (bug 3): the note counted only notices placed elsewhere, so it was unclear what happened to the ones that
-// state no location. They are said apart: kept in the list, or hidden by "Hide notices with location not stated".
-function countyUnstatedSentence(cf) {
-  const u = Number(cf && cf.unstated_total) || 0;
-  if (!u) return "";
-  const hidden = Number(state.unstatedHidden) || 0;
-  const what = `${u.toLocaleString()} notice${u === 1 ? "" : "s"} with no location stated`;
-  return hidden > 0
-    ? ` ${what} ${u === 1 ? "is" : "are"} hidden as well, by “Hide notices with location not stated”.`
-    : ` ${what} ${u === 1 ? "is" : "are"} kept in the list, as ${u === 1 ? "it" : "they"} may be in your area.`;
-}
-// Says how many results the county filter is hiding, per portal. Without it a portal that
-// finished with rows looks like it returned nothing (Round 26: "ProContract never arrived").
-function updateCountyFilterNote() {
-  const el = $("countyFilterNote");
-  if (!el) return;
-  const cf = state.meta?.county_filter;
-  if (!cf || !(cf.hidden_total > 0) || !(activeCountySelection().length > 0)) {
-    el.classList.add("hidden");
-    el.innerHTML = "";
-    return;
-  }
-  const breakdown = Object.entries(cf.hidden_by_source || {})
-    .sort((a, b) => b[1] - a[1])
-    .map(([id, n]) => `${esc(SOURCES_LABEL[id] || id)} ${n.toLocaleString()}`)
-    .join(" · ");
-  const n = cf.hidden_total;
-  el.innerHTML =
-    `<strong>${n.toLocaleString()} result${n === 1 ? "" : "s"} hidden by your county filter</strong> (${breakdown}). ` +
-    `These name places outside your ${cf.counties} selected ${cf.counties === 1 ? "county" : "counties"}; ` +
-    `widen or clear the County filter to see them.` + countyUnstatedSentence(cf);
-  el.classList.remove("hidden");
-}
 

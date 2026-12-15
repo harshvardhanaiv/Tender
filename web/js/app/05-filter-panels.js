@@ -1,292 +1,25 @@
-function updateFilterSidebarSummary() {
-  const el = $("filterExplanation");
-  if (!el) return;
-  const parts = [];
-
-  // Keywords
-  const q = (state.q || $("q")?.value || "").trim();
-  if (q) {
-    parts.push(`"${q}"`);
-  }
-
-  // Portal Scope
-  const scope = (typeof buildPickerLabel === "function" ? buildPickerLabel() : null)
-    || $("scope")?.selectedOptions?.[0]?.text || state.scope || "All";
-  if (scope && scope !== "All portals" && scope !== "All") {
-    parts.push(scope);
-  }
-
-  // Filters
-  if (state.statusFilter && state.statusFilter !== "all") {
-    parts.push(t("pill_" + state.statusFilter) || state.statusFilter);
-  }
-  if (state.dateFilterActive && state.dateFilterPreset !== "all") {
-    parts.push(state.dateFilterPreset === "custom" ? t("custom_dates") : `${state.dateFilterPreset}d`);
-  }
-  if (state.sourceFilter && state.sourceFilter !== "all") parts.push(state.sourceFilter);
-  if (state.valueMin != null || state.valueMax != null) parts.push(t("value_range") || "Value");
-  if (state.fitMin != null) parts.push(`fit ≥${state.fitMin}`);
-  if (state.activeProfileId) {
-    const activeProfile = typeof getActiveProfile === "function" ? getActiveProfile() : null;
-    parts.push(activeProfile ? activeProfile.name : (t("profile_fit") || "Profile"));
-  }
-
-  el.textContent = parts.length ? parts.join(" · ") : (t("filter_exp_all") || "Showing all tenders");
+// What is left of the old filter summaries is the results count in the filter bar.
+function updateSearchPanelSummary() {
   if (typeof updateRightmoveResultsCount === "function") updateRightmoveResultsCount();
 }
 
-function updateSearchPanelSummary() {
-  updateFilterSidebarSummary();
-}
-
 function updateFiltersPanelSummary() {
-  updateFilterSidebarSummary();
+  if (typeof updateRightmoveResultsCount === "function") updateRightmoveResultsCount();
 }
 
-let _activePopoverId = null;
-
-function restoreSidebarSections() {
-  const sidebarBody = document.querySelector(".filter-sidebar__body");
-  if (!sidebarBody) return;
-
-  // Use the sentinel anchor as the insertion reference point.
-  // Each section is inserted immediately after the previous, maintaining
-  // the exact original order: Keywords → Countries → Portals → County → Fit → Date → Source → Value → SaveSearch
-  // This ensures the Search footer button (in .filter-sidebar__footer, a sibling of this body div)
-  // always remains at the bottom and is never affected.
-  const anchor = document.getElementById("sidebarSectionsAnchor") || sidebarBody.firstChild;
-
-  const sectionsInOrder = [
-    "fitBar",
-    "keywordsSection",
-    "fitControls",
-    "countriesSection",
-    "portalsSection",
-    "ukCountyFilterSection",
-    "dateFilterRow",
-    "valueSection",
-    "saveSearchSection"
-  ];
-
-  // Insert each section in order right after the anchor (or after the previously inserted section).
-  let insertAfter = anchor;
-  sectionsInOrder.forEach(id => {
-    const el = document.getElementById(id);
-    if (el) {
-      // insertAfter.nextSibling is the node we insert before, placing el after insertAfter
-      const nextNode = insertAfter ? insertAfter.nextSibling : null;
-      sidebarBody.insertBefore(el, nextNode);
-      insertAfter = el;
-    }
-  });
-
-  if (typeof updateUkCountyFilterVisibility === "function") {
-    updateUkCountyFilterVisibility();
-  }
-}
-
-function closeFocusPopovers() {
-  const popovers = document.querySelectorAll(".focus-popover");
-  popovers.forEach(popover => popover.classList.add("hidden"));
-
-  const btns = document.querySelectorAll(".focus-pill-btn");
-  btns.forEach(btn => {
-    btn.classList.remove("active");
-    btn.setAttribute("aria-expanded", "false");
-  });
-
-  if (_activePopoverId) {
-    restoreSidebarSections();
-    _activePopoverId = null;
-  }
-}
-
-function toggleFocusPopover(popoverId, sectionIds, pillBtnId) {
-  const targetPopover = $(popoverId);
-  const targetBtn = $(pillBtnId);
-  if (!targetPopover || !targetBtn) return;
-
-  const isAlreadyOpen = !targetPopover.classList.contains("hidden");
-
-  closeFocusPopovers();
-
-  if (isAlreadyOpen) {
-    return;
-  }
-
-  const sectionIdList = Array.isArray(sectionIds) ? sectionIds : [sectionIds];
-  sectionIdList.forEach(id => {
-    const sec = $(id);
-    if (sec) {
-      sec.classList.remove("hidden");
-      targetPopover.appendChild(sec);
-    }
-  });
-
-  targetPopover.classList.remove("hidden");
-  targetBtn.classList.add("active");
-  targetBtn.setAttribute("aria-expanded", "true");
-  _activePopoverId = popoverId;
-}
-
-function updateFocusPillSummaries() {
-  // 1. Countries pill
-  const countriesText = $("pillCountriesText");
-  if (countriesText) {
-    const managed = state.managedCountries || [];
-    if (!managed || managed.length === 0) {
-      countriesText.textContent = "Countries: All";
-    } else {
-      const countryNames = managed.map(c => typeof getCountryName === "function" ? getCountryName(c) : c);
-      if (countryNames.length <= 2) {
-        countriesText.textContent = `Countries: ${countryNames.join(", ")}`;
-      } else {
-        countriesText.textContent = `Countries: ${countryNames.slice(0, 2).join(", ")} +${countryNames.length - 2}`;
-      }
-    }
-  }
-
-  // 2. County pill
-  const countyWrap = $("pillCountyWrap");
-  const countyText = $("pillCountyText");
-  if (countyWrap) {
-    countyWrap.classList.remove("hidden");
-  }
-  if (countyText) {
-    const counties = state.selectedUkCounties || [];
-    if (counties.length === 0) {
-      countyText.textContent = "+ County";
-    } else if (counties.length === 1) {
-      countyText.textContent = `County: ${counties[0]}`;
-    } else {
-      countyText.textContent = `County: ${counties[0]} +${counties.length - 1}`;
-    }
-  }
-
-  // 3. Profile & Fit pill
-  const profileText = $("pillProfileText");
-  if (profileText) {
-    if (state.activeProfileId) {
-      const activeProf = typeof getActiveProfile === "function" ? getActiveProfile() : null;
-      profileText.textContent = `Profile: ${activeProf ? activeProf.name : "Selected"}`;
-    } else if (state.fitMin != null) {
-      profileText.textContent = `Fit: ${state.fitMin === 0 ? "All" : state.fitMin + "+"}`;
-    } else {
-      profileText.textContent = "Fit: All";
-    }
-  }
-
-  // 4. Portals pill
-  const portalsText = $("pillPortalsText");
-  if (portalsText) {
-    const portalsListEl = $("portalsList");
-    if (portalsListEl) {
-      const checkboxes = portalsListEl.querySelectorAll("input[type='checkbox']");
-      const checked = portalsListEl.querySelectorAll("input[type='checkbox']:checked");
-      if (checkboxes.length > 0) {
-        portalsText.textContent = `Portals: ${checked.length}/${checkboxes.length}`;
-      } else {
-        portalsText.textContent = "Portals: All";
-      }
-    } else {
-      portalsText.textContent = "Portals: All";
-    }
-  }
-
-  // 5. More filters pill
-  const moreText = $("pillMoreText");
-  if (moreText) {
-    let extraCount = 0;
-    const q = (state.q || $("q")?.value || "").trim();
-    if (q) extraCount++;
-    if (state.statusFilter && state.statusFilter !== "all" && state.statusFilter !== "opportunities") extraCount++;
-    if (state.dateFilterActive && state.dateFilterPreset !== "all") extraCount++;
-    if (state.sourceFilter && state.sourceFilter !== "all") extraCount++;
-    if (state.valueMin != null || state.valueMax != null) extraCount++;
-
-    moreText.textContent = extraCount > 0 ? `+ More filters (${extraCount})` : "+ More filters";
-  }
-}
-
-function toggleFocusMode(forceState) {
-  const nextState = forceState !== undefined ? !!forceState : !state.focusMode;
-  state.focusMode = nextState;
-
-  const btnSidebar = $("btnFocusMode");
-  const btnTopbar = $("btnFocusModeTopbar");
-  const pillBar = $("focusPillBar");
-  const sidebar = $("filterSidebar");
-
-  const iconMaximize = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>`;
-  const iconMinimize = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;"><polyline points="4 14 10 14 10 20"></polyline><polyline points="20 10 14 10 14 4"></polyline><line x1="14" y1="10" x2="21" y2="3"></line><line x1="10" y1="14" x2="3" y2="21"></line></svg>`;
-
-  if (btnSidebar) {
-    btnSidebar.classList.toggle("active", nextState);
-    btnSidebar.setAttribute("aria-pressed", nextState ? "true" : "false");
-    btnSidebar.setAttribute("title", nextState ? "Close Filter" : "Maximize Filter");
-    const svgEl = btnSidebar.querySelector("svg");
-    if (svgEl) svgEl.outerHTML = nextState ? iconMinimize : iconMaximize;
-  }
-  if (btnTopbar) {
-    btnTopbar.classList.toggle("active", nextState);
-    btnTopbar.setAttribute("aria-pressed", nextState ? "true" : "false");
-    btnTopbar.setAttribute("title", nextState ? "Close Filter" : "Maximize Filter");
-    const svgEl = btnTopbar.querySelector("svg");
-    if (svgEl) svgEl.outerHTML = nextState ? iconMinimize : iconMaximize;
-  }
-
-  if (nextState) {
-    if (sidebar) sidebar.classList.add("focus-mode-hidden");
-    if (pillBar) pillBar.classList.remove("hidden");
-    document.body.classList.add("focus-mode-active");
-    const rmDrawer = $("rmFilterDrawer");
-    const isDrawerExpanded = rmDrawer && !rmDrawer.classList.contains("hidden");
-    document.body.classList.toggle("rm-drawer-expanded", isDrawerExpanded);
-    if (typeof renderRightmoveFocusFilters === "function") {
-      renderRightmoveFocusFilters();
-    }
-  } else {
-    if (sidebar) sidebar.classList.remove("focus-mode-hidden");
-    if (pillBar) pillBar.classList.add("hidden");
-    document.body.classList.remove("focus-mode-active");
-    document.body.classList.remove("rm-drawer-expanded");
-  }
-
-  const val = nextState ? "1" : "0";
-  if (localStorage.getItem(storageKey(LS_FOCUS_MODE)) !== val) {
-    localStorage.setItem(storageKey(LS_FOCUS_MODE), val);
-    if (typeof savePrefsToServer === "function") {
-      savePrefsToServer({ focus_mode: val });
-    }
-  }
-}
-
-function setSidebarCollapsed(collapsed) {
-  const sidebar = $("filterSidebar");
-  if (!sidebar) return;
-  
-  
-  sidebar.classList.toggle("sidebar--collapsed", collapsed);
-  const btn = $("btnToggleSidebar");
-  if (btn) {
-    btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
-    btn.setAttribute("title", collapsed ? "Expand filters" : "Collapse filters");
-  }
-  if (!collapsed) {
-    if (typeof updateFilterSidebarSummary === "function") {
-      updateFilterSidebarSummary();
-    }
-  }
-}
-
-function setPanelCollapsed(panelId, collapsed) {
-  setSidebarCollapsed(collapsed);
+// The search filters are the filter bar (#focusPillBar). It used to be "focus mode", one of two layouts with the vertical
+// sidebar, but the sidebar is gone: this shows the bar and marks the page for the CSS that lays it out.
+function showFilterBar() {
+  $("focusPillBar")?.classList.remove("hidden");
+  document.body.classList.add("focus-mode-active");
+  const rmDrawer = $("rmFilterDrawer");
+  document.body.classList.toggle("rm-drawer-expanded", !!rmDrawer && !rmDrawer.classList.contains("hidden"));
+  if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
 }
 
 function loadPanelPrefs() {
-  // Search filters always use the horizontal filter bar; the vertical sidebar stays hidden.
-  toggleFocusMode(true);
-  updateFilterSidebarSummary();
+  showFilterBar();
+  updateFiltersPanelSummary();
 }
 
 function initRightmoveFocusFilters() {
@@ -299,7 +32,7 @@ function initRightmoveFocusFilters() {
       rmDrawer.classList.toggle("hidden", !isHidden);
       btnToggleDrawer.classList.toggle("active", isHidden);
       btnToggleDrawer.setAttribute("aria-expanded", isHidden ? "true" : "false");
-      document.body.classList.toggle("rm-drawer-expanded", isHidden && state.focusMode);
+      document.body.classList.toggle("rm-drawer-expanded", isHidden);
     });
   }
 
@@ -327,8 +60,6 @@ function initRightmoveFocusFilters() {
   const handleKeywordChange = (val) => {
     state.q = val;
     if (typeof syncKeywordScopeFromInput === "function") syncKeywordScopeFromInput(val);
-    const sidebarQ = $("q");
-    if (sidebarQ && sidebarQ.value !== val) sidebarQ.value = val;
     if (rmInput && rmInput.value !== val) rmInput.value = val;
     if (rmKeywordInput && rmKeywordInput.value !== val) rmKeywordInput.value = val;
     updateTermCount();
@@ -398,8 +129,6 @@ function initRightmoveFocusFilters() {
     state.valueMin = ok ? minVal : null;
     state.valueMax = ok ? maxVal : null;
     state.valueIncludeUnstated = $("rmValueUnstated")?.checked !== false;
-    if ($("valueMin")) $("valueMin").value = minVal !== null ? minVal : "";
-    if ($("valueMax")) $("valueMax").value = maxVal !== null ? maxVal : "";
     if (typeof renderRows === "function") renderRows();
     updateRightmoveResultsCount();
   };
@@ -433,13 +162,6 @@ function initRightmoveFocusFilters() {
         pill.classList.add("active");
         const st = pill.dataset.status || "opportunities";
         state.statusFilter = st === "awarded" ? "awards" : st; // the filters below know the Awarded tab as "awards"
-        const chkOpp = $("chkOpportunities");
-        const chkAwarded = $("chkAwarded");
-        if (chkOpp && chkAwarded) {
-          if (st === "opportunities") { chkOpp.checked = true; chkAwarded.checked = false; }
-          else if (st === "awarded" || st === "awards") { chkOpp.checked = false; chkAwarded.checked = true; }
-          else { chkOpp.checked = true; chkAwarded.checked = true; }
-        }
         lsSet(LS_STATUS_FILTER, state.statusFilter);
         savePrefsToServer({ status_filter: state.statusFilter });
         if (typeof renderRows === "function") renderRows();
@@ -616,37 +338,6 @@ function toggleRightmovePortal(portalId) {
 }
 
 function initCollapsiblePanels() {
-  const handleToggleSidebar = () => {
-    if (state.focusMode) {
-      toggleFocusMode(false);
-      setSidebarCollapsed(false);
-      localStorage.setItem(storageKey(LS_SIDEBAR_COLLAPSED), "0");
-      savePrefsToServer({ sidebar_collapsed: "0" });
-      return;
-    }
-    
-    const sidebar = $("filterSidebar");
-    const next = !sidebar?.classList.contains("sidebar--collapsed");
-    setSidebarCollapsed(next);
-    const val = next ? "1" : "0";
-    localStorage.setItem(storageKey(LS_SIDEBAR_COLLAPSED), val);
-    savePrefsToServer({ sidebar_collapsed: val });
-  };
-
-  $("btnToggleSidebar")?.addEventListener("click", handleToggleSidebar);
-  $("btnExpandSidebarTopbar")?.addEventListener("click", () => {
-    if (state.focusMode) {
-      toggleFocusMode(false);
-      return;
-    }
-    setSidebarCollapsed(false);
-    localStorage.setItem(storageKey(LS_SIDEBAR_COLLAPSED), "0");
-    savePrefsToServer({ sidebar_collapsed: "0" });
-  });
-
-  $("btnFocusMode")?.addEventListener("click", () => toggleFocusMode());
-  $("btnFocusModeTopbar")?.addEventListener("click", () => toggleFocusMode());
-  $("btnResetAllFilters")?.addEventListener("click", resetAllFilters);
   $("btnResetAllFiltersFocus")?.addEventListener("click", resetAllFilters);
 
   initRightmoveFocusFilters();
@@ -659,12 +350,9 @@ function resetAllFilters() {
   state.searchedQ = "";
   state.keywordScope = "all";
   lsSet(LS_KEYWORD_SCOPE, "all");
-  if ($("keywordScopeSelect")) $("keywordScopeSelect").value = "all";
   if ($("rmKeywordScopeSelect")) $("rmKeywordScopeSelect").value = "all";
   if (typeof updateScopeLabelAndHint === "function") updateScopeLabelAndHint("all");
   _resetCollapsedMatchGroups();
-  const qInput = $("q");
-  if (qInput) qInput.value = "";
   if ($("rmSearchInput")) $("rmSearchInput").value = "";
   if ($("rmSearchKeywordInput")) $("rmSearchKeywordInput").value = "";
   updateTermCount();
@@ -675,19 +363,13 @@ function resetAllFilters() {
 
   state.selectedUkCounties = typeof UK_COUNTIES !== "undefined" ? UK_COUNTIES.map(c => c.name) : [];
   lsSet(LS_UK_COUNTIES, state.selectedUkCounties);
-  state._portalsSectionExpanded = false;
-  state._countySectionExpanded = false;
-  if (typeof updatePortalsAccordionState === "function") updatePortalsAccordionState();
-  if (typeof updateCountyAccordionState === "function") updateCountyAccordionState();
   if (typeof updateUkCountyFilterVisibility === "function") updateUkCountyFilterVisibility();
 
   _selectedPortals = null;
   lsSet(LS_PORTAL, null);
   if (state.meta) state.meta.source_counts = {};
 
-  renderCountryBadges();
   renderManageCountriesList("");
-  renderPortalsInCountries();
 
   if (typeof syncNativeScope === "function") syncNativeScope();
   if (typeof updatePickerLabel === "function") updatePickerLabel();
@@ -695,42 +377,18 @@ function resetAllFilters() {
   // 3. Match / Fit. The company stays: clearing filters is not choosing "No profile" (re-test 4 Dec, C2).
   state.fitMin = null;
   updateRmFitSliderUI(0);
-  const slider = $("fitThresholdSlider");
-  if (slider) slider.value = 0;
-  const valLabel = $("fitThresholdVal");
-  if (valLabel) valLabel.textContent = "All";
-  updateFitControlsVisibility();
 
   // 4. Status Filter (Show)
-  const chkOpp = $("chkOpportunities");
-  const chkAwarded = $("chkAwarded");
-  if (chkOpp && chkAwarded) {
-    chkOpp.checked = true;
-    chkAwarded.checked = false;
-  }
   state.statusFilter = "opportunities";
   lsSet(LS_STATUS_FILTER, "opportunities");
   savePrefsToServer({ status_filter: "opportunities" });
 
   // 5. Date filter
-  const dateContainer = $("datePillsContainer");
-  if (dateContainer) {
-    dateContainer.querySelectorAll(".pill").forEach(p => {
-      if (p.dataset.days === "all") p.classList.add("active");
-      else p.classList.remove("active");
-    });
-  }
   state.dateFilterPreset = "all";
   state.dateFilterActive = false;
   state.dateFilterValueMin = null;
   state.dateFilterValueMax = null;
 
-  const sliderStart = $("dateSliderStart");
-  const sliderEnd = $("dateSliderEnd");
-  if (sliderStart && sliderEnd) {
-    sliderStart.value = sliderStart.min;
-    sliderEnd.value = sliderEnd.max;
-  }
   if (typeof updateDateSliderDisplay === "function") updateDateSliderDisplay();
 
   // 6. Source Filter
@@ -744,10 +402,8 @@ function resetAllFilters() {
   if ($("rmValueUnstated")) $("rmValueUnstated").checked = true;
   state.valueMin = null;
   state.valueMax = null;
-  ["rmValueMin", "rmValueMax", "valueMin", "valueMax"].forEach((id) => { if ($(id)) $(id).value = ""; });
+  ["rmValueMin", "rmValueMax"].forEach((id) => { if ($(id)) $(id).value = ""; });
   checkValueRange(null, null);
-  const btnClear = $("btnClearValue");
-  if (btnClear) btnClear.disabled = true;
 
   // 8. A search that is cleared leaves no results and no search in the address: the old rows were scored for a profile that is now "No profile",
   // and q= in the URL would bring the search back on refresh (Re-test 8 T4)
@@ -768,8 +424,7 @@ function resetAllFilters() {
   }
 
   // 9. Update summaries & trigger rendering
-  if (typeof updateExplanationText === "function") updateExplanationText();
-  updateFilterSidebarSummary();
+  updateFiltersPanelSummary();
 
   renderRightmoveFocusFilters();
 

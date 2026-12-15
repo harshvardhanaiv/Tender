@@ -271,31 +271,6 @@
   --text-muted: #94a3b8;
 }
 
-/* Sidebar filter labels & text */
-[data-theme="dark"] .filter-sidebar__section-label,
-[data-theme="dark"] .fit-threshold-header .filter-sidebar__section-label {
-  color: #cbd5e1 !important;
-  font-weight: 700;
-}
-
-[data-theme="dark"] .filter-sidebar__counter,
-[data-theme="dark"] .sidebar-hint,
-[data-theme="dark"] .filter-explanation,
-[data-theme="dark"] .fit-slider-ticks span {
-  color: #94a3b8 !important;
-}
-
-[data-theme="dark"] .sidebar-add-profile-btn {
-  background: #1e293b !important;
-  color: #f8fafc !important;
-  border: 1px dashed #475569 !important;
-}
-
-[data-theme="dark"] .sidebar-add-profile-btn:hover {
-  background: #334155 !important;
-  color: #ffffff !important;
-}
-
 /* Table headers & cells (Authority, Value, Source, Procedure, Published, etc.) */
 [data-theme="dark"] thead th {
   background: #1e2640 !important;

@@ -110,12 +110,12 @@
       });
     })();
   </script>
-  <link rel="stylesheet" href="/styles.css?v=170" />
-  <link rel="stylesheet" href="/theme.css?v=63" />
-  <link rel="stylesheet" href="/mobile.css?v=4" />
+  <link rel="stylesheet" href="/styles.css?v=171" />
+  <link rel="stylesheet" href="/theme.css?v=64" />
+  <link rel="stylesheet" href="/mobile.css?v=5" />
   <link rel="stylesheet" href="/responsive-fixes.css?v=26" />
   <link rel="stylesheet" href="/growth-studio.css?v=20" />
-  <link rel="stylesheet" href="/pages.css?v=66" />
+  <link rel="stylesheet" href="/pages.css?v=67" />
   <link rel="stylesheet" href="/workspace.css?v=14" />
   <link rel="stylesheet" href="/funding.css?v=25" />
   <link rel="stylesheet" href="/tooltips.css?v=1" />
@@ -324,290 +324,8 @@
   </div>
   <main class="app-layout">
     <!-- ── LEFT FILTER SIDEBAR ─────────────────────────────────────────── -->
-    <aside class="filter-sidebar" id="filterSidebar" style="flex-direction:column !important; height:100% !important; overflow:hidden !important;">
-      <!-- Sidebar header row -->
-      <div class="filter-sidebar__header">
-        <span class="filter-sidebar__title">
-          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none"
-            stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"
-            style="vertical-align:-2px;margin-right:5px">
-            <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
-          </svg>Filters
-        </span>
-        <div class="filter-sidebar__header-actions" style="display:flex; align-items:center; gap:8px;">
-          <button id="btnFocusMode" class="filter-sidebar__focus-btn" type="button" title="Toggle Filter mode" aria-pressed="false">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;">
-              <polyline points="15 3 21 3 21 9"></polyline>
-              <polyline points="9 21 3 21 3 15"></polyline>
-              <line x1="21" y1="3" x2="14" y2="10"></line>
-              <line x1="3" y1="21" x2="10" y2="14"></line>
-            </svg>
-            <span>Filter</span>
-          </button>
-          <button id="btnResetAllFilters" class="filter-sidebar__reset" type="button" title="Reset all filters">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;">
-              <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"></path>
-              <polyline points="21 3 21 8 16 8"></polyline>
-            </svg>
-            <span>Reset all</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Sidebar scrollable body -->
-      <div class="filter-sidebar__body" style="flex:1 1 0% !important; min-height:0 !important; overflow-y:auto !important; overflow-x:hidden !important;">
-        <!-- Anchor used by JS restoreSidebarSections() to insertBefore - DO NOT REMOVE -->
-        <span id="sidebarSectionsAnchor" aria-hidden="true" style="display:none;"></span>
-
-        <!-- MATCH PROFILE / FIT (SELECTED COMPANY PROFILE - MOVED TO TOP) -->
-        <div class="filter-sidebar__section" id="fitBar">
-          <div class="filter-sidebar__section-label">SELECTED COMPANY PROFILE</div>
-          <select id="fitProfileSelect" class="sidebar-select"
-            title="Score tenders against a company profile">
-            <option value="" data-i18n="option_none_select">None — select to score</option>
-          </select>
-          <div id="fitHint" class="muted filter-explanation sidebar-hint" data-i18n="fit_hint">Pick a company
-            profile to see how well each tender fits.</div>
-        </div>
-
-        <!-- SEARCH KEYWORDS -->
-        <div class="filter-sidebar__section" id="keywordsSection" style="position:relative;">
-          <div id="qHoverTooltip" class="q-hover-tooltip hidden"></div>
-          <div class="filter-sidebar__section-label">SEARCH KEYWORDS</div>
-          <div class="sidebar-search-wrap">
-            <svg class="sidebar-search-icon" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" width="14" height="14">
-              <circle cx="8.5" cy="8.5" r="5.5" stroke="currentColor" stroke-width="1.6"/>
-              <line x1="13" y1="13" x2="17.5" y2="17.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-            </svg>
-            <input id="q" class="sidebar-search-input" placeholder="e.g. software, cyber security"
-              data-i18n-placeholder="placeholder_keywords" autocomplete="off" />
-            <div class="search-scope-divider"></div>
-            <div class="search-scope-segment" id="searchScopeSegment">
-              <span class="search-scope-text" id="searchScopeText">All fields</span>
-              <svg class="search-scope-chevron" width="10" height="10" viewBox="0 0 10 10" fill="none">
-                <path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </div>
-            <select id="keywordScopeSelect" class="keyword-scope-select-hidden" aria-label="Search field scope">
-              <option value="all">All fields</option>
-              <option value="title">Title</option>
-              <option value="supplier">Supplier / Winner</option>
-              <option value="buyer">Buyer / Authority</option>
-            </select>
-          </div>
-          <div id="searchChips" class="search-chips hidden"></div>
-
-          <!-- Scope hint — shown when Supplier/Winner or Buyer/Authority scope is active -->
-          <div id="scopeHintBar" class="scope-hint-bar hidden"></div>
-
-          <div id="filterExplanation" class="muted filter-explanation sidebar-hint hidden" style="display:none !important;" data-i18n="filter_exp_all"></div>
-        </div>
-
-        <!-- FIT THRESHOLD SECTION (AFTER SEARCH KEYWORDS) -->
-        <div class="filter-sidebar__section hidden" id="fitControls">
-          <div class="fit-threshold-header">
-            <span class="filter-sidebar__section-label">FIT THRESHOLD</span>
-            <span id="fitThresholdVal" class="fit-threshold-value" style="color: var(--primary); font-weight: 700; font-size: 13px;">All</span>
-          </div>
-          <div class="fit-slider-container" style="padding: 4px 6px 14px 6px;">
-            <input type="range" id="fitThresholdSlider" min="0" max="3" value="0" class="fit-slider-input" style="width: 100%; cursor: pointer;" />
-            <div class="fit-slider-ticks" style="display: flex; justify-content: space-between; margin-top: 6px; font-size: 11px; color: var(--muted); font-weight: 500;">
-              <span>All</span>
-              <span>40+</span>
-              <span>60+</span>
-              <span>80+</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Hidden native select kept for backward-compat reads in JS -->
-        <select id="scope" class="input" style="display:none" aria-hidden="true" tabindex="-1">
-          <option value="all">All portals</option>
-        </select>
-
-        <!-- COUNTRIES SECTION -->
-        <div class="filter-sidebar__section" id="countriesSection">
-          <div class="filter-sidebar__section-header" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-            <span class="filter-sidebar__section-label" style="margin-bottom:0;">COUNTRIES</span>
-            <span id="countriesCount" class="filter-sidebar__counter" style="font-size:11px; color:var(--muted); font-weight:500;">2 active</span>
-          </div>
-          
-          <!-- Managed Country Badges wrapper -->
-          <div id="managedCountryBadges" class="country-badges-wrap" style="display:flex; flex-wrap:wrap; gap:6px;">
-            <!-- Rendered by JS -->
-          </div>
-        </div>
-
-
-        <!-- PORTALS IN THESE COUNTRIES SECTION -->
-        <div class="filter-sidebar__section" id="portalsSection">
-          <div class="filter-sidebar__section-header" id="portalsSectionHeader" onclick="togglePortalsAccordion()" style="display:flex; justify-content:space-between; align-items:center; cursor:pointer; user-select:none;">
-            <span class="filter-sidebar__section-label" style="margin-bottom:0;">PORTALS IN THESE COUNTRIES</span>
-            <div style="display:flex; align-items:center; gap:6px;">
-              <span id="portalsCount" class="filter-sidebar__counter" style="font-size:11px; color:var(--muted); font-weight:500;">7/7</span>
-              <span id="portalsChevron" style="font-size:9.5px; color:var(--muted);">▼</span>
-            </div>
-          </div>
-          <div id="portalsList" class="portals-list hidden" style="display:flex; flex-direction:column; gap:12px; margin-top:10px;">
-            <!-- Rendered by JS -->
-          </div>
-        </div>
-
-        <!-- UK COUNTY FILTER SECTION (Only visible when United Kingdom is selected) -->
-        <div class="filter-sidebar__section hidden" id="ukCountyFilterSection" style="margin-top:16px;">
-          <div class="filter-sidebar__section-header" id="countySectionHeader" onclick="toggleCountyAccordion()" style="display:flex; justify-content:space-between; align-items:center; cursor:pointer; user-select:none;">
-            <div style="display:flex; align-items:center; gap:5px;">
-              <span class="filter-sidebar__section-label" style="margin-bottom:0;">COUNTY</span>
-              <span class="badge badge--subtle" style="font-size:10px; padding:1px 5px; border-radius:10px; background:var(--surface-2); color:var(--muted); font-weight:500;">optional</span>
-            </div>
-            <div style="display:flex; align-items:center; gap:6px;">
-              <span id="countyFilterCount" class="filter-sidebar__counter" style="font-size:11px; color:var(--muted); font-weight:500;">140 Counties Selected</span>
-              <span id="countyChevron" style="font-size:9.5px; color:var(--muted);">▼</span>
-            </div>
-          </div>
-
-          <div id="countyFilterBody" class="county-filter-body hidden" style="margin-top:8px;">
-            <div style="display:flex; justify-content:flex-end; align-items:center; gap:8px; font-size:11px; margin-bottom:8px;">
-              <button id="btnSelectAllCountyFilter" type="button" style="background:none; border:none; color:var(--primary); font-size:11px; font-weight:600; cursor:pointer; padding:0; white-space:nowrap;">Select all</button>
-              <span id="countyFilterActionSep" style="color:var(--muted); font-size:11px;">·</span>
-              <button id="btnClearCountyFilter" type="button" style="background:none; border:none; color:var(--primary); font-size:11px; font-weight:600; cursor:pointer; padding:0; white-space:nowrap;">Clear</button>
-            </div>
-
-            <!-- County Search Input -->
-            <div class="sidebar-search-wrap" style="margin-bottom:8px;">
-              <svg class="sidebar-search-icon" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" width="14" height="14">
-                <circle cx="8.5" cy="8.5" r="5.5" stroke="currentColor" stroke-width="1.6"/>
-                <line x1="13" y1="13" x2="17.5" y2="17.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-              </svg>
-              <input id="countyFilterSearchInput" class="sidebar-search-input" placeholder="Search county..." autocomplete="off" />
-            </div>
-
-            <!-- Four Region Dropdowns Container -->
-            <div id="countyFilterList" style="display:flex; flex-direction:column; gap:4px;">
-              <!-- Rendered by JS -->
-            </div>
-
-            <!-- Location Not Stated Toggle -->
-            <div style="margin-top:10px; padding-top:8px; border-top:1px stroke var(--border, #e2e8f0);">
-              <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:var(--text); cursor:pointer;">
-                <input type="checkbox" id="chkHideUnstatedLocation" style="cursor:pointer;" />
-                <span>Hide notices with location not stated</span>
-              </label>
-            </div>
-          </div>
-        </div>
-
-        <!-- SHOW (STATUS) -->
-        <div class="filter-sidebar__section" id="dateFilterRow">
-          <div class="filter-sidebar__section-label">SHOW</div>
-          <div class="sidebar-checkbox-group">
-            <label class="sidebar-checkbox-label" title="Active / open tender for opportunities">
-              <input type="checkbox" id="chkOpportunities" checked title="Active / open tender for opportunities" />
-              <span data-i18n="pill_opportunities" title="Active / open tender for opportunities">Opportunities</span>
-            </label>
-            <label class="sidebar-checkbox-label" title="Closed tender for awarded contracts">
-              <input type="checkbox" id="chkAwarded" title="Closed tender for awarded contracts" />
-              <span data-i18n="pill_awards" title="Closed tender for awarded contracts">Awarded contracts</span>
-            </label>
-          </div>
-
-          <div class="filter-sidebar__section-label" style="display:none !important;">FILTER BY DATE</div>
-          <select id="dateFilterType" class="sidebar-select" style="display:none !important;">
-            <option value="deadline" data-i18n="option_deadline">Deadline</option>
-            <option value="published" selected data-i18n="option_published">Published</option>
-          </select>
-          <div class="filter-sidebar__section-label" id="datePillsLabel" style="margin-top:12px;" data-i18n="label_within">PUBLISHED WITHIN</div>
-          <div id="datePillsContainer" class="pills-container" style="display:flex; flex-direction:column; gap:4px; width:100%;">
-            <div style="display:flex; align-items:center; gap:4px; width:100%;">
-              <button type="button" class="pill pill--sm" data-days="7" style="flex:1; text-align:center; padding:3px 0; font-size:11px; height:25px; min-width:0;">7d</button>
-              <button type="button" class="pill pill--sm" data-days="14" style="flex:1; text-align:center; padding:3px 0; font-size:11px; height:25px; min-width:0;">14d</button>
-              <button type="button" class="pill pill--sm" data-days="30" style="flex:1; text-align:center; padding:3px 0; font-size:11px; height:25px; min-width:0;">30d</button>
-              <button type="button" class="pill pill--sm" data-days="60" style="flex:1; text-align:center; padding:3px 0; font-size:11px; height:25px; min-width:0;">60d</button>
-            </div>
-            <button type="button" class="pill pill--sm" data-days="custom" style="width:100%; text-align:center; padding:3px 0; font-size:11px; height:25px; min-width:0;">Custom Range</button>
-            <button type="button" class="pill pill--sm active" data-days="all" style="display:none !important;" data-i18n="pill_all">All</button>
-          </div>
-
-          <!-- Custom date range slider -->
-          <div id="customSliderContainer" class="custom-slider-container hidden" style="margin-top:10px">
-            <div class="custom-slider-container__head">
-              <span class="label filter-label" id="dateSliderLabel" data-i18n="label_custom_range">Custom Range:</span>
-              <div class="custom-slider-container__vals">
-                <span id="dateSliderStartVal">All</span>
-                <span>to</span>
-                <span id="dateSliderEndVal">All</span>
-              </div>
-            </div>
-            <div class="custom-slider-container__row">
-              <div class="range-slider-container">
-                <div class="range-slider-track"></div>
-                <input type="range" id="dateSliderStart" class="slider-input" />
-                <input type="range" id="dateSliderEnd" class="slider-input" />
-                <div id="dateSliderStartTooltip" class="slider-tooltip">All</div>
-                <div id="dateSliderEndTooltip" class="slider-tooltip">All</div>
-              </div>
-              <button id="btnResetDate" class="btn btn--small btn--reset-date" disabled
-                data-i18n="btn_reset">Reset</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- VALUE RANGE -->
-        <div class="filter-sidebar__section" id="valueSection">
-          <div class="filter-sidebar__section-header" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-            <span class="filter-sidebar__section-label" style="margin-bottom:0;">VALUE RANGE</span>
-            <button id="btnClearValue" class="btn-clear-link" title="Clear value filter" disabled data-i18n="btn_clear">Clear</button>
-          </div>
-          <div class="sidebar-value-row">
-            <select id="valueMin" class="sidebar-value-select" title="Minimum estimated value">
-              <option value="">No min</option>
-              <option value="1000">£1,000</option>
-              <option value="10000">£10,000</option>
-              <option value="50000">£50,000</option>
-              <option value="100000">£100,000</option>
-              <option value="250000">£250,000</option>
-              <option value="500000">£500,000</option>
-              <option value="1000000">£1,000,000</option>
-            </select>
-            <span class="sidebar-value-sep">–</span>
-            <select id="valueMax" class="sidebar-value-select" title="Maximum estimated value">
-              <option value="">No max</option>
-              <option value="50000">£50,000</option>
-              <option value="100000">£100,000</option>
-              <option value="250000">£250,000</option>
-              <option value="500000">£500,000</option>
-              <option value="1000000">£1,000,000</option>
-              <option value="5000000">£5,000,000</option>
-            </select>
-          </div>
-        </div>
-
-        <!-- STATUS/WARNINGS -->
-        <div id="serverWarning" class="source-errors hidden" role="alert" style="margin: 0 0 8px 0"></div>
-        <div id="sourceErrors" class="source-errors hidden" role="alert" style="margin: 0 0 8px 0"></div>
-        <div id="countyFilterNote" class="county-filter-note hidden" role="status"></div>
-        <div id="status" class="status" style="display:none !important;"></div>
-
-      </div><!-- /filter-sidebar__body -->
-
-      <!-- Sidebar sticky footer pinned to bottom with Save search and Search in a single line -->
-      <div class="filter-sidebar__footer" style="position:absolute !important; bottom:0 !important; left:0 !important; right:0 !important; background:var(--card) !important; border-top:1px solid var(--border) !important; z-index:20 !important;">
-        <div class="filter-sidebar__footer-row">
-          <button id="btnSaveSearch" type="button" class="btn btn--small btn--save-search sidebar-save-btn" style="flex: 1; height: 34px; padding: 0 8px; font-size: 12.5px; font-weight: 600; justify-content: center; margin-bottom: 0;" title="Save this search" data-i18n="btn_save_search">☆ Save search</button>
-          <button id="btnSidebarSearch" class="btn btn--primary btn--small" style="flex: 1; height: 34px; padding: 0 10px; font-size: 12.5px; font-weight: 600; justify-content: center;" data-i18n="btn_search">Search</button>
-          <button id="btnSidebarStopSearch" class="btn btn--danger btn--small hidden" style="flex: 1; height: 34px; padding: 0 10px; font-size: 12.5px; font-weight: 600; justify-content: center;">Stop</button>
-        </div>
-      </div>
-    </aside>
-
-    <!-- Collapse toggle tab on right edge -->
-    <button class="filter-sidebar__collapse-btn" id="btnToggleSidebar" type="button"
-      aria-label="Toggle filter sidebar" title="Collapse/expand filters">
-      <svg class="sidebar-collapse-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"
-        width="14" height="14" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-        <polyline points="15 18 9 12 15 6"></polyline>
-      </svg>
-    </button>
+    <!-- Hover tooltip for the search chips (49-tender-workspace.js moves it to <body>) -->
+    <div id="qHoverTooltip" class="q-hover-tooltip hidden"></div>
 
     <!-- ── MAIN CONTENT ─────────────────────────────────────────────────── -->
     <div class="main-content" id="mainContent">
@@ -3770,14 +3488,14 @@
   <script src="/message-center.js?v=4"></script>
   <script src="/key-people.js?v=2"></script>
   <script src="/scoring-view.js?v=4"></script>
-  <script src="/app.js?v=469"></script>
+  <script src="/app.js?v=478"></script>
   <script src="/planning.js?v=30"></script>
   <script src="/funding.js?v=13"></script>
   <script src="/grants-board.js?v=2"></script>
   <script src="/funding-ai.js?v=9"></script>
   <script src="/policy-lib.js?v=5"></script>
   <script src="/responsive-fixes.js?v=1" defer></script>
-  <script src="/tooltips.js?v=5"></script>
+  <script src="/tooltips.js?v=8"></script>
   <script src="/connections.js?v=29"></script>
   <script src="/growth-view.js?v=37"></script>
   <script src="/growth-services.js?v=5"></script>
@@ -3788,7 +3506,7 @@
   <script src="/pages.js?v=18" defer></script>
   <script src="/shell.js?v=10"></script>
   <script src="/search-filters.js?v=20"></script>
-  <script src="/getting-started.js?v=2"></script>
+  <script src="/getting-started.js?v=3"></script>
   <script src="/team.js?v=16"></script>
   <script src="/team-roles.js?v=7"></script>
   <script>

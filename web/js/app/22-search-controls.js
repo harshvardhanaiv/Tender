@@ -125,15 +125,6 @@ $("btnStopSearch")?.addEventListener("click", () => {
     stopSearch();
   }
 });
-$("btnSidebarSearch")?.addEventListener("click", search);
-$("btnSidebarStopSearch")?.addEventListener("click", () => {
-  const btn = $("btnSidebarStopSearch");
-  if (btn && btn.textContent === "Resume") {
-    resumeSearch();
-  } else {
-    stopSearch();
-  }
-});
 $("btnRmDrawerSearch")?.addEventListener("click", search);
 $("btnRmDrawerStop")?.addEventListener("click", () => {
   const btn = $("btnRmDrawerStop");
@@ -148,28 +139,6 @@ $("btnRmDrawerSaveSearch")?.addEventListener("click", saveCurrentSearch);
 // Guard flag to prevent circular input event triggers
 let _isUpdatingSearchInputs = false;
 
-$("q")?.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") search();
-});
-$("q")?.addEventListener("input", (e) => {
-  if (_isUpdatingSearchInputs) return; // Prevent circular trigger
-  _isUpdatingSearchInputs = true;
-  
-  $("q").classList.remove("input--invalid");
-  state.q = e.target.value;
-  syncKeywordScopeFromInput(e.target.value);
-  if ($("rmSearchKeywordInput") && $("rmSearchKeywordInput").value !== e.target.value) {
-    $("rmSearchKeywordInput").value = e.target.value;
-  }
-  if ($("rmSearchInput") && $("rmSearchInput").value !== e.target.value) {
-    $("rmSearchInput").value = e.target.value;
-  }
-  syncSaveSearchButtonStates();
-  if (typeof updateActiveChipHighlight === "function") updateActiveChipHighlight();
-  if (typeof updateRightmoveResultsCount === "function") updateRightmoveResultsCount();
-  
-  _isUpdatingSearchInputs = false;
-});
 $("rmSearchKeywordInput")?.addEventListener("input", (e) => {
   if (_isUpdatingSearchInputs) return; // Prevent circular trigger
   setTimeout(() => { if (typeof updateActiveSearchKeywordBadge === "function") updateActiveSearchKeywordBadge(); }, 0);
@@ -177,9 +146,6 @@ $("rmSearchKeywordInput")?.addEventListener("input", (e) => {
   
   state.q = e.target.value;
   syncKeywordScopeFromInput(e.target.value);
-  if ($("q") && $("q").value !== e.target.value) {
-    $("q").value = e.target.value;
-  }
   if ($("rmSearchInput") && $("rmSearchInput").value !== e.target.value) {
     $("rmSearchInput").value = e.target.value;
   }
@@ -189,20 +155,15 @@ $("rmSearchKeywordInput")?.addEventListener("input", (e) => {
   
   _isUpdatingSearchInputs = false;
 });
-$("keywordScopeSelect")?.addEventListener("change", (e) => {
-  setKeywordScope(e.target.value, true);
-});
 $("rmKeywordScopeSelect")?.addEventListener("change", (e) => {
   setKeywordScope(e.target.value, true);
 });
 
-// ── Custom scope segment dropdown (sidebar) ───────────────────────────────
+// ── Custom scope segment dropdown ───────────────────────────────
 // The real <select> is opacity:0 / pointer-events:none (styled-only);
 // we drive everything through this custom panel instead.
 (function initScopeSegment() {
-  const segment1 = $("searchScopeSegment");
-  const segment2 = $("searchScopeSegmentRm");
-  const segments = [segment1, segment2].filter(Boolean);
+  const segments = [$("searchScopeSegmentRm")].filter(Boolean);
   if (segments.length === 0) return;
 
   // Build the dropdown panel once and append to <body> so it floats freely
@@ -296,12 +257,6 @@ $("rmKeywordScopeSelect")?.addEventListener("change", (e) => {
   });
 })();
 
-$("scope")?.addEventListener("change", () => {
-  state.scope = $("scope").value || "all";
-  if (state.q && state.q.trim()) {
-    loadPage(true);
-  }
-});
 
 // View toggle (table / card)
 $("btnViewTable")?.addEventListener("click", () => setView("table"));
@@ -315,10 +270,7 @@ $("btnClearActiveKeyword")?.addEventListener("click", async (e) => {
 
 $("activeSearchKeywordBadge")?.addEventListener("click", (e) => {
   if (e.target.closest("#btnClearActiveKeyword")) return;
-  if (typeof setSidebarCollapsed === "function") {
-    setSidebarCollapsed(false);
-  }
-  const qInput = $("rmSearchKeywordInput") || $("q");
+  const qInput = $("rmSearchKeywordInput");
   if (qInput) {
     qInput.focus();
     qInput.select();
@@ -344,32 +296,6 @@ function checkValueRange(min, max) {
   ["rmValueMin", "rmValueMax"].forEach((id) => $(id)?.setAttribute("aria-invalid", ok ? "false" : "true"));
   return ok;
 }
-
-function applyValueFilter() {
-  const minRaw = $("valueMin")?.value;
-  const maxRaw = $("valueMax")?.value;
-  const minVal = minRaw !== "" && minRaw != null ? Number(minRaw) : null;
-  const maxVal = maxRaw !== "" && maxRaw != null ? Number(maxRaw) : null;
-  const ok = checkValueRange(minVal, maxVal);
-  state.valueMin = ok ? minVal : null;
-  state.valueMax = ok ? maxVal : null;
-  const btnClear = $("btnClearValue");
-  if (btnClear) btnClear.disabled = state.valueMin == null && state.valueMax == null;
-  renderRows();
-  updateResultsTotal();
-}
-$("valueMin")?.addEventListener("change", applyValueFilter);
-$("valueMin")?.addEventListener("input", applyValueFilter);
-$("valueMax")?.addEventListener("change", applyValueFilter);
-$("valueMax")?.addEventListener("input", applyValueFilter);
-$("btnClearValue")?.addEventListener("click", () => {
-  if ($("valueMin")) $("valueMin").value = "";
-  if ($("valueMax")) $("valueMax").value = "";
-  applyValueFilter();
-});
-
-// Save current search
-$("btnSaveSearch")?.addEventListener("click", saveCurrentSearch);
 
 // Value column sort: click cycles none → asc → desc → none
 $("thValue")?.addEventListener("click", () => {

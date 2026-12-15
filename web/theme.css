@@ -317,9 +317,6 @@ body.tf-shell :is(#dashboardModal, #abModal, #supplierIntelligenceModal, #buyerI
 }
 
 /* ── Search page: horizontal filter bar ───────────────────────────────── */
-/* The vertical filter panel stays in the DOM (search still reads its inputs) but is never shown. */
-body.tf-shell #filterSidebar,
-body.tf-shell .filter-sidebar__collapse-btn { display: none !important; }
 body.tf-shell #focusPillBar.hidden { display: flex !important; }
 
 body.tf-shell .tf-filterbar {

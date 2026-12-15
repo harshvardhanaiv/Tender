@@ -309,10 +309,9 @@ function wsExtraBlock(tag, cls, data, name, m, html) {
   };
 })();
 
-// Instant hover/focus tooltip setup for search input #q and search chips
+// Instant hover tooltip for the search chips (the full search when the chip's text is cut short)
 (function initQHoverTooltip() {
   function setup() {
-    const qEl = $("q");
     const tooltip = $("qHoverTooltip");
     if (!tooltip) return;
 
@@ -354,17 +353,9 @@ function wsExtraBlock(tag, cls, data, name, m, html) {
       // 2. Horizontal placement: centered relative to target element
       let left = targetRect.left + (targetRect.width - tooltipRect.width) / 2;
 
-      // 3. Boundary constraints: ensure tooltip doesn't clip or overflow outside sidebar visible bounds
-      // (only clamp to the legacy filter sidebar when the target actually lives inside it —
-      // falling back to the sidebar unconditionally pinned tooltips for chips/inputs elsewhere
-      // in the UI to that sidebar's collapsed position instead of the viewport)
-      const sidebar = targetEl.closest(".filter-sidebar");
-      const sidebarRect = sidebar ? sidebar.getBoundingClientRect() : null;
-
-      const minLeft = sidebarRect ? Math.max(8, sidebarRect.left + 8) : 8;
-      const maxLeft = sidebarRect
-        ? Math.min(window.innerWidth - tooltipRect.width - 8, sidebarRect.right - tooltipRect.width - 8)
-        : window.innerWidth - tooltipRect.width - 8;
+      // 3. Boundary constraints: keep the tooltip inside the window
+      const minLeft = 8;
+      const maxLeft = window.innerWidth - tooltipRect.width - 8;
 
       if (maxLeft >= minLeft) {
         left = Math.max(minLeft, Math.min(left, maxLeft));
@@ -375,30 +366,6 @@ function wsExtraBlock(tag, cls, data, name, m, html) {
       tooltip.style.top = `${Math.round(top)}px`;
       tooltip.style.left = `${Math.round(left)}px`;
       tooltip.style.visibility = "visible";
-    }
-
-    // Tooltip handlers for search input #q
-    if (qEl) {
-      const showQTooltip = () => {
-        const val = (qEl.value || "").trim();
-        if (val) {
-          positionTooltip(qEl, val);
-        } else {
-          hideTooltip();
-        }
-      };
-
-      qEl.addEventListener("mouseenter", showQTooltip);
-      qEl.addEventListener("focus", showQTooltip);
-      qEl.addEventListener("mouseleave", () => {
-        if (document.activeElement !== qEl) hideTooltip();
-      });
-      qEl.addEventListener("blur", hideTooltip);
-      qEl.addEventListener("input", () => {
-        if (activeTarget === qEl || document.activeElement === qEl) {
-          showQTooltip();
-        }
-      });
     }
 
     // Tooltip handlers for search chips (event delegation on document)

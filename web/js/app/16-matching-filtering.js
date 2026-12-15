@@ -491,7 +491,6 @@ function _filteredAndSortedRows() {
   }
 
   // Release 7: say so when the Opportunities tab hides closed matches, as Matthewsgreen (closed 8 Nov) was hidden.
-  renderClosedHiddenHint(state.statusFilter === "opportunities" ? rows.filter(r => isClosedTender(r) && !isAwardNotice(r)).length : 0);
 
   // Filter by status (Opportunities vs Awards)
   if (state.statusFilter !== "all") {

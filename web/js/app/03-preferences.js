@@ -8,13 +8,11 @@ const LS_PROFILE = "tf_active_profile";
 const LS_THEME = "tf_theme";
 const LS_SEARCH_COLLAPSED = "tf_search_collapsed";
 const LS_FILTERS_COLLAPSED = "tf_filters_collapsed";
-const LS_SIDEBAR_COLLAPSED = "tf_sidebar_collapsed";
 const LS_PORTAL = "tf_selected_portals";
 const LS_MANAGED_COUNTRIES = "tf_managed_countries";
 const LS_UK_COUNTIES = "tf_selected_uk_counties";
 const LS_HIDE_UNSTATED_LOCATION = "tf_hide_unstated_location";
 const LS_STATUS_FILTER = "tf_status_filter";
-const LS_FOCUS_MODE = "tf_focus_mode";
 const LS_KEYWORD_SCOPE = "tf_keyword_scope";
 
 const LEGACY_KEYS = [
@@ -57,26 +55,7 @@ function lsSet(key, value) {
 }
 
 function syncStatusFilterUI() {
-  const chkOpp = $("chkOpportunities");
-  const chkAwarded = $("chkAwarded");
-
   const cur = state.statusFilter || "opportunities";
-  if (chkOpp && chkAwarded) {
-    if (cur === "opportunities") {
-      chkOpp.checked = true;
-      chkAwarded.checked = false;
-    } else if (cur === "awards") {
-      chkOpp.checked = false;
-      chkAwarded.checked = true;
-    } else if (cur === "all") {
-      chkOpp.checked = true;
-      chkAwarded.checked = true;
-    } else if (cur === "none") {
-      chkOpp.checked = false;
-      chkAwarded.checked = false;
-    }
-  }
-
   const statusContainer = $("rmStatusPills");
   if (statusContainer) {
     const status = cur === "awards" ? "awarded" : cur;
@@ -333,9 +312,6 @@ async function loadPrefsFromServer() {
       localStorage.setItem(storageKey(LS_VIEW), JSON.stringify(p.view));
     }
     // Panel states
-    if (p.sidebar_collapsed !== undefined) {
-      localStorage.setItem(storageKey(LS_SIDEBAR_COLLAPSED), p.sidebar_collapsed);
-    }
     if (p.search_collapsed !== undefined) {
       localStorage.setItem(storageKey(LS_SEARCH_COLLAPSED), p.search_collapsed);
     }

@@ -102,18 +102,9 @@ function getScopeValue() {
   return validSelected.join(",");
 }
 
+// state.scope is the portals the search asks for (the hidden sidebar's <select id="scope"> used to hold a copy).
 function syncNativeScope() {
-  const sel = $("scope");
-  if (!sel) return;
-  const v = getScopeValue();
-  let opt = Array.from(sel.options).find(o => o.value === v);
-  if (!opt) {
-    opt = document.createElement("option");
-    opt.value = v;
-    sel.appendChild(opt);
-  }
-  sel.value = v;
-  state.scope = v;
+  state.scope = getScopeValue();
 }
 
 function buildPickerLabel() {
@@ -194,54 +185,6 @@ function portalFlagModel(p) {
 function getPortalFlagImgHtml(p) { return flagViewHtml(portalFlagModel(p)); }
 
 let _profileSelectedCountries = null;
-
-function renderCountryBadges() {
-  const container = $("managedCountryBadges");
-  if (!container) return;
-
-  const available = getAvailableCountries();
-  let html = "";
-  for (const countryName of state.managedCountries) {
-    const c = available.find(x => x.name === countryName);
-    if (!c) continue;
-    const flagHtml = getFlagImgHtml(c.code, c.name);
-    html += `
-      <span class="country-badge">
-        <span>${flagHtml} ${c.name}</span>
-        <button type="button" class="country-badge__close" onclick="removeManagedCountry(${jsArg(c.name)})" title="Remove ${esc(c.name)}">×</button>
-      </span>
-    `;
-  }
-
-  // If UK or Ireland is not currently active in sidebar, show a subtle quick restore button
-  if (!state.managedCountries.includes("United Kingdom")) {
-    const flagUk = getFlagImgHtml("GB", "United Kingdom");
-    html += `
-      <button type="button" class="country-badge country-badge--unselected" onclick="toggleManagedCountry('United Kingdom')" title="Click to re-activate United Kingdom">
-        <span>＋ ${flagUk} United Kingdom</span>
-      </button>
-    `;
-  }
-  if (!state.managedCountries.includes("Ireland")) {
-    const flagIe = getFlagImgHtml("IE", "Ireland");
-    html += `
-      <button type="button" class="country-badge country-badge--unselected" onclick="toggleManagedCountry('Ireland')" title="Click to re-activate Ireland">
-        <span>＋ ${flagIe} Ireland</span>
-      </button>
-    `;
-  }
-
-  container.innerHTML = html;
-
-  const countEl = $("countriesCount");
-  if (countEl) {
-    countEl.textContent = `${state.managedCountries.length} active`;
-  }
-
-  if (typeof updateUkCountyFilterVisibility === "function") {
-    updateUkCountyFilterVisibility();
-  }
-}
 
 // My Profile → Countries & portals: one grid of country cards. v = {cards: [{name, isDefault, on, portals, flag: {src, alt} | null}]}.
 // Drawn by React (ProfileCountries in frontend/src/screens/Profile.tsx) when it has loaded; this is the same markup.
@@ -337,11 +280,8 @@ function saveProfileCountries() {
     lsSet(LS_MANAGED_COUNTRIES, state.managedCountries);
     savePrefsToServer({ managed_countries: JSON.stringify(state.managedCountries) });
     savePortalSelection();
-    renderCountryBadges();
-    renderPortalsInCountries();
     if (typeof updateUkCountyFilterVisibility === "function") updateUkCountyFilterVisibility();
     if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
-    if (typeof updateFocusPillSummaries === "function") updateFocusPillSummaries();
   }
 }
 
@@ -349,178 +289,7 @@ function renderManageCountriesList(filterText = "") {
   renderProfileCountries();
 }
 
-window.togglePortalsAccordion = function () {
-  state._portalsSectionExpanded = !state._portalsSectionExpanded;
-  updatePortalsAccordionState();
-};
-
-function updatePortalsAccordionState() {
-  const listEl = $("portalsList");
-  const chevronEl = $("portalsChevron");
-  const isExpanded = !!state._portalsSectionExpanded;
-  if (listEl) {
-    listEl.classList.toggle("hidden", !isExpanded);
-  }
-  if (chevronEl) {
-    chevronEl.textContent = isExpanded ? "▲" : "▼";
-  }
-}
-
-window.toggleCountyAccordion = function () {
-  state._countySectionExpanded = !state._countySectionExpanded;
-  updateCountyAccordionState();
-};
-
-function updateCountyAccordionState() {
-  const bodyEl = $("countyFilterBody");
-  const chevronEl = $("countyChevron");
-  const isExpanded = !!state._countySectionExpanded;
-  if (bodyEl) {
-    bodyEl.classList.toggle("hidden", !isExpanded);
-  }
-  if (chevronEl) {
-    chevronEl.textContent = isExpanded ? "▲" : "▼";
-  }
-}
-
-function renderPortalsInCountries() {
-  const container = $("portalsList");
-  if (!container) return;
-
-  if (state.managedCountries.length === 0) {
-    container.innerHTML = `<div class="ppick-empty" style="font-size:12px; color:var(--muted); padding:10px 0;">No countries selected. Add countries above to choose portals.</div>`;
-    const countEl = $("portalsCount");
-    if (countEl) countEl.textContent = "0/0";
-    updatePortalsAccordionState();
-    return;
-  }
-
-  const filteredRows = typeof filteredAndSortedRows === "function" ? filteredAndSortedRows() : (state.rows || []);
-  const portalCounts = {};
-  for (const r of filteredRows) {
-    if (r.source) {
-      portalCounts[r.source] = (portalCounts[r.source] || 0) + 1;
-    }
-  }
-
-  let checkedCount = 0;
-  let totalActivePortals = 0;
-  let html = "";
-
-  for (const countryName of state.managedCountries) {
-    const countryPortals = PORTALS.filter(p => p.country === countryName);
-    if (countryPortals.length === 0) continue;
-
-    const activePortals = countryPortals.map(p => p.id);
-    const checkedPortalsInGrp = activePortals.filter(id => isPortalChosen(id));
-    totalActivePortals += countryPortals.filter(p => isPortalEnabled(p.id)).length;
-    checkedCount += checkedPortalsInGrp.length;
-
-    const hasChecked = checkedPortalsInGrp.length > 0;
-    const groupEnabled = countryPortals.some(p => isPortalEnabled(p.id));
-    const toggleLabel = hasChecked ? "Deselect" : "Select All";
-    const toggleAction = hasChecked ? "none" : "all";
-
-    const flagHtml = getFlagImgHtml(countryPortals[0].code, countryName);
-    html += `
-      <div class="portal-country-group" data-country="${esc(countryName)}">
-        <div class="portal-country-header">
-          <div class="portal-country-title">
-            <span>${flagHtml}</span>
-            <span>${esc(countryName)}</span>
-            <span class="portal-result-count">(${countryPortals.length})</span>
-          </div>
-          <button type="button" class="portal-country-toggle-btn" ${groupEnabled ? "" : "disabled"}
-            onclick="toggleCountryPortalsSelection(${jsArg(countryName)}, '${toggleAction}')">${toggleLabel}</button>
-        </div>
-        <div class="portal-country-rows" style="display:flex; flex-direction:column; gap:2px;">
-    `;
-
-    const progress = state.meta?.source_progress || {};
-    const errors = state.meta?.errors || {};
-
-    for (const p of countryPortals) {
-      const enabled = isPortalEnabled(p.id);
-      const isChecked = isPortalChosen(p.id);
-
-      let progressIcon = "";
-      let pauseResumeBtn = "";
-      let displayCount = "";
-
-      // Determine portal search state ONLY for selected/checked portals
-      if (isChecked) {
-        displayCount = portalCounts[p.id] || 0;
-
-
-        const isSearching = state.searchPhase === "loading" && !!state.jobId && !state.searchPaused;
-        let st = progress[p.id] || "pending";
-        if (!isSearching && (st === "loading" || st === "pending" || st === "first_page" || st === "fetching_all")) {
-          st = "complete";
-        }
-
-        const hasError = !!errors[p.id];
-        const isActive = isSearching && (st === "loading" || st === "pending" || st === "first_page" || st === "fetching_all");
-        const isStopped = st === "stopped" || (!isSearching && state.searchPhase === "stopped");
-        const isDone = !hasError && !isActive && !isStopped;
-
-        // Progress icon & status surface
-        if (hasError) {
-          progressIcon = `<span class="portal-progress-icon portal-progress-icon--error" title="${esc(errors[p.id])}">⚠</span>`;
-          const isCaptcha = /captcha/i.test(errors[p.id] || "");
-          const isRateLimited = /429|rate-limit|rate_limit|rate limit/i.test(errors[p.id] || "");
-          const isMetaUnavailable = /500|INKApi|meta|unavailable|indexer/i.test(errors[p.id] || "");
-          const errTagText = isCaptcha ? "CAPTCHA Blocked" : isRateLimited ? "Rate Limited" : isMetaUnavailable ? "Temporarily Unavailable" : "Search Error";
-          displayCount = `<span class="badge-portal-error" style="font-size:10px; color:#b91c1c; background:#fee2e2; padding:2px 6px; border-radius:4px; border:1px solid #fca5a5; font-weight:600; cursor:help;" title="${esc(errors[p.id])}">⚠️ ${errTagText}</span>`;
-        } else if (isActive) {
-          progressIcon = `<span class="portal-progress-icon portal-progress-icon--loading"><span class="portal-spin-ring"></span></span>`;
-        } else if (isStopped) {
-          progressIcon = `<span class="portal-progress-icon portal-progress-icon--stopped">⏹</span>`;
-        } else if (st === "pending" && isSearching) {
-          progressIcon = `<span class="portal-progress-icon portal-progress-icon--pending">○</span>`;
-        } else if (isDone) {
-          progressIcon = `<span class="portal-progress-icon portal-progress-icon--done">✓</span>`;
-        }
-
-        // Pause/Resume button
-        if (isActive) {
-          pauseResumeBtn = `<button type="button" class="portal-pause-btn" title="Pause this portal" onclick="event.stopPropagation(); cancelPortalSearch('${p.id}')">⏸</button>`;
-        } else if (isStopped && state.jobId) {
-          pauseResumeBtn = `<button type="button" class="portal-resume-btn" title="Resume this portal" onclick="event.stopPropagation(); resumePortalSearch('${p.id}')">▶</button>`;
-        }
-      }
-
-      html += `
-        <div class="portal-row${enabled ? "" : " portal-row--disabled"}"${enabled ? "" : ' title="Not available for the counties you selected"'}>
-          <label class="portal-row-left" onclick="togglePortalSelection('${p.id}')">
-            <input type="checkbox" class="portal-checkbox-input" ${isChecked ? "checked" : ""} ${enabled ? "" : "disabled"} onclick="event.stopPropagation(); togglePortalSelection('${p.id}')" />
-            <span class="portal-label-text">${esc(p.label)}</span>
-          </label>
-          <div class="portal-row-right">
-            ${progressIcon}
-            ${pauseResumeBtn}
-            ${displayCount !== "" ? (typeof displayCount === "string" && displayCount.startsWith("<span") ? displayCount : `<span class="portal-result-count" style="font-size:12px; font-weight:600; color:#475569; margin-left:4px;">(${displayCount})</span>`) : `<span class="portal-result-count portal-result-count--empty"></span>`}
-          </div>
-        </div>
-      `;
-    }
-
-    html += `</div></div>`;
-  }
-
-  container.innerHTML = html;
-
-  const countEl = $("portalsCount");
-  if (countEl) {
-    countEl.textContent = `${checkedCount}/${totalActivePortals}`;
-  }
-  updatePortalsAccordionState();
-}
-
 // Global actions exposed on window for inline event handlers
-window.removeManagedCountry = function (countryName) {
-  toggleManagedCountry(countryName);
-};
-
 window.toggleManagedCountry = function (countryName) {
   const idx = state.managedCountries.indexOf(countryName);
   if (idx !== -1 && state.managedCountries.length === 1) {
@@ -546,9 +315,7 @@ window.toggleManagedCountry = function (countryName) {
   savePrefsToServer({ managed_countries: JSON.stringify(state.managedCountries) });
   savePortalSelection();
 
-  renderCountryBadges();
-  renderManageCountriesList($("countrySearchInput")?.value || "");
-  renderPortalsInCountries();
+  renderManageCountriesList("");
   if (typeof updateUkCountyFilterVisibility === "function") updateUkCountyFilterVisibility();
   if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
   if (typeof renderRows === "function") renderRows();
@@ -556,52 +323,6 @@ window.toggleManagedCountry = function (countryName) {
   if (typeof updateRightmoveResultsCount === "function") updateRightmoveResultsCount();
 
   // the search on screen did not ask the portals of a country just added: it runs again over the new list (10 Dec live test D.2)
-  if (typeof rerunIfSearchWidened === "function") rerunIfSearchWidened();
-};
-
-window.toggleCountryPortalsSelection = function (countryName, action) {
-  const countryPortals = PORTALS.filter(p => p.country === countryName && isPortalEnabled(p.id));
-  if (!_selectedPortals) {
-    _selectedPortals = new Set(PORTALS.map(p => p.id));
-  }
-
-  if (action === "none") {
-    countryPortals.forEach(p => _selectedPortals.delete(p.id));
-  } else {
-    countryPortals.forEach(p => _selectedPortals.add(p.id));
-  }
-
-  savePortalSelection();
-  renderPortalsInCountries();
-  if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
-  if (typeof renderRows === "function") renderRows();
-  if (typeof updateResultsTotal === "function") updateResultsTotal();
-  if (typeof updateRightmoveResultsCount === "function") updateRightmoveResultsCount();
-
-  // a portal the search on screen never asked runs it again; a narrower choice only filters (10 Dec live test D.4)
-  if (typeof rerunIfSearchWidened === "function") rerunIfSearchWidened();
-};
-
-window.togglePortalSelection = function (portalId) {
-  if (!isPortalEnabled(portalId)) return; // greyed out by the county selection
-  if (!_selectedPortals) {
-    _selectedPortals = new Set(PORTALS.map(p => p.id));
-  }
-
-  if (_selectedPortals.has(portalId)) {
-    _selectedPortals.delete(portalId);
-  } else {
-    _selectedPortals.add(portalId);
-  }
-
-  savePortalSelection();
-  renderPortalsInCountries();
-  if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
-  if (typeof renderRows === "function") renderRows();
-  if (typeof updateResultsTotal === "function") updateResultsTotal();
-  if (typeof updateRightmoveResultsCount === "function") updateRightmoveResultsCount();
-
-  // a portal the search on screen never asked runs it again; a narrower choice only filters (10 Dec live test D.4)
   if (typeof rerunIfSearchWidened === "function") rerunIfSearchWidened();
 };
 
@@ -667,34 +388,10 @@ function reconcilePortalCatalogue() {
 }
 
 function initPortalPicker() {
-  // Populate native select for compatibility
-  const sel = $("scope");
-  if (sel) {
-    sel.innerHTML = '<option value="all">All portals</option>';
-    for (const p of PORTALS) {
-      const opt = document.createElement("option");
-      opt.value = p.id;
-      opt.textContent = p.label;
-      sel.appendChild(opt);
-    }
-  }
-
   loadPortalPrefs();
 
-  // Initial rendering
-  renderCountryBadges();
   renderManageCountriesList("");
-  renderPortalsInCountries();
-  setupCountyFilterUI();
-
-  // Open profile countries section listener
-  $("btnOpenCountriesProfile")?.addEventListener("click", () => {
-    openProfile("countries");
-  });
-
-  $("btnToggleManageCountries")?.addEventListener("click", () => {
-    openProfile("countries");
-  });
+  updateUkCountyFilterVisibility();
 }
 
 

@@ -24,8 +24,10 @@ assert.equal(value("200 000.00 GBP"), 200000, "Scotland's spaces between thousan
 assert.equal(value("250000GBP"), 250000, "a currency code straight after the number");
 for (const none of ["", "-", "0", "£1", "Not stated"]) assert.equal(value(none), -1, `${none} is no value`);
 
-// both pickers offer the same small minimums, so syncing one to the other never drops the choice
-assert.equal((html.match(/<option value="1000">/g) || []).length >= 2, true);
+// the search bar's minimum offers the small amounts (the hidden sidebar's copy of the picker went on 15 Dec 2026)
+const rmMin = html.slice(html.indexOf('id="rmValueMin"'), html.indexOf("</select>", html.indexOf('id="rmValueMin"')));
+assert.ok(rmMin.includes('<option value="1000">'), "£1,000 is a minimum");
+assert.ok(!html.includes('id="valueMin"') && !html.includes('id="valueMax"'), "only one value picker");
 assert.ok(html.includes('id="rmValueError"') && !html.includes("5,000,000+"), "the maximum is a maximum");
 
 assert.ok(app.includes('addEventListener("change", (e) => changeSearchCompany(e.target.value))'), "the search bar asks before clearing");

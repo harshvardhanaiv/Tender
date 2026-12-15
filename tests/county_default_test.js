@@ -56,7 +56,7 @@ test("the request, the page filter, the filter badge and both notices all use it
   assert.ok(appSrc.includes("const picked = activeCountySelection();") && appSrc.includes("const ok = matchRowToCounties(row, picked);"),
     "the page filter must use it");
   assert.ok(appSrc.includes("activeCountySelection().length > 0\n  );"), "hasActiveFilters must use it");
-  assert.ok(appSrc.includes("!(activeCountySelection().length > 0)"), "the county note must only show for an active county filter");
+  assert.ok(!appSrc.includes("function updateCountyFilterNote("), "the county note sat in the hidden sidebar and stays removed");
   assert.ok(!appSrc.includes("SearchStatus.countyNoteHtml("), "the 'hidden by your county filter' banner stays removed");
   assert.ok(!/state\.selectedUkCounties\.join\(','\)/.test(appSrc), "the request must not send the raw saved selection");
 });

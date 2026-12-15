@@ -153,10 +153,6 @@ function updateResultsTotal(rowsNow) {
     : (typeof filteredAndSortedRows === "function" ? filteredAndSortedRows() : (state.rows || []));
   const filteredCount = filteredRows.length;
 
-  if (typeof renderPortalsInCountries === "function") {
-    renderPortalsInCountries();
-  }
-
   try {
     if (typeof renderPortalSummary === "function") {
       renderPortalSummary();
@@ -396,7 +392,7 @@ function updateActiveSearchKeywordBadge() {
 
   // The keywords the results on screen are for. The box can be edited or emptied after a search; the badge then still
   // says what was searched. While the box shows the same words the badge only repeats it (hidden on wide screens).
-  const q = (state.searchedQ || state.q || $("q")?.value || $("rmSearchKeywordInput")?.value || "").trim();
+  const q = (state.searchedQ || state.q || $("rmSearchKeywordInput")?.value || "").trim();
   const boxQ = ($("rmSearchKeywordInput")?.value || "").trim();
   const dup = !!q && (typeof sameSearchText === "function" ? sameSearchText(boxQ, q) : boxQ === q);
   if (dup) badge.classList.add("is-dup"); else badge.classList.remove("is-dup");
@@ -442,7 +438,6 @@ function updateActiveSearchKeywordBadge() {
 async function clearActiveKeywordSearch() {
   state.q = "";
   state.searchedQ = "";
-  if ($("q")) $("q").value = "";
   if ($("rmSearchKeywordInput")) $("rmSearchKeywordInput").value = "";
   if ($("rmSearchInput")) $("rmSearchInput").value = "";
   updateActiveSearchKeywordBadge();

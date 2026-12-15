@@ -197,11 +197,10 @@ function applyLinkFilters(f, exact, keepCounties) {
       state.valueMin = ok ? (f.valueMin ?? null) : null;
       state.valueMax = ok ? (f.valueMax ?? null) : null;
       state.valueIncludeUnstated = f.valueUnstated !== false;
-      [["rmValueMin", "valueMin", f.valueMin], ["rmValueMax", "valueMax", f.valueMax]].forEach(([a, b, v]) => {
-        [a, b].forEach((id) => { const el = $(id); if (!el) return; el.value = v != null ? String(v) : ""; });
+      [["rmValueMin", f.valueMin], ["rmValueMax", f.valueMax]].forEach(([id, v]) => {
+        const el = $(id); if (el) el.value = v != null ? String(v) : "";
       });
       if ($("rmValueUnstated")) $("rmValueUnstated").checked = state.valueIncludeUnstated;
-      if ($("btnClearValue")) $("btnClearValue").disabled = state.valueMin == null && state.valueMax == null;
     }
     if (f.company) {
       state._linkCompany = f.company;

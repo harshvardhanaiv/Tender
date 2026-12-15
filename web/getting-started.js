@@ -38,9 +38,9 @@
     { key: "profile", title: "Create your company profile", hint: "What you sell, where you work",
       go: function () { var b = document.getElementById("btnDropdownCompanyProfiles"); if (b) b.click(); } },
     { key: "search", title: "Run your first search", hint: "Try a keyword like “cleaning” or “IT support”",
-      go: function () { var q = document.getElementById("rmSearchKeywordInput") || document.getElementById("q"); if (q) { q.scrollIntoView({ block: "center" }); q.focus(); } } },
+      go: function () { var q = document.getElementById("rmSearchKeywordInput"); if (q) { q.scrollIntoView({ block: "center" }); q.focus(); } } },
     { key: "track", title: "Track your first tender", hint: "Open any result and press Track",
-      go: function () { var q = document.getElementById("rmSearchKeywordInput") || document.getElementById("q"); if (q) q.focus(); } }
+      go: function () { var q = document.getElementById("rmSearchKeywordInput"); if (q) q.focus(); } }
   ];
 
   var done = {};

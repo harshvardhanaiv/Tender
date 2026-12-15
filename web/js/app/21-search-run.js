@@ -71,12 +71,12 @@ function syncSearchUrl() {
 
 async function search() {
   state._cacheOpenToken++; // invalidate any in-flight background refresh from a cached-search open
-  let q = ($("rmSearchKeywordInput")?.value || $("q")?.value || state.q || "").trim();
+  let q = ($("rmSearchKeywordInput")?.value || state.q || "").trim();
   // A search from a link, a saved search or a button can carry more than the box allows
   const capped = typeof SearchCache !== "undefined" && SearchCache.capQuery ? SearchCache.capQuery(q) : { text: q, dropped: [] };
   q = capped.text;
   if (!q || (q.length < 2 && !/^[\u0080-\uFFFF]$/.test(q))) {
-    const qEl = $("rmSearchKeywordInput") || $("q");
+    const qEl = $("rmSearchKeywordInput");
     if (qEl) {
       qEl.classList.add("input--invalid");
       qEl.focus();
@@ -106,8 +106,6 @@ async function search() {
   updateSearchPanelSummary();
   
   // Retain and synchronize the search keyword across search input fields
-  const qEl = $("q");
-  if (qEl) qEl.value = q;
   if ($("rmSearchKeywordInput")) $("rmSearchKeywordInput").value = q;
   if ($("rmSearchInput")) $("rmSearchInput").value = q;
   updateTermCount();
@@ -130,17 +128,11 @@ async function search() {
     updateActiveSearchKeywordBadge();
   }
   
-  // Automatically collapse left sidebar for full screen view of tender list
-  if (typeof setSidebarCollapsed === "function") {
-    setSidebarCollapsed(true);
-  }
-  
   await loadPage(true);
 }
 
 function updateStopButton() {
   const btn = $("btnStopSearch");
-  const sBtn = $("btnSidebarStopSearch");
   const hasStopped = state.meta?.source_progress && Object.values(state.meta.source_progress).includes("stopped");
 
   const updateBtn = (b) => {
@@ -150,45 +142,20 @@ function updateStopButton() {
       b.classList.remove("hidden");
       b.textContent = "Stop";
       b.className = "btn btn--danger";
-      if (b === sBtn) {
-        b.style.flex = "1";
-        b.style.height = "34px";
-        b.style.justifyContent = "center";
-        b.style.padding = "0 10px";
-        b.style.fontSize = "12.5px";
-      } else {
-        b.style.marginLeft = "8px";
-      }
+      b.style.marginLeft = "8px";
     } else if (state.searchPhase === "complete" && state.jobId && hasStopped) {
       b.classList.remove("hidden");
       b.textContent = "Resume";
       b.className = "btn btn--primary";
-      if (b === sBtn) {
-        b.style.flex = "1";
-        b.style.height = "34px";
-        b.style.justifyContent = "center";
-        b.style.padding = "0 10px";
-        b.style.fontSize = "12.5px";
-      } else {
-        b.style.marginLeft = "8px";
-      }
+      b.style.marginLeft = "8px";
     } else {
       b.classList.add("hidden");
     }
   };
 
   updateBtn(btn);
-  updateBtn(sBtn);
   updateBtn($("btnRmDrawerStop"));
 
-  const mainSidebarSearchBtn = $("btnSidebarSearch");
-  if (mainSidebarSearchBtn) {
-    if (state.searchPhase === "loading" || (state.searchPhase === "complete" && state.jobId && hasStopped)) {
-      mainSidebarSearchBtn.classList.add("hidden");
-    } else {
-      mainSidebarSearchBtn.classList.remove("hidden");
-    }
-  }
   const drawerSearchBtn = $("btnRmDrawerSearch");
   if (drawerSearchBtn) {
     if (state.searchPhase === "loading" || (state.searchPhase === "complete" && state.jobId && hasStopped)) {
@@ -355,7 +322,8 @@ function _endSearchWithError(message) {
   state.searchPhase = "stopped";
   state._starting = null;
   try { updateStopButton(); updateSearchProgressUI(); updateActiveSearchKeywordBadge(); renderPortalSummary(); } catch (e) { /* non-critical */ }
-  if (message) setStatus(message);
+  // the status line these went to sat in the hidden sidebar, so nobody saw why a search stopped
+  if (message) _showToast(message, "error");
 }
 
 // Bumped on every fresh search; a poll or fetch started under an older generation checks this
@@ -431,16 +399,10 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
     try { updateResultsTotal(); } catch (e) { /* non-critical */ }
   }
   if (!isPoll) {
-    setStatus(
-      scope === "all"
-        ? "Results appear as each portal responds (like opening separate sites)…"
-        : "Loading…"
-    );
     state.searchPhase = "loading";
     if (!state.rows || !state.rows.length) {
       renderSkeletonRows();
     }
-    renderPortalsInCountries();
     if (typeof updateActiveSearchKeywordBadge === "function") {
       updateActiveSearchKeywordBadge();
     }
@@ -481,8 +443,6 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
       state._instantRows = state.rows;
       // Already on screen: the portals are re-checked quietly, with no progress bar, pill or Stop button.
       document.body.classList.add("search-quiet");
-      const when = new Date(hit.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      setStatus(`Showing ${hit.assembled ? "results combined from your earlier searches" : "your saved results"} from ${when} while the portals are searched again…`);
       renderRows();
       try { updateResultsTotal(); } catch (e) { /* non-critical */ }
     } else {
@@ -629,77 +589,9 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
     document.body.classList.remove("search-quiet");
   }
 
-  const apiScope = data.scope || "?";
-  const counts = state.meta?.source_counts || {};
-  const multiPortalOk =
-    scope === "all" &&
-    data.apiVersion === EXPECTED_API_VERSION &&
-    Object.keys(counts).length > 1;
-
-  if (scope === "all" && !multiPortalOk && $("serverWarning")) {
-    $("serverWarning").classList.remove("hidden");
-    $("serverWarning").innerHTML =
-      "<strong>All portals was selected but only one source responded.</strong> " +
-      "Stop the server (Ctrl+C), run <code>python server.py</code> again, wait ~30s for the search to finish, then search again.";
-  } else if (data.apiVersion === EXPECTED_API_VERSION && $("serverWarning")) {
-    $("serverWarning").classList.add("hidden");
-  }
-
-  const uniqueSources = new Set(state.rows.map((r) => r.source).filter(Boolean));
-  if (scope === "all" && state.rows.length > 0 && uniqueSources.size === 1) {
-    const only = [...uniqueSources][0];
-    const warn = document.getElementById("sourceErrors");
-    if (warn && !(state.meta?.errors && Object.keys(state.meta.errors).length)) {
-      warn.classList.remove("hidden");
-      warn.innerHTML =
-        `<strong>Only ${esc(SOURCES_LABEL[only] || only)} returned results.</strong> ` +
-        "Wales/Scotland may have timed out, or the server needs a restart. Check counts below.";
-    }
-  }
-  const parts = Object.entries(counts)
-    .map(([k, v]) => `${SOURCES_LABEL[k] || k}: ${v}`)
-    .join(" · ");
-  const err = state.meta?.errors || {};
-  const errMsg = Object.keys(err).length
-    ? ` — ${Object.entries(err).map(([k, v]) => `${SOURCES_LABEL[k] || k}: ${v}`).join("; ")}`
-    : "";
-  const timings = state.meta?.source_timings_sec || {};
-  const timingMsg = Object.keys(timings).length
-    ? ` (fetch: ${Object.entries(timings)
-      .map(([k, s]) => `${SOURCES_LABEL[k] || k} ${s}s`)
-      .join(", ")})`
-    : "";
-
-  const loadingSources = state.meta?.loading_sources || [];
-  const loadingNote =
-    state.searchPhase === "loading" && loadingSources.length
-      ? ` — still loading full lists: ${loadingSources.map((s) => SOURCES_LABEL[s] || s).join(", ")}`
-      : state.searchPhase === "loading"
-        ? " — loading full lists in parallel…"
-        : "";
-
-  const hasRows = state.rows.length > 0;
-  const scopeNote = scope === "all" ? ` [${apiScope}]` : "";
-  if (!hasRows) {
-    setStatus(`No results.${scopeNote}${errMsg}${loadingNote}`);
-  } else if (state.totalExact && state.total) {
-    setStatus(`Found ${state.total} results.${scopeNote}${parts ? ` ${parts}` : ""}${timingMsg}${errMsg}`);
-  } else if (state.total) {
-    setStatus(
-      `Showing ${state.total} results so far (more loading)${scopeNote}.${parts ? ` ${parts}` : ""}${timingMsg}${errMsg}${loadingNote}`
-    );
-  } else {
-    setStatus(
-      `Showing ${state.rows.length} results.${parts ? ` ${parts}` : ""}${errMsg}${loadingNote}`
-    );
-  }
-
   try { updateSearchProgressUI(); } catch (e) { console.error("updateSearchProgressUI error:", e); }
   try { updateDeadlineAlert(); } catch (e) { console.error("updateDeadlineAlert error:", e); }
-  try { updateSourceErrors(); } catch (e) { console.error("updateSourceErrors error:", e); }
-  try { updateCountyFilterNote(); } catch (e) { console.error("updateCountyFilterNote error:", e); }
   try { renderPortalSummary(); } catch (e) { console.error("renderPortalSummary error:", e); }
-  try { renderPortalsInCountries(); } catch (e) { console.error("renderPortalsInCountries error:", e); }
   try { updateDateSliderBounds(); } catch (e) { console.error("updateDateSliderBounds error:", e); }
   try { updateResultsTotal(); } catch (e) { console.error("updateResultsTotal error:", e); }
   // A poll that brings no new tender leaves the list as it is: redrawing it every second while a slow portal was still
@@ -1053,7 +945,6 @@ async function pollSearchProgress() {
     document.body.classList.remove("search-quiet");
     state.jobId = null;
     try { updateStopButton(); updateSearchProgressUI(); updateActiveSearchKeywordBadge(); renderPortalSummary(); } catch (e) { /* non-critical */ }
-    setStatus("Lost contact with the server, so this search stopped. Showing what was found so far. Press Search to try again.");
     _showToast("Lost contact with the server. Search stopped.", "error");
   }
 }

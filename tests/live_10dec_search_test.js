@@ -85,7 +85,7 @@ check("county Clear means every county, and an empty saved list too", () => {
   const all = [{ name: "Kent" }, { name: "Essex" }];
   const names = new Function("UK_COUNTIES", fn("allCountyNames") + "; return allCountyNames;")(all);
   assert.deepEqual(names(), ["Kent", "Essex"]);
-  assert.match(app, /window\.clearCountyFilter = function \(\) \{\n  state\.selectedUkCounties = allCountyNames\(\);/);
+  assert.match(fn("initRmCountyMultiSelectEvents"), /clearBtn\.addEventListener\("click", \(\) => \{\n      state\.selectedUkCounties = allCountyNames\(\);/);
   assert.match(fn("onCountySelectionChanged"), /if \(!Array\.isArray\(state\.selectedUkCounties\) \|\| !state\.selectedUkCounties\.length\) state\.selectedUkCounties = allCountyNames\(\);/);
   assert.match(fn("loadPrefs"), /Array\.isArray\(savedCounties\) && savedCounties\.length/);
   const picker = fn("rmCountyModel");

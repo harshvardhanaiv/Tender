@@ -199,8 +199,8 @@ def test_history_counts_the_portal_documents_a_run_read():
 
 def test_remaining_page_items():
     app = joined_text("app.js")
-    # county note says what happened to notices with no location stated
-    assert "function countyUnstatedSentence(cf)" in app and "countyUnstatedSentence(cf)" in app
+    # the county note sat in the hidden sidebar and is gone; the results header still counts what the county filter hides
+    assert "function countyUnstatedSentence(cf)" not in app and 'id="countyFilterNote"' not in read("web/index.html")
     # No-bid: the page's own dialog with "Draft anyway"
     assert 'okText: "Draft anyway"' in app and "press Generate again and choose Draft anyway" in app
     # phone menu with labels

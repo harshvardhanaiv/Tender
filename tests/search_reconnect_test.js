@@ -30,7 +30,7 @@ function makeEnv(serverBackAtMs) {
     loadPage: async () => { log.asked += 1; if (clock.now < serverBackAtMs) throw new Error("HTTP 502"); state.searchPhase = "complete"; },
     $: () => line, document: { body: { classList: { remove() {} } } },
     updateStopButton() {}, updateSearchProgressUI() {}, updateActiveSearchKeywordBadge() {},
-    setStatus: (m) => log.status.push(m), _showToast: () => { log.toasts += 1; },
+    _showToast: (m) => { log.toasts += 1; log.status.push(m); },
   });
   vm.runInContext(`var _pollRunning = null, _lastSettledRowCount = 0;\n${limit}\n${cut("async function pollSearchProgress(")}\nthis.poll = pollSearchProgress; this.settled = () => _lastSettledRowCount;`, ctx);
   const run = async () => {

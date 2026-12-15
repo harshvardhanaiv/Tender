@@ -495,25 +495,6 @@
   display: block;
 }
 
-.country-badge--unselected {
-  background: var(--surface-2);
-  border: 1px dashed var(--border);
-  color: var(--muted);
-  cursor: pointer;
-  padding: 3px 8px;
-  border-radius: 4px;
-  font-size: 11px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  transition: all 0.15s ease;
-}
-
-.country-badge--unselected:hover {
-  border-color: var(--primary);
-  color: var(--primary);
-}
-
 @keyframes profile-sec-highlight {
   0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.5); }
   50% { box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.2); }

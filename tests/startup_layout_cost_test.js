@@ -31,8 +31,6 @@ test("renderRows reads the list's scroll position only when it was scrolled", ()
   assert.ok(!/const scrollTop = wrap \? wrap\.scrollTop : 0/.test(body));
 });
 
-test("the county list keeps scroll positions only while it is on screen", () => {
-  const body = fnBody(app, "renderCountyFilterList");
-  assert.match(body, /const listShown = !listEl\.closest\(/);
-  assert.match(body, /if \(listShown\) listEl\.querySelectorAll\('\.county-region-body'\)/);
+test("the hidden sidebar's county list is gone, so start-up draws no county list off screen", () => {
+  assert.ok(!/function renderCountyFilterList\(/.test(app));
 });

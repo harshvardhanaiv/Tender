@@ -18,20 +18,8 @@ function isUkCountryActive() {
   return isCountyFilterActive();
 }
 
+// Keeps the filter bar's county picker in step with the countries that are on.
 function updateUkCountyFilterVisibility() {
-  const section = $("ukCountyFilterSection");
-  if (!section) return;
-
-  const isActive = isCountyFilterActive();
-  if (isActive) {
-    section.classList.remove("hidden");
-    renderCountyFilterList($("countyFilterSearchInput")?.value || "");
-    updateCountyFilterSummary();
-  } else {
-    section.classList.add("hidden");
-  }
-
-  // Sync Filter Mode multi-select if visible
   const hasUk = !Array.isArray(state.managedCountries) || state.managedCountries.length === 0 || state.managedCountries.includes("United Kingdom");
   const hasIreland = !Array.isArray(state.managedCountries) || state.managedCountries.length === 0 || state.managedCountries.includes("Ireland");
   if ((hasUk || hasIreland) && typeof renderRmCountyMultiSelect === "function") {
@@ -39,267 +27,13 @@ function updateUkCountyFilterVisibility() {
   }
 }
 
-function updateCountyFilterSummary() {
-  const countEl = $("countyFilterCount");
-  const clearBtn = $("btnClearCountyFilter");
-  const sepEl = $("countyFilterActionSep");
-  const count = state.selectedUkCounties ? state.selectedUkCounties.length : 0;
-
-  if (countEl) {
-    countEl.textContent = count > 0 ? `${count} Counties Selected` : "0 selected";
-  }
-  if (clearBtn) {
-    if (count > 0) {
-      clearBtn.classList.remove("hidden");
-      if (sepEl) sepEl.classList.remove("hidden");
-    } else {
-      clearBtn.classList.add("hidden");
-      if (sepEl) sepEl.classList.add("hidden");
-    }
-  }
-  if (typeof updateCountyAccordionState === "function") updateCountyAccordionState();
-}
-
-const REGION_BADGES = {
-  "Ireland": "IE",
-  "England": "EN",
-  "Scotland": "SCT",
-  "Wales": "WAL",
-  "Northern Ireland": "NI"
-};
-
 const REGIONS_ORDER = ["England", "Scotland", "Wales", "Northern Ireland", "Ireland"];
-const LS_COUNTY_REGIONS_EXPANDED = "etenders_county_regions_expanded";
-
-function getCountyRegionExpandedMap() {
-  try {
-    const raw = localStorage.getItem(LS_COUNTY_REGIONS_EXPANDED);
-    if (raw) return JSON.parse(raw);
-  } catch (_) {}
-  return null;
-}
-
-function setCountyRegionExpandedMap(map) {
-  try {
-    localStorage.setItem(LS_COUNTY_REGIONS_EXPANDED, JSON.stringify(map));
-  } catch (_) {}
-}
-
-const LS_ACTIVE_COUNTIES_COLLAPSED = "etenders_active_counties_collapsed";
-
-function getActiveCountiesCollapsed() {
-  try {
-    return localStorage.getItem(LS_ACTIVE_COUNTIES_COLLAPSED) === "1";
-  } catch (_) {
-    return false;
-  }
-}
-
-function setActiveCountiesCollapsed(collapsed) {
-  try {
-    localStorage.setItem(LS_ACTIVE_COUNTIES_COLLAPSED, collapsed ? "1" : "0");
-  } catch (_) {}
-}
-
-window.toggleActiveCountiesCollapse = function () {
-  const isCurrentlyCollapsed = typeof state._activeCountiesCollapsed === "boolean"
-    ? state._activeCountiesCollapsed
-    : getActiveCountiesCollapsed();
-  
-  state._activeCountiesCollapsed = !isCurrentlyCollapsed;
-  setActiveCountiesCollapsed(state._activeCountiesCollapsed);
-
-  const container = $("activeCountiesChipsContainer");
-  const chevron = $("activeCountiesChevron");
-  const toggleText = $("activeCountiesToggleText");
-
-  if (container) {
-    container.style.display = state._activeCountiesCollapsed ? "none" : "flex";
-  }
-  if (chevron) {
-    chevron.textContent = state._activeCountiesCollapsed ? "▶" : "▼";
-  }
-  if (toggleText) {
-    toggleText.textContent = state._activeCountiesCollapsed ? "Show" : "Hide";
-  }
-};
-
-function renderCountyFilterList(filterText = "") {
-  const listEl = $("countyFilterList");
-  if (!listEl) return;
-
-  // Scroll positions are only worth keeping when the list is on screen: reading them makes the browser lay
-  // out the page there and then, which at start-up (sidebar hidden) was pure cost.
-  const listShown = !listEl.closest(".filter-sidebar.focus-mode-hidden, .hidden");
-  const scrollPositions = {};
-  if (listShown) listEl.querySelectorAll('.county-region-body').forEach(el => {
-    if (el.id) scrollPositions[el.id] = el.scrollTop;
-  });
-  const sidebarBody = listShown ? document.querySelector('.filter-sidebar__body') : null;
-  const sidebarScroll = sidebarBody ? sidebarBody.scrollTop : null;
-
-  const counties = window.UK_COUNTIES || [];
-  const query = (filterText || "").toLowerCase().trim();
-
-  const grouped = {
-    "England": [],
-    "Scotland": [],
-    "Wales": [],
-    "Northern Ireland": [],
-    "Ireland": []
-  };
-
-  for (const c of counties) {
-    if (grouped[c.region]) {
-      grouped[c.region].push(c);
-    }
-  }
-
-  const hasManaged = Array.isArray(state.managedCountries) && state.managedCountries.length > 0;
-  const isIrelandActive = !hasManaged || state.managedCountries.includes("Ireland");
-  const isUkActive = !hasManaged || state.managedCountries.includes("United Kingdom");
-
-  let html = "";
-
-  const savedExpandedMap = state._countyRegionExpanded || getCountyRegionExpandedMap();
-
-  for (const regionName of REGIONS_ORDER) {
-    if (regionName === "Ireland" && !isIrelandActive) continue;
-    if (regionName !== "Ireland" && !isUkActive) continue;
-
-    const regionCounties = grouped[regionName] || [];
-    const matchingCounties = regionCounties.filter(c => 
-      !query || c.name.toLowerCase().includes(query)
-    );
-
-    if (query && matchingCounties.length === 0) {
-      continue;
-    }
-
-    const selectedInRegion = regionCounties.filter(c => 
-      Array.isArray(state.selectedUkCounties) && state.selectedUkCounties.includes(c.name)
-    ).length;
-
-    const badgeCode = REGION_BADGES[regionName] || "UK";
-    const isSearching = Boolean(query);
-    const regionKey = regionName.replace(/\s+/g, "_");
-
-    let isExpanded = isSearching;
-    if (!isExpanded) {
-      if (savedExpandedMap && typeof savedExpandedMap[regionKey] === "boolean") {
-        isExpanded = savedExpandedMap[regionKey];
-      } else if (selectedInRegion > 0) {
-        isExpanded = true;
-      } else {
-        isExpanded = false;
-      }
-    }
-
-    const matchingSelectedCount = matchingCounties.filter(c => 
-      Array.isArray(state.selectedUkCounties) && state.selectedUkCounties.includes(c.name)
-    ).length;
-    const isAllRegionSelected = matchingCounties.length > 0 && matchingSelectedCount === matchingCounties.length;
-    const isRegionIndeterminate = matchingSelectedCount > 0 && !isAllRegionSelected;
-    const countLabel = isSearching
-      ? (matchingSelectedCount > 0 ? `${matchingSelectedCount} of ${matchingCounties.length} selected` : `${matchingCounties.length} ${matchingCounties.length === 1 ? 'county' : 'counties'}`)
-      : (selectedInRegion > 0 ? `${selectedInRegion} of ${regionCounties.length} selected` : `${regionCounties.length} counties`);
-
-    html += `
-      <div class="county-region-group" style="border:1px solid var(--border); border-radius:6px; overflow:hidden; background:var(--card); margin-bottom:4px;">
-        <button type="button" class="county-region-header" onclick="toggleCountyRegionAccordion('${regionKey}')"
-          style="width:100%; display:flex; justify-content:space-between; align-items:center; padding:7px 10px; font-size:12px; font-weight:600; background:var(--surface-2); border:none; cursor:pointer; text-align:left; gap:8px;">
-          <div style="display:flex; align-items:center; gap:6px; min-width:0; flex:1;">
-            <span style="font-size:9.5px; font-weight:700; background:var(--surface-1); color:var(--text); padding:1px 5px; border-radius:3px; border:1px solid var(--border); flex-shrink:0;">${badgeCode}</span>
-            <span style="font-weight:700; font-size:12px; color:var(--text); white-space:nowrap;">${esc(regionName)}</span>
-            <span style="font-size:11px; color:var(--muted); font-weight:500;">(${matchingCounties.length})</span>
-          </div>
-          <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
-            ${selectedInRegion > 0 ? `
-              <span style="font-size:10px; color:var(--primary); font-weight:700; background:var(--primary-bg, #eff6ff); border:1px solid rgba(37,99,235,0.25); padding:1px 6px; border-radius:10px; white-space:nowrap;">
-                ${selectedInRegion} sel
-              </span>
-            ` : ''}
-            <span id="chevron_${regionKey}" style="font-size:9.5px; color:var(--muted);">${isExpanded ? "▲" : "▼"}</span>
-          </div>
-        </button>
-        <div id="regionBody_${regionKey}" class="county-region-body ${isExpanded ? "" : "hidden"}" style="max-height:175px; overflow-y:auto; padding:6px 8px; display:flex; flex-direction:column; gap:2px; background:var(--card);">
-          <div style="display:flex; justify-content:space-between; align-items:center; padding:4px 6px 6px 6px; margin-bottom:4px; border-bottom:1px solid var(--border); font-size:11px;">
-            <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:11px; font-weight:600; color:var(--primary); margin:0; user-select:none;">
-              <input type="checkbox" class="county-region-select-all" data-indeterminate="${isRegionIndeterminate ? 'true' : 'false'}" ${isAllRegionSelected ? "checked" : ""}
-                onchange="event.stopPropagation(); toggleSelectAllRegionCounties(${jsArg(regionName)}, this.checked)"
-                style="cursor:pointer; margin:0; accent-color:var(--primary);" />
-              <span>Select all</span>
-            </label>
-            <span style="color:var(--muted); font-weight:600; font-size:11px;">${countLabel}</span>
-          </div>
-          ${matchingCounties.map(c => {
-            const isChecked = Array.isArray(state.selectedUkCounties) && state.selectedUkCounties.includes(c.name);
-            return `
-              <label class="manage-country-item" style="display:flex; align-items:center; gap:8px; padding:4px 6px; border-radius:4px; cursor:pointer; font-size:12px; transition:background 0.15s;">
-                <input type="checkbox" ${isChecked ? "checked" : ""} onchange="toggleCountySelection(${jsArg(c.name)}, this.checked)">
-                <span style="flex:1; font-weight:500; font-size:12px; color:var(--text);">${esc(c.name)}</span>
-              </label>
-            `;
-          }).join('')}
-        </div>
-      </div>
-    `;
-  }
-
-  if (!html) {
-    html = `<div style="font-size:11px; color:var(--muted); padding:8px; text-align:center;">No matching counties found</div>`;
-  }
-
-  listEl.innerHTML = html;
-  listEl.querySelectorAll('.county-region-select-all').forEach(cb => {
-    if (cb.dataset.indeterminate === 'true') {
-      cb.indeterminate = true;
-    }
-  });
-
-  listEl.querySelectorAll('.county-region-body').forEach(el => {
-    if (el.id && scrollPositions[el.id] !== undefined) {
-      el.scrollTop = scrollPositions[el.id];
-    }
-  });
-
-  if (sidebarBody && sidebarScroll !== null) {
-    sidebarBody.scrollTop = sidebarScroll;
-    requestAnimationFrame(() => {
-      sidebarBody.scrollTop = sidebarScroll;
-    });
-  }
-}
-
-window.toggleCountyRegionAccordion = function (regionKey) {
-  if (!state._countyRegionExpanded) {
-    state._countyRegionExpanded = getCountyRegionExpandedMap() || {};
-  }
-  const current = typeof state._countyRegionExpanded[regionKey] === "boolean" 
-    ? state._countyRegionExpanded[regionKey] 
-    : false;
-  state._countyRegionExpanded[regionKey] = !current;
-  setCountyRegionExpandedMap(state._countyRegionExpanded);
-
-  const body = $("regionBody_" + regionKey);
-  const chevron = $("chevron_" + regionKey);
-  if (body) {
-    const isHidden = !state._countyRegionExpanded[regionKey];
-    body.classList.toggle("hidden", isHidden);
-    if (chevron) chevron.textContent = isHidden ? "▼" : "▲";
-  }
-};
-
 function onCountySelectionChanged() {
   if (!Array.isArray(state.selectedUkCounties) || !state.selectedUkCounties.length) state.selectedUkCounties = allCountyNames();
-  const sidebarBody = document.querySelector(".filter-sidebar__body");
-  const sidebarScroll = sidebarBody ? sidebarBody.scrollTop : null;
 
   // a link's or a saved search's counties are for this search: the counties the reader picked stay remembered
   if (!state._applyingFilters) lsSet(LS_UK_COUNTIES, state.selectedUkCounties);
   if (typeof applyCountyRegionPortalScoping === "function") applyCountyRegionPortalScoping();
-  renderCountyFilterList($("countyFilterSearchInput")?.value || "");
-  updateCountyFilterSummary();
 
   // Instant client-side re-render
   if (typeof renderRows === "function") {
@@ -308,122 +42,10 @@ function onCountySelectionChanged() {
   if (typeof updateResultsTotal === "function") {
     updateResultsTotal();
   }
-  if (typeof renderPortalsInCountries === "function") {
-    renderPortalsInCountries();
-  }
-  if (typeof updateFocusPillSummaries === "function") {
-    updateFocusPillSummaries();
-  }
   if (typeof savePrefsToServer === "function" && !state._applyingFilters) {
     savePrefsToServer({ selected_uk_counties: JSON.stringify(state.selectedUkCounties) });
   }
   if (typeof rerunIfSearchWidened === "function") rerunIfSearchWidened();
-
-  if (sidebarBody && sidebarScroll !== null) {
-    sidebarBody.scrollTop = sidebarScroll;
-    requestAnimationFrame(() => {
-      sidebarBody.scrollTop = sidebarScroll;
-    });
-  }
-}
-
-window.selectAllCounties = function () {
-  const hasManaged = Array.isArray(state.managedCountries) && state.managedCountries.length > 0;
-  const isIrelandActive = !hasManaged || state.managedCountries.includes("Ireland");
-  const isUkActive = !hasManaged || state.managedCountries.includes("United Kingdom");
-
-  const activeCounties = (window.UK_COUNTIES || []).filter(c => {
-    if (c.region === "Ireland") return isIrelandActive;
-    return isUkActive;
-  }).map(c => c.name);
-
-  state.selectedUkCounties = Array.from(new Set([...(state.selectedUkCounties || []), ...activeCounties]));
-  onCountySelectionChanged();
-};
-
-window.toggleSelectAllRegionCounties = function (regionName, forceCheck) {
-  if (!Array.isArray(state.selectedUkCounties)) {
-    state.selectedUkCounties = [];
-  }
-  const query = ($("countyFilterSearchInput")?.value || "").trim().toLowerCase();
-  const allRegionCounties = (window.UK_COUNTIES || []).filter(c => c.region === regionName);
-  const targetCounties = (query
-    ? allRegionCounties.filter(c => c.name.toLowerCase().includes(query))
-    : allRegionCounties
-  ).map(c => c.name);
-
-  const allSelected = targetCounties.length > 0 && targetCounties.every(name => state.selectedUkCounties.includes(name));
-  const shouldSelect = typeof forceCheck === "boolean" ? forceCheck : !allSelected;
-
-  if (!shouldSelect) {
-    state.selectedUkCounties = state.selectedUkCounties.filter(name => !targetCounties.includes(name));
-  } else {
-    for (const name of targetCounties) {
-      if (!state.selectedUkCounties.includes(name)) {
-        state.selectedUkCounties.push(name);
-      }
-    }
-  }
-
-  onCountySelectionChanged();
-};
-
-window.toggleCountySelection = function (countyName, isChecked) {
-  if (!Array.isArray(state.selectedUkCounties)) {
-    state.selectedUkCounties = [];
-  }
-  if (isChecked) {
-    if (!state.selectedUkCounties.includes(countyName)) {
-      state.selectedUkCounties.push(countyName);
-    }
-  } else {
-    state.selectedUkCounties = state.selectedUkCounties.filter(c => c !== countyName);
-  }
-
-  onCountySelectionChanged();
-};
-
-window.clearCountyFilter = function () {
-  state.selectedUkCounties = allCountyNames();
-  if ($("countyFilterSearchInput")) $("countyFilterSearchInput").value = "";
-  onCountySelectionChanged();
-};
-
-function setupCountyFilterUI() {
-  const hideUnstated = $("chkHideUnstatedLocation");
-  if (hideUnstated) {
-    hideUnstated.checked = !!state.hideLocationNotStated;
-    hideUnstated.addEventListener("change", () => {
-      state.hideLocationNotStated = hideUnstated.checked;
-      lsSet(LS_HIDE_UNSTATED_LOCATION, state.hideLocationNotStated);
-      if (typeof renderRows === "function") renderRows();
-      if (typeof updateResultsTotal === "function") updateResultsTotal();
-      if (typeof renderPortalSummary === "function") renderPortalSummary();
-    });
-  }
-  const searchInput = $("countyFilterSearchInput");
-  const selectAllBtn = $("btnSelectAllCountyFilter");
-  const clearBtn = $("btnClearCountyFilter");
-
-  if (searchInput) {
-    searchInput.addEventListener("input", (e) => {
-      renderCountyFilterList(e.target.value);
-    });
-  }
-
-  if (selectAllBtn) {
-    selectAllBtn.addEventListener("click", () => {
-      window.selectAllCounties();
-    });
-  }
-
-  if (clearBtn) {
-    clearBtn.addEventListener("click", () => {
-      window.clearCountyFilter();
-    });
-  }
-
-  updateUkCountyFilterVisibility();
 }
 
 let _activeCountyRegionFilter = "all";
@@ -507,11 +129,10 @@ function applyCountyRegionPortalScoping() {
 
   updatePortalScopeHint(regionsPresent);
 
-  // Redraw the portal list (and the scope sent with the search) only when the allowed set actually changed.
+  // Redo the scope sent with the search only when the allowed set actually changed.
   const key = String(PortalPrefs.regionKey(countyAllowedPortals()));
   if (key !== _lastPortalAllowKey) {
     _lastPortalAllowKey = key;
-    if (typeof renderPortalsInCountries === "function") renderPortalsInCountries();
     if (typeof syncNativeScope === "function") syncNativeScope();
     if (typeof updateSearchPanelSummary === "function") updateSearchPanelSummary();
   }

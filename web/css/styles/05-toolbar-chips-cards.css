@@ -27,9 +27,6 @@
   font-size: 11px;
   border-radius: 6px;
 }
-.filter-explanation {
-  display: none !important;
-}
 .custom-slider-container {
   width: 100%;
   margin-top: 4px;
@@ -75,24 +72,11 @@
   border: none;
   z-index: 2;
 }
-.btn--reset-date {
-  padding: 2px 8px;
-  height: 24px;
-  font-size: 10px;
-  border-radius: 6px;
-  font-weight: 600;
-  margin-bottom: 6px;
-}
 
 /* Preset pills styling */
 .pills-container {
   display: flex;
   gap: 8px;
-}
-.pill--sm {
-  padding: 3px 8px;
-  font-size: 11px;
-  border-radius: 4px;
 }
 
 .input--value {
