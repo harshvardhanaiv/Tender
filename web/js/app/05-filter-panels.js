@@ -58,8 +58,6 @@ function restoreSidebarSections() {
 
   const sectionsInOrder = [
     "keywordsSection",
-    "countriesSection",
-    "portalsSection",
     "saveSearchSection"
   ];
 
@@ -168,23 +166,6 @@ function updateFocusPillSummaries() {
       profileText.textContent = `Fit: ${state.fitMin === 0 ? "All" : state.fitMin + "+"}`;
     } else {
       profileText.textContent = "Fit: All";
-    }
-  }
-
-  // 4. Portals pill
-  const portalsText = $("pillPortalsText");
-  if (portalsText) {
-    const portalsListEl = $("portalsList");
-    if (portalsListEl) {
-      const checkboxes = portalsListEl.querySelectorAll("input[type='checkbox']");
-      const checked = portalsListEl.querySelectorAll("input[type='checkbox']:checked");
-      if (checkboxes.length > 0) {
-        portalsText.textContent = `Portals: ${checked.length}/${checkboxes.length}`;
-      } else {
-        portalsText.textContent = "Portals: All";
-      }
-    } else {
-      portalsText.textContent = "Portals: All";
     }
   }
 
@@ -656,17 +637,13 @@ function resetAllFilters() {
 
   state.selectedUkCounties = typeof UK_COUNTIES !== "undefined" ? UK_COUNTIES.map(c => c.name) : [];
   lsSet(LS_UK_COUNTIES, state.selectedUkCounties);
-  state._portalsSectionExpanded = false;
-  if (typeof updatePortalsAccordionState === "function") updatePortalsAccordionState();
   if (typeof updateUkCountyFilterVisibility === "function") updateUkCountyFilterVisibility();
 
   _selectedPortals = null;
   lsSet(LS_PORTAL, null);
   if (state.meta) state.meta.source_counts = {};
 
-  renderCountryBadges();
   renderManageCountriesList("");
-  renderPortalsInCountries();
 
   if (typeof syncNativeScope === "function") syncNativeScope();
   if (typeof updatePickerLabel === "function") updatePickerLabel();

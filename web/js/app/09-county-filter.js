@@ -42,9 +42,6 @@ function onCountySelectionChanged() {
   if (typeof updateResultsTotal === "function") {
     updateResultsTotal();
   }
-  if (typeof renderPortalsInCountries === "function") {
-    renderPortalsInCountries();
-  }
   if (typeof updateFocusPillSummaries === "function") {
     updateFocusPillSummaries();
   }
@@ -135,11 +132,10 @@ function applyCountyRegionPortalScoping() {
 
   updatePortalScopeHint(regionsPresent);
 
-  // Redraw the portal list (and the scope sent with the search) only when the allowed set actually changed.
+  // Redo the scope sent with the search only when the allowed set actually changed.
   const key = String(PortalPrefs.regionKey(countyAllowedPortals()));
   if (key !== _lastPortalAllowKey) {
     _lastPortalAllowKey = key;
-    if (typeof renderPortalsInCountries === "function") renderPortalsInCountries();
     if (typeof syncNativeScope === "function") syncNativeScope();
     if (typeof updateSearchPanelSummary === "function") updateSearchPanelSummary();
   }

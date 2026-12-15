@@ -153,10 +153,6 @@ function updateResultsTotal(rowsNow) {
     : (typeof filteredAndSortedRows === "function" ? filteredAndSortedRows() : (state.rows || []));
   const filteredCount = filteredRows.length;
 
-  if (typeof renderPortalsInCountries === "function") {
-    renderPortalsInCountries();
-  }
-
   try {
     if (typeof renderPortalSummary === "function") {
       renderPortalSummary();

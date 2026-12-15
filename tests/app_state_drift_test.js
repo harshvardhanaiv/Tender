@@ -62,7 +62,6 @@ const LS_PROFILE = "tf_active_profile";
 let _selectedPortals = null;
 let _lastAppliedRegionPortalIds;
 var _lastPortalAllowKey = "\u0000";
-const renderPortalsInCountries = () => {};
 const state = { selectedUkCounties: [], userPrefs: {}, companyProfiles: [], activeProfileId: "" };
 const log = { prefs: [], ls: [], visit: [], fetches: [], toasts: [], modalOpened: 0, scopeHints: 0 };
 const visitCompanySet = (id) => { log.visit.push(id); };

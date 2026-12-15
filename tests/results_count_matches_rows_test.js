@@ -42,7 +42,7 @@ function makePage(listFn) {
     SearchStatus: { resultsHeadline: (n) => ({ main: `${n} tenders` }), headerSub: () => "Across 1 portal", reconciliationText: () => "" },
     esc: (s) => String(s),
     updateFitColumnVisibility() {}, renderSkeletonRows() {}, updateViewToggle() {}, renderTableHeader() {}, updateSortHeader() {},
-    updateDetailsWatchlistButton() {}, initTableColumnResizing() {}, renderEmptyState() {}, renderPortalsInCountries() {}, renderPortalSummary() {},
+    updateDetailsWatchlistButton() {}, initTableColumnResizing() {}, renderEmptyState() {}, renderPortalSummary() {},
     updateActiveSearchKeywordBadge() {}, currentPortalList: () => [], profileSearchNoteModel: () => null, window: {},
     parseKeywordQuery: () => ({ query: "", scope: "all" }), shouldGroupMatchRoles: () => false, getActiveTableScope: () => "all",
     getRowMatchRole: () => null,

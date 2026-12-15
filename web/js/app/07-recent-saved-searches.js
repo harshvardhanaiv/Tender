@@ -102,7 +102,6 @@ function applySavedSearchFilters(entry) {
     const ids = (snap.portals || []).filter((id) => valid.has(id));
     _selectedPortals = ids.length && ids.length < PORTALS.length ? new Set(ids) : null;
     if (typeof syncNativeScope === "function") syncNativeScope();
-    if (typeof renderPortalsInCountries === "function") renderPortalsInCountries();
   }
   // older saved searches: date, value and distance (date and value were always kept), the counties left as they are
   applyLinkFilters(filters, true, !exact);

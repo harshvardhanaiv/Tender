@@ -68,9 +68,8 @@ async function loadCurrentUser() {
     // Re-render portal picker now that we have the correct user-scoped prefs
     loadPortalPrefs();
     reconcilePortalCatalogue();
-    renderCountryBadges();
     renderManageCountriesList("");
-    renderPortalsInCountries();
+    if (typeof updateUkCountyFilterVisibility === "function") updateUkCountyFilterVisibility();
     syncNativeScope();
 
     // Sync scope dropdown label and hint with restored/default scope
