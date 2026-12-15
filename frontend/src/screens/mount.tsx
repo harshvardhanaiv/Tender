@@ -22,6 +22,7 @@ import { CampaignsPane, ConnChips, GrowthToast, PerformancePane, SignalsPane } f
 import { BuilderPane } from "./GrowthBuilder";
 import { CallsPane, InboxPane, ServicesCpv, ServicesList, SocialPane } from "./GrowthChannels";
 import { insideForeign } from "./foreign";
+import { GrantsBoard } from "./GrantsBoard";
 import { HistoryEmpty, HistoryList, HistoryState, RecentViews } from "./History";
 import { BuyerFeed, BuyerRadar, SupplierList, WatchButton } from "./Intelligence";
 import { BuyerHiddenNote, BuyerState, SupplierGroup, SupplierHints, SupplierPager, SupplierState } from "./IntelStates";
@@ -146,6 +147,9 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   // a fresh key: each write changes the line, as innerHTML did, so location-pin.js (which watches it) sees every choice
   locationNote: (p) => <LocationNote key={++fresh} {...p} />,
   // no fresh key either: saving a grant redraws only its Save buttons, which keep their focus
+  // Pipeline › Grants (GrantsBoard.tsx); no fresh key: a changed stage or reminder redraws only what changed, and the
+  // notes box keeps what was typed
+  grantsBoard: (p) => <GrantsBoard m={p as any} />,
   fundingList: (p) => <FundingList {...p} />,
   fundingDetail: (p) => <FundingDetail {...p} />,
   fundingPager: (p) => <FundingPager key={++fresh} {...p} />,
