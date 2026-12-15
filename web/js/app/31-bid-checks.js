@@ -836,31 +836,51 @@ async function ensureBidUiState() {
     if (changed && _uiKey() === key) { renderBidPricesCard(); renderBidTodosCard(); }
   } catch (e) { /* the page works from this browser's copy */ }
 }
+// The "Things to confirm" card's insides as data: each fact once, with what is typed in its box (drafts, by tag). The
+// first 20 rows show and the rest fold (8 Dec re-test: 268 rows in one list); values carried over from past bids can be
+// confirmed in one go. bidTodosHtml draws it; React too (frontend/src/screens/BidTodos.tsx). Page-wide listeners below
+// handle typing, Put in draft / Confirm, Show in draft and Confirm all, reading row i from the card's _items.
+const BID_TODOS_SHOWN = 20;
+function bidTodosModel(items, drafts) {
+  drafts = drafts || {};
+  const kinds = ["input", "confirm", "past", "other"].map(k => [k, items.filter(it => it.kind === k).length]).filter(x => x[1]);
+  return {
+    count: items.length,
+    summary: kinds.map(([k, n]) => `${n} ${_TODO_KIND[k].toLowerCase()}`).join(" · "),
+    past: items.filter(it => it.kind === "past" && it.value).length,
+    shown: BID_TODOS_SHOWN,
+    rows: items.map((it, i) => ({
+      i, tag: String(it.tag), kind: it.kind, label: _TODO_KIND[it.kind], hint: String(it.hint),
+      where: it.sections.join(", "), places: it.count > 1 ? it.count : 0,
+      text: String(drafts[it.tag] != null ? drafts[it.tag] : it.value),
+      placeholder: it.kind === "input" ? "Enter response" : "Correct it here if needed",
+      put: it.value ? "Confirm" : "Put in draft",
+    })),
+  };
+}
+function bidTodosHtml(m) {
+  const rowList = m.rows.map(r => `<li class="bid-todo" data-i="${r.i}">
+      <div class="bid-todo__head"><span class="bid-todo__kind bid-todo__kind--${r.kind}">${r.label}</span>
+        <span class="bid-todo__hint">${esc(r.hint)}</span></div>
+      <div class="bid-todo__meta">In: ${esc(r.where)}${r.places ? ` · ${r.places} places` : ""}</div>
+      <div class="bid-todo__act">
+        <input type="text" class="bid-todo__in" value="${esc(r.text)}" placeholder="${r.placeholder}" aria-label="Value for ${esc(r.hint)}" />
+        <button type="button" class="btn btn--small bid-todo__put">${r.put}</button>
+        <button type="button" class="btn btn--small bid-todo__go">Show in draft</button>
+      </div></li>`);
+  const listHtml = rowList.length > m.shown
+    ? `<ul class="bid-todo-list">${rowList.slice(0, m.shown).join("")}</ul><details class="bid-todo-more"><summary>Show ${rowList.length - m.shown} more</summary><ul class="bid-todo-list">${rowList.slice(m.shown).join("")}</ul></details>`
+    : `<ul class="bid-todo-list">${rowList.join("")}</ul>`;
+  return `<div style="font-weight:700;">Things to confirm <span class="bid-todo__count" id="bidTodoCount">${m.count ? `${m.count} left` : "all done"}</span></div>
+    <div class="bid-step-meta">${m.count ? `${m.summary}. Each fact is listed once: type or check it and put it in the draft, and it fills every place it is asked and drops off this list. Free, nothing is charged.` : "No gaps are left in the draft. Re-check the readiness score before you submit."}</div>
+    ${m.past > 1 ? `<button type="button" class="btn btn--small" id="btnTodoConfirmPast" style="margin:6px 0;">Confirm all ${m.past} from past bids</button>` : ""}
+    ${m.count ? listHtml : ""}`;
+}
 function renderBidTodosCard() {
   const old = $("bidTodoCard");
   const items = _lastProposal ? collectBidTodos(_lastProposal) : [];
   if (!_lastProposal || !_lastProposal.bid_response || !$("bidModalBody")) { if (old) old.remove(); return; }
-  const rows = items.map((it, i) => `<li class="bid-todo" data-i="${i}">
-      <div class="bid-todo__head"><span class="bid-todo__kind bid-todo__kind--${it.kind}">${_TODO_KIND[it.kind]}</span>
-        <span class="bid-todo__hint">${esc(it.hint)}</span></div>
-      <div class="bid-todo__meta">In: ${esc(it.sections.join(", "))}${it.count > 1 ? ` · ${it.count} places` : ""}</div>
-      <div class="bid-todo__act">
-        <input type="text" class="bid-todo__in" value="${esc(_todoDrafts[it.tag] != null ? _todoDrafts[it.tag] : it.value)}" placeholder="${it.kind === "input" ? "Enter response" : "Correct it here if needed"}" aria-label="Value for ${esc(it.hint)}" />
-        <button type="button" class="btn btn--small bid-todo__put">${it.value ? "Confirm" : "Put in draft"}</button>
-        <button type="button" class="btn btn--small bid-todo__go">Show in draft</button>
-      </div></li>`).join("");
-  // 8 Dec re-test: 268 rows in one list. The first 20 show; the rest fold. Values carried over from past bids can be
-  // confirmed in one go.
-  const SHOWN = 20, past = items.filter(it => it.kind === "past" && it.value);
-  const rowList = rows.split("</li>").filter(x => x.trim()).map(x => x + "</li>");
-  const listHtml = rowList.length > SHOWN
-    ? `<ul class="bid-todo-list">${rowList.slice(0, SHOWN).join("")}</ul><details class="bid-todo-more"><summary>Show ${rowList.length - SHOWN} more</summary><ul class="bid-todo-list">${rowList.slice(SHOWN).join("")}</ul></details>`
-    : `<ul class="bid-todo-list">${rowList.join("")}</ul>`;
-  const kinds = ["input", "confirm", "past", "other"].map(k => [k, items.filter(it => it.kind === k).length]).filter(x => x[1]);
-  const html = `<div style="font-weight:700;">Things to confirm <span class="bid-todo__count" id="bidTodoCount">${items.length ? `${items.length} left` : "all done"}</span></div>
-    <div class="bid-step-meta">${items.length ? `${kinds.map(([k, n]) => `${n} ${_TODO_KIND[k].toLowerCase()}`).join(" · ")}. Each fact is listed once: type or check it and put it in the draft, and it fills every place it is asked and drops off this list. Free, nothing is charged.` : "No gaps are left in the draft. Re-check the readiness score before you submit."}</div>
-    ${past.length > 1 ? `<button type="button" class="btn btn--small" id="btnTodoConfirmPast" style="margin:6px 0;">Confirm all ${past.length} from past bids</button>` : ""}
-    ${items.length ? listHtml : ""}`;
+  const m = bidTodosModel(items, _todoDrafts);
   let card = old;
   if (!card) {
     card = document.createElement("div");
@@ -871,7 +891,7 @@ function renderBidTodosCard() {
     if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(card, anchor.nextSibling);
     else $("bidModalBody").appendChild(card);
   }
-  card.innerHTML = html;
+  if (!(typeof window.TFDraw === "function" && window.TFDraw("bidTodos", card, m))) card.innerHTML = bidTodosHtml(m);
   card._items = items;
   const pill = $("bidTodoPill");
   if (pill) pill.textContent = _todoPillText(items.length);
