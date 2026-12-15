@@ -53,6 +53,7 @@ import { ScoringCard } from "./Scoring";
 import { WsBar } from "./WsBar";
 import { DocAlerts, DocDates } from "./DocDates";
 import { DialogText, PromptCard } from "./Dialogs";
+import { Recipients } from "./Recipients";
 import { TeamAsk, TeamComments, TeamFrame, TeamIntegrations, TeamInvite, TeamMembers, TeamNote, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
 import { TeamActivity, TeamForm, TeamInviteBar, TeamRoleMembers, TeamRoles } from "./TeamRoles";
 
@@ -247,6 +248,7 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   docDates: (p) => <DocDates key={++fresh} {...p} />,
   dialogText: (p) => <DialogText key={++fresh} {...p} />,
   promptCard: (p) => <PromptCard key={++fresh} {...p} />,
+  recipients: (p) => <Recipients key={++fresh} {...p} />,
   rmCountryPills: (p) => <RmCountryPills {...p} />,
   rmPortalPills: (p) => <RmPortalPills {...p} />,
   rmCountyChips: (p) => <RmCountyChips {...p} />,
