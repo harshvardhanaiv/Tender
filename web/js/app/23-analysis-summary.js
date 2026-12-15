@@ -518,14 +518,12 @@ function showSummary(body, s, row, note) {
   if (!body) return;
   if (applySummaryDeadline(row, s)) summaryDateToHeader();
   const m = summaryViewModel(s, row, note);
-  const scoring = summaryScoringInner(s, row);
   body.innerHTML = `<div class="ws-summary-view"></div>`;
   const el = body.firstElementChild;
   if (window.TFDraw && window.TFDraw("summary", el, m)) {
-    const box = el.querySelector("#svSummaryScoring");
-    if (box) box.innerHTML = scoring || "";
+    drawSummaryScoring(el.querySelector("#svSummaryScoring"), s, row);
   } else {
-    el.innerHTML = summaryViewHtml(m, scoring);
+    el.innerHTML = summaryViewHtml(m, summaryScoringInner(s, row));
   }
 }
 // "No Summary has been made yet": the Run button, nothing charged until it is pressed
@@ -589,25 +587,36 @@ function summaryScoringHtml(s, row, decision) {
   const inner = summaryScoringInner(s, row, decision);
   return inner == null ? "" : `<div id="svSummaryScoring">${inner}</div>`;
 }
-// The scoring card's insides, or null without ScoringView
-function summaryScoringInner(s, row, decision) {
+// The scoring card's model (ScoringView.sectionModel): undefined without ScoringView, null when there is nothing to show
+function summaryScoringModel(s, row, decision) {
   const SV = typeof window !== "undefined" ? window.ScoringView : null;
-  if (!SV) return null;
+  if (!SV) return undefined;
   _svRow = row || null;
   const pid = row && typeof tenderCompanyId === "function" ? tenderCompanyId(row) : "";
   const dec = decision || (row && pid ? cachedBidCheck(row, pid) : null);
   const company = pid ? ((state.companyProfiles || []).find(p => String(p.id) === String(pid)) || {}).name : "";
-  const btn = !dec && row && pid
-    ? `<div style="margin-top:10px"><button type="button" class="btn btn--small" data-sv-fit="1">Check where ${company ? esc(company) + " is" : "you are"} strongest and weakest (free)</button></div>`
-    : (!pid ? `<p class="sv-note">Choose a company profile to see where you are strongest and weakest.</p>` : "");
+  const action = !dec && row && pid ? { kind: "fit", company: company || "" }
+    : (!pid ? { kind: "note", text: "Choose a company profile to see where you are strongest and weakest." } : null);
   const crit = Array.isArray(s && s.scoring_criteria) ? s.scoring_criteria : [];
-  return SV.section({
+  return SV.sectionModel({
     decision: dec, criteria: crit, split: (s && s.scoring_split) || "",
     title: "How bids are scored" + (dec && company ? ` · ${company}` : ""),
     unratedNote: "Weights as the buyer's documents give them.",
     emptyNote: "No scoring weights were found in this Summary. Summaries made before 10 Dec do not list them: Re-run to add them, or run the free check below, which reads them from the notice.",
-    actionHtml: btn,
+    action,
   });
+}
+// The scoring card's insides, or null without ScoringView
+function summaryScoringInner(s, row, decision) {
+  const m = summaryScoringModel(s, row, decision);
+  return m === undefined ? null : window.ScoringView.sectionViewHtml(m);
+}
+// Draws the card's insides into its box (#svSummaryScoring): React's ScoringCard in the built app
+function drawSummaryScoring(box, s, row, decision) {
+  if (!box) return;
+  const m = summaryScoringModel(s, row, decision);
+  if (m === undefined) { box.innerHTML = ""; return; }
+  if (!window.TFDraw || !window.TFDraw("scoringCard", box, { m })) box.innerHTML = window.ScoringView.sectionViewHtml(m);
 }
 
 // The Summary as plain text for the fit check: overview, scope, requirements, eligibility and the scoring weights.
@@ -667,7 +676,7 @@ if (typeof document !== "undefined") {
     }
     // shown at once next time the Summary opens
     if (text) lsSet(bidCheckKey(row, pid, ""), { at: Date.now(), decision: dec });
-    box.innerHTML = summaryScoringInner(s, row, dec) || "";   // the box stays: React draws it in the built app
+    drawSummaryScoring(box, s, row, dec);   // the box stays: React draws the Summary around it in the built app
   });
 }
 

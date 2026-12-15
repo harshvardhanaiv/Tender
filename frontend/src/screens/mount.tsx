@@ -49,6 +49,7 @@ import { Summary, SummaryPrompt } from "./Summary";
 import { TenderDetails } from "./TenderDetails";
 import { TopbarValue } from "./Topbar";
 import { AnalyseFailure, DocStatus, WsError, WsLoading, WsPlaceholder } from "./WsStates";
+import { ScoringCard } from "./Scoring";
 import { TeamAsk, TeamComments, TeamFrame, TeamIntegrations, TeamInvite, TeamMembers, TeamNote, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
 import { TeamActivity, TeamForm, TeamInviteBar, TeamRoleMembers, TeamRoles } from "./TeamRoles";
 
@@ -237,6 +238,7 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   wsPlaceholder: (p) => <WsPlaceholder key={++fresh} {...p} />,
   docStatus: (p) => <DocStatus key={++fresh} {...p} />,
   analyseFailure: (p) => <AnalyseFailure key={++fresh} {...p} />,
+  scoringCard: (p) => <ScoringCard key={++fresh} {...p} />,
   rmCountryPills: (p) => <RmCountryPills {...p} />,
   rmPortalPills: (p) => <RmPortalPills {...p} />,
   rmCountyChips: (p) => <RmCountyChips {...p} />,
