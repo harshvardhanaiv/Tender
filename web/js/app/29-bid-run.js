@@ -549,7 +549,7 @@ function viewTask(taskId) {
         btnRun.textContent = analyseRunLabel();
       }
       if (btnReRun) btnReRun.classList.add("hidden");
-      showAnalyseFailure(task, `<div style="background:#fef2f2;border:1px solid #fca5a5;padding:16px;border-radius:8px;margin-top:10px;">${analyseErrorHtml(task)}</div>`);
+      showAnalyseFailure(task);
     }
   }
 }

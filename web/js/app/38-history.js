@@ -696,19 +696,10 @@ async function reRunAnalysis(row, company, files) {
   _activeModalTaskId = task.id;
 
   // Show loading spinner in modalBody
-  $("modalBody").innerHTML = `
-    <div class="analysis-loading">
-      <div class="shimmer-container">
-        <div class="shimmer-line"></div>
-        <div class="shimmer-line"></div>
-        <div class="shimmer-line"></div>
-        <div class="shimmer-line"></div>
-      </div>
-      <div style="margin-top: 15px; display: flex; flex-direction: column; align-items: center; gap: 6px;">
-        <span id="analysisModalLoadingText" class="blink-cursor">⏳ Analysing tender...</span>
-        <span id="analysisModalLoadingTimer" style="font-size: 12px; font-weight: 600; color: var(--primary);">Time elapsed: 0.0s</span>
-      </div>
-    </div>`;
+  const loadBody = $("modalBody");
+  const loadView = { lines: 4, layout: "column", textId: "analysisModalLoadingText", text: "⏳ Analysing tender...", steps: null,
+    timerId: "analysisModalLoadingTimer", timer: "0.0", background: false };
+  drawWsLoading(loadBody, loadView);
 
   const messages = [
     "⏳ Downloading and parsing tender documents...",
@@ -720,20 +711,16 @@ async function reRunAnalysis(row, company, files) {
   ];
   let msgIdx = 0;
   const rotateInterval = setInterval(() => {
-    const textEl = $("analysisModalLoadingText");
-    if (textEl) {
-      msgIdx = (msgIdx + 1) % messages.length;
-      textEl.textContent = messages[msgIdx];
-    }
+    if (!$("analysisModalLoadingText")) return;
+    msgIdx = (msgIdx + 1) % messages.length;
+    loadView.text = messages[msgIdx];
+    tickWsLoading(loadBody, loadView);
   }, 3500);
 
   const startTime = Date.now();
   const timerInterval = setInterval(() => {
-    const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-    const timerEl = $("analysisModalLoadingTimer");
-    if (timerEl) {
-      timerEl.textContent = `Time elapsed: ${elapsed}s`;
-    }
+    loadView.timer = wsSeconds(startTime);
+    tickWsLoading(loadBody, loadView);
   }, 100);
 
   try {
@@ -767,7 +754,7 @@ async function reRunAnalysis(row, company, files) {
     task.errorKind = err.kind || "";
     updateTasksUI();
     if (_activeModalTaskId === task.id) {
-      showAnalyseFailure(task, `<div style="background:#fef2f2;border:1px solid #fca5a5;padding:16px;border-radius:8px;margin-top:10px;">${analyseErrorHtml(task)}</div>`);
+      showAnalyseFailure(task);
     }
   } finally {
     clearInterval(rotateInterval);

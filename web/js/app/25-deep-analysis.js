@@ -3,7 +3,8 @@
 // frontend/src/screens/Deep.tsx) in the built app, or by deepPromptViewHtml / deepViewHtml here; both draw the same
 // markup, each inside its own .ws-deep-view box in #modalBody. The code here loads everything and handles every click and
 // change (delegated on the page); with React it keeps what changed in _deepUi and draws again (deepRedraw), otherwise it
-// writes the changed part as before. The loading lines and the error line are still written here.
+// writes the changed part as before. The loading lines and the error line are drawn by drawWsLoading() / drawWsError()
+// (23-analysis-summary.js).
 async function openDeepModal(row, refresh = false, confirmed = false) {
   window._deepPageRow = row;
   const source = row.source;
@@ -29,20 +30,14 @@ async function openDeepModal(row, refresh = false, confirmed = false) {
     });
     return;
   }
-  $("modalBody").innerHTML = `
-    <div class="analysis-loading">
-      <div class="shimmer-container">
-        <div class="shimmer-line"></div><div class="shimmer-line"></div><div class="shimmer-line"></div>
-      </div>
-      <div style="margin-top:15px;text-align:center">
-        <span id="deepLoadingText" class="blink-cursor">🔬 Reading the notice, linked pages and documents...</span>
-        <div id="deepLoadingTimer" style="font-size:12px;font-weight:600;color:var(--primary);margin-top:6px">Time elapsed: 0.0s</div>
-      </div>
-    </div>`;
+  const loadBody = $("modalBody");
+  const loadView = { lines: 3, layout: "center", textId: "deepLoadingText", text: "🔬 Reading the notice, linked pages and documents...",
+    steps: null, timerId: "deepLoadingTimer", timer: "0.0", background: false };
+  drawWsLoading(loadBody, loadView);
   const start = Date.now();
   const timer = setInterval(() => {
-    const el = $("deepLoadingTimer");
-    if (el) el.textContent = `Time elapsed: ${((Date.now() - start) / 1000).toFixed(1)}s`;
+    loadView.timer = wsSeconds(start);
+    tickWsLoading(loadBody, loadView);
   }, 100);
   try {
     if (!source || !rid) throw new Error("This tender has no source or id to crawl.");
@@ -63,18 +58,16 @@ async function openDeepModal(row, refresh = false, confirmed = false) {
       if (!st.ok) throw new Error(st.error || "Deep analysis failed");
       if (st.costs) _deepCosts = st.costs;
       (st.steps || []).forEach(s => { if (!seenSteps.includes(s)) seenSteps.push(s); });
-      const txt = $("deepLoadingText");
-      if (txt) {
-        txt.classList.remove("blink-cursor");
-        txt.innerHTML = seenSteps.map((s, i) => i < seenSteps.length - 1
-          ? `<div style="color:#166534">✓ ${esc(s)}</div>`
-          : `<div class="blink-cursor">⏳ ${esc(s)}…</div>`).join("");
+      // each step the crawl has reached: the last one is still running (until a step arrives, the first line stays)
+      if (seenSteps.length) {
+        loadView.steps = seenSteps.map((s, i) => ({ text: String(s ?? ""), done: i < seenSteps.length - 1 }));
+        tickWsLoading(loadBody, loadView);
       }
       if (st.status === "done") data = st.result;
     }
     showDeepResult(data, row, refresh);
   } catch (err) {
-    $("modalBody").innerHTML = `<p style="color:#b91c1c;padding:10px 0">Error: ${esc(String(err.message || err))}</p>`;
+    drawWsError($("modalBody"), String(err.message || err));
   } finally {
     clearInterval(timer);
   }

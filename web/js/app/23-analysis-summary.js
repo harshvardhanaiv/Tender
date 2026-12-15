@@ -1,17 +1,70 @@
 // ── Tender Analysis ──────────────────────────────────────────────────────
 
-function startLoadingTextRotation(elementId, messages) {
-  let idx = 0;
-  const interval = setInterval(() => {
-    idx = (idx + 1) % messages.length;
-    const el = document.getElementById(elementId);
-    if (el) {
-      el.innerHTML = messages[idx];
-    } else {
-      clearInterval(interval);
-    }
-  }, 3000);
-  return interval;
+// ── The workspace's waiting, error and placeholder states (Phase 3 step 12) ──
+// Each is drawn from a plain model by React (src/screens/WsStates.tsx) in the built app, or by the HTML view here.
+// A loading view: { lines, layout: "column" | "center", textId, text, steps: null | [{ text, done }], timerId, timer,
+// background }. Its timer and message are drawn again on each tick (tickWsLoading), so nothing React drew is patched
+// in place; without React only the two text lines change, as before.
+function wsStepsHtml(steps) {
+  return steps.map(s => s.done ? `<div style="color:#166534">✓ ${esc(s.text)}</div>` : `<div class="blink-cursor">⏳ ${esc(s.text)}…</div>`).join("");
+}
+function wsLoadingHtml(v) {
+  const lines = '<div class="shimmer-line"></div>'.repeat(v.lines);
+  if (v.layout === "center") {
+    const text = v.steps ? `<span id="${esc(v.textId)}">${wsStepsHtml(v.steps)}</span>` : `<span id="${esc(v.textId)}" class="blink-cursor">${esc(v.text)}</span>`;
+    return `<div class="analysis-loading"><div class="shimmer-container">${lines}</div>`
+      + `<div style="margin-top:15px;text-align:center">${text}`
+      + `<div id="${esc(v.timerId)}" style="font-size:12px;font-weight:600;color:var(--primary);margin-top:6px">Time elapsed: ${esc(v.timer)}s</div></div></div>`;
+  }
+  return `<div class="analysis-loading"><div class="shimmer-container">${lines}</div>`
+    + `<div style="margin-top: 15px; display: flex; flex-direction: column; align-items: center; gap: 6px;">`
+    + `<span id="${esc(v.textId)}" class="blink-cursor">${esc(v.text)}</span>`
+    + `<span id="${esc(v.timerId)}" style="font-size: 12px; font-weight: 600; color: var(--primary);">Time elapsed: ${esc(v.timer)}s</span>`
+    + (v.background ? `<button type="button" class="btn btn--small" data-ws-background="1" style="margin-top: 10px;">Run in Background</button>` : "")
+    + `</div></div>`;
+}
+function drawWsLoading(el, v) {
+  if (!el) return;
+  if (window.TFDraw && window.TFDraw("wsLoading", el, v)) return;
+  const txt = document.getElementById(v.textId), tim = document.getElementById(v.timerId);
+  if (txt && tim && el.contains(txt) && el.contains(tim)) {
+    if (v.steps) { txt.classList.remove("blink-cursor"); txt.innerHTML = wsStepsHtml(v.steps); } else txt.textContent = v.text;
+    tim.textContent = `Time elapsed: ${v.timer}s`;
+    return;
+  }
+  el.innerHTML = wsLoadingHtml(v);
+}
+// A tick of a loading view's timer or message: drawn only while that view is still on screen (the reader may have
+// opened another tab of the workspace meanwhile)
+function tickWsLoading(el, v) {
+  const tim = document.getElementById(v.timerId);
+  if (el && tim && el.contains(tim)) drawWsLoading(el, v);
+}
+function wsSeconds(startTime) {
+  return ((Date.now() - startTime) / 1000).toFixed(1);
+}
+// "Run in Background" under a running analysis
+if (typeof document !== "undefined") {
+  document.addEventListener("click", (e) => {
+    if (e.target.closest && e.target.closest("[data-ws-background]")) closeAnalyseModal();
+  });
+}
+
+function wsErrorHtml(v) {
+  return `<p style="color:#b91c1c;padding:10px 0">Error: ${esc(v.message)}</p>`;
+}
+function drawWsError(el, message) {
+  if (!el) return;
+  const v = { message: String(message) };
+  if (!window.TFDraw || !window.TFDraw("wsError", el, v)) el.innerHTML = wsErrorHtml(v);
+}
+function wsPlaceholderHtml(v) {
+  return `<p class="modal-placeholder">${esc(v.text)}</p>`;
+}
+function drawWsPlaceholder(el, text) {
+  if (!el) return;
+  const v = { text: String(text) };
+  if (!window.TFDraw || !window.TFDraw("wsPlaceholder", el, v)) el.innerHTML = wsPlaceholderHtml(v);
 }
 
 let _analyseRow = null;
@@ -86,22 +139,36 @@ document.addEventListener("click", e => {
 });
 // 10 Dec: the files in the upload box above were listed a second time here. They are counted, not listed again;
 // only pasted text and files not shown above get a chip.
-function customDocsHtml(own, shownAbove = []) {
+function customDocsModel(own, shownAbove = []) {
   const pasted = own ? own.pasted : [], files = own ? own.files : [];
   const above = new Set(shownAbove);
   const names = [...pasted, ...files, ...shownAbove.filter(n => !files.includes(n))];
-  if (!names.length) return `<span class="doc-status-none">📝 No tender text yet: paste the tender text on the Bid response tab or upload the documents here.</span>`;
+  if (!names.length) return { kind: "none", text: "📝 No tender text yet: paste the tender text on the Bid response tab or upload the documents here." };
   const extra = [...pasted, ...files.filter(n => !above.has(n))];
   const label = `📝 Using your pasted text / uploads (${names.length} document${names.length > 1 ? "s" : ""})`;
-  if (!extra.length) return `<span class="doc-status-found">${label}: the files listed above.</span>`;
-  return `<span class="doc-status-found">${label}${above.size ? ": the files above and" : ":"}</span>`
-    + `<div class="file-list" style="margin-top:6px">${extra.map(n => `<span class="file-chip">📄 ${esc(n)}</span>`).join("")}</div>`;
+  if (!extra.length) return { kind: "found", text: `${label}: the files listed above.`, names: [] };
+  return { kind: "found", text: `${label}${above.size ? ": the files above and" : ":"}`, names: extra.map(n => String(n ?? "")) };
+}
+
+// The documents line above a clarification run (#docStatusRow): { kind: "loading" | "none", text },
+// { kind: "found", text, names }, or { kind: "pack", pack: tenderPackModel() }. React draws it in the built app
+// (DocStatus in src/screens/WsStates.tsx).
+function docStatusHtml(v) {
+  if (v.kind === "pack") return tenderPackViewHtml(v.pack);
+  if (v.kind === "loading") return `<span class="doc-status-loading">${esc(v.text)}</span>`;
+  if (v.kind === "none") return `<span class="doc-status-none">${esc(v.text)}</span>`;
+  return `<span class="doc-status-found">${esc(v.text)}</span>`
+    + (v.names.length ? `<div class="file-list" style="margin-top:6px">${v.names.map(n => `<span class="file-chip">📄 ${esc(n)}</span>`).join("")}</div>` : "");
+}
+function drawDocStatus(row, v) {
+  if (!row) return;
+  if (!window.TFDraw || !window.TFDraw("docStatus", row, v)) row.innerHTML = docStatusHtml(v);
 }
 // The documents row follows the upload box when a file is added, loaded or removed
 function refreshCustomDocsRow() {
   const docRow = $("docStatusRow");
   if (!docRow || !_analyseRow || !isCustomTender(_analyseRow) || !state._customOwn || state._customOwn.key !== rowKey(_analyseRow)) return;
-  docRow.innerHTML = customDocsHtml(state._customOwn.own, (state.uploadedFiles || []).map(f => f.filename));
+  drawDocStatus(docRow, customDocsModel(state._customOwn.own, (state.uploadedFiles || []).map(f => f.filename)));
 }
 
 // N1: the files and the pasted clarification log kept with this tender, shown in the Clarifications window so every run
@@ -148,18 +215,18 @@ function showAnalyseDocStatus(row) {
   const readsPack = source === "find_tender" || source === "contracts_finder";
   if (source && rid && (source.startsWith("etenders") || readsPack)) {
     docRow.className = "modal__doc-status";
-    docRow.innerHTML = `<span class="doc-status-loading">⏳ ${readsPack ? "Reading the tender documents…" : "Checking for tender documents on portal…"}</span>`;
+    drawDocStatus(docRow, { kind: "loading", text: `⏳ ${readsPack ? "Reading the tender documents…" : "Checking for tender documents on portal…"}` });
     docRow.classList.remove("hidden");
     _checkPortalDocs(source, rid, docRow, row.detail_url || "");
   } else if (isCustomTender(row)) {
     // N4: a custom tender reads the user's own text and files; nothing is fetched from a portal
     docRow.className = "modal__doc-status";
-    docRow.innerHTML = `<span class="doc-status-loading">⏳ Checking your tender text…</span>`;
+    drawDocStatus(docRow, { kind: "loading", text: "⏳ Checking your tender text…" });
     docRow.classList.remove("hidden");
     hydrateCustomTender(row).then(own => {
       if (_analyseRow !== row) return;
       state._customOwn = { key: rowKey(row), own };
-      docRow.innerHTML = customDocsHtml(own, (state.uploadedFiles || []).map(f => f.filename));
+      drawDocStatus(docRow, customDocsModel(own, (state.uploadedFiles || []).map(f => f.filename)));
       if ($("modalTitle")) $("modalTitle").textContent = $("modalTitle").textContent; // redraws the header (deadline)
     });
   } else {
@@ -186,9 +253,9 @@ function openAnalyseModal(row) {
   }
   $("btnReRunSummary")?.classList.add("hidden");
   $("btnReRunAnalysis")?.classList.add("hidden");
-  $("modalBody").innerHTML = isCustomTender(row)
-    ? '<p class="modal-placeholder">Click Run Clarification Analysis — your pasted text and uploaded documents will be read.</p>'
-    : '<p class="modal-placeholder">Click Run Clarification Analysis — documents will be fetched automatically from the portal.</p>';
+  drawWsPlaceholder($("modalBody"), isCustomTender(row)
+    ? "Click Run Clarification Analysis — your pasted text and uploaded documents will be read."
+    : "Click Run Clarification Analysis — documents will be fetched automatically from the portal.");
 
   // Reset inputs and uploaded files state
   state.uploadedFiles = [];
@@ -246,7 +313,7 @@ async function _checkPortalDocs(source, rid, docRow, detailUrl = "") {
     // The user may have opened another tender while this one was being read
     if (!_analyseRow || String(_analyseRow.resource_id || "") !== String(rid) || !docRow.querySelector(".doc-status-loading")) return;
     if (data.pack) {
-      docRow.innerHTML = tenderPackHtml(data.pack);
+      drawDocStatus(docRow, { kind: "pack", pack: tenderPackModel(data.pack) });
       return;
     }
     if (!data.supported) {
@@ -254,10 +321,10 @@ async function _checkPortalDocs(source, rid, docRow, detailUrl = "") {
       return;
     }
     if (data.count === 0) {
-      docRow.innerHTML = `<span class="doc-status-none">📭 No tender documents found on portal — analysis will use description only</span>`;
+      drawDocStatus(docRow, { kind: "none", text: "📭 No tender documents found on portal — analysis will use description only" });
     } else {
-      const names = (data.docs || []).map(d => `<span class="file-chip">📄 ${esc(d.filename || d.title)}</span>`).join("");
-      docRow.innerHTML = `<span class="doc-status-found">📋 ${data.count} tender document${data.count > 1 ? "s" : ""} found — will be read automatically:</span><div class="file-list" style="margin-top:6px">${names}</div>`;
+      drawDocStatus(docRow, { kind: "found", text: `📋 ${data.count} tender document${data.count > 1 ? "s" : ""} found — will be read automatically:`,
+        names: (data.docs || []).map(d => String(d.filename || d.title || "")) });
     }
   } catch {
     if (docRow.querySelector(".doc-status-loading")) docRow.classList.add("hidden");
@@ -304,19 +371,10 @@ async function openSummaryModal(row, isRefresh = false, opts = {}) {
   // currently active one.
   loadCompanyProfiles();
 
-  $("modalBody").innerHTML = `
-    <div class="analysis-loading">
-      <div class="shimmer-container">
-        <div class="shimmer-line"></div>
-        <div class="shimmer-line"></div>
-        <div class="shimmer-line"></div>
-        <div class="shimmer-line"></div>
-      </div>
-      <div style="margin-top: 15px; display: flex; flex-direction: column; align-items: center; gap: 6px;">
-        <span id="summaryLoadingText" class="blink-cursor">⏳ Reading tender details...</span>
-        <span id="summaryLoadingTimer" style="font-size: 12px; font-weight: 600; color: var(--primary);">Time elapsed: 0.0s</span>
-      </div>
-    </div>`;
+  const loadBody = $("modalBody");
+  const loadView = { lines: 4, layout: "column", textId: "summaryLoadingText", text: "⏳ Reading tender details...",
+    steps: null, timerId: "summaryLoadingTimer", timer: "0.0", background: false };
+  drawWsLoading(loadBody, loadView);
 
   const messages = [
     "⏳ Reading tender details and metadata...",
@@ -325,15 +383,17 @@ async function openSummaryModal(row, isRefresh = false, opts = {}) {
     "📝 Structuring the summary dashboard...",
     "✨ Polishing output format..."
   ];
-  const textInterval = startLoadingTextRotation("summaryLoadingText", messages);
+  let msgIdx = 0;
+  const textInterval = setInterval(() => {
+    msgIdx = (msgIdx + 1) % messages.length;
+    loadView.text = messages[msgIdx];
+    tickWsLoading(loadBody, loadView);
+  }, 3000);
 
   const startTime = Date.now();
   const timerInterval = setInterval(() => {
-    const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-    const timerEl = $("summaryLoadingTimer");
-    if (timerEl) {
-      timerEl.textContent = `Time elapsed: ${elapsed}s`;
-    }
+    loadView.timer = wsSeconds(startTime);
+    tickWsLoading(loadBody, loadView);
   }, 100);
 
   try {
@@ -401,7 +461,7 @@ async function openSummaryModal(row, isRefresh = false, opts = {}) {
       try { watchCostedButtons(); } catch (_) { /* label only */ }
     }
   } catch (err) {
-    $("modalBody").innerHTML = `<p style="color:#b91c1c;padding:10px 0">Error: ${esc(String(err))}</p>`;
+    drawWsError($("modalBody"), String(err));
   } finally {
     clearInterval(textInterval);
     clearInterval(timerInterval);
@@ -716,16 +776,7 @@ async function executeAnalysisTask(task) {
   const timerInterval = setInterval(() => {
     task.elapsedSeconds = (Date.now() - task.startTime) / 1000;
     updateTasksUI();
-    if (_activeModalTaskId === task.id) {
-      // Only update the timer text — avoid full innerHTML replace to prevent flickering
-      const timerEl = document.getElementById("analysisProgressTimer");
-      if (timerEl) {
-        timerEl.textContent = `Time elapsed: ${task.elapsedSeconds.toFixed(1)}s`;
-      } else {
-        // Structure not yet built, do a full render
-        updateActiveModalAnalysisProgress(task);
-      }
-    }
+    if (_activeModalTaskId === task.id) updateActiveModalAnalysisProgress(task);
   }, 100);
 
   const messages = [
@@ -742,15 +793,7 @@ async function executeAnalysisTask(task) {
       msgIdx = (msgIdx + 1) % messages.length;
       task.message = messages[msgIdx];
       updateTasksUI();
-      if (_activeModalTaskId === task.id) {
-        // Update just the message text node to avoid flickering
-        const msgEl = document.getElementById("analysisProgressMsg");
-        if (msgEl) {
-          msgEl.textContent = task.message;
-        } else {
-          updateActiveModalAnalysisProgress(task);
-        }
-      }
+      if (_activeModalTaskId === task.id) updateActiveModalAnalysisProgress(task);
     }
   }, 3500);
 
@@ -798,11 +841,7 @@ async function executeAnalysisTask(task) {
     task.errorKind = err.kind || "";
     updateTasksUI();
     if (_activeModalTaskId === task.id) {
-      showAnalyseFailure(task, `
-        <div style="background:#fef2f2;border:1px solid #fca5a5;padding:16px;border-radius:8px;margin-top:10px;">
-          ${analyseErrorHtml(task)}
-          <button id="btnRetryAnalysis" class="btn btn--primary" style="display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:6px 14px;">🔄 Retry Analysis</button>
-        </div>`);
+      showAnalyseFailure(task, { retry: true });
       $("btnRetryAnalysis")?.addEventListener("click", () => {
         runAnalysis();
       });
@@ -819,30 +858,13 @@ async function executeAnalysisTask(task) {
   }
 }
 
+// The running analysis in the workspace: its message and timer, and "Run in Background"
+function analysisProgressView(task) {
+  return { lines: 4, layout: "column", textId: "analysisProgressMsg", text: String(task.message || ""), steps: null,
+    timerId: "analysisProgressTimer", timer: task.elapsedSeconds.toFixed(1), background: true };
+}
 function updateActiveModalAnalysisProgress(task) {
-  // If the progress structure already exists, only update text nodes (avoids flicker)
-  const existingMsg = document.getElementById("analysisProgressMsg");
-  if (existingMsg) {
-    existingMsg.textContent = task.message;
-    const timerEl = document.getElementById("analysisProgressTimer");
-    if (timerEl) timerEl.textContent = `Time elapsed: ${task.elapsedSeconds.toFixed(1)}s`;
-    return;
-  }
-  // First render: build the full structure
-  $("modalBody").innerHTML = `
-    <div class="analysis-loading">
-      <div class="shimmer-container">
-        <div class="shimmer-line"></div>
-        <div class="shimmer-line"></div>
-        <div class="shimmer-line"></div>
-        <div class="shimmer-line"></div>
-      </div>
-      <div style="margin-top: 15px; display: flex; flex-direction: column; align-items: center; gap: 6px;">
-        <span id="analysisProgressMsg" class="blink-cursor">${esc(task.message)}</span>
-        <span id="analysisProgressTimer" style="font-size: 12px; font-weight: 600; color: var(--primary);">Time elapsed: ${task.elapsedSeconds.toFixed(1)}s</span>
-        <button type="button" class="btn btn--small" onclick="closeAnalyseModal()" style="margin-top: 10px;">Run in Background</button>
-      </div>
-    </div>`;
+  drawWsLoading($("modalBody"), analysisProgressView(task));
 }
 
 async function handleFileSelect(e) {

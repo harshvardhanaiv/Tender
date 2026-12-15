@@ -48,6 +48,7 @@ import { PortalSummary, RmCountryPills, RmCountyChips, RmCountyOptions, RmCounty
 import { Summary, SummaryPrompt } from "./Summary";
 import { TenderDetails } from "./TenderDetails";
 import { TopbarValue } from "./Topbar";
+import { AnalyseFailure, DocStatus, WsError, WsLoading, WsPlaceholder } from "./WsStates";
 import { TeamAsk, TeamComments, TeamFrame, TeamIntegrations, TeamInvite, TeamMembers, TeamNote, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
 import { TeamActivity, TeamForm, TeamInviteBar, TeamRoleMembers, TeamRoles } from "./TeamRoles";
 
@@ -230,6 +231,12 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   portalSummary: (p) => <PortalSummary {...p} />,
   searchChips: (p) => <SearchChips {...p} />,
   savedSearches: (p) => <SavedSearches key={++fresh} {...p} />,
+  // the workspace's states: a loading view is drawn again in place on each tick of its timer
+  wsLoading: (p) => <WsLoading {...p} />,
+  wsError: (p) => <WsError key={++fresh} {...p} />,
+  wsPlaceholder: (p) => <WsPlaceholder key={++fresh} {...p} />,
+  docStatus: (p) => <DocStatus key={++fresh} {...p} />,
+  analyseFailure: (p) => <AnalyseFailure key={++fresh} {...p} />,
   rmCountryPills: (p) => <RmCountryPills {...p} />,
   rmPortalPills: (p) => <RmPortalPills {...p} />,
   rmCountyChips: (p) => <RmCountyChips {...p} />,
