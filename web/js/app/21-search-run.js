@@ -128,17 +128,11 @@ async function search() {
     updateActiveSearchKeywordBadge();
   }
   
-  // Automatically collapse left sidebar for full screen view of tender list
-  if (typeof setSidebarCollapsed === "function") {
-    setSidebarCollapsed(true);
-  }
-  
   await loadPage(true);
 }
 
 function updateStopButton() {
   const btn = $("btnStopSearch");
-  const sBtn = $("btnSidebarStopSearch");
   const hasStopped = state.meta?.source_progress && Object.values(state.meta.source_progress).includes("stopped");
 
   const updateBtn = (b) => {
@@ -148,45 +142,20 @@ function updateStopButton() {
       b.classList.remove("hidden");
       b.textContent = "Stop";
       b.className = "btn btn--danger";
-      if (b === sBtn) {
-        b.style.flex = "1";
-        b.style.height = "34px";
-        b.style.justifyContent = "center";
-        b.style.padding = "0 10px";
-        b.style.fontSize = "12.5px";
-      } else {
-        b.style.marginLeft = "8px";
-      }
+      b.style.marginLeft = "8px";
     } else if (state.searchPhase === "complete" && state.jobId && hasStopped) {
       b.classList.remove("hidden");
       b.textContent = "Resume";
       b.className = "btn btn--primary";
-      if (b === sBtn) {
-        b.style.flex = "1";
-        b.style.height = "34px";
-        b.style.justifyContent = "center";
-        b.style.padding = "0 10px";
-        b.style.fontSize = "12.5px";
-      } else {
-        b.style.marginLeft = "8px";
-      }
+      b.style.marginLeft = "8px";
     } else {
       b.classList.add("hidden");
     }
   };
 
   updateBtn(btn);
-  updateBtn(sBtn);
   updateBtn($("btnRmDrawerStop"));
 
-  const mainSidebarSearchBtn = $("btnSidebarSearch");
-  if (mainSidebarSearchBtn) {
-    if (state.searchPhase === "loading" || (state.searchPhase === "complete" && state.jobId && hasStopped)) {
-      mainSidebarSearchBtn.classList.add("hidden");
-    } else {
-      mainSidebarSearchBtn.classList.remove("hidden");
-    }
-  }
   const drawerSearchBtn = $("btnRmDrawerSearch");
   if (drawerSearchBtn) {
     if (state.searchPhase === "loading" || (state.searchPhase === "complete" && state.jobId && hasStopped)) {

@@ -320,7 +320,6 @@ function initAll() {
       window._detailRow = targetRow;
 
       // A tender's own link (email alert, shared address) opens its details; the one-row list stays behind them
-      setSidebarCollapsed(true);
       state.autoExpandDetails = true;
       loadDetails(targetRow);
 

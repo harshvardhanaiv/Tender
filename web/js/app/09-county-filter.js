@@ -42,9 +42,6 @@ function onCountySelectionChanged() {
   if (typeof updateResultsTotal === "function") {
     updateResultsTotal();
   }
-  if (typeof updateFocusPillSummaries === "function") {
-    updateFocusPillSummaries();
-  }
   if (typeof savePrefsToServer === "function" && !state._applyingFilters) {
     savePrefsToServer({ selected_uk_counties: JSON.stringify(state.selectedUkCounties) });
   }

@@ -281,7 +281,7 @@ async function changeSearchCompany(val) {
     "Change company", { okText: "Switch and clear", cancelText: "Keep current company" });
   if (!ok) {
     if (sel) sel.value = prev;
-    updateFilterSidebarSummary();
+    updateFiltersPanelSummary();
     renderRightmoveFocusFilters();
     return;
   }

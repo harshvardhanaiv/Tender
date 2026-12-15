@@ -125,15 +125,6 @@ $("btnStopSearch")?.addEventListener("click", () => {
     stopSearch();
   }
 });
-$("btnSidebarSearch")?.addEventListener("click", search);
-$("btnSidebarStopSearch")?.addEventListener("click", () => {
-  const btn = $("btnSidebarStopSearch");
-  if (btn && btn.textContent === "Resume") {
-    resumeSearch();
-  } else {
-    stopSearch();
-  }
-});
 $("btnRmDrawerSearch")?.addEventListener("click", search);
 $("btnRmDrawerStop")?.addEventListener("click", () => {
   const btn = $("btnRmDrawerStop");
@@ -279,9 +270,6 @@ $("btnClearActiveKeyword")?.addEventListener("click", async (e) => {
 
 $("activeSearchKeywordBadge")?.addEventListener("click", (e) => {
   if (e.target.closest("#btnClearActiveKeyword")) return;
-  if (typeof setSidebarCollapsed === "function") {
-    setSidebarCollapsed(false);
-  }
   const qInput = $("rmSearchKeywordInput");
   if (qInput) {
     qInput.focus();
@@ -308,9 +296,6 @@ function checkValueRange(min, max) {
   ["rmValueMin", "rmValueMax"].forEach((id) => $(id)?.setAttribute("aria-invalid", ok ? "false" : "true"));
   return ok;
 }
-
-// Save current search
-$("btnSaveSearch")?.addEventListener("click", saveCurrentSearch);
 
 // Value column sort: click cycles none → asc → desc → none
 $("thValue")?.addEventListener("click", () => {

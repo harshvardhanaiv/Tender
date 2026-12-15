@@ -97,7 +97,6 @@ const state = {
   periodEnd: "",        // yyyy-mm-dd the current billing period ends
   lowCredit: false,
   lang: "en", // loaded from user-scoped storage after identity resolves
-  focusMode: false,
   managedCountries: ["United Kingdom"],
 };
 

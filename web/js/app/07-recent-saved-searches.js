@@ -164,10 +164,7 @@ function syncSaveSearchButtonStates() {
     (s) => s.q.toLowerCase() === activeQ.toLowerCase() && s.scope === scope
   ) : false;
 
-  const saveBtns = [
-    $("btnSaveSearch"),
-    $("btnRmSaveSearch")
-  ].filter(Boolean);
+  const saveBtns = [$("btnRmSaveSearch")].filter(Boolean);
 
   saveBtns.forEach(btn => {
     // Compact buttons (the search filter bar) show only the star; the words go to aria-label

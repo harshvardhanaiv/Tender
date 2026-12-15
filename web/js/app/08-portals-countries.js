@@ -282,7 +282,6 @@ function saveProfileCountries() {
     savePortalSelection();
     if (typeof updateUkCountyFilterVisibility === "function") updateUkCountyFilterVisibility();
     if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
-    if (typeof updateFocusPillSummaries === "function") updateFocusPillSummaries();
   }
 }
 

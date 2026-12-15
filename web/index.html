@@ -324,64 +324,11 @@
   </div>
   <main class="app-layout">
     <!-- ── LEFT FILTER SIDEBAR ─────────────────────────────────────────── -->
-    <aside class="filter-sidebar" id="filterSidebar" style="flex-direction:column !important; height:100% !important; overflow:hidden !important;">
-      <!-- Sidebar header row -->
-      <div class="filter-sidebar__header">
-        <span class="filter-sidebar__title">
-          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none"
-            stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"
-            style="vertical-align:-2px;margin-right:5px">
-            <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
-          </svg>Filters
-        </span>
-        <div class="filter-sidebar__header-actions" style="display:flex; align-items:center; gap:8px;">
-          <button id="btnFocusMode" class="filter-sidebar__focus-btn" type="button" title="Toggle Filter mode" aria-pressed="false">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;">
-              <polyline points="15 3 21 3 21 9"></polyline>
-              <polyline points="9 21 3 21 3 15"></polyline>
-              <line x1="21" y1="3" x2="14" y2="10"></line>
-              <line x1="3" y1="21" x2="10" y2="14"></line>
-            </svg>
-            <span>Filter</span>
-          </button>
-          <button id="btnResetAllFilters" class="filter-sidebar__reset" type="button" title="Reset all filters">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;">
-              <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"></path>
-              <polyline points="21 3 21 8 16 8"></polyline>
-            </svg>
-            <span>Reset all</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Sidebar scrollable body -->
-      <div class="filter-sidebar__body" style="flex:1 1 0% !important; min-height:0 !important; overflow-y:auto !important; overflow-x:hidden !important;">
-        <!-- Anchor used by JS restoreSidebarSections() to insertBefore - DO NOT REMOVE -->
-        <span id="sidebarSectionsAnchor" aria-hidden="true" style="display:none;"></span>
-
-
-      </div><!-- /filter-sidebar__body -->
-
-      <!-- Sidebar sticky footer pinned to bottom with Save search and Search in a single line -->
-      <div class="filter-sidebar__footer" style="position:absolute !important; bottom:0 !important; left:0 !important; right:0 !important; background:var(--card) !important; border-top:1px solid var(--border) !important; z-index:20 !important;">
-        <div class="filter-sidebar__footer-row">
-          <button id="btnSaveSearch" type="button" class="btn btn--small btn--save-search sidebar-save-btn" style="flex: 1; height: 34px; padding: 0 8px; font-size: 12.5px; font-weight: 600; justify-content: center; margin-bottom: 0;" title="Save this search" data-i18n="btn_save_search">☆ Save search</button>
-          <button id="btnSidebarSearch" class="btn btn--primary btn--small" style="flex: 1; height: 34px; padding: 0 10px; font-size: 12.5px; font-weight: 600; justify-content: center;" data-i18n="btn_search">Search</button>
-          <button id="btnSidebarStopSearch" class="btn btn--danger btn--small hidden" style="flex: 1; height: 34px; padding: 0 10px; font-size: 12.5px; font-weight: 600; justify-content: center;">Stop</button>
-        </div>
-      </div>
-    </aside>
+    <!-- The old filter sidebar is empty and always hidden; it stays one batch longer only because the main content's
+         left padding is set by a sibling rule on it (03-results-table.css). Sidebar inputs, batch 9 removes it with its CSS. -->
+    <aside class="filter-sidebar focus-mode-hidden" id="filterSidebar" aria-hidden="true"></aside>
     <!-- Hover tooltip for the search chips (49-tender-workspace.js moves it to <body>) -->
     <div id="qHoverTooltip" class="q-hover-tooltip hidden"></div>
-
-    <!-- Collapse toggle tab on right edge -->
-    <button class="filter-sidebar__collapse-btn" id="btnToggleSidebar" type="button"
-      aria-label="Toggle filter sidebar" title="Collapse/expand filters">
-      <svg class="sidebar-collapse-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"
-        width="14" height="14" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-        <polyline points="15 18 9 12 15 6"></polyline>
-      </svg>
-    </button>
 
     <!-- ── MAIN CONTENT ─────────────────────────────────────────────────── -->
     <div class="main-content" id="mainContent">
@@ -3544,14 +3491,14 @@
   <script src="/message-center.js?v=4"></script>
   <script src="/key-people.js?v=2"></script>
   <script src="/scoring-view.js?v=4"></script>
-  <script src="/app.js?v=476"></script>
+  <script src="/app.js?v=477"></script>
   <script src="/planning.js?v=30"></script>
   <script src="/funding.js?v=13"></script>
   <script src="/grants-board.js?v=2"></script>
   <script src="/funding-ai.js?v=9"></script>
   <script src="/policy-lib.js?v=5"></script>
   <script src="/responsive-fixes.js?v=1" defer></script>
-  <script src="/tooltips.js?v=7"></script>
+  <script src="/tooltips.js?v=8"></script>
   <script src="/connections.js?v=29"></script>
   <script src="/growth-view.js?v=37"></script>
   <script src="/growth-services.js?v=5"></script>
