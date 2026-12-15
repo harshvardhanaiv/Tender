@@ -320,6 +320,21 @@ function kmToMiles(km) { return Math.round(km / KM_PER_MILE); }
 window.milesToKm = milesToKm;
 window.kmToMiles = kmToMiles;
 
+// The status line under the Buyer, Supplier and Planning distance filters: { text, strong, after, tone } (or plain text).
+// `strong` is the place name in bold, `after` what follows it; tone "warn" (amber) and "busy" (blue) colour the whole line.
+// Drawn by frontend/src/screens/LocationNote.tsx with React, by locationNoteHtml() otherwise.
+function locationNoteHtml(m) {
+  const tone = { warn: "#d97706", busy: "var(--primary,#2563eb)" }[m.tone];
+  const body = escapeHtml(m.text || "") + (m.strong ? `<strong>${escapeHtml(m.strong)}</strong>${escapeHtml(m.after || "")}` : "");
+  return tone ? `<span style="color:${tone};">${body}</span>` : body;
+}
+function tfLocationNote(el, m) {
+  if (!el) return;
+  const model = typeof m === "string" ? { text: m } : m;
+  if (!window.TFDraw || !window.TFDraw("locationNote", el, model)) el.innerHTML = locationNoteHtml(model);
+}
+window.tfLocationNote = tfLocationNote;
+
 // Shared "use my location" handler for the Buyer/Supplier/Planning distance filters
 // (planning.js calls this too — it loads after app.js, so this top-level function is
 // already on window by the time it runs).
@@ -348,7 +363,7 @@ function tfRequestGpsLocation(btn, statusEl, onSuccess) {
   const originalHtml = btn.innerHTML;
   const restore = () => { btn.disabled = false; btn.innerHTML = originalHtml; };
   const showMessage = (msg) => {
-    if (statusEl) statusEl.innerHTML = `<span style="color:#d97706;">⚠️ ${msg}</span>`;
+    tfLocationNote(statusEl, { text: `⚠️ ${msg}`, tone: "warn" });
     window.showToast?.(msg, "warning");
   };
 
@@ -359,7 +374,7 @@ function tfRequestGpsLocation(btn, statusEl, onSuccess) {
     // edge and gets clipped at the popover boundary. The status line below already says
     // "Requesting GPS permission..." in words, so the button only needs the spinner itself.
     btn.innerHTML = `<span style="display:inline-block; animation:spin 1s linear infinite;">⏳</span>`;
-    if (statusEl) statusEl.innerHTML = `<span style="color:var(--primary,#2563eb);">📡 Requesting GPS permission...</span>`;
+    tfLocationNote(statusEl, { text: "📡 Requesting GPS permission...", tone: "busy" });
 
     // On some Windows/Chrome setups, enableHighAccuracy's GPS-chip code path never calls back
     // at all — not even after the given timeout — leaving the button stuck on "Locating..."
@@ -919,19 +934,56 @@ function supplierRefineParams() {
 }
 
 // Under the list: "Did you mean ...?" when nothing matched, and buyers that match the text (a buyer is not a supplier).
+// A plain model, drawn by supplierHintsHtml() or by React (frontend/src/screens/IntelStates.tsx, SupplierHints).
+function supplierHintsModel(data, query) {
+  return {
+    query: String(query == null ? "" : query),
+    suggest: data && data.did_you_mean && data.did_you_mean.name ? String(data.did_you_mean.name) : "",
+    buyers: ((data && data.buyers) || []).map((b) => ({ name: String(b.name == null ? "" : b.name), contracts: Number(b.contracts || 0).toLocaleString() })),
+  };
+}
+
+function supplierHintsHtml(m) {
+  const parts = [];
+  if (m.suggest) {
+    parts.push(`<div class="supplier-hint">No supplier is called "${esc(m.query)}". Did you mean <button type="button" class="fai-link" data-supplier-suggest="${esc(m.suggest)}">${esc(m.suggest)}</button>?</div>`);
+  }
+  if (m.buyers.length) {
+    parts.push(`<div class="supplier-hint">Also a buyer: ${m.buyers.map((b) => `<button type="button" class="fai-link" data-supplier-buyer="${esc(b.name)}">${esc(b.name)}</button> <span class="supplier-hint__n">${esc(b.contracts)} contracts</span> <button type="button" class="fai-link" data-supplier-wonfrom="${esc(b.name)}">suppliers that won from it</button>`).join(" · ")}. Open it in Buyer intelligence to see what it buys.</div>`);
+  }
+  return parts.join("");
+}
+
 function renderSupplierSearchHints(data, query) {
   const box = $("supplierSearchHints");
   if (!box) return;
-  const parts = [];
-  if (data.did_you_mean && data.did_you_mean.name) {
-    parts.push(`<div class="supplier-hint">No supplier is called "${esc(query)}". Did you mean <button type="button" class="fai-link" data-supplier-suggest="${esc(data.did_you_mean.name)}">${esc(data.did_you_mean.name)}</button>?</div>`);
-  }
-  const buyers = data.buyers || [];
-  if (buyers.length) {
-    parts.push(`<div class="supplier-hint">Also a buyer: ${buyers.map((b) => `<button type="button" class="fai-link" data-supplier-buyer="${esc(b.name)}">${esc(b.name)}</button> <span class="supplier-hint__n">${b.contracts.toLocaleString()} contracts</span> <button type="button" class="fai-link" data-supplier-wonfrom="${esc(b.name)}">suppliers that won from it</button>`).join(" · ")}. Open it in Buyer intelligence to see what it buys.</div>`);
-  }
-  box.innerHTML = parts.join("");
-  box.classList.toggle("hidden", parts.length === 0);
+  const m = supplierHintsModel(data, query);
+  if (!window.TFDraw || !window.TFDraw("supplierHints", box, m)) box.innerHTML = supplierHintsHtml(m);
+  box.classList.toggle("hidden", !m.suggest && !m.buyers.length);
+}
+
+// The supplier list and the profile panel while they load or after an error: { kind, text }, drawn by supplierStateHtml()
+// or by React (IntelStates.tsx, SupplierState). kind: listLoading, listError, detailLoading, detailError, noMatch (text = the query).
+function supplierStateHtml(m) {
+  const spin = (size) => `<svg class="spin-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle><path d="M12 2 a10 10 0 0 1 10 10"></path></svg>`;
+  if (m.kind === "listLoading") return `<div style="padding: 24px; text-align: center; color: var(--muted, #64748b);">${spin(20)}<div style="font-size: 12px; margin-top: 8px;">Loading suppliers...</div></div>`;
+  if (m.kind === "detailLoading") return `<div style="padding: 40px; text-align: center; color: var(--muted, #64748b);">${spin(24)}<div style="font-size: 13px; margin-top: 10px;">Retrieving competitive intelligence profile...</div></div>`;
+  if (m.kind === "listError") return `<div style="padding:16px; color:var(--critical-text, #ef4444); font-size:12px;">Error: ${esc(m.text)}</div>`;
+  if (m.kind === "detailError") return `<div style="padding:20px; color:var(--critical-text, #ef4444);">Error loading supplier profile: ${esc(m.text)}</div>`;
+  if (m.kind !== "noMatch") return "";
+  return `<div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; color: var(--muted, #64748b); text-align: center; padding: 24px;">` +
+    `<div style="font-size: 44px; opacity: 0.6; margin-bottom: 12px;">🔍</div>` +
+    `<h3 style="margin: 0 0 8px; font-size: 17px; color: var(--text, #0f172a); font-weight: 700;">No Matching Supplier Found</h3>` +
+    `<p style="font-size: 13px; max-width: 420px; line-height: 1.6; margin: 0;">${m.text ? `"<strong>${esc(m.text)}</strong>" does not match any supplier in our tracked database.` : "Your current filters have no matching results."}</p>` +
+    `<div style="font-size: 12px; margin-top: 16px; color: var(--muted, #64748b); background: var(--surface-2, #f1f5f9); padding: 14px; border-radius: 8px; border: 1px solid var(--border, #cbd5e1); text-align: left; max-width: 460px;">` +
+    `<div style="font-weight: 700; margin-bottom: 6px;">💡 Growing Tracked Database</div>` +
+    `<div style="line-height: 1.5;">This is a <strong>curated database</strong> of suppliers with verified public sector awards sourced from <strong>Contracts Finder &amp; Find a Tender</strong>. Our pipeline continuously ingests awarded notices directly from official UK OCDS public feeds.</div>` +
+    `<div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border, #e2e8f0);"><strong>Not finding who you're looking for?</strong><br>• Try a shorter or alternate company name<br>• Use the <strong>Sync More Awards</strong> button to expand coverage<br>• The supplier may not have won UK public sector awarded contracts yet</div>` +
+    `</div></div>`;
+}
+
+function drawSupplierState(el, m) {
+  if (el && (!window.TFDraw || !window.TFDraw("supplierState", el, m))) el.innerHTML = supplierStateHtml(m);
 }
 
 async function fetchAndRenderSuppliersList(query = "", options = {}) {
@@ -964,14 +1016,7 @@ async function fetchAndRenderSuppliersList(query = "", options = {}) {
   if (cached) {
     renderSupplierListData(cached, query);
   } else {
-    container.innerHTML = `
-      <div style="padding: 24px; text-align: center; color: var(--muted, #64748b);">
-        <svg class="spin-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-          <circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle>
-          <path d="M12 2 a10 10 0 0 1 10 10"></path>
-        </svg>
-        <div style="font-size: 12px; margin-top: 8px;">Loading suppliers...</div>
-      </div>`;
+    drawSupplierState(container, { kind: "listLoading" });
   }
   setRefreshing(container, true);
 
@@ -1006,7 +1051,7 @@ async function fetchAndRenderSuppliersList(query = "", options = {}) {
   } catch (err) {
     if (token !== _supplierListToken || (err && err.name === "AbortError")) return;
     if (!cached) {  // with something already showing, keep it rather than replacing it with an error
-      container.innerHTML = `<div style="padding:16px; color:var(--critical-text, #ef4444); font-size:12px;">Error: ${esc(err.message)}</div>`;
+      drawSupplierState(container, { kind: "listError", text: err.message });
       updateSupplierResultsCount(0, 0, 0);
     }
   } finally {
@@ -1104,33 +1149,10 @@ function renderSupplierListData(data, query) {
 
   if (suppliers.length === 0) {
     updateSupplierResultsCount(0, 0, 0);  // the "1-25 of N" line of the previous search must not stay over an empty list
-    const qEsc = esc(query);
-    
     // CRITICAL FIX: Clear the detail panel to prevent showing stale/wrong company
     _selectedSupplierId = null;
     const panel = $("supplierDetailPanel");
-    if (panel) {
-      panel.innerHTML = `
-        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; color: var(--muted, #64748b); text-align: center; padding: 24px;">
-          <div style="font-size: 44px; opacity: 0.6; margin-bottom: 12px;">🔍</div>
-          <h3 style="margin: 0 0 8px; font-size: 17px; color: var(--text, #0f172a); font-weight: 700;">No Matching Supplier Found</h3>
-          <p style="font-size: 13px; max-width: 420px; line-height: 1.6; margin: 0;">
-            ${query ? `"<strong>${qEsc}</strong>" does not match any supplier in our tracked database.` : 'Your current filters have no matching results.'}
-          </p>
-          <div style="font-size: 12px; margin-top: 16px; color: var(--muted, #64748b); background: var(--surface-2, #f1f5f9); padding: 14px; border-radius: 8px; border: 1px solid var(--border, #cbd5e1); text-align: left; max-width: 460px;">
-            <div style="font-weight: 700; margin-bottom: 6px;">💡 Growing Tracked Database</div>
-            <div style="line-height: 1.5;">
-              This is a <strong>curated database</strong> of suppliers with verified public sector awards sourced from <strong>Contracts Finder &amp; Find a Tender</strong>. Our pipeline continuously ingests awarded notices directly from official UK OCDS public feeds.
-            </div>
-            <div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border, #e2e8f0);">
-              <strong>Not finding who you're looking for?</strong><br>
-              • Try a shorter or alternate company name<br>
-              • Use the <strong>Sync More Awards</strong> button to expand coverage<br>
-              • The supplier may not have won UK public sector awarded contracts yet
-            </div>
-          </div>
-        </div>`;
-    }
+    drawSupplierState(panel, { kind: "noMatch", text: String(query || "") });
     
     drawSupplierList(container, supplierListModel([], query, null));
 
@@ -1353,101 +1375,52 @@ function renderSupplierPagination() {
     sidebar.appendChild(paginationContainer);
   }
   
-  if (_supplierTotalResults === 0) {
-    paginationContainer.innerHTML = "";
-    return;
+  if (!paginationContainer.dataset.bound) {
+    paginationContainer.dataset.bound = "1";
+    paginationContainer.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-supplier-page]");
+      if (b && !b.disabled) goToSupplierPage(parseInt(b.getAttribute("data-supplier-page"), 10));
+    });
+    paginationContainer.addEventListener("change", (e) => {
+      if (e.target.matches("[data-supplier-per-page]")) changeSupplierPerPage(parseInt(e.target.value, 10));
+    });
   }
-  
-  const startIdx = (_supplierPage - 1) * _supplierPerPage + 1;
-  const endIdx = Math.min(_supplierPage * _supplierPerPage, _supplierTotalResults);
-  
-  // Generate page numbers (show current +/- 2 pages)
-  const pageButtons = [];
+  const m = supplierPagerModel(_supplierPage, _supplierPerPage, _supplierTotalResults, _supplierTotalPages);
+  if (!window.TFDraw || !window.TFDraw("supplierPager", paginationContainer, m)) paginationContainer.innerHTML = supplierPagerHtml(m);
+}
+
+// The pager under the supplier list as a plain model (null with no results), drawn by supplierPagerHtml() or by React
+// (IntelStates.tsx, SupplierPager). Up to five page numbers around the current page.
+function supplierPagerModel(page, perPage, total, pages) {
+  if (!total) return null;
+  const start = (page - 1) * perPage + 1;
+  const end = Math.min(page * perPage, total);
   const maxButtons = 5;
-  let startPage = Math.max(1, _supplierPage - 2);
-  let endPage = Math.min(_supplierTotalPages, startPage + maxButtons - 1);
-  
-  // Adjust if we're near the end
-  if (endPage - startPage < maxButtons - 1) {
-    startPage = Math.max(1, endPage - maxButtons + 1);
-  }
-  
-  for (let i = startPage; i <= endPage; i++) {
-    const isActive = i === _supplierPage;
-    pageButtons.push(`
-      <button 
-        onclick="window.goToSupplierPage(${i})" 
-        style="
-          min-width: 28px; 
-          height: 28px; 
-          padding: 0 6px; 
-          border: 1px solid ${isActive ? 'var(--primary, #2563eb)' : 'var(--border, #cbd5e1)'}; 
-          background: ${isActive ? 'var(--primary, #2563eb)' : 'var(--surface, #fff)'}; 
-          color: ${isActive ? '#fff' : 'var(--text, #334155)'}; 
-          border-radius: 4px; 
-          font-size: 11px; 
-          font-weight: ${isActive ? '700' : '600'}; 
-          cursor: pointer; 
-          transition: all 0.15s ease;
-        "
-        ${isActive ? 'disabled' : ''}
-        onmouseover="if(!this.disabled){this.style.borderColor='var(--primary, #2563eb)'; this.style.background='var(--primary-bg, #eff6ff)';}"
-        onmouseout="if(!this.disabled){this.style.borderColor='var(--border, #cbd5e1)'; this.style.background='var(--surface, #fff)';}"
-      >${i}</button>
-    `);
-  }
-  
-  paginationContainer.innerHTML = `
-    <div style="display: flex; flex-direction: column; gap: 8px;">
-      <div style="display: flex; justify-content: space-between; align-items: center;">
-        <span style="font-weight: 600; color: var(--text, #334155);">
-          Showing ${startIdx}-${endIdx} of ${_supplierTotalResults.toLocaleString()} suppliers
-        </span>
-        <select 
-          id="selSupplierPerPage" 
-          onchange="window.changeSupplierPerPage(parseInt(this.value))"
-          style="height: 26px; font-size: 11px; padding: 2px 6px; border: 1px solid var(--border, #cbd5e1); border-radius: 4px; background: var(--surface, #fff); cursor: pointer;"
-        >
-          <option value="25" ${_supplierPerPage === 25 ? 'selected' : ''}>25 per page</option>
-          <option value="50" ${_supplierPerPage === 50 ? 'selected' : ''}>50 per page</option>
-          <option value="100" ${_supplierPerPage === 100 ? 'selected' : ''}>100 per page</option>
-        </select>
-      </div>
-      <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px;">
-        <div style="display: flex; gap: 4px;">
-          <button 
-            onclick="window.goToSupplierPage(1)" 
-            ${_supplierPage === 1 ? 'disabled' : ''}
-            style="padding: 4px 8px; border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); border-radius: 4px; font-size: 11px; font-weight: 600; cursor: pointer; ${_supplierPage === 1 ? 'opacity: 0.5; cursor: not-allowed;' : ''}"
-            title="First page"
-          >First</button>
-          <button 
-            onclick="window.goToSupplierPage(${_supplierPage - 1})" 
-            ${_supplierPage === 1 ? 'disabled' : ''}
-            style="padding: 4px 8px; border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); border-radius: 4px; font-size: 11px; font-weight: 600; cursor: pointer; ${_supplierPage === 1 ? 'opacity: 0.5; cursor: not-allowed;' : ''}"
-            title="Previous page"
-          >Prev</button>
-        </div>
-        <div style="display: flex; gap: 3px;">
-          ${pageButtons.join('')}
-        </div>
-        <div style="display: flex; gap: 4px;">
-          <button 
-            onclick="window.goToSupplierPage(${_supplierPage + 1})" 
-            ${_supplierPage === _supplierTotalPages ? 'disabled' : ''}
-            style="padding: 4px 8px; border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); border-radius: 4px; font-size: 11px; font-weight: 600; cursor: pointer; ${_supplierPage === _supplierTotalPages ? 'opacity: 0.5; cursor: not-allowed;' : ''}"
-            title="Next page"
-          >Next</button>
-          <button 
-            onclick="window.goToSupplierPage(${_supplierTotalPages})" 
-            ${_supplierPage === _supplierTotalPages ? 'disabled' : ''}
-            style="padding: 4px 8px; border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); border-radius: 4px; font-size: 11px; font-weight: 600; cursor: pointer; ${_supplierPage === _supplierTotalPages ? 'opacity: 0.5; cursor: not-allowed;' : ''}"
-            title="Last page"
-          >Last</button>
-        </div>
-      </div>
-    </div>
-  `;
+  let first = Math.max(1, page - 2);
+  const last = Math.min(pages, first + maxButtons - 1);
+  if (last - first < maxButtons - 1) first = Math.max(1, last - maxButtons + 1);
+  const nums = [];
+  for (let i = first; i <= last; i++) nums.push(i);
+  return { line: `Showing ${start}-${end} of ${total.toLocaleString()} suppliers`, page, pages, perPage, nums };
+}
+
+function supplierPagerHtml(m) {
+  if (!m) return "";
+  const edge = (to, off, title, label) => `<button type="button" data-supplier-page="${to}"${off ? " disabled" : ""} style="padding: 4px 8px; border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); border-radius: 4px; font-size: 11px; font-weight: 600; ${off ? "opacity: 0.5; cursor: not-allowed;" : "cursor: pointer;"}" title="${title}">${label}</button>`;
+  const num = (i) => {
+    const on = i === m.page;
+    return `<button type="button" class="supplier-pager__num" data-supplier-page="${i}"${on ? " disabled" : ""} style="min-width: 28px; height: 28px; padding: 0 6px; border: 1px solid ${on ? "var(--primary, #2563eb)" : "var(--border, #cbd5e1)"}; background: ${on ? "var(--primary, #2563eb)" : "var(--surface, #fff)"}; color: ${on ? "#fff" : "var(--text, #334155)"}; border-radius: 4px; font-size: 11px; font-weight: ${on ? "700" : "600"}; cursor: pointer; transition: all 0.15s ease;">${i}</button>`;
+  };
+  return `<div style="display: flex; flex-direction: column; gap: 8px;">` +
+    `<div style="display: flex; justify-content: space-between; align-items: center;">` +
+    `<span style="font-weight: 600; color: var(--text, #334155);">${esc(m.line)}</span>` +
+    `<select id="selSupplierPerPage" data-supplier-per-page="1" aria-label="Suppliers per page" style="height: 26px; font-size: 11px; padding: 2px 6px; border: 1px solid var(--border, #cbd5e1); border-radius: 4px; background: var(--surface, #fff); cursor: pointer;">` +
+    [25, 50, 100].map((n) => `<option value="${n}"${m.perPage === n ? " selected" : ""}>${n} per page</option>`).join("") + `</select></div>` +
+    `<div style="display: flex; justify-content: space-between; align-items: center; gap: 6px;">` +
+    `<div style="display: flex; gap: 4px;">${edge(1, m.page === 1, "First page", "First")}${edge(m.page - 1, m.page === 1, "Previous page", "Prev")}</div>` +
+    `<div style="display: flex; gap: 3px;">${m.nums.map(num).join("")}</div>` +
+    `<div style="display: flex; gap: 4px;">${edge(m.page + 1, m.page === m.pages, "Next page", "Next")}${edge(m.pages, m.page === m.pages, "Last page", "Last")}</div>` +
+    `</div></div>`;
 }
 
 function goToSupplierPage(page) {
@@ -1464,6 +1437,28 @@ function changeSupplierPerPage(perPage) {
   fetchAndRenderSuppliersList(query);
 }
 
+// The "Records sharing the name" box as a plain model, drawn by supplierGroupHtml() or by React (IntelStates.tsx, SupplierGroup)
+function supplierGroupModel(data) {
+  const t = data.totals || {};
+  const fmt = typeof formatCurrencyVal === "function" ? formatCurrencyVal : (v) => "£" + Math.round(v).toLocaleString();
+  return {
+    brand: String(data.brand == null ? "" : data.brand), note: String(data.note || ""),
+    summary: `${t.records} · ${Number(t.awards || 0).toLocaleString()} awards · ${fmt(t.value)}`,
+    members: (data.members || []).map((m) => ({ id: String(m.id), name: String(m.name == null ? "" : m.name),
+      line: `${m.awards} award${m.awards === 1 ? "" : "s"} · ${fmt(m.value)}` })),
+  };
+}
+
+function supplierGroupHtml(m) {
+  return `<details style="margin-top:12px; border:1px solid var(--border,#e2e8f0); border-radius:8px; padding:8px 12px; font-size:12px;">` +
+    `<summary style="cursor:pointer; font-weight:700;">Records sharing the name "${esc(m.brand)}": ${esc(m.summary)}</summary>` +
+    `<div style="color:var(--muted,#64748b); margin:6px 0;">${esc(m.note)}</div>` +
+    m.members.map((r) => `<div style="display:flex; justify-content:space-between; gap:8px; padding:4px 0; border-top:1px solid var(--border,#e2e8f0);">` +
+      `<a href="#" data-group-open="${esc(r.id)}" style="font-weight:600;">${esc(r.name)}</a>` +
+      `<span style="color:var(--muted,#64748b); white-space:nowrap;">${esc(r.line)}</span></div>`).join("") +
+    `</details>`;
+}
+
 // Records that share the supplier's leading name ("Serco Limited", "Serco Leisure Operating Limited", "Serco Group plc"), with
 // their totals. Related by name only, and labelled that way.
 async function loadSupplierGroup(supplierId) {
@@ -1472,15 +1467,8 @@ async function loadSupplierGroup(supplierId) {
     const data = res.ok ? await res.json() : null;
     const box = $("supplierGroupBox");
     if (!data || !box || String(box.dataset.supplierId) !== String(supplierId) || !data.members || data.members.length < 2) return;
-    const t = data.totals;
-    const fmt = typeof formatCurrencyVal === "function" ? formatCurrencyVal : (v) => "£" + Math.round(v).toLocaleString();
-    box.innerHTML = `<details style="margin-top:12px; border:1px solid var(--border,#e2e8f0); border-radius:8px; padding:8px 12px; font-size:12px;">
-      <summary style="cursor:pointer; font-weight:700;">Records sharing the name "${esc(data.brand)}": ${t.records} · ${t.awards.toLocaleString()} awards · ${fmt(t.value)}</summary>
-      <div style="color:var(--muted,#64748b); margin:6px 0;">${esc(data.note || "")}</div>
-      ${data.members.map((m) => `<div style="display:flex; justify-content:space-between; gap:8px; padding:4px 0; border-top:1px solid var(--border,#e2e8f0);">
-        <a href="#" data-group-open="${m.id}" style="font-weight:600;">${esc(m.name)}</a>
-        <span style="color:var(--muted,#64748b); white-space:nowrap;">${m.awards} award${m.awards === 1 ? "" : "s"} · ${fmt(m.value)}</span></div>`).join("")}
-    </details>`;
+    const m = supplierGroupModel(data);
+    if (!window.TFDraw || !window.TFDraw("supplierGroup", box, m)) box.innerHTML = supplierGroupHtml(m);
     box.querySelectorAll("[data-group-open]").forEach((a) => a.addEventListener("click", (ev) => { ev.preventDefault(); loadSupplierDetail(parseInt(a.dataset.groupOpen, 10)); }));
   } catch (err) { /* the group view is optional */ }
 }
@@ -1559,14 +1547,7 @@ async function loadSupplierDetail(supplierId) {
   const panel = $("supplierDetailPanel");
   if (!panel) return;
 
-  panel.innerHTML = `
-    <div style="padding: 40px; text-align: center; color: var(--muted, #64748b);">
-      <svg class="spin-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-        <circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle>
-        <path d="M12 2 a10 10 0 0 1 10 10"></path>
-      </svg>
-      <div style="font-size: 13px; margin-top: 10px;">Retrieving competitive intelligence profile...</div>
-    </div>`;
+  drawSupplierState(panel, { kind: "detailLoading" });
 
   try {
     // enrich=0: answer from the database at once. The Companies House lookup (seconds, and only for
@@ -1608,7 +1589,7 @@ async function loadSupplierDetail(supplierId) {
     }
   } catch (err) {
     _supplierDetailInflight = "";
-    panel.innerHTML = `<div style="padding:20px; color:var(--critical-text, #ef4444);">Error loading supplier profile: ${esc(err.message)}</div>`;
+    drawSupplierState(panel, { kind: "detailError", text: err.message });
   }
 }
 
@@ -1617,7 +1598,7 @@ async function loadSupplierDetail(supplierId) {
 // number ("registered") and those without. Nothing is sent from TenderFlow: each draft opens in the user's own email app.
 // The same window serves a supplier's profile (similar suppliers, to invite as subcontractors) and a buyer's profile (suppliers
 // that have won from that buyer, to invite to take part); `buyer` is set in the second case.
-const _subInvite = { key: null, buyer: null, data: null, tab: "registered", picked: new Set(), dirty: false, opener: null };
+const _subInvite = { key: null, buyer: null, data: null, tab: "registered", picked: new Set(), dirty: false, opener: null, nonce: 0 };
 
 function subInviteTemplate(company, opportunity, sector) {
   const who = company || "[your company]";
@@ -1677,36 +1658,108 @@ function subInviteSelectedWithEmail() {
   return [...d.registered, ...d.unregistered].filter(r => _subInvite.picked.has(r.supplier_id) && r.email);
 }
 
+// The window's body as a plain model, drawn by subInviteShellHtml() / subInviteListHtml() or by React (IntelWindows.tsx, SubInvite)
+function subInviteModel() {
+  const d = _subInvite.data;
+  const buyer = !!_subInvite.buyer;
+  const tab = _subInvite.tab;
+  const profiles = (typeof state !== "undefined" && state.companyProfiles) || [];
+  const mine = profiles.find(p => p.is_default) || profiles[0];
+  const rows = subInviteRows().map(r => ({
+    id: String(r.supplier_id),
+    checked: _subInvite.picked.has(r.supplier_id),
+    name: displayName(r.name),
+    sme: r.sme_status === "SME",
+    vcse: r.vcse_status === "VCSE",
+    meta: `${r.company_number ? `#${r.company_number} · ` : ""}${r.region || "UK"} · ${!buyer && r.why ? r.why : `${r.similar_awards} ${buyer ? "award" : "similar award"}${r.similar_awards === 1 ? "" : "s"}${buyer ? " from this buyer" : ""}`}${r.latest_award ? ` · latest ${r.latest_award}` : ""}`,
+    email: r.email ? String(r.email) : "",
+    site: r.website && /^https?:\/\//i.test(r.website) ? String(r.website) : "",
+  }));
+  const total = d.totals[tab];
+  const n = _subInvite.picked.size;
+  return {
+    buyer, name: displayName(d.supplier.name), tab,
+    chips: buyer ? [] : (d.divisions || []).map(x => ({ code: String(x.code == null ? "" : x.code), description: x.description ? String(x.description) : "" })),
+    company: mine && mine.name ? String(mine.name) : "",
+    subject: buyer ? "Invitation to take part in a bid" : "Invitation to take part as a subcontractor",
+    totals: { registered: d.totals.registered, unregistered: d.totals.unregistered },
+    rows,
+    empty: `No ${tab === "registered" ? "registered" : "unregistered"} suppliers found for these sectors.`,
+    more: total > rows.length ? `Showing the ${rows.length} with the most similar awards, of ${total}.` : (total ? `${total} supplier${total === 1 ? "" : "s"}.` : ""),
+    count: n ? `${n} selected` : "None selected",
+  };
+}
+
+function subInviteListHtml(m) {
+  return m.rows.map(r => {
+    const contact = r.email ? `<a href="mailto:${esc(r.email)}">${esc(r.email)}</a>` : `<span class="sub-invite__none">No email on record</span>`;
+    const site = r.site ? ` · <a href="${esc(r.site)}" target="_blank" rel="noopener noreferrer">website ↗</a>` : "";
+    return `<li class="sub-invite__row">` +
+      `<input type="checkbox" class="sub-invite__pick" data-id="${esc(r.id)}"${r.checked ? " checked" : ""} aria-label="Select ${esc(r.name)}" />` +
+      `<div class="sub-invite__who">` +
+      `<div class="sub-invite__name">${esc(r.name)} ${r.sme ? `<span class="sub-invite__pill">SME</span>` : ""}${r.vcse ? `<span class="sub-invite__pill">VCSE</span>` : ""}</div>` +
+      `<div class="sub-invite__meta">${esc(r.meta)}</div>` +
+      `<div class="sub-invite__meta">${contact}${site}</div></div>` +
+      `<button type="button" class="btn btn--secondary btn--small" data-draft="${esc(r.id)}"${r.email ? "" : " disabled"} title="${r.email ? "Open an email draft to this supplier in your email app" : "No email address on record for this supplier"}">Draft email</button>` +
+      `</li>`;
+  }).join("") || `<li class="sub-invite__empty">${esc(m.empty)}</li>`;
+}
+
+function subInviteTabHtml(m, key, label) {
+  const on = m.tab === key;
+  return `<button type="button" role="tab" class="buyer-tab-btn${on ? " active" : ""}" data-tab="${key}" aria-selected="${on ? "true" : "false"}" tabindex="${on ? "0" : "-1"}">${label} (${esc(m.totals[key])})</button>`;
+}
+
+function subInviteShellHtml(m) {
+  const chips = m.chips.map(x => `<span class="sub-invite__chip" title="CPV division ${esc(x.code)}">${esc(x.code)}${x.description ? ` · ${esc(x.description)}` : ""}</span>`).join("");
+  return `<div class="sub-invite__intro">${m.buyer ? "Suppliers that have won contracts from" : "Suppliers that have won work in the same sectors as"} <strong>${esc(m.name)}</strong>:</div>` +
+    `<div class="sub-invite__chips">${chips}</div>` +
+    `<details class="sub-invite__compose"${m.company ? "" : " open"}>` +
+    `<summary>Your invitation: company, subject and message (tap to edit)</summary>` +
+    `<div class="sub-invite__grid">` +
+    `<label>Your company<input type="text" id="subInviteCompany" class="input" maxlength="120" value="${esc(m.company)}" autocomplete="organization" /></label>` +
+    `<label>What you are inviting them to <input type="text" id="subInviteOpp" class="input" maxlength="160" placeholder="e.g. the Ministry of Defence hull maintenance contract" /></label>` +
+    `<label class="sub-invite__wide">Subject<input type="text" id="subInviteSubject" class="input" maxlength="160" value="${esc(m.subject)}" /></label>` +
+    `<label class="sub-invite__wide">Message <span class="sub-invite__hint">{name} is replaced with each supplier's name</span>` +
+    `<textarea id="subInviteBody" class="input" rows="9" maxlength="3000"></textarea></label>` +
+    `</div></details>` +
+    `<div id="subInviteTabs" class="tf-tabs buyer-tabs" role="tablist" aria-label="Registered or not registered">` +
+    subInviteTabHtml(m, "registered", "Registered") + subInviteTabHtml(m, "unregistered", "Not registered") + `</div>` +
+    `<p class="sub-invite__note">Registered means a Companies House number is on record. Not registered covers sole traders, charities, overseas firms and suppliers whose number we could not confirm.</p>` +
+    `<div class="sub-invite__bar">` +
+    `<label class="sub-invite__all"><input type="checkbox" id="subInviteAll" /> Select all with an email</label>` +
+    `<span id="subInviteCount" aria-live="polite">${esc(m.count)}</span>` +
+    `<span id="subInviteMore" class="sub-invite__more">${esc(m.more)}</span></div>` +
+    `<ul id="subInviteList" class="sub-invite__list">${subInviteListHtml(m)}</ul>`;
+}
+
+// While it loads, or when there is nothing to list: { kind: "loading" | "message" | "error", text }
+function subInviteNoteHtml(m) {
+  return `<div class="sub-invite__loading${m.kind === "error" ? " sub-invite__status--bad" : ""}"${m.kind === "error" ? ' role="alert"' : ""}>${esc(m.text)}</div>`;
+}
+
+function subInviteNote(m) {
+  const wrap = $("subInviteBody-wrap");
+  if (wrap && (!window.TFDraw || !window.TFDraw("subInviteNote", wrap, m))) wrap.innerHTML = subInviteNoteHtml(m);
+}
+
+// React draws the body again from the model (the same nonce keeps the boxes and what was typed in them); false without React
+function subInviteDraw() {
+  const wrap = $("subInviteBody-wrap");
+  return !!(wrap && _subInvite.data && window.TFDraw && window.TFDraw("subInvite", wrap, { m: subInviteModel(), nonce: _subInvite.nonce }));
+}
+
 function subInviteRenderList() {
   const d = _subInvite.data;
   const list = $("subInviteList");
-  if (!d || !list) return;
-  const rows = subInviteRows();
-  const total = d.totals[_subInvite.tab];
-  list.innerHTML = rows.map(r => {
-    const checked = _subInvite.picked.has(r.supplier_id) ? " checked" : "";
-    const contact = r.email
-      ? `<a href="mailto:${esc(r.email)}">${esc(r.email)}</a>`
-      : `<span class="sub-invite__none">No email on record</span>`;
-    const site = r.website && /^https?:\/\//i.test(r.website)
-      ? ` · <a href="${esc(r.website)}" target="_blank" rel="noopener noreferrer">website ↗</a>` : "";
-    const size = r.sme_status === "SME" ? `<span class="sub-invite__pill">SME</span>` : "";
-    const vcse = r.vcse_status === "VCSE" ? `<span class="sub-invite__pill">VCSE</span>` : "";
-    return `<li class="sub-invite__row">
-      <input type="checkbox" class="sub-invite__pick" data-id="${r.supplier_id}"${checked} aria-label="Select ${esc(displayName(r.name))}" />
-      <div class="sub-invite__who">
-        <div class="sub-invite__name">${esc(displayName(r.name))} ${size}${vcse}</div>
-        <div class="sub-invite__meta">${r.company_number ? `#${esc(r.company_number)} · ` : ""}${esc(r.region || "UK")} · ${!_subInvite.buyer && r.why ? esc(r.why) : `${r.similar_awards} ${_subInvite.buyer ? "award" : "similar award"}${r.similar_awards === 1 ? "" : "s"}${_subInvite.buyer ? " from this buyer" : ""}`}${r.latest_award ? ` · latest ${esc(r.latest_award)}` : ""}</div>
-        <div class="sub-invite__meta">${contact}${site}</div>
-      </div>
-      <button type="button" class="btn btn--secondary btn--small" data-draft="${r.supplier_id}"${r.email ? "" : " disabled"} title="${r.email ? "Open an email draft to this supplier in your email app" : "No email address on record for this supplier"}">Draft email</button>
-    </li>`;
-  }).join("") || `<li class="sub-invite__empty">No ${_subInvite.tab === "registered" ? "registered" : "unregistered"} suppliers found for these sectors.</li>`;
+  if (!d || !list || subInviteDraw()) return;
+  // without React the rows, the two counts and the tabs are changed in place
+  const m = subInviteModel();
+  list.innerHTML = subInviteListHtml(m);
   const more = $("subInviteMore");
-  if (more) more.textContent = total > rows.length ? `Showing the ${rows.length} with the most similar awards, of ${total}.` : (total ? `${total} supplier${total === 1 ? "" : "s"}.` : "");
-  const n = _subInvite.picked.size;
+  if (more) more.textContent = m.more;
   const count = $("subInviteCount");
-  if (count) count.textContent = n ? `${n} selected` : "None selected";
+  if (count) count.textContent = m.count;
   document.querySelectorAll("#subInviteTabs [role=tab]").forEach(t => {
     const on = t.dataset.tab === _subInvite.tab;
     t.setAttribute("aria-selected", on ? "true" : "false");
@@ -1717,34 +1770,8 @@ function subInviteRenderList() {
 
 function subInviteRenderShell(d) {
   const sector = ((d.divisions || []).map((x) => String(x.description || "").trim()).find((x) => x && !/^(not available|n\/a|none|public sector contract)$/i.test(x))) || "";   // never "Not available" in the invitation (Re-test 8 S3)
-  const chips = _subInvite.buyer ? "" : d.divisions.map(x => `<span class="sub-invite__chip" title="CPV division ${esc(x.code)}">${esc(x.code)}${x.description ? ` · ${esc(x.description)}` : ""}</span>`).join("");
-  const profiles = (typeof state !== "undefined" && state.companyProfiles) || [];
-  const mine = profiles.find(p => p.is_default) || profiles[0];
-  const company = mine && mine.name ? mine.name : "";
-  $("subInviteBody-wrap").innerHTML = `
-    <div class="sub-invite__intro">${_subInvite.buyer ? "Suppliers that have won contracts from" : "Suppliers that have won work in the same sectors as"} <strong>${esc(displayName(d.supplier.name))}</strong>:</div>
-    <div class="sub-invite__chips">${chips}</div>
-    <details class="sub-invite__compose"${company ? "" : " open"}>
-      <summary>Your invitation: company, subject and message (tap to edit)</summary>
-      <div class="sub-invite__grid">
-        <label>Your company<input type="text" id="subInviteCompany" class="input" maxlength="120" value="${esc(company)}" autocomplete="organization" /></label>
-        <label>What you are inviting them to <input type="text" id="subInviteOpp" class="input" maxlength="160" placeholder="e.g. the Ministry of Defence hull maintenance contract" /></label>
-        <label class="sub-invite__wide">Subject<input type="text" id="subInviteSubject" class="input" maxlength="160" value="${_subInvite.buyer ? "Invitation to take part in a bid" : "Invitation to take part as a subcontractor"}" /></label>
-        <label class="sub-invite__wide">Message <span class="sub-invite__hint">{name} is replaced with each supplier's name</span>
-          <textarea id="subInviteBody" class="input" rows="9" maxlength="3000"></textarea></label>
-      </div>
-    </details>
-    <div id="subInviteTabs" class="tf-tabs buyer-tabs" role="tablist" aria-label="Registered or not registered">
-      <button type="button" role="tab" class="buyer-tab-btn" data-tab="registered">Registered (${d.totals.registered})</button>
-      <button type="button" role="tab" class="buyer-tab-btn" data-tab="unregistered">Not registered (${d.totals.unregistered})</button>
-    </div>
-    <p class="sub-invite__note">Registered means a Companies House number is on record. Not registered covers sole traders, charities, overseas firms and suppliers whose number we could not confirm.</p>
-    <div class="sub-invite__bar">
-      <label class="sub-invite__all"><input type="checkbox" id="subInviteAll" /> Select all with an email</label>
-      <span id="subInviteCount" aria-live="polite">None selected</span>
-      <span id="subInviteMore" class="sub-invite__more"></span>
-    </div>
-    <ul id="subInviteList" class="sub-invite__list"></ul>`;
+  _subInvite.nonce += 1;
+  if (!subInviteDraw()) $("subInviteBody-wrap").innerHTML = subInviteShellHtml(subInviteModel());
   const body = $("subInviteBody");
   const regenerate = () => {
     if (_subInvite.dirty) return;
@@ -1754,7 +1781,6 @@ function subInviteRenderShell(d) {
   $("subInviteCompany").addEventListener("input", regenerate);
   $("subInviteOpp").addEventListener("input", regenerate);
   regenerate();
-  subInviteRenderList();
 }
 
 function closeSubcontractorInvite() {
@@ -1823,8 +1849,11 @@ function subInviteEnsureModal() {
       subInviteRows().forEach(r => { if (r.email) { if (t.checked) _subInvite.picked.add(r.supplier_id); else _subInvite.picked.delete(r.supplier_id); } });
       subInviteRenderList();
     } else if (t.classList.contains("sub-invite__pick")) {
+      // The tick follows the list of picked suppliers, not the box: React puts a controlled box back before this
+      // change event, so t.checked would still read the old state
       const id = Number(t.dataset.id);
-      if (t.checked) _subInvite.picked.add(id); else _subInvite.picked.delete(id);
+      if (_subInvite.picked.has(id)) _subInvite.picked.delete(id); else _subInvite.picked.add(id);
+      if (subInviteDraw()) return;   // React draws the tick (it is controlled) and the count
       const c = $("subInviteCount");
       if (c) c.textContent = _subInvite.picked.size ? `${_subInvite.picked.size} selected` : "None selected";
     }
@@ -1894,7 +1923,7 @@ async function subInviteLoad(m, url, title, sub) {
   $("subInviteTitle").textContent = title;
   m.querySelector(".profile-header__sub").textContent = sub;
   subInviteSay("");
-  $("subInviteBody-wrap").innerHTML = `<div class="sub-invite__loading">Finding suppliers that have won similar work…</div>`;
+  subInviteNote({ kind: "loading", text: "Finding suppliers that have won similar work…" });
   m.classList.remove("hidden");
   document.addEventListener("keydown", subInviteKeydown, true);
   $("subInviteClose").focus();
@@ -1905,12 +1934,12 @@ async function subInviteLoad(m, url, title, sub) {
     if (_subInvite.key !== key) return;   // closed or switched while loading
     _subInvite.data = d;
     if (!d.divisions.length) {
-      $("subInviteBody-wrap").innerHTML = `<div class="sub-invite__loading">${esc(d.message || "No similar suppliers could be found.")}</div>`;
+      subInviteNote({ kind: "message", text: d.message || "No similar suppliers could be found." });
       return;
     }
     subInviteRenderShell(d);
   } catch (err) {
-    $("subInviteBody-wrap").innerHTML = `<div class="sub-invite__loading sub-invite__status--bad" role="alert">${esc(err.message)}</div>`;
+    subInviteNote({ kind: "error", text: err.message });
   }
 }
 window.openSubcontractorInvite = openSubcontractorInvite;
@@ -1956,95 +1985,126 @@ async function downloadSupplierReportDocx(supplierId, btnElem = null) {
 }
 window.downloadSupplierReportDocx = downloadSupplierReportDocx;
 
+// The AI Summary window's content as a plain model, drawn by supplierSummaryHtml() or by React (IntelWindows.tsx,
+// SupplierSummary). { loading } / { error } / the summary itself.
+function supplierSummaryModel(data) {
+  const s = data.supplier || {};
+  const m = data.metrics || {};
+  const awards = data.awards || [];
+  const money = (v) => {
+    const n = Number(v) || 0;
+    if (n >= 1e9) return `£${(n / 1e9).toFixed(2).replace(/\.?0+$/, "")}bn`;
+    if (n >= 1e6) return `£${(n / 1e6).toFixed(1).replace(/\.0$/, "")}m`;
+    if (n >= 1e3) return `£${Math.round(n / 1e3)}k`;
+    return `£${Math.round(n)}`;
+  };
+  // "**bold**" in a takeaway is shown in bold: [{ t, b }] runs
+  const runs = (text) => {
+    const out = [];
+    let at = 0;
+    String(text == null ? "" : text).replace(/\*\*(.*?)\*\*/g, (whole, inner, i, all) => {
+      if (i > at) out.push({ t: all.slice(at, i), b: false });
+      out.push({ t: inner, b: true });
+      at = i + whole.length;
+      return whole;
+    });
+    const rest = String(text == null ? "" : text).slice(at);
+    if (rest || !out.length) out.push({ t: rest, b: false });
+    return out;
+  };
+  const contacts = supplierContactModel(s);
+  return {
+    name: displayName(s.name),
+    chips: [
+      s.company_number ? `Reg #${s.company_number}` : "",
+      String(s.region || "UK"),
+      String(s.sme_status || "Non-SME") + (/sme/i.test(s.sme_status || "") ? "" : " enterprise"),
+      String(s.vcse_status || "Non-VCSE"),
+    ].filter(Boolean),
+    stats: [
+      [String(Number(m.total_awards) || 0), "Public sector awards"], [money(m.total_value), "Total stated value"],
+      [money(m.avg_value), "Average award"], [`${Number(m.non_competitive_ratio || 0).toFixed(1)}%`, "Direct awards"],
+    ],
+    raw: (data.company_summary || "") + "\n\n" + (data.contract_win_analysis || ""),
+    overview: String(data.company_summary || ""),
+    analysis: String(data.contract_win_analysis || ""),
+    registration: String(s.company_number || "—"),
+    email: contacts.email, phone: contacts.phone, website: contacts.website,
+    address: String(s.address || "N/A"),
+    bullets: (data.summary_bullets || []).map(runs),
+    authorities: (m.top_authorities || []).map((x) => ({ name: `🏛️ ${x.authority_name == null ? "" : x.authority_name}`, line: `${x.count} won (${formatCurrencyVal(x.total_value)})` })),
+    awards: awards.map((a) => ({
+      title: String(a.tender_title == null ? "" : a.tender_title),
+      line: `${a.authority_name == null ? "" : a.authority_name} · ${formatCurrencyVal(a.contract_value, a.currency)} · ${a.date_signed || "—"}${a.contract_duration ? " · " + a.contract_duration : ""}`,
+      notice: supplierNoticeModel(a, true),
+    })),
+  };
+}
+
+function supplierSummaryHtml(m) {
+  if (m.loading) {
+    return `<div style="padding: 40px; text-align: center; color: var(--muted, #64748b);">` +
+      `<svg class="spin-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle><path d="M12 2 a10 10 0 0 1 10 10"></path></svg>` +
+      `<div style="font-size: 13px; margin-top: 10px; font-weight: 600;">Extracting executive intelligence &amp; contract details...</div></div>`;
+  }
+  if (m.error != null) return `<div style="padding: 24px; text-align: center; color: #ef4444; font-size: 13px;">Failed to load executive summary: ${esc(m.error)}</div>`;
+  const section = (title, bodyHtml, tint = false) =>
+    `<section class="bdx-card bdx-sec${tint ? " bdx-card--tint" : ""}"><div class="bdx-sec-head"><h3>${esc(title)}</h3><button type="button" class="bdx-toggle" data-bdx-toggle>Hide</button></div>` +
+    `<div class="bdx-sec-body">${bodyHtml}</div></section>`;
+  const row = (label, valHtml) => `<div class="bdx-row"><span>${esc(label)}</span><strong>${valHtml}</strong></div>`;
+  const authRows = m.authorities.map((x) => row(x.name, esc(x.line))).join("") || '<p class="bdx-text">No specific authority history</p>';
+  const awardRows = m.awards.map((a) => `<div class="bdx-award"><strong>${esc(a.title)}</strong><small>${esc(a.line)}</small>` +
+    (a.notice ? `<div style="margin-top:6px;">${supplierNoticeHtml(a.notice)}</div>` : "") + `</div>`).join("") || '<p class="bdx-text">No contract awards recorded</p>';
+  return `<div class="bdx-card">` +
+    `<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">` +
+    `<h3 class="bdx-title" style="margin:0 0 14px;">${esc(m.name)}</h3>` +
+    `<button type="button" class="bdx-btn bdx-btn--dark" data-copy-summary>Copy summary text</button></div>` +
+    `<div class="bdx-chips">${m.chips.map((c) => `<span class="bdx-chip">${esc(c)}</span>`).join("")}</div>` +
+    `<div class="bdx-stats">${m.stats.map(([v, l]) => `<div class="bdx-stat"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("")}</div>` +
+    `<div id="rawSummaryText" style="display:none;">${esc(m.raw)}</div></div>` +
+    (m.overview ? section("Company executive overview", `<p class="bdx-text">${esc(m.overview)}</p>`) : "") +
+    (m.analysis ? section("Contract win analysis and procurement strategy", `<p class="bdx-text">${esc(m.analysis)}</p>`, true) : "") +
+    section("Essential supplier information", row("Registration", esc(m.registration)) + row("Email", contactItemHtml(m.email, false)) +
+      row("Phone", contactItemHtml(m.phone, false)) + row("Website", contactItemHtml(m.website, false)) + row("Registered address", esc(m.address))) +
+    (m.bullets.length ? section("Key executive takeaways", m.bullets.map((b) => `<p class="bdx-text" style="margin-bottom:10px;">${b.map((r) => (r.b ? `<strong>${esc(r.t)}</strong>` : esc(r.t))).join("")}</p>`).join("")) : "") +
+    section("Primary contracting clients", authRows) +
+    section(`Extracted contract award highlights (${m.awards.length})`, awardRows);
+}
+
+function drawSupplierSummary(content, m) {
+  if (!window.TFDraw || !window.TFDraw("supplierSummary", content, m)) content.innerHTML = supplierSummaryHtml(m);
+}
+
 async function showSupplierSummaryModal(supplierId) {
   const modal = $("supplierSummaryModal");
   const content = $("supplierSummaryContent");
   if (!modal || !content) return;
+  if (!content.dataset.bound) {   // Copy and the section toggles, for every summary drawn here
+    content.dataset.bound = "1";
+    content.addEventListener("click", (e) => {
+      if (e.target.closest("[data-copy-summary]")) {
+        const raw = document.getElementById("rawSummaryText");
+        navigator.clipboard.writeText(raw ? raw.innerText : "").then(() => window.showToast && window.showToast("Summary copied", "success"));
+        return;
+      }
+      const btn = e.target.closest("[data-bdx-toggle]");
+      if (!btn) return;
+      const sec = btn.closest(".bdx-sec");
+      const collapsed = sec.classList.toggle("is-collapsed");
+      btn.textContent = collapsed ? "Show" : "Hide";
+    });
+  }
 
   modal.classList.remove("hidden");
-  content.innerHTML = `
-    <div style="padding: 40px; text-align: center; color: var(--muted, #64748b);">
-      <svg class="spin-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-        <circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle>
-        <path d="M12 2 a10 10 0 0 1 10 10"></path>
-      </svg>
-      <div style="font-size: 13px; margin-top: 10px; font-weight: 600;">Extracting executive intelligence &amp; contract details...</div>
-    </div>`;
+  drawSupplierSummary(content, { loading: true });
 
   try {
     const res = await fetch(`/api/suppliers/${supplierId}/summary`);
     if (res.status === 402) { modal.classList.add("hidden"); return; }   // the credits dialog is already showing
     if (!res.ok) throw new Error("Failed to fetch supplier summary");
-    const data = await res.json();
-    const s = data.supplier || {};
-    const m = data.metrics || {};
-    const bullets = data.summary_bullets || [];
-    const awards = data.awards || [];
-
-    const money = (v) => {
-      const n = Number(v) || 0;
-      if (n >= 1e9) return `£${(n / 1e9).toFixed(2).replace(/\.?0+$/, "")}bn`;
-      if (n >= 1e6) return `£${(n / 1e6).toFixed(1).replace(/\.0$/, "")}m`;
-      if (n >= 1e3) return `£${Math.round(n / 1e3)}k`;
-      return `£${Math.round(n)}`;
-    };
-    const plain = (b) => esc(b).replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
-    const section = (title, bodyHtml, { tint = false, collapsible = true } = {}) => `
-      <section class="bdx-card bdx-sec${tint ? " bdx-card--tint" : ""}">
-        <div class="bdx-sec-head"><h3>${title}</h3>${collapsible ? `<button type="button" class="bdx-toggle" data-bdx-toggle>Hide</button>` : ""}</div>
-        <div class="bdx-sec-body">${bodyHtml}</div>
-      </section>`;
-    const chips = [
-      s.company_number ? `Reg #${esc(s.company_number)}` : "",
-      esc(s.region || "UK"),
-      esc(s.sme_status || "Non-SME") + (/sme/i.test(s.sme_status || "") ? "" : " enterprise"),
-      esc(s.vcse_status || "Non-VCSE"),
-    ].filter(Boolean).map((c) => `<span class="bdx-chip">${c}</span>`).join("");
-    const contactRow = (label, val) => `<div class="bdx-row"><span>${label}</span><strong>${val}</strong></div>`;
-    const _c = supplierContactDisplays(s);
-    const authRows = (m.top_authorities || []).map((x) => contactRow(`🏛️ ${esc(x.authority_name)}`, `${x.count} won (${formatCurrencyVal(x.total_value)})`)).join("")
-      || '<p class="bdx-text">No specific authority history</p>';
-    const awardRows = awards.map((a) => `
-      <div class="bdx-award"><strong>${esc(a.tender_title)}</strong>
-        <small>${esc(a.authority_name)} · ${formatCurrencyVal(a.contract_value, a.currency)} · ${esc(a.date_signed || "—")}${a.contract_duration ? " · " + esc(a.contract_duration) : ""}</small>
-        ${buildSupplierNoticeHtml(a, true) ? `<div style="margin-top:6px;">${buildSupplierNoticeHtml(a, true)}</div>` : ""}
-      </div>`).join("") || '<p class="bdx-text">No contract awards recorded</p>';
-
-    content.innerHTML = `
-      <div class="bdx-card">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
-          <h3 class="bdx-title" style="margin:0 0 14px;">${esc(displayName(s.name))}</h3>
-          <button type="button" class="bdx-btn bdx-btn--dark" onclick="navigator.clipboard.writeText(document.getElementById('rawSummaryText').innerText).then(()=>window.showToast&&window.showToast('Summary copied','success'))">Copy summary text</button>
-        </div>
-        <div class="bdx-chips">${chips}</div>
-        <div class="bdx-stats">
-          <div class="bdx-stat"><b>${Number(m.total_awards) || 0}</b><span>Public sector awards</span></div>
-          <div class="bdx-stat"><b>${money(m.total_value)}</b><span>Total stated value</span></div>
-          <div class="bdx-stat"><b>${money(m.avg_value)}</b><span>Average award</span></div>
-          <div class="bdx-stat"><b>${Number(m.non_competitive_ratio || 0).toFixed(1)}%</b><span>Direct awards</span></div>
-        </div>
-        <div id="rawSummaryText" style="display:none;">${esc((data.company_summary || "") + "\n\n" + (data.contract_win_analysis || ""))}</div>
-      </div>
-      ${data.company_summary ? section("Company executive overview", `<p class="bdx-text">${esc(data.company_summary)}</p>`) : ""}
-      ${data.contract_win_analysis ? section("Contract win analysis and procurement strategy", `<p class="bdx-text">${esc(data.contract_win_analysis)}</p>`, { tint: true }) : ""}
-      ${section("Essential supplier information", [
-        contactRow("Registration", esc(s.company_number || "—")),
-        contactRow("Email", _c.email),
-        contactRow("Phone", _c.phone),
-        contactRow("Website", _c.website),
-        contactRow("Registered address", esc(s.address || "N/A")),
-      ].join(""))}
-      ${bullets.length ? section("Key executive takeaways", bullets.map((b) => `<p class="bdx-text" style="margin-bottom:10px;">${plain(b)}</p>`).join("")) : ""}
-      ${section("Primary contracting clients", authRows)}
-      ${section(`Extracted contract award highlights (${awards.length})`, awardRows)}
-    `;
-    content.querySelectorAll("[data-bdx-toggle]").forEach((btn) => btn.addEventListener("click", () => {
-      const sec = btn.closest(".bdx-sec");
-      const collapsed = sec.classList.toggle("is-collapsed");
-      btn.textContent = collapsed ? "Show" : "Hide";
-    }));
+    drawSupplierSummary(content, supplierSummaryModel(await res.json()));
   } catch (err) {
-    content.innerHTML = `<div style="padding: 24px; text-align: center; color: #ef4444; font-size: 13px;">Failed to load executive summary: ${esc(err.message)}</div>`;
+    drawSupplierSummary(content, { error: err.message });
   }
 }
 
@@ -2053,729 +2113,509 @@ function closeSupplierSummaryModal() {
   if (modal) modal.classList.add("hidden");
 }
 
+// The BD Playbook window's content as a plain model: every line already worked out (the AI's text, else a fallback), and
+// the Markdown export. Drawn by bdPlaybookHtml() or by React (IntelWindows.tsx, BdPlaybook). { loading } / { error } too.
+function bdPlaybookModel(data) {
+  const s = data.supplier || {};
+  const a = data.target_award || {};
+  const pb = data.playbook || {};
+  const regData = data.registry_data || {};
+  const sellerServices = data.seller_services || [];
+  const str = (v) => (v == null ? "" : String(v));
+
+  const cleanText = (val, fallback = '') => {
+    if (val === null || val === undefined) return fallback;
+    const str = String(val).trim();
+    if (!str || /^(n\/?a|unknown|none|null|undefined|not available|not found in registry|role-based: n\/a)$/i.test(str) || str.toLowerCase().startsWith('not found')) {
+      return fallback;
+    }
+    return str;
+  };
+
+  // renderList(): nothing, a text, a list of items, or anything else as text
+  const listModel = (items, fallback = 'No additional notes provided.') => {
+    if (!items) return { kind: "none", text: fallback };
+    if (typeof items === 'string') return { kind: "text", text: items };
+    if (Array.isArray(items)) {
+      if (!items.length) return { kind: "none", text: fallback };
+      return { kind: "list", items: items.map(item => String(typeof item === 'object' ? (item.title || item.action || item.objection || item.point || JSON.stringify(item)) : String(item))) };
+    }
+    return { kind: "other", text: String(items) };
+  };
+
+  const score = parseInt(pb.sales_priority_score) || 85;
+  const scoreColor = score >= 80 ? '#15803d' : (score >= 60 ? '#b45309' : '#b91c1c');
+  const scoreBg = score >= 80 ? '#dcfce7' : (score >= 60 ? '#fef3c7' : '#fee2e2');
+
+  // Build Markdown export text for 1-click export to Notion / Docs / CRM
+  const mdLines = [];
+  mdLines.push(`# B2B Business Development Playbook: ${s.name || 'Target Company'}`);
+  mdLines.push(`**Target Contract:** ${a.tender_title || 'Public Contract'} | **Value:** ${formatCurrencyVal(a.contract_value)} | **Authority:** ${a.authority_name || 'Public Authority'}`);
+  mdLines.push(`**Companies House Reg #:** ${cleanText(s.company_number || regData.company_number, 'UK Registered Entity')} | **Sales Priority Score:** ${score}/100\n`);
+
+  mdLines.push(`## 1. Executive Summary\n${cleanText(pb.executive_summary, `${s.name || 'Target company'} recently secured ${a.tender_title || 'a major public sector contract'} (${formatCurrencyVal(a.contract_value)}), creating immediate requirements for delivery surge capacity and specialist subcontracting support.`)}\n`);
+
+  const who = pb.who_is_company || {};
+  mdLines.push(`## 2. Who Is ${s.name || 'Target Company'}\n${cleanText(who.narrative || pb.recent_contract_overview, `${s.name || 'The supplier'} is an established UK public sector enterprise delivering commercial and technical services under public framework agreements.`)}\n`);
+  if (who.signals && Array.isArray(who.signals) && who.signals.length) {
+    mdLines.push(`### Unforced Operational Signals:\n` + who.signals.map(sig => `- ${cleanText(sig, 'Operational scale requirement')}`).join('\n') + '\n');
+  }
+
+  const battlecard = pb.contract_battlecard || [
+    {
+      contract_title: a.tender_title || 'Public Contract Award',
+      contracting_authority: a.authority_name || 'Public Authority',
+      contract_value: formatCurrencyVal(a.contract_value),
+      dates: `${a.date_signed || 'Recent'} (${a.contract_duration || '24-36 months'})`,
+      procurement_route: a.procurement_type || 'Open competition',
+      competition_level: 'Open tender; competitive bidding',
+      scope: pb.recent_contract_overview || 'Delivery of awarded public sector services.'
+    }
+  ];
+
+  mdLines.push(`## 3. Contract Battlecard\n`);
+  mdLines.push(`| Field | Details |`);
+  mdLines.push(`|---|---|`);
+  const primaryCard = Array.isArray(battlecard) ? battlecard[0] : battlecard;
+  if (primaryCard) {
+    mdLines.push(`| **Contract Title** | ${cleanText(primaryCard.contract_title || primaryCard.tender_title, a.tender_title || 'Public Sector Contract Award')} |`);
+    mdLines.push(`| **Authority** | ${cleanText(primaryCard.contracting_authority || primaryCard.authority, a.authority_name || 'UK Contracting Authority')} |`);
+    mdLines.push(`| **Contract Value** | ${cleanText(primaryCard.contract_value, formatCurrencyVal(a.contract_value))} |`);
+    mdLines.push(`| **Award Dates & Duration** | ${cleanText(primaryCard.dates, (a.date_signed ? `${a.date_signed} (${a.contract_duration || '24-36m'})` : 'Active Framework Period'))} |`);
+    mdLines.push(`| **Procurement Route** | ${cleanText(primaryCard.procurement_route || primaryCard.route, a.procurement_type || 'Open competition')} |`);
+    mdLines.push(`| **Competition Level** | ${cleanText(primaryCard.competition_level, 'Open competition (estimated 3-6 bidders under CPV category; Inferred)')} |`);
+    mdLines.push(`| **Scope of Work** | ${cleanText(primaryCard.scope, a.tender_title ? `Delivery of deliverables under ${a.tender_title}` : 'Full scope contract execution and delivery')} |`);
+  }
+  mdLines.push('');
+
+  const whyNow = pb.why_now || {};
+  mdLines.push(`## 4. Why Now: Context & Delivery Risk\n${cleanText(whyNow.narrative || pb.why_opportunity, 'Contract mobilisation creates an immediate operational requirement for subcontracting, delivery surge capacity, and SLA compliance assurance.')}\n`);
+  if (whyNow.delivery_risks && Array.isArray(whyNow.delivery_risks) && whyNow.delivery_risks.length) {
+    mdLines.push(`### Critical Delivery Risks:\n` + whyNow.delivery_risks.map(r => `- ${cleanText(r, 'Early milestone ramp-up risk')}`).join('\n') + '\n');
+  }
+
+  const targetContacts = pb.target_contacts || {};
+  const contactsList = targetContacts.contacts || pb.target_decision_makers || [];
+  mdLines.push(`## 5. Target Contacts\n`);
+  if (Array.isArray(contactsList) && contactsList.length) {
+    mdLines.push(`| Role / Persona | Name | Confidence | Responsibility | LinkedIn Action |`);
+    mdLines.push(`|---|---|---|---|---|`);
+    contactsList.forEach((c, idx) => {
+      if (typeof c === 'object') {
+        const r = cleanText(c.role, idx === 0 ? 'Commercial Director' : (idx === 1 ? 'Head of Operations' : 'Framework Lead'));
+        const n = cleanText(c.name, `${r} (Bid Owner)`);
+        const conf = cleanText(c.confidence, 'Role-Based Inference — Confirm on LinkedIn before outreach');
+        const resp = cleanText(c.responsibility, 'Accountable for delivery milestones, resource mobilization, and supplier margin.');
+        const query = conf.toLowerCase().includes('verified') && n && !n.includes('(') ? `${n} ${s.name}` : `${r} ${s.name}`;
+        const lnUrl = `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(query)}`;
+        mdLines.push(`| ${r} | ${n} | ${conf} | ${resp} | [Find on LinkedIn](${lnUrl}) |`);
+      } else {
+        const lnUrl = `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(String(c) + ' ' + s.name)}`;
+        mdLines.push(`| ${c} | Commercial Lead | Role-Based Inference | Delivery Oversight | [Find on LinkedIn](${lnUrl}) |`);
+      }
+    });
+    mdLines.push('');
+  }
+  if (targetContacts.finding_tip) {
+    mdLines.push(`**Finding Tip:** ${cleanText(targetContacts.finding_tip, 'Search LinkedIn for Commercial Director or Framework Lead at this company.')}\n`);
+  }
+
+  const waysIn = pb.ways_in || [];
+  mdLines.push(`## 6. Ways In (Matched to Our Actual Services)\n*Directive: Select ONE or TWO angles below; do not pitch all angles at once.*\n`);
+  if (Array.isArray(waysIn) && waysIn.length) {
+    waysIn.forEach((w, idx) => {
+      mdLines.push(`### Angle ${w.angle_number || (idx + 1)}: ${cleanText(w.angle_title, 'Opportunity Angle')} (${cleanText(w.recommendation_badge, idx === 0 ? 'Recommended Primary Angle' : 'Alternative Angle')})`);
+      mdLines.push(`- **Matched Genuine Service:** ${cleanText(w.matched_service, sellerServices[idx % sellerServices.length] || 'Public Sector Subcontracting & Surge Support')}`);
+      mdLines.push(`- **Pitch Rationale:** ${cleanText(w.pitch_rationale || w.pitch, 'Offer immediate, vetted capacity to guarantee zero penalty slippage on early contract mobilization milestones.')}\n`);
+    });
+  }
+
+  const scripts = pb.sales_scripts || {};
+  mdLines.push(`## 7. Sales Scripts\n`);
+  if (scripts.cold_email_v1) {
+    mdLines.push(`### Cold Email (Delivery Risk Focus)\n**Subject:** ${cleanText(scripts.cold_email_v1.subject, `Delivery Assurance & Surge Support: ${a.tender_title || 'Public Contract'}`)}\n\n${cleanText(scripts.cold_email_v1.body, 'I am reaching out regarding your recent contract award to offer specialized delivery and surge capacity.')}\n`);
+  } else if (pb.personalized_cold_email) {
+    mdLines.push(`### Cold Email Template\n${pb.personalized_cold_email}\n`);
+  }
+  if (scripts.cold_email_v2) {
+    mdLines.push(`### Cold Email (Capacity & Surge Focus)\n**Subject:** ${cleanText(scripts.cold_email_v2.subject, `Capacity & Surge Resourcing: ${a.tender_title || 'Contract Mobilization'}`)}\n\n${cleanText(scripts.cold_email_v2.body, 'Congratulations on the contract win. We provide pre-cleared specialist delivery support.')}\n`);
+  }
+  if (scripts.linkedin_note) {
+    mdLines.push(`### LinkedIn Connection Note (<300 chars)\n${cleanText(scripts.linkedin_note, `Noticed your contract win with ${a.authority_name || 'the public sector'}. Would be great to connect on delivery surge capacity.`)}\n`);
+  }
+  if (scripts.linkedin_followup) {
+    mdLines.push(`### LinkedIn Follow-up Note\n${cleanText(scripts.linkedin_followup, 'Thanks for connecting. Wanted to briefly check if you need subcontractor staffing for upcoming framework milestones.')}\n`);
+  }
+  if (scripts.cold_call) {
+    mdLines.push(`### Cold Call Phone Opener\n${cleanText(scripts.cold_call.opening, `Hello, I'm reaching out regarding your recent contract win with ${a.authority_name || 'the public sector'} to discuss delivery surge resourcing.`)}\n`);
+    if (scripts.cold_call.discovery_questions && Array.isArray(scripts.cold_call.discovery_questions)) {
+      mdLines.push(`### Discovery Questions:\n` + scripts.cold_call.discovery_questions.map(q => `- ${cleanText(q, 'How are you approaching initial delivery ramp-up?')}`).join('\n') + '\n');
+    }
+    if (scripts.cold_call.voicemail) {
+      mdLines.push(`### Voicemail Script (25s):\n${cleanText(scripts.cold_call.voicemail, `Hi, reaching out regarding your ${a.tender_title || 'recent contract award'}. We provide pre-cleared surge delivery support.`)}\n`);
+    }
+  }
+  if (scripts.meeting_agenda && Array.isArray(scripts.meeting_agenda)) {
+    mdLines.push(`### 20-Minute Discovery Call Agenda:\n` + scripts.meeting_agenda.map((item, i) => `${i + 1}. ${cleanText(item, 'Operational Alignment')}`).join('\n') + '\n');
+  }
+
+  const objections = pb.objection_handling || [];
+  mdLines.push(`## 8. Objection Handling Guide\n`);
+  if (Array.isArray(objections) && objections.length) {
+    mdLines.push(`| Plausible Objection | Likely Internal Context | Winning Conversational Pivot |`);
+    mdLines.push(`|---|---|---|`);
+    objections.forEach(obj => {
+      if (typeof obj === 'object') {
+        const o = cleanText(obj.objection, 'We already have internal delivery capacity');
+        const ctx = cleanText(obj.likely_context || obj.likely_meaning, 'Internal resource contention during initial mobilization');
+        const win = cleanText(obj.winning_response, 'Completely understand. We act strictly as an on-demand surge partner for peak milestone crunches.');
+        mdLines.push(`| **"${o}"** | ${ctx} | ${win} |`);
+      } else {
+        mdLines.push(`| ${obj} | Context | Response |`);
+      }
+    });
+    mdLines.push('');
+  }
+
+  const cadence = pb.outreach_cadence || pb.outreach_followup_plan || [];
+  mdLines.push(`## 9. Outreach Cadence\n`);
+  if (Array.isArray(cadence) && cadence.length) {
+    cadence.forEach(c => {
+      if (typeof c === 'object') {
+        mdLines.push(`- **${cleanText(c.day, 'Day 1')}:** [${cleanText(c.channel, 'Email')}] ${cleanText(c.action, 'Execute outreach step')}`);
+      } else {
+        mdLines.push(`- ${c}`);
+      }
+    });
+    mdLines.push('');
+  }
+
+  const sources = pb.sources || pb.sources_and_evidence || {};
+  mdLines.push(`## 10. Traceable Sources & Verification Ledger\n`);
+  if (sources.verified_facts && Array.isArray(sources.verified_facts)) {
+    mdLines.push(`### Verified Facts:\n` + sources.verified_facts.map(f => `- [VERIFIED] ${cleanText(f, 'Official notice record verified')}`).join('\n') + '\n');
+  }
+  if (sources.inferences && Array.isArray(sources.inferences)) {
+    mdLines.push(`### Inferences & Strategic Hypotheses:\n` + sources.inferences.map(i => `- [INFERENCE] ${cleanText(i, 'Operational delivery pressure inferred from contract scope')}`).join('\n') + '\n');
+  }
+  if (sources.data_inconsistencies && Array.isArray(sources.data_inconsistencies)) {
+    mdLines.push(`### Internal Data Inconsistencies:\n` + sources.data_inconsistencies.map(d => `- [INTERNAL NOTE] ${cleanText(d, 'Source data reconciled')}`).join('\n') + '\n');
+  }
+
+  const fullMarkdownText = mdLines.join('\n');
+
+  const cards = Array.isArray(battlecard) ? battlecard : [battlecard];
+  const contacts = targetContacts.contacts || pb.target_decision_makers || [];
+  const defaultRoles = ['Commercial Director', 'Head of Programme Delivery', 'Procurement & Subcontracting Lead'];
+  const ways = pb.ways_in || [];
+  const email1 = scripts.cold_email_v1 || (pb.personalized_cold_email ? { subject: `Delivery Assurance & Surge Support: ${a.tender_title || 'Public Contract'}`, body: pb.personalized_cold_email } : null);
+  const email2 = scripts.cold_email_v2;
+  const ln = scripts.linkedin_note || pb.linkedin_message;
+  const lnFollow = scripts.linkedin_followup;
+  const cc = scripts.cold_call || (pb.cold_call_script ? { opening: pb.cold_call_script, discovery_questions: pb.discovery_questions } : null);
+  const agenda = scripts.meeting_agenda;
+  const objList = pb.objection_handling || [];
+  const cadList = pb.outreach_cadence || pb.outreach_followup_plan || [];
+  const src = pb.sources || pb.sources_and_evidence || {};
+  const verified = src.verified_facts || [];
+  const inferences = src.inferences || [];
+  const inconsistencies = src.data_inconsistencies || [];
+  const links = src.links || [];
+
+  const hasRegNumber = (s.company_number || regData.company_number) && !String(s.company_number || regData.company_number).toLowerCase().includes('not available') && !String(s.company_number || regData.company_number).toLowerCase().includes('n/a');
+  const chNum = hasRegNumber ? (s.company_number || regData.company_number) : '';
+  const chUrl = regData.profile_url || s.ch_profile_url || (chNum && !chNum.startsWith('CF') ? `https://find-and-update.company-information.service.gov.uk/company/${encodeURIComponent(chNum)}` : null);
+  const bc = supplierContactModel(s);
+  const fs = who.filings_summary;
+
+  return {
+    keep: { companyName: s.name || 'Target_Company', contractTitle: a.tender_title || '', authority: a.authority_name || '', markdown: fullMarkdownText, json: pb, score },
+    md: fullMarkdownText,
+    json: JSON.stringify(pb, null, 2),
+    name: str(s.name),
+    chNum: str(chNum), chUrl: str(chUrl),
+    region: cleanText(s.region, "UK"),
+    email: bc.email, phone: bc.phone, website: bc.website,
+    linkedinCompany: bc.linkedinUrl,
+    linkedinPeople: `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(s.name)}`,
+    contract: cleanText(a.tender_title, "Public Sector Contract"),
+    contractValue: formatCurrencyVal(a.contract_value),
+    authority: cleanText(a.authority_name, "UK Authority"),
+    score, ring: Math.max(0, Math.min(100, score)), ringColor: score >= 80 ? "var(--bdx-green)" : (score >= 60 ? "#b45309" : "#b91c1c"),
+    exec: cleanText(pb.executive_summary, `${s.name || 'Target company'} recently secured ${a.tender_title || 'a major public sector contract'} (${formatCurrencyVal(a.contract_value)}), creating immediate requirements for delivery surge capacity and specialist subcontracting support.`),
+    whoText: cleanText(who.narrative || pb.recent_contract_overview, `${s.name || 'The supplier'} is an established UK public sector enterprise delivering commercial and technical services under public framework agreements.`),
+    filings: [
+      ["Status:", cleanText(fs && fs.status, regData.status || 'Active')],
+      ["Incorporated:", cleanText(fs && fs.incorporation_date, regData.incorporation_date || 'Established UK Entity')],
+      ["SIC Code:", cleanText(fs && fs.sic_code, (regData.sic_codes && regData.sic_codes[0]) || '62020 - Information technology consultancy activities / Business Services')],
+      ["Entity Size:", cleanText(fs && fs.entity_size, s.sme_status || 'Non-SME')],
+    ],
+    signals: who.signals && Array.isArray(who.signals) && who.signals.length ? who.signals.map(sig => cleanText(sig, 'Immediate delivery mobilization pressure under recent contract award.')) : [],
+    battle: cards.map((c) => ({
+      title: cleanText(c.contract_title || c.tender_title || a.tender_title, 'Public Sector Award'),
+      scope: c.scope ? cleanText(c.scope, 'Full lifecycle implementation and managed delivery.') : "",
+      authority: cleanText(c.contracting_authority || c.authority || a.authority_name, 'UK Authority'),
+      value: cleanText(c.contract_value, formatCurrencyVal(a.contract_value)),
+      dates: cleanText(c.dates, (a.date_signed ? `${a.date_signed} (${a.contract_duration || '24-36m'})` : 'Active Framework Period')),
+      route: cleanText(c.procurement_route || a.procurement_type, 'Open competition'),
+      competition: cleanText(c.competition_level, 'Open tender competition (estimated 3-6 bidders)'),
+    })),
+    whyText: cleanText(whyNow.narrative || pb.why_opportunity, 'Contract mobilisation creates an immediate operational requirement for subcontracting, delivery surge capacity, and SLA compliance assurance.'),
+    risks: whyNow.delivery_risks && Array.isArray(whyNow.delivery_risks) && whyNow.delivery_risks.length ? whyNow.delivery_risks.map(r => cleanText(r, 'Early milestone ramp-up risk')) : [],
+    contacts: Array.isArray(contacts) && contacts.length ? contacts.map((c, idx) => {
+      const isObj = typeof c === 'object';
+      const role = cleanText(isObj ? c.role : String(c), defaultRoles[idx % defaultRoles.length]);
+      const name = cleanText(isObj ? c.name : '', `${role} (Bid Lead)`);
+      const conf = cleanText(isObj ? c.confidence : '', 'Role-Based Inference — Confirm on LinkedIn before outreach');
+      const resp = cleanText(isObj ? c.responsibility : '', 'Accountable for delivery milestones, resource mobilization, and supplier margin.');
+      const isVerified = conf.toLowerCase().includes('verified');
+      const isHigh = conf.toLowerCase().includes('high');
+      const keyword = isVerified && name && !name.includes('(') ? `${name} ${s.name}` : `${role} ${s.name}`;
+      return { role, name, conf, resp, color: isVerified ? '#15803d' : (isHigh ? '#2563eb' : '#d97706'), bg: isVerified ? '#dcfce7' : (isHigh ? '#dbeafe' : '#fef3c7'),
+        url: `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(keyword)}`, title: `Find ${role} at ${str(s.name)} on LinkedIn` };
+    }) : [],
+    tip: cleanText(targetContacts.finding_tip, "Search LinkedIn for current Commercial, Bid, or Delivery Directors at this company. Check public procurement transparency portals for named contract officers."),
+    waysFallback: !Array.isArray(ways) || !ways.length ? cleanText(pb.recommended_sales_opportunity, 'Position our pre-cleared specialists to fulfill surge capacity requirements.') : "",
+    ways: Array.isArray(ways) ? ways.map((w, idx) => {
+      const isRec = (w.recommendation_badge || '').toLowerCase().includes('primary') || idx === 0;
+      return {
+        title: `${idx + 1}. ${cleanText(w.angle_title, `Delivery Angle ${idx + 1}`)}`,
+        badge: str(w.recommendation_badge || (isRec ? 'Primary Angle' : 'Alternative Angle')), bg: isRec ? '#ede9fe' : '#f1f5f9', color: isRec ? '#6d28d9' : '#475569',
+        service: `💼 Genuine Service: ${cleanText(w.matched_service, sellerServices[idx % sellerServices.length] || 'Public Sector Subcontracting Support')}`,
+        rationale: cleanText(w.pitch_rationale || w.pitch, 'Position our certified team to alleviate surge delivery hurdles.'),
+      };
+    }) : [],
+    email1: email1 ? { subject: `Subject: ${cleanText(email1.subject, `Delivery Assurance & Surge Support: ${a.tender_title || 'Public Contract'}`)}`,
+      body: cleanText(email1.body || email1, 'I am reaching out regarding your recent contract award to offer specialized delivery and surge capacity.') } : null,
+    email2: email2 ? { subject: `Subject: ${cleanText(email2.subject, `Capacity Support: ${a.tender_title || 'Contract Delivery'}`)}`,
+      body: cleanText(email2.body || email2, 'Congratulations on the contract win. We provide pre-cleared specialist delivery support.') } : null,
+    linkedin: ln ? { note: cleanText(ln, `Saw your contract win with ${a.authority_name || 'the public sector'}. Would be great to connect on delivery surge capacity.`),
+      follow: lnFollow ? cleanText(lnFollow, 'Thanks for connecting. Wanted to briefly check if you need subcontractor staffing for upcoming framework milestones.') : "" } : null,
+    call: cc ? {
+      opening: cleanText(cc.opening || pb.cold_call_script, `Hello, I'm reaching out regarding your recent contract win with ${a.authority_name || 'the public sector'} to discuss delivery surge resourcing.`),
+      questions: cc.discovery_questions && Array.isArray(cc.discovery_questions) ? cc.discovery_questions.map(q => cleanText(q, 'How are you approaching initial delivery ramp-up?')) : null,
+      voicemail: cc.voicemail ? cleanText(cc.voicemail, `Hi, reaching out regarding your ${a.tender_title || 'recent contract award'}. We provide pre-cleared surge delivery support.`) : "",
+    } : null,
+    agenda: agenda && Array.isArray(agenda) ? agenda.map(pt => cleanText(pt, 'Operational Alignment & Scope Overview')) : null,
+    objections: Array.isArray(objList) && objList.length ? objList.map(obj => {
+      const isObj = typeof obj === 'object';
+      return {
+        title: `"${cleanText(isObj ? obj.objection : String(obj), 'We already have internal capacity for this contract')}"`,
+        ctx: cleanText(isObj ? (obj.likely_context || obj.likely_meaning) : '', 'Internal resource contention during initial mobilization'),
+        win: cleanText(isObj ? obj.winning_response : '', 'Completely understand. We act strictly as an on-demand surge partner for peak milestone crunches.'),
+      };
+    }) : null,
+    objectionsList: Array.isArray(objList) && objList.length ? null : listModel(objList),
+    cadence: Array.isArray(cadList) ? cadList.map((c, i) => {
+      const isObj = typeof c === 'object';
+      return { day: cleanText(isObj ? c.day : '', `Day ${i === 0 ? '1' : i * 3}`), channel: cleanText(isObj ? c.channel : '', 'Email'), action: cleanText(isObj ? c.action : String(c), 'Execute outreach touchpoint.') };
+    }) : null,
+    cadenceList: Array.isArray(cadList) ? null : listModel(cadList),
+    inconsistencies: inconsistencies && inconsistencies.length ? inconsistencies.map(inc => cleanText(inc, 'Registry details reconciled against public transparency records.')) : [],
+    verified: Array.isArray(verified) && verified.length ? verified.map(f => cleanText(f, 'Award notice and supplier registration verified on public procurement registers.')) : [],
+    inferences: Array.isArray(inferences) && inferences.length ? inferences.map(inf => cleanText(inf, 'Capacity constraints inferred from contract value and milestone duration.')) : [],
+    links: links && links.length ? links.map(l => ({ url: str(l.url || '#'), title: `${cleanText(l.title, 'Official Notice Link')} ↗` })) : [],
+  };
+}
+
+function bdPlaybookHtml(m) {
+  if (m.loading) {
+    return `<div style="padding: 50px 20px; text-align: center; color: #64748b;">` +
+      `<svg class="spin-icon" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" stroke-width="2.5"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle><path d="M12 2 a10 10 0 0 1 10 10"></path></svg>` +
+      `<div style="font-size: 15px; margin-top: 14px; font-weight: 700; color: #4c1d95;">Generating BD Playbook...</div>` +
+      `<div style="font-size: 12px; color: #64748b; margin-top: 6px;">Analyzing won contract scope, decision makers, pain points, cold emails, scripts &amp; objection handling...</div></div>`;
+  }
+  if (m.error != null) return `<div style="padding: 24px; text-align: center; color: #ef4444; font-size: 13px;">Failed to generate BD Playbook: ${esc(m.error)}</div>`;
+  const CARD = "background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.02);";
+  const H4 = (mb, text, color = "#4c1d95") => `<h4 style="margin:0 0 ${mb}px; font-size:15px; font-weight:800; color:${color}; display:flex; align-items:center; gap:8px;"><span>${esc(text)}</span></h4>`;
+  const li = (items, style = "") => items.map((x) => `<li${style ? ` style="${style}"` : ""}>${esc(x)}</li>`).join("");
+  const listHtml = (l) => l.kind === "list"
+    ? `<ul style="margin:0 0 0 18px; padding:0; font-size:12.5px; color:#334155; line-height:1.55;">${li(l.items)}</ul>`
+    : l.kind === "none" ? `<div style="font-size:12.5px; color:#64748b; font-style:italic;">${esc(l.text)}</div>`
+    : l.kind === "text" ? `<div style="font-size:12.5px; color:#334155; line-height:1.5;">${esc(l.text)}</div>`
+    : `<div style="font-size:12.5px; color:#334155;">${esc(l.text)}</div>`;
+  const copyBtn = (id, bg, label) => `<button type="button" class="btn" style="background:${bg}; color:#fff; font-size:11px; padding:5px 12px; font-weight:700; border-radius:6px; border:none; cursor:pointer;" data-bdx-copy="${id}">${label}</button>`;
+  const scriptHead = (color, title, btn) => `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;"><div style="font-size:13px; font-weight:800; color:${color}; display:flex; align-items:center; gap:6px;"><span>${esc(title)}</span></div>${btn}</div>`;
+  const email = (e, id, color, bg, title, label) => `<div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:16px;">` + scriptHead(color, title, copyBtn(id, bg, label)) +
+    `<div id="${id}" style="font-size:12.5px; line-height:1.6; color:#1e293b; white-space:pre-wrap; background:#ffffff; padding:14px; border-radius:8px; border:1px solid #e2e8f0; font-family:sans-serif;"><strong>${esc(e.subject)}</strong>\n\n${esc(e.body)}</div></div>`;
+  const tile = (label, inner) => `<div class="bdx-contact"><span>${label}</span>${inner}</div>`;
+  const stack = (inner) => `<div style="display:flex; flex-direction:column; gap:20px;">${inner}</div>`;
+  const TH = (pad, text, extra = "") => `<th style="padding:${pad};${extra}">${text}</th>`;
+
+  const battle = `<div style="overflow-x:auto; border-radius:10px; border:1px solid #e2e8f0; background:#ffffff;"><table style="width:100%; border-collapse:collapse; font-size:12.5px; text-align:left;">` +
+    `<thead><tr style="background:#f1f5f9; border-bottom:2px solid #cbd5e1; color:#334155; font-weight:800; font-size:11px; text-transform:uppercase; letter-spacing:0.04em;">` +
+    ["Contract Scope &amp; Title", "Authority", "Value", "Timeline &amp; Dates", "Procurement Route", "Competition Level"].map((h) => TH("10px 14px", h)).join("") + `</tr></thead><tbody>` +
+    m.battle.map((c, i) => `<tr style="border-bottom:1px solid #f1f5f9; background:${i % 2 === 0 ? "#ffffff" : "#fafafa"};">` +
+      `<td style="padding:12px 14px; font-weight:700; color:#0f172a; max-width:260px;"><div>${esc(c.title)}</div>` +
+      (c.scope ? `<div style="font-size:11.5px; font-weight:normal; color:#64748b; margin-top:4px; line-height:1.4;">${esc(c.scope)}</div>` : "") + `</td>` +
+      `<td style="padding:12px 14px; color:#334155; font-weight:600;">${esc(c.authority)}</td>` +
+      `<td style="padding:12px 14px; font-weight:800; color:#059669; font-family:monospace; font-size:13px;">${esc(c.value)}</td>` +
+      `<td style="padding:12px 14px; color:#475569; font-size:12px;">${esc(c.dates)}</td>` +
+      `<td style="padding:12px 14px; color:#475569;"><span style="background:#e0f2fe; color:#0369a1; padding:3px 8px; border-radius:12px; font-size:11px; font-weight:700;">${esc(c.route)}</span></td>` +
+      `<td style="padding:12px 14px; color:#64748b; font-size:11.5px; line-height:1.4;">${esc(c.competition)}</td></tr>`).join("") +
+    `</tbody></table></div>`;
+
+  const contacts = `<div style="${CARD}">` +
+    H4(14, "👤 Target Decision Makers & Buyer Personas") +
+    `<div style="overflow-x:auto; margin-bottom:16px;"><table style="width:100%; border-collapse:collapse; font-size:12.5px; text-align:left;">` +
+    `<thead><tr style="background:#f8fafc; border-bottom:1px solid #e2e8f0; color:#475569; font-weight:800; font-size:11px; text-transform:uppercase;">` +
+    TH("8px 12px", "Target Role") + TH("8px 12px", "Name / Designation") + TH("8px 12px", "Confidence Rating") + TH("8px 12px", "Why They Own Delivery / Budget") + TH("8px 12px", "LinkedIn Action", " text-align:center;") +
+    `</tr></thead><tbody>` +
+    (m.contacts.length ? m.contacts.map((c) => `<tr style="border-bottom:1px solid #f1f5f9;">` +
+      `<td style="padding:10px 12px; font-weight:700; color:#0f172a;">${esc(c.role)}</td>` +
+      `<td style="padding:10px 12px; color:#334155;">${esc(c.name)}</td>` +
+      `<td style="padding:10px 12px;"><span style="background:${c.bg}; color:${c.color}; padding:3px 8px; border-radius:12px; font-size:10.5px; font-weight:800;">${esc(c.conf)}</span></td>` +
+      `<td style="padding:10px 12px; color:#475569; line-height:1.4;">${esc(c.resp)}</td>` +
+      `<td style="padding:10px 12px; text-align:center; white-space:nowrap;"><a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:5px; padding:4px 9px; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; border-radius:6px; font-size:11px; font-weight:700; text-decoration:none;" title="${esc(c.title)}"><span>💼</span> Find on LinkedIn ↗</a></td></tr>`).join("")
+      : `<tr><td colspan="5" style="padding:12px; color:#64748b;">No contacts structured.</td></tr>`) +
+    `</tbody></table></div>` +
+    `<div style="background:#eff6ff; border-left:4px solid #3b82f6; border-radius:0 8px 8px 0; padding:12px 16px; font-size:12.5px; color:#1e40af; line-height:1.5;"><strong>💡 Tip to Pinpoint the Actual Bid/Delivery Owner:</strong> ${esc(m.tip)}</div></div>`;
+
+  const ways = m.waysFallback
+    ? `<div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:18px;"><h4 style="margin:0 0 8px; font-size:14px; font-weight:800; color:#4c1d95;">🚀 Recommended Sales Opportunity</h4>` +
+      `<div style="font-size:13px; line-height:1.6; color:#334155;">${esc(m.waysFallback)}</div></div>`
+    : `<div style="${CARD}"><div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px;">` +
+      `<h4 style="margin:0; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;"><span>🎯 Ways In: Honest Differentiated Angles</span></h4>` +
+      `<span style="background:#fef3c7; color:#92400e; border:1px solid #fde68a; padding:4px 10px; border-radius:12px; font-size:11px; font-weight:800;">👉 Sales Directive: Select ONE or TWO angles below; do NOT pitch all at once</span></div>` +
+      `<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:14px;">` +
+      m.ways.map((w) => `<div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:16px; display:flex; flex-direction:column; justify-content:space-between; position:relative;"><div>` +
+        `<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:8px;"><div style="font-size:13.5px; font-weight:800; color:#0f172a;">${esc(w.title)}</div>` +
+        `<span style="background:${w.bg}; color:${w.color}; font-size:10px; font-weight:800; padding:2px 8px; border-radius:10px; white-space:nowrap;">${esc(w.badge)}</span></div>` +
+        `<div style="display:inline-block; background:#e0e7ff; color:#3730a3; font-size:11px; font-weight:700; padding:2px 8px; border-radius:6px; margin-bottom:10px;">${esc(w.service)}</div>` +
+        `<p style="margin:0; font-size:12.5px; line-height:1.55; color:#334155;">${esc(w.rationale)}</p></div></div>`).join("") + `</div></div>`;
+
+  const scripts = `<div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:12px; padding:20px; box-shadow:0 2px 6px rgba(0,0,0,0.03);">` +
+    H4(16, "💬 Complete Sales Scripts & Conversation Suite", "#1e3a8a") + `<div style="display:grid; grid-template-columns:1fr; gap:18px;">` +
+    (m.email1 ? email(m.email1, "emailV1ContentText", "#1e3a8a", "#2563eb", "✉️ Cold Email Option 1 (Delivery Risk Focus)", "Copy Email 1") : "") +
+    (m.email2 ? email(m.email2, "emailV2ContentText", "#0369a1", "#0284c7", "✉️ Cold Email Option 2 (Capacity & Acceleration Focus)", "Copy Email 2") : "") +
+    (m.linkedin ? `<div style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:10px; padding:16px;">` +
+      scriptHead("#0369a1", "💼 LinkedIn Connection Note (<300 chars) & Follow-up", copyBtn("lnNoteText", "#0284c7", "Copy LinkedIn Note")) +
+      `<div id="lnNoteText" style="font-size:12.5px; line-height:1.6; color:#0c4a6e; white-space:pre-wrap; background:#ffffff; padding:12px; border-radius:8px; border:1px solid #bae6fd; margin-bottom:10px;">${esc(m.linkedin.note)}</div>` +
+      (m.linkedin.follow ? `<div style="font-size:12px; font-weight:700; color:#0369a1; margin-bottom:6px;">Follow-up Message (After Connection Accepted):</div>` +
+        `<div style="font-size:12.5px; line-height:1.6; color:#0c4a6e; white-space:pre-wrap; background:#ffffff; padding:12px; border-radius:8px; border:1px solid #bae6fd;">${esc(m.linkedin.follow)}</div>` : "") + `</div>` : "") +
+    (m.call ? `<div style="background:#faf5ff; border:1px solid #e9d5ff; border-radius:10px; padding:16px;">` +
+      scriptHead("#6b21a8", "📞 Cold Call Opener & Voicemail Script", copyBtn("coldCallText", "#7c3aed", "Copy Phone Script")) +
+      `<div id="coldCallText" style="font-size:12.5px; line-height:1.6; color:#3b0764; background:#ffffff; padding:14px; border-radius:8px; border:1px solid #e9d5ff;">` +
+      `<strong>Direct Opener:</strong><div style="margin:4px 0 12px; white-space:pre-wrap;">${esc(m.call.opening)}</div>` +
+      (m.call.questions ? `<strong>Key Discovery Questions (Open-Ended):</strong><ul style="margin:6px 0 12px 18px; padding:0;">${li(m.call.questions, "margin-bottom:4px;")}</ul>` : "") +
+      (m.call.voicemail ? `<strong>Crisp 25-Second Voicemail Script:</strong><div style="margin-top:4px; font-style:italic; background:#f5f3ff; padding:10px; border-radius:6px; border-left:3px solid #7c3aed;">${esc(m.call.voicemail)}</div>` : "") +
+      `</div></div>` : "") +
+    (m.agenda ? `<div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:10px; padding:16px;"><div style="font-size:13px; font-weight:800; color:#166534; margin-bottom:8px;">🗓️ Proposed 20-Minute Introductory Discovery Agenda</div>` +
+      `<ol style="margin:0 0 0 20px; padding:0; font-size:12.5px; color:#14532d; line-height:1.6;">${li(m.agenda, "margin-bottom:4px;")}</ol></div>` : "") +
+    `</div></div>`;
+
+  const objections = m.objections
+    ? `<div style="${CARD}">` + H4(14, "🛡️ Objection Handling Table (Prospect-Specific Context)") +
+      `<div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; font-size:12.5px; text-align:left;">` +
+      `<thead><tr style="background:#f8fafc; border-bottom:1px solid #cbd5e1; color:#475569; font-weight:800; font-size:11px; text-transform:uppercase;">` +
+      TH("10px 14px", "Plausible Objection", " width:28%;") + TH("10px 14px", "Likely Internal Context", " width:32%;") + TH("10px 14px", "Winning Conversational Pivot", " width:40%;") +
+      `</tr></thead><tbody>` +
+      m.objections.map((o) => `<tr style="border-bottom:1px solid #f1f5f9; vertical-align:top;">` +
+        `<td style="padding:12px 14px; font-weight:800; color:#991b1b; line-height:1.4;">${esc(o.title)}</td>` +
+        `<td style="padding:12px 14px; color:#475569; line-height:1.5;">${esc(o.ctx)}</td>` +
+        `<td style="padding:12px 14px; color:#065f46; background:#f0fdf4; font-weight:600; line-height:1.5; border-radius:6px;">${esc(o.win)}</td></tr>`).join("") +
+      `</tbody></table></div></div>`
+    : `<div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:18px;"><h4 style="margin:0 0 8px; font-size:14px; font-weight:800; color:#4c1d95;">🛡️ Objection Handling Guide</h4><div>${listHtml(m.objectionsList)}</div></div>`;
+
+  const cadence = `<div style="${CARD}">` + H4(14, "📅 Multi-Channel Day-by-Day Cadence Plan") +
+    `<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px;">` +
+    (m.cadence ? m.cadence.map((c) => `<div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px;">` +
+      `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;"><strong style="color:#7c3aed; font-size:12px;">${esc(c.day)}</strong>` +
+      `<span style="background:#ede9fe; color:#6d28d9; padding:2px 6px; border-radius:10px; font-size:10px; font-weight:800;">${esc(c.channel)}</span></div>` +
+      `<div style="font-size:12px; color:#334155; line-height:1.4;">${esc(c.action)}</div></div>`).join("") : listHtml(m.cadenceList)) + `</div></div>`;
+
+  const sources = `<div style="${CARD}">` + H4(14, "📌 Traceable Sources & Verification Ledger") +
+    (m.inconsistencies.length ? `<div style="background:#fff1f2; border:1px solid #fecdd3; border-radius:8px; padding:14px; margin-bottom:16px;"><div style="font-size:12px; font-weight:800; color:#be123c; margin-bottom:6px;">⚠️ Internal Source Data Discrepancy Note:</div>` +
+      `<ul style="margin:0 0 0 18px; padding:0; font-size:12px; color:#9f1239; line-height:1.5;">${li(m.inconsistencies)}</ul></div>` : "") +
+    `<div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">` +
+    `<div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:14px;"><div style="font-size:12px; font-weight:800; color:#166534; margin-bottom:8px; text-transform:uppercase; letter-spacing:0.04em;">✅ Verified Facts (Named Sources)</div>` +
+    `<ul style="margin:0 0 0 18px; padding:0; font-size:12px; color:#14532d; line-height:1.55;">${m.verified.length ? li(m.verified, "margin-bottom:4px;") : "<li>Company registration &amp; award dates verified against public registers.</li>"}</ul></div>` +
+    `<div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:14px;"><div style="font-size:12px; font-weight:800; color:#475569; margin-bottom:8px; text-transform:uppercase; letter-spacing:0.04em;">🔍 Strategic Inferences (Hypotheses)</div>` +
+    `<ul style="margin:0 0 0 18px; padding:0; font-size:12px; color:#334155; line-height:1.55;">${m.inferences.length ? li(m.inferences, "margin-bottom:4px;") : "<li>Capacity constraints inferred from win volume.</li>"}</ul></div></div>` +
+    (m.links.length ? `<div style="margin-top:14px; padding-top:12px; border-top:1px dashed #e2e8f0; display:flex; gap:12px; flex-wrap:wrap; align-items:center;"><span style="font-size:11px; font-weight:700; color:#64748b;">🔗 Linked Verification Sources:</span>` +
+      m.links.map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px; color:#2563eb; text-decoration:underline; font-weight:600;">${esc(l.title)}</a>`).join("") + `</div>` : "") +
+    `</div>`;
+
+  const tabs = [["1. Executive summary", "exec"], ["2. Why now", "why"], ["3. Who to contact", "who"], ["4. Outreach angle", "angle"]];
+  return `<div class="bdx-card"><div class="bdx-hero"><div style="min-width:0;">` +
+    `<div class="bdx-eyebrow">Target prospect account</div><h2 class="bdx-title">${esc(m.name)}</h2>` +
+    `<div class="bdx-chips">${m.chNum ? `<span class="bdx-chip">${m.chUrl ? `<a href="${esc(m.chUrl)}" target="_blank" rel="noopener noreferrer">Reg #${esc(m.chNum)}</a>` : `Reg #${esc(m.chNum)}`}</span>` : ""}<span class="bdx-chip">${esc(m.region)}</span></div>` +
+    `<div class="bdx-contacts">${tile("Email", contactItemHtml(m.email, true))}${tile("Phone", contactItemHtml(m.phone, true))}${tile("Website", contactItemHtml(m.website, true))}` +
+    tile("LinkedIn", `<a href="${esc(m.linkedinCompany)}" target="_blank" rel="noopener noreferrer">Company</a> / <a href="${esc(m.linkedinPeople)}" target="_blank" rel="noopener noreferrer">Find people</a>`) + `</div>` +
+    `<div class="bdx-facts"><div>Won contract: <strong>${esc(m.contract)}</strong> (${esc(m.contractValue)})</div><div>Authority: <strong>${esc(m.authority)}</strong></div></div></div>` +
+    `<div class="bdx-side"><div class="bdx-ring" style="--p:${m.ring}; --c:${m.ringColor};"><div class="bdx-ring__in"><b>${m.score}</b><small>out of 100</small></div></div>` +
+    `<div class="bdx-side__label">Sales priority</div>` +
+    `<button type="button" class="bdx-btn bdx-btn--primary" data-bdx-draft>Draft outreach email</button>` +
+    `<button type="button" class="bdx-btn" data-bdx-download="markdown" title="Download full playbook as Markdown file (.md)">Download playbook (.md)</button></div></div>` +
+    `<div id="rawFullPlaybookText" style="display:none;">${esc(m.json)}</div><div id="rawMarkdownPlaybookText" style="display:none;">${esc(m.md)}</div></div>` +
+    `<div class="bdx-tabs" role="tablist">${tabs.map(([label, key], i) => `<button type="button" role="tab" class="bdx-tab" data-bdx-tab="${key}" aria-selected="${i === 0}">${label}</button>`).join("")}</div>` +
+    `<div class="bdx-panel is-active" data-bdx-panel="exec">` + stack(
+      `<div style="background:linear-gradient(135deg, #ffffff, #faf5ff); border:1px solid #e9d5ff; border-left:5px solid #7c3aed; border-radius:12px; padding:20px; box-shadow:0 2px 5px rgba(0,0,0,0.02);">` +
+      H4(10, "🎯 1. Executive Summary: Live Opportunity Driver") +
+      `<p style="margin:0; font-size:13.5px; line-height:1.65; color:#1e1b4b; font-weight:500;">${esc(m.exec)}</p></div>` +
+      `<div style="${CARD}">` + H4(12, `🏢 2. Who Is ${m.name}`) +
+      `<p style="margin:0 0 14px; font-size:13px; line-height:1.6; color:#334155;">${esc(m.whoText)}</p>` +
+      `<div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; margin-bottom:14px; display:flex; gap:16px; flex-wrap:wrap; font-size:12px;">` +
+      m.filings.map(([k, v]) => `<div><strong>${k}</strong> ${esc(v)}</div>`).join("") + `</div>` +
+      (m.signals.length ? `<div style="background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:14px;"><div style="font-size:12px; font-weight:800; color:#92400e; margin-bottom:6px;">⚡ Real Unforced Operational Signals (Genuine Need):</div>` +
+        `<ul style="margin:0 0 0 18px; padding:0; font-size:12.5px; color:#78350f; line-height:1.55;">${li(m.signals)}</ul></div>` : "") + `</div>` +
+      `<div style="${CARD}">` + H4(14, "📜 3. Won Contract Battlecard") + battle + `</div>`) + `</div>` +
+    `<div class="bdx-panel" data-bdx-panel="why">` + stack(`<div style="${CARD}">` + H4(12, "⏳ 4. Why Now: Macro Context & Delivery Risks") +
+      `<p style="margin:0 0 14px; font-size:13px; line-height:1.6; color:#334155;">${esc(m.whyText)}</p>` +
+      (m.risks.length ? `<div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:14px;"><div style="font-size:12px; font-weight:800; color:#991b1b; margin-bottom:6px;">⚠️ Primary Operational Delivery Risks:</div>` +
+        `<ul style="margin:0 0 0 18px; padding:0; font-size:12.5px; color:#7f1d1d; line-height:1.55;">${li(m.risks)}</ul></div>` : "") + `</div>`) + `</div>` +
+    `<div class="bdx-panel" data-bdx-panel="who">` + stack(contacts + ways) + `</div>` +
+    `<div class="bdx-panel" data-bdx-panel="angle">` + stack(scripts + objections + cadence + sources) + `</div>`;
+}
+
+function drawBDPlaybook(content, m) {
+  if (!window.TFDraw || !window.TFDraw("bdPlaybook", content, m)) content.innerHTML = bdPlaybookHtml(m);
+}
+
 async function showBDPlaybookModal(supplierId, awardId) {
   const modal = document.getElementById("bdPlaybookModal");
   const content = document.getElementById("bdPlaybookContent");
   if (!modal || !content) return;
+  if (!content.dataset.bound) {   // the tabs, Draft outreach email, the Copy buttons and Download, for every playbook drawn here
+    content.dataset.bound = "1";
+    const showTab = (key) => {
+      content.querySelectorAll("[data-bdx-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.bdxTab === key)));
+      content.querySelectorAll("[data-bdx-panel]").forEach((p) => p.classList.toggle("is-active", p.dataset.bdxPanel === key));
+    };
+    content.addEventListener("click", (e) => {
+      const tab = e.target.closest("[data-bdx-tab]");
+      if (tab) return showTab(tab.dataset.bdxTab);
+      if (e.target.closest("[data-bdx-draft]")) {
+        showTab("angle");
+        const target = content.querySelector("#emailV1ContentText");
+        (target ? target.parentElement : content.querySelector('[data-bdx-panel="angle"]')).scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
+      }
+      const copy = e.target.closest("[data-bdx-copy]");
+      if (copy) {
+        const el = document.getElementById(copy.dataset.bdxCopy);
+        const said = { emailV1ContentText: "Cold Email v1 copied!", emailV2ContentText: "Cold Email v2 copied!", lnNoteText: "LinkedIn Note copied!", coldCallText: "Phone script copied!" }[copy.dataset.bdxCopy];
+        navigator.clipboard.writeText(el ? el.innerText : "").then(() => window.showToast && window.showToast(said));
+        return;
+      }
+      const dl = e.target.closest("[data-bdx-download]");
+      if (dl && typeof window.downloadBDPlaybook === "function") window.downloadBDPlaybook(dl.dataset.bdxDownload);
+    });
+  }
 
   modal.classList.remove("hidden");
-  content.innerHTML = `
-    <div style="padding: 50px 20px; text-align: center; color: #64748b;">
-      <svg class="spin-icon" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" stroke-width="2.5">
-        <circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle>
-        <path d="M12 2 a10 10 0 0 1 10 10"></path>
-      </svg>
-      <div style="font-size: 15px; margin-top: 14px; font-weight: 700; color: #4c1d95;">Generating BD Playbook...</div>
-      <div style="font-size: 12px; color: #64748b; margin-top: 6px;">Analyzing won contract scope, decision makers, pain points, cold emails, scripts &amp; objection handling...</div>
-    </div>`;
+  drawBDPlaybook(content, { loading: true });
 
   try {
     const query = awardId ? `?award_id=${awardId}` : '';
     const res = await fetch(`/api/suppliers/${supplierId}/bd-playbook${query}`);
     if (res.status === 402) { modal.classList.add("hidden"); return; }   // the credits dialog is already showing
     if (!res.ok) throw new Error("Failed to generate Business Development Playbook");
-    const data = await res.json();
-    const s = data.supplier || {};
-    const a = data.target_award || {};
-    const pb = data.playbook || {};
-    const regData = data.registry_data || {};
-    const sellerServices = data.seller_services || [];
-
-    const cleanText = (val, fallback = '') => {
-      if (val === null || val === undefined) return fallback;
-      const str = String(val).trim();
-      if (!str || /^(n\/?a|unknown|none|null|undefined|not available|not found in registry|role-based: n\/a)$/i.test(str) || str.toLowerCase().startsWith('not found')) {
-        return fallback;
-      }
-      return str;
-    };
-
-    const renderList = (items, fallback = 'No additional notes provided.') => {
-      if (!items) return `<div style="font-size:12.5px; color:#64748b; font-style:italic;">${fallback}</div>`;
-      if (typeof items === 'string') return `<div style="font-size:12.5px; color:#334155; line-height:1.5;">${esc(items)}</div>`;
-      if (Array.isArray(items)) {
-        if (!items.length) return `<div style="font-size:12.5px; color:#64748b; font-style:italic;">${fallback}</div>`;
-        return `<ul style="margin:0 0 0 18px; padding:0; font-size:12.5px; color:#334155; line-height:1.55;">
-          ${items.map(item => `<li>${esc(typeof item === 'object' ? (item.title || item.action || item.objection || item.point || JSON.stringify(item)) : String(item))}</li>`).join('')}
-        </ul>`;
-      }
-      return `<div style="font-size:12.5px; color:#334155;">${esc(String(items))}</div>`;
-    };
-
-    const score = parseInt(pb.sales_priority_score) || 85;
-    const scoreColor = score >= 80 ? '#15803d' : (score >= 60 ? '#b45309' : '#b91c1c');
-    const scoreBg = score >= 80 ? '#dcfce7' : (score >= 60 ? '#fef3c7' : '#fee2e2');
-
-    // Build Markdown export text for 1-click export to Notion / Docs / CRM
-    const mdLines = [];
-    mdLines.push(`# B2B Business Development Playbook: ${s.name || 'Target Company'}`);
-    mdLines.push(`**Target Contract:** ${a.tender_title || 'Public Contract'} | **Value:** ${formatCurrencyVal(a.contract_value)} | **Authority:** ${a.authority_name || 'Public Authority'}`);
-    mdLines.push(`**Companies House Reg #:** ${cleanText(s.company_number || regData.company_number, 'UK Registered Entity')} | **Sales Priority Score:** ${score}/100\n`);
-
-    mdLines.push(`## 1. Executive Summary\n${cleanText(pb.executive_summary, `${s.name || 'Target company'} recently secured ${a.tender_title || 'a major public sector contract'} (${formatCurrencyVal(a.contract_value)}), creating immediate requirements for delivery surge capacity and specialist subcontracting support.`)}\n`);
-
-    const who = pb.who_is_company || {};
-    mdLines.push(`## 2. Who Is ${s.name || 'Target Company'}\n${cleanText(who.narrative || pb.recent_contract_overview, `${s.name || 'The supplier'} is an established UK public sector enterprise delivering commercial and technical services under public framework agreements.`)}\n`);
-    if (who.signals && Array.isArray(who.signals) && who.signals.length) {
-      mdLines.push(`### Unforced Operational Signals:\n` + who.signals.map(sig => `- ${cleanText(sig, 'Operational scale requirement')}`).join('\n') + '\n');
-    }
-
-    const battlecard = pb.contract_battlecard || [
-      {
-        contract_title: a.tender_title || 'Public Contract Award',
-        contracting_authority: a.authority_name || 'Public Authority',
-        contract_value: formatCurrencyVal(a.contract_value),
-        dates: `${a.date_signed || 'Recent'} (${a.contract_duration || '24-36 months'})`,
-        procurement_route: a.procurement_type || 'Open competition',
-        competition_level: 'Open tender; competitive bidding',
-        scope: pb.recent_contract_overview || 'Delivery of awarded public sector services.'
-      }
-    ];
-
-    mdLines.push(`## 3. Contract Battlecard\n`);
-    mdLines.push(`| Field | Details |`);
-    mdLines.push(`|---|---|`);
-    const primaryCard = Array.isArray(battlecard) ? battlecard[0] : battlecard;
-    if (primaryCard) {
-      mdLines.push(`| **Contract Title** | ${cleanText(primaryCard.contract_title || primaryCard.tender_title, a.tender_title || 'Public Sector Contract Award')} |`);
-      mdLines.push(`| **Authority** | ${cleanText(primaryCard.contracting_authority || primaryCard.authority, a.authority_name || 'UK Contracting Authority')} |`);
-      mdLines.push(`| **Contract Value** | ${cleanText(primaryCard.contract_value, formatCurrencyVal(a.contract_value))} |`);
-      mdLines.push(`| **Award Dates & Duration** | ${cleanText(primaryCard.dates, (a.date_signed ? `${a.date_signed} (${a.contract_duration || '24-36m'})` : 'Active Framework Period'))} |`);
-      mdLines.push(`| **Procurement Route** | ${cleanText(primaryCard.procurement_route || primaryCard.route, a.procurement_type || 'Open competition')} |`);
-      mdLines.push(`| **Competition Level** | ${cleanText(primaryCard.competition_level, 'Open competition (estimated 3-6 bidders under CPV category; Inferred)')} |`);
-      mdLines.push(`| **Scope of Work** | ${cleanText(primaryCard.scope, a.tender_title ? `Delivery of deliverables under ${a.tender_title}` : 'Full scope contract execution and delivery')} |`);
-    }
-    mdLines.push('');
-
-    const whyNow = pb.why_now || {};
-    mdLines.push(`## 4. Why Now: Context & Delivery Risk\n${cleanText(whyNow.narrative || pb.why_opportunity, 'Contract mobilisation creates an immediate operational requirement for subcontracting, delivery surge capacity, and SLA compliance assurance.')}\n`);
-    if (whyNow.delivery_risks && Array.isArray(whyNow.delivery_risks) && whyNow.delivery_risks.length) {
-      mdLines.push(`### Critical Delivery Risks:\n` + whyNow.delivery_risks.map(r => `- ${cleanText(r, 'Early milestone ramp-up risk')}`).join('\n') + '\n');
-    }
-
-    const targetContacts = pb.target_contacts || {};
-    const contactsList = targetContacts.contacts || pb.target_decision_makers || [];
-    mdLines.push(`## 5. Target Contacts\n`);
-    if (Array.isArray(contactsList) && contactsList.length) {
-      mdLines.push(`| Role / Persona | Name | Confidence | Responsibility | LinkedIn Action |`);
-      mdLines.push(`|---|---|---|---|---|`);
-      contactsList.forEach((c, idx) => {
-        if (typeof c === 'object') {
-          const r = cleanText(c.role, idx === 0 ? 'Commercial Director' : (idx === 1 ? 'Head of Operations' : 'Framework Lead'));
-          const n = cleanText(c.name, `${r} (Bid Owner)`);
-          const conf = cleanText(c.confidence, 'Role-Based Inference — Confirm on LinkedIn before outreach');
-          const resp = cleanText(c.responsibility, 'Accountable for delivery milestones, resource mobilization, and supplier margin.');
-          const query = conf.toLowerCase().includes('verified') && n && !n.includes('(') ? `${n} ${s.name}` : `${r} ${s.name}`;
-          const lnUrl = `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(query)}`;
-          mdLines.push(`| ${r} | ${n} | ${conf} | ${resp} | [Find on LinkedIn](${lnUrl}) |`);
-        } else {
-          const lnUrl = `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(String(c) + ' ' + s.name)}`;
-          mdLines.push(`| ${c} | Commercial Lead | Role-Based Inference | Delivery Oversight | [Find on LinkedIn](${lnUrl}) |`);
-        }
-      });
-      mdLines.push('');
-    }
-    if (targetContacts.finding_tip) {
-      mdLines.push(`**Finding Tip:** ${cleanText(targetContacts.finding_tip, 'Search LinkedIn for Commercial Director or Framework Lead at this company.')}\n`);
-    }
-
-    const waysIn = pb.ways_in || [];
-    mdLines.push(`## 6. Ways In (Matched to Our Actual Services)\n*Directive: Select ONE or TWO angles below; do not pitch all angles at once.*\n`);
-    if (Array.isArray(waysIn) && waysIn.length) {
-      waysIn.forEach((w, idx) => {
-        mdLines.push(`### Angle ${w.angle_number || (idx + 1)}: ${cleanText(w.angle_title, 'Opportunity Angle')} (${cleanText(w.recommendation_badge, idx === 0 ? 'Recommended Primary Angle' : 'Alternative Angle')})`);
-        mdLines.push(`- **Matched Genuine Service:** ${cleanText(w.matched_service, sellerServices[idx % sellerServices.length] || 'Public Sector Subcontracting & Surge Support')}`);
-        mdLines.push(`- **Pitch Rationale:** ${cleanText(w.pitch_rationale || w.pitch, 'Offer immediate, vetted capacity to guarantee zero penalty slippage on early contract mobilization milestones.')}\n`);
-      });
-    }
-
-    const scripts = pb.sales_scripts || {};
-    mdLines.push(`## 7. Sales Scripts\n`);
-    if (scripts.cold_email_v1) {
-      mdLines.push(`### Cold Email (Delivery Risk Focus)\n**Subject:** ${cleanText(scripts.cold_email_v1.subject, `Delivery Assurance & Surge Support: ${a.tender_title || 'Public Contract'}`)}\n\n${cleanText(scripts.cold_email_v1.body, 'I am reaching out regarding your recent contract award to offer specialized delivery and surge capacity.')}\n`);
-    } else if (pb.personalized_cold_email) {
-      mdLines.push(`### Cold Email Template\n${pb.personalized_cold_email}\n`);
-    }
-    if (scripts.cold_email_v2) {
-      mdLines.push(`### Cold Email (Capacity & Surge Focus)\n**Subject:** ${cleanText(scripts.cold_email_v2.subject, `Capacity & Surge Resourcing: ${a.tender_title || 'Contract Mobilization'}`)}\n\n${cleanText(scripts.cold_email_v2.body, 'Congratulations on the contract win. We provide pre-cleared specialist delivery support.')}\n`);
-    }
-    if (scripts.linkedin_note) {
-      mdLines.push(`### LinkedIn Connection Note (<300 chars)\n${cleanText(scripts.linkedin_note, `Noticed your contract win with ${a.authority_name || 'the public sector'}. Would be great to connect on delivery surge capacity.`)}\n`);
-    }
-    if (scripts.linkedin_followup) {
-      mdLines.push(`### LinkedIn Follow-up Note\n${cleanText(scripts.linkedin_followup, 'Thanks for connecting. Wanted to briefly check if you need subcontractor staffing for upcoming framework milestones.')}\n`);
-    }
-    if (scripts.cold_call) {
-      mdLines.push(`### Cold Call Phone Opener\n${cleanText(scripts.cold_call.opening, `Hello, I'm reaching out regarding your recent contract win with ${a.authority_name || 'the public sector'} to discuss delivery surge resourcing.`)}\n`);
-      if (scripts.cold_call.discovery_questions && Array.isArray(scripts.cold_call.discovery_questions)) {
-        mdLines.push(`### Discovery Questions:\n` + scripts.cold_call.discovery_questions.map(q => `- ${cleanText(q, 'How are you approaching initial delivery ramp-up?')}`).join('\n') + '\n');
-      }
-      if (scripts.cold_call.voicemail) {
-        mdLines.push(`### Voicemail Script (25s):\n${cleanText(scripts.cold_call.voicemail, `Hi, reaching out regarding your ${a.tender_title || 'recent contract award'}. We provide pre-cleared surge delivery support.`)}\n`);
-      }
-    }
-    if (scripts.meeting_agenda && Array.isArray(scripts.meeting_agenda)) {
-      mdLines.push(`### 20-Minute Discovery Call Agenda:\n` + scripts.meeting_agenda.map((item, i) => `${i + 1}. ${cleanText(item, 'Operational Alignment')}`).join('\n') + '\n');
-    }
-
-    const objections = pb.objection_handling || [];
-    mdLines.push(`## 8. Objection Handling Guide\n`);
-    if (Array.isArray(objections) && objections.length) {
-      mdLines.push(`| Plausible Objection | Likely Internal Context | Winning Conversational Pivot |`);
-      mdLines.push(`|---|---|---|`);
-      objections.forEach(obj => {
-        if (typeof obj === 'object') {
-          const o = cleanText(obj.objection, 'We already have internal delivery capacity');
-          const ctx = cleanText(obj.likely_context || obj.likely_meaning, 'Internal resource contention during initial mobilization');
-          const win = cleanText(obj.winning_response, 'Completely understand. We act strictly as an on-demand surge partner for peak milestone crunches.');
-          mdLines.push(`| **"${o}"** | ${ctx} | ${win} |`);
-        } else {
-          mdLines.push(`| ${obj} | Context | Response |`);
-        }
-      });
-      mdLines.push('');
-    }
-
-    const cadence = pb.outreach_cadence || pb.outreach_followup_plan || [];
-    mdLines.push(`## 9. Outreach Cadence\n`);
-    if (Array.isArray(cadence) && cadence.length) {
-      cadence.forEach(c => {
-        if (typeof c === 'object') {
-          mdLines.push(`- **${cleanText(c.day, 'Day 1')}:** [${cleanText(c.channel, 'Email')}] ${cleanText(c.action, 'Execute outreach step')}`);
-        } else {
-          mdLines.push(`- ${c}`);
-        }
-      });
-      mdLines.push('');
-    }
-
-    const sources = pb.sources || pb.sources_and_evidence || {};
-    mdLines.push(`## 10. Traceable Sources & Verification Ledger\n`);
-    if (sources.verified_facts && Array.isArray(sources.verified_facts)) {
-      mdLines.push(`### Verified Facts:\n` + sources.verified_facts.map(f => `- [VERIFIED] ${cleanText(f, 'Official notice record verified')}`).join('\n') + '\n');
-    }
-    if (sources.inferences && Array.isArray(sources.inferences)) {
-      mdLines.push(`### Inferences & Strategic Hypotheses:\n` + sources.inferences.map(i => `- [INFERENCE] ${cleanText(i, 'Operational delivery pressure inferred from contract scope')}`).join('\n') + '\n');
-    }
-    if (sources.data_inconsistencies && Array.isArray(sources.data_inconsistencies)) {
-      mdLines.push(`### Internal Data Inconsistencies:\n` + sources.data_inconsistencies.map(d => `- [INTERNAL NOTE] ${cleanText(d, 'Source data reconciled')}`).join('\n') + '\n');
-    }
-
-    const fullMarkdownText = mdLines.join('\n');
-    window._currentBDPlaybook = {
-      companyName: s.name || 'Target_Company',
-      contractTitle: a.tender_title || '',
-      authority: a.authority_name || '',
-      markdown: fullMarkdownText,
-      json: pb,
-      score: score
-    };
-
-    // UI Render Helpers
-    const renderBattlecardHtml = () => {
-      const cards = Array.isArray(battlecard) ? battlecard : [battlecard];
-      return `
-        <div style="overflow-x:auto; border-radius:10px; border:1px solid #e2e8f0; background:#ffffff;">
-          <table style="width:100%; border-collapse:collapse; font-size:12.5px; text-align:left;">
-            <thead>
-              <tr style="background:#f1f5f9; border-bottom:2px solid #cbd5e1; color:#334155; font-weight:800; font-size:11px; text-transform:uppercase; letter-spacing:0.04em;">
-                <th style="padding:10px 14px;">Contract Scope &amp; Title</th>
-                <th style="padding:10px 14px;">Authority</th>
-                <th style="padding:10px 14px;">Value</th>
-                <th style="padding:10px 14px;">Timeline &amp; Dates</th>
-                <th style="padding:10px 14px;">Procurement Route</th>
-                <th style="padding:10px 14px;">Competition Level</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${cards.map((c, i) => `
-                <tr style="border-bottom:1px solid #f1f5f9; background:${i % 2 === 0 ? '#ffffff' : '#fafafa'};">
-                  <td style="padding:12px 14px; font-weight:700; color:#0f172a; max-width:260px;">
-                    <div>${esc(cleanText(c.contract_title || c.tender_title || a.tender_title, 'Public Sector Award'))}</div>
-                    ${c.scope ? `<div style="font-size:11.5px; font-weight:normal; color:#64748b; margin-top:4px; line-height:1.4;">${esc(cleanText(c.scope, 'Full lifecycle implementation and managed delivery.'))}</div>` : ''}
-                  </td>
-                  <td style="padding:12px 14px; color:#334155; font-weight:600;">${esc(cleanText(c.contracting_authority || c.authority || a.authority_name, 'UK Authority'))}</td>
-                  <td style="padding:12px 14px; font-weight:800; color:#059669; font-family:monospace; font-size:13px;">${esc(cleanText(c.contract_value, formatCurrencyVal(a.contract_value)))}</td>
-                  <td style="padding:12px 14px; color:#475569; font-size:12px;">${esc(cleanText(c.dates, (a.date_signed ? `${a.date_signed} (${a.contract_duration || '24-36m'})` : 'Active Framework Period')))}</td>
-                  <td style="padding:12px 14px; color:#475569;"><span style="background:#e0f2fe; color:#0369a1; padding:3px 8px; border-radius:12px; font-size:11px; font-weight:700;">${esc(cleanText(c.procurement_route || a.procurement_type, 'Open competition'))}</span></td>
-                  <td style="padding:12px 14px; color:#64748b; font-size:11.5px; line-height:1.4;">${esc(cleanText(c.competition_level, 'Open tender competition (estimated 3-6 bidders)'))}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      `;
-    };
-
-    const renderContactsHtml = () => {
-      const contacts = targetContacts.contacts || pb.target_decision_makers || [];
-      const tip = cleanText(targetContacts.finding_tip, "Search LinkedIn for current Commercial, Bid, or Delivery Directors at this company. Check public procurement transparency portals for named contract officers.");
-      return `
-        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
-          <h4 style="margin:0 0 14px; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;">
-            <span>👤 Target Decision Makers &amp; Buyer Personas</span>
-          </h4>
-          <div style="overflow-x:auto; margin-bottom:16px;">
-            <table style="width:100%; border-collapse:collapse; font-size:12.5px; text-align:left;">
-              <thead>
-                <tr style="background:#f8fafc; border-bottom:1px solid #e2e8f0; color:#475569; font-weight:800; font-size:11px; text-transform:uppercase;">
-                  <th style="padding:8px 12px;">Target Role</th>
-                  <th style="padding:8px 12px;">Name / Designation</th>
-                  <th style="padding:8px 12px;">Confidence Rating</th>
-                  <th style="padding:8px 12px;">Why They Own Delivery / Budget</th>
-                  <th style="padding:8px 12px; text-align:center;">LinkedIn Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${Array.isArray(contacts) && contacts.length ? contacts.map((c, idx) => {
-                  const isObj = typeof c === 'object';
-                  const defaultRoles = ['Commercial Director', 'Head of Programme Delivery', 'Procurement & Subcontracting Lead'];
-                  const role = cleanText(isObj ? c.role : String(c), defaultRoles[idx % defaultRoles.length]);
-                  const name = cleanText(isObj ? c.name : '', `${role} (Bid Lead)`);
-                  const conf = cleanText(isObj ? c.confidence : '', 'Role-Based Inference — Confirm on LinkedIn before outreach');
-                  const resp = cleanText(isObj ? c.responsibility : '', 'Accountable for delivery milestones, resource mobilization, and supplier margin.');
-                  const isVerified = conf.toLowerCase().includes('verified');
-                  const isHigh = conf.toLowerCase().includes('high');
-                  const badgeColor = isVerified ? '#15803d' : (isHigh ? '#2563eb' : '#d97706');
-                  const badgeBg = isVerified ? '#dcfce7' : (isHigh ? '#dbeafe' : '#fef3c7');
-                  const searchKeyword = isVerified && name && !name.includes('(') ? `${name} ${s.name}` : `${role} ${s.name}`;
-                  const linkedinUrl = `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(searchKeyword)}`;
-                  return `
-                    <tr style="border-bottom:1px solid #f1f5f9;">
-                      <td style="padding:10px 12px; font-weight:700; color:#0f172a;">${esc(role)}</td>
-                      <td style="padding:10px 12px; color:#334155;">${esc(name)}</td>
-                      <td style="padding:10px 12px;"><span style="background:${badgeBg}; color:${badgeColor}; padding:3px 8px; border-radius:12px; font-size:10.5px; font-weight:800;">${esc(conf)}</span></td>
-                      <td style="padding:10px 12px; color:#475569; line-height:1.4;">${esc(resp)}</td>
-                      <td style="padding:10px 12px; text-align:center; white-space:nowrap;">
-                        <a href="${esc(linkedinUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:5px; padding:4px 9px; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; border-radius:6px; font-size:11px; font-weight:700; text-decoration:none;" title="Find ${esc(role)} at ${esc(s.name)} on LinkedIn">
-                          <span>💼</span> Find on LinkedIn ↗
-                        </a>
-                      </td>
-                    </tr>
-                  `;
-                }).join('') : '<tr><td colspan="5" style="padding:12px; color:#64748b;">No contacts structured.</td></tr>'}
-              </tbody>
-            </table>
-          </div>
-          <div style="background:#eff6ff; border-left:4px solid #3b82f6; border-radius:0 8px 8px 0; padding:12px 16px; font-size:12.5px; color:#1e40af; line-height:1.5;">
-            <strong>💡 Tip to Pinpoint the Actual Bid/Delivery Owner:</strong> ${esc(tip)}
-          </div>
-        </div>
-      `;
-    };
-
-    const renderWaysInHtml = () => {
-      const items = pb.ways_in || [];
-      if (!Array.isArray(items) || !items.length) {
-        return `
-          <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:18px;">
-            <h4 style="margin:0 0 8px; font-size:14px; font-weight:800; color:#4c1d95;">🚀 Recommended Sales Opportunity</h4>
-            <div style="font-size:13px; line-height:1.6; color:#334155;">${esc(cleanText(pb.recommended_sales_opportunity, 'Position our pre-cleared specialists to fulfill surge capacity requirements.'))}</div>
-          </div>
-        `;
-      }
-      return `
-        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px;">
-            <h4 style="margin:0; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;">
-              <span>🎯 Ways In: Honest Differentiated Angles</span>
-            </h4>
-            <span style="background:#fef3c7; color:#92400e; border:1px solid #fde68a; padding:4px 10px; border-radius:12px; font-size:11px; font-weight:800;">
-              👉 Sales Directive: Select ONE or TWO angles below; do NOT pitch all at once
-            </span>
-          </div>
-          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:14px;">
-            ${items.map((w, idx) => {
-              const isRec = (w.recommendation_badge || '').toLowerCase().includes('primary') || idx === 0;
-              const badgeBg = isRec ? '#ede9fe' : '#f1f5f9';
-              const badgeColor = isRec ? '#6d28d9' : '#475569';
-              const title = cleanText(w.angle_title, `Delivery Angle ${idx + 1}`);
-              const svc = cleanText(w.matched_service, sellerServices[idx % sellerServices.length] || 'Public Sector Subcontracting Support');
-              const rationale = cleanText(w.pitch_rationale || w.pitch, 'Position our certified team to alleviate surge delivery hurdles.');
-              return `
-                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:16px; display:flex; flex-direction:column; justify-content:space-between; position:relative;">
-                  <div>
-                    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:8px;">
-                      <div style="font-size:13.5px; font-weight:800; color:#0f172a;">${idx + 1}. ${esc(title)}</div>
-                      <span style="background:${badgeBg}; color:${badgeColor}; font-size:10px; font-weight:800; padding:2px 8px; border-radius:10px; white-space:nowrap;">${esc(w.recommendation_badge || (isRec ? 'Primary Angle' : 'Alternative Angle'))}</span>
-                    </div>
-                    <div style="display:inline-block; background:#e0e7ff; color:#3730a3; font-size:11px; font-weight:700; padding:2px 8px; border-radius:6px; margin-bottom:10px;">
-                      💼 Genuine Service: ${esc(svc)}
-                    </div>
-                    <p style="margin:0; font-size:12.5px; line-height:1.55; color:#334155;">${esc(rationale)}</p>
-                  </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        </div>
-      `;
-    };
-
-    const renderSalesScriptsHtml = () => {
-      const email1 = scripts.cold_email_v1 || (pb.personalized_cold_email ? { subject: `Delivery Assurance & Surge Support: ${a.tender_title || 'Public Contract'}`, body: pb.personalized_cold_email } : null);
-      const email2 = scripts.cold_email_v2;
-      const ln = scripts.linkedin_note || pb.linkedin_message;
-      const lnFollow = scripts.linkedin_followup;
-      const cc = scripts.cold_call || (pb.cold_call_script ? { opening: pb.cold_call_script, discovery_questions: pb.discovery_questions } : null);
-      const agenda = scripts.meeting_agenda;
-
-      return `
-        <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:12px; padding:20px; box-shadow:0 2px 6px rgba(0,0,0,0.03);">
-          <h4 style="margin:0 0 16px; font-size:15px; font-weight:800; color:#1e3a8a; display:flex; align-items:center; gap:8px;">
-            <span>💬 Complete Sales Scripts &amp; Conversation Suite</span>
-          </h4>
-
-          <div style="display:grid; grid-template-columns:1fr; gap:18px;">
-            <!-- Cold Email V1 -->
-            ${email1 ? `
-              <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:16px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                  <div style="font-size:13px; font-weight:800; color:#1e3a8a; display:flex; align-items:center; gap:6px;">
-                    <span>✉️ Cold Email Option 1 (Delivery Risk Focus)</span>
-                  </div>
-                  <button type="button" class="btn" style="background:#2563eb; color:#fff; font-size:11px; padding:5px 12px; font-weight:700; border-radius:6px; border:none; cursor:pointer;" onclick="navigator.clipboard.writeText(document.getElementById('emailV1ContentText').innerText).then(() => window.showToast &amp;&amp; window.showToast('Cold Email v1 copied!'))">Copy Email 1</button>
-                </div>
-                <div id="emailV1ContentText" style="font-size:12.5px; line-height:1.6; color:#1e293b; white-space:pre-wrap; background:#ffffff; padding:14px; border-radius:8px; border:1px solid #e2e8f0; font-family:sans-serif;"><strong>Subject: ${esc(cleanText(email1.subject, `Delivery Assurance & Surge Support: ${a.tender_title || 'Public Contract'}`))}</strong>\n\n${esc(cleanText(email1.body || email1, 'I am reaching out regarding your recent contract award to offer specialized delivery and surge capacity.'))}</div>
-              </div>
-            ` : ''}
-
-            <!-- Cold Email V2 -->
-            ${email2 ? `
-              <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:16px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                  <div style="font-size:13px; font-weight:800; color:#0369a1; display:flex; align-items:center; gap:6px;">
-                    <span>✉️ Cold Email Option 2 (Capacity &amp; Acceleration Focus)</span>
-                  </div>
-                  <button type="button" class="btn" style="background:#0284c7; color:#fff; font-size:11px; padding:5px 12px; font-weight:700; border-radius:6px; border:none; cursor:pointer;" onclick="navigator.clipboard.writeText(document.getElementById('emailV2ContentText').innerText).then(() => window.showToast &amp;&amp; window.showToast('Cold Email v2 copied!'))">Copy Email 2</button>
-                </div>
-                <div id="emailV2ContentText" style="font-size:12.5px; line-height:1.6; color:#1e293b; white-space:pre-wrap; background:#ffffff; padding:14px; border-radius:8px; border:1px solid #e2e8f0; font-family:sans-serif;"><strong>Subject: ${esc(cleanText(email2.subject, `Capacity Support: ${a.tender_title || 'Contract Delivery'}`))}</strong>\n\n${esc(cleanText(email2.body || email2, 'Congratulations on the contract win. We provide pre-cleared specialist delivery support.'))}</div>
-              </div>
-            ` : ''}
-
-            <!-- LinkedIn Suite -->
-            ${ln ? `
-              <div style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:10px; padding:16px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                  <div style="font-size:13px; font-weight:800; color:#0369a1; display:flex; align-items:center; gap:6px;">
-                    <span>💼 LinkedIn Connection Note (&lt;300 chars) &amp; Follow-up</span>
-                  </div>
-                  <button type="button" class="btn" style="background:#0284c7; color:#fff; font-size:11px; padding:5px 12px; font-weight:700; border-radius:6px; border:none; cursor:pointer;" onclick="navigator.clipboard.writeText(document.getElementById('lnNoteText').innerText).then(() => window.showToast &amp;&amp; window.showToast('LinkedIn Note copied!'))">Copy LinkedIn Note</button>
-                </div>
-                <div id="lnNoteText" style="font-size:12.5px; line-height:1.6; color:#0c4a6e; white-space:pre-wrap; background:#ffffff; padding:12px; border-radius:8px; border:1px solid #bae6fd; margin-bottom:10px;">${esc(cleanText(ln, `Saw your contract win with ${a.authority_name || 'the public sector'}. Would be great to connect on delivery surge capacity.`))}</div>
-                ${lnFollow ? `
-                  <div style="font-size:12px; font-weight:700; color:#0369a1; margin-bottom:6px;">Follow-up Message (After Connection Accepted):</div>
-                  <div style="font-size:12.5px; line-height:1.6; color:#0c4a6e; white-space:pre-wrap; background:#ffffff; padding:12px; border-radius:8px; border:1px solid #bae6fd;">${esc(cleanText(lnFollow, 'Thanks for connecting. Wanted to briefly check if you need subcontractor staffing for upcoming framework milestones.'))}</div>
-                ` : ''}
-              </div>
-            ` : ''}
-
-            <!-- Cold Call Phone Script & Voicemail -->
-            ${cc ? `
-              <div style="background:#faf5ff; border:1px solid #e9d5ff; border-radius:10px; padding:16px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                  <div style="font-size:13px; font-weight:800; color:#6b21a8; display:flex; align-items:center; gap:6px;">
-                    <span>📞 Cold Call Opener &amp; Voicemail Script</span>
-                  </div>
-                  <button type="button" class="btn" style="background:#7c3aed; color:#fff; font-size:11px; padding:5px 12px; font-weight:700; border-radius:6px; border:none; cursor:pointer;" onclick="navigator.clipboard.writeText(document.getElementById('coldCallText').innerText).then(() => window.showToast &amp;&amp; window.showToast('Phone script copied!'))">Copy Phone Script</button>
-                </div>
-                <div id="coldCallText" style="font-size:12.5px; line-height:1.6; color:#3b0764; background:#ffffff; padding:14px; border-radius:8px; border:1px solid #e9d5ff;">
-                  <strong>Direct Opener:</strong>
-                  <div style="margin:4px 0 12px; white-space:pre-wrap;">${esc(cleanText(cc.opening || pb.cold_call_script, `Hello, I'm reaching out regarding your recent contract win with ${a.authority_name || 'the public sector'} to discuss delivery surge resourcing.`))}</div>
-                  ${cc.discovery_questions && Array.isArray(cc.discovery_questions) ? `
-                    <strong>Key Discovery Questions (Open-Ended):</strong>
-                    <ul style="margin:6px 0 12px 18px; padding:0;">
-                      ${cc.discovery_questions.map(q => `<li style="margin-bottom:4px;">${esc(cleanText(q, 'How are you approaching initial delivery ramp-up?'))}</li>`).join('')}
-                    </ul>
-                  ` : ''}
-                  ${cc.voicemail ? `
-                    <strong>Crisp 25-Second Voicemail Script:</strong>
-                    <div style="margin-top:4px; font-style:italic; background:#f5f3ff; padding:10px; border-radius:6px; border-left:3px solid #7c3aed;">${esc(cleanText(cc.voicemail, `Hi, reaching out regarding your ${a.tender_title || 'recent contract award'}. We provide pre-cleared surge delivery support.`))}</div>
-                  ` : ''}
-                </div>
-              </div>
-            ` : ''}
-
-            <!-- Meeting Agenda -->
-            ${agenda && Array.isArray(agenda) ? `
-              <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:10px; padding:16px;">
-                <div style="font-size:13px; font-weight:800; color:#166534; margin-bottom:8px;">🗓️ Proposed 20-Minute Introductory Discovery Agenda</div>
-                <ol style="margin:0 0 0 20px; padding:0; font-size:12.5px; color:#14532d; line-height:1.6;">
-                  ${agenda.map(pt => `<li style="margin-bottom:4px;">${esc(cleanText(pt, 'Operational Alignment & Scope Overview'))}</li>`).join('')}
-                </ol>
-              </div>
-            ` : ''}
-          </div>
-        </div>
-      `;
-    };
-
-    const renderObjectionsHtml = () => {
-      const list = pb.objection_handling || [];
-      if (!Array.isArray(list) || !list.length) {
-        return `
-          <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:18px;">
-            <h4 style="margin:0 0 8px; font-size:14px; font-weight:800; color:#4c1d95;">🛡️ Objection Handling Guide</h4>
-            <div>${renderList(list)}</div>
-          </div>
-        `;
-      }
-      return `
-        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
-          <h4 style="margin:0 0 14px; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;">
-            <span>🛡️ Objection Handling Table (Prospect-Specific Context)</span>
-          </h4>
-          <div style="overflow-x:auto;">
-            <table style="width:100%; border-collapse:collapse; font-size:12.5px; text-align:left;">
-              <thead>
-                <tr style="background:#f8fafc; border-bottom:1px solid #cbd5e1; color:#475569; font-weight:800; font-size:11px; text-transform:uppercase;">
-                  <th style="padding:10px 14px; width:28%;">Plausible Objection</th>
-                  <th style="padding:10px 14px; width:32%;">Likely Internal Context</th>
-                  <th style="padding:10px 14px; width:40%;">Winning Conversational Pivot</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${list.map(obj => {
-                  const isObj = typeof obj === 'object';
-                  const title = cleanText(isObj ? obj.objection : String(obj), 'We already have internal capacity for this contract');
-                  const ctx = cleanText(isObj ? (obj.likely_context || obj.likely_meaning) : '', 'Internal resource contention during initial mobilization');
-                  const win = cleanText(isObj ? obj.winning_response : '', 'Completely understand. We act strictly as an on-demand surge partner for peak milestone crunches.');
-                  return `
-                    <tr style="border-bottom:1px solid #f1f5f9; vertical-align:top;">
-                      <td style="padding:12px 14px; font-weight:800; color:#991b1b; line-height:1.4;">"${esc(title)}"</td>
-                      <td style="padding:12px 14px; color:#475569; line-height:1.5;">${esc(ctx)}</td>
-                      <td style="padding:12px 14px; color:#065f46; background:#f0fdf4; font-weight:600; line-height:1.5; border-radius:6px;">${esc(win)}</td>
-                    </tr>
-                  `;
-                }).join('')}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      `;
-    };
-
-    const renderCadenceHtml = () => {
-      const list = pb.outreach_cadence || pb.outreach_followup_plan || [];
-      return `
-        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
-          <h4 style="margin:0 0 14px; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;">
-            <span>📅 Multi-Channel Day-by-Day Cadence Plan</span>
-          </h4>
-          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px;">
-            ${Array.isArray(list) ? list.map((c, i) => {
-              const isObj = typeof c === 'object';
-              const day = cleanText(isObj ? c.day : '', `Day ${i === 0 ? '1' : i * 3}`);
-              const chan = cleanText(isObj ? c.channel : '', 'Email');
-              const act = cleanText(isObj ? c.action : String(c), 'Execute outreach touchpoint.');
-              return `
-                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px;">
-                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                    <strong style="color:#7c3aed; font-size:12px;">${esc(day)}</strong>
-                    <span style="background:#ede9fe; color:#6d28d9; padding:2px 6px; border-radius:10px; font-size:10px; font-weight:800;">${esc(chan)}</span>
-                  </div>
-                  <div style="font-size:12px; color:#334155; line-height:1.4;">${esc(act)}</div>
-                </div>
-              `;
-            }).join('') : renderList(list)}
-          </div>
-        </div>
-      `;
-    };
-
-    const renderSourcesHtml = () => {
-      const src = pb.sources || pb.sources_and_evidence || {};
-      const verified = src.verified_facts || [];
-      const inferences = src.inferences || [];
-      const inconsistencies = src.data_inconsistencies || [];
-      const links = src.links || [];
-
-      return `
-        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
-          <h4 style="margin:0 0 14px; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;">
-            <span>📌 Traceable Sources &amp; Verification Ledger</span>
-          </h4>
-
-          ${inconsistencies && inconsistencies.length ? `
-            <div style="background:#fff1f2; border:1px solid #fecdd3; border-radius:8px; padding:14px; margin-bottom:16px;">
-              <div style="font-size:12px; font-weight:800; color:#be123c; margin-bottom:6px;">⚠️ Internal Source Data Discrepancy Note:</div>
-              <ul style="margin:0 0 0 18px; padding:0; font-size:12px; color:#9f1239; line-height:1.5;">
-                ${inconsistencies.map(inc => `<li>${esc(cleanText(inc, 'Registry details reconciled against public transparency records.'))}</li>`).join('')}
-              </ul>
-            </div>
-          ` : ''}
-
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
-            <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:14px;">
-              <div style="font-size:12px; font-weight:800; color:#166534; margin-bottom:8px; text-transform:uppercase; letter-spacing:0.04em;">✅ Verified Facts (Named Sources)</div>
-              <ul style="margin:0 0 0 18px; padding:0; font-size:12px; color:#14532d; line-height:1.55;">
-                ${Array.isArray(verified) && verified.length ? verified.map(f => `<li style="margin-bottom:4px;">${esc(cleanText(f, 'Award notice and supplier registration verified on public procurement registers.'))}</li>`).join('') : '<li>Company registration & award dates verified against public registers.</li>'}
-              </ul>
-            </div>
-            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:14px;">
-              <div style="font-size:12px; font-weight:800; color:#475569; margin-bottom:8px; text-transform:uppercase; letter-spacing:0.04em;">🔍 Strategic Inferences (Hypotheses)</div>
-              <ul style="margin:0 0 0 18px; padding:0; font-size:12px; color:#334155; line-height:1.55;">
-                ${Array.isArray(inferences) && inferences.length ? inferences.map(inf => `<li style="margin-bottom:4px;">${esc(cleanText(inf, 'Capacity constraints inferred from contract value and milestone duration.'))}</li>`).join('') : '<li>Capacity constraints inferred from win volume.</li>'}
-              </ul>
-            </div>
-          </div>
-
-          ${links && links.length ? `
-            <div style="margin-top:14px; padding-top:12px; border-top:1px dashed #e2e8f0; display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
-              <span style="font-size:11px; font-weight:700; color:#64748b;">🔗 Linked Verification Sources:</span>
-              ${links.map(l => `<a href="${esc(l.url || '#')}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px; color:#2563eb; text-decoration:underline; font-weight:600;">${esc(cleanText(l.title, 'Official Notice Link'))} ↗</a>`).join('')}
-            </div>
-          ` : ''}
-        </div>
-      `;
-    };
-
-    const hasRegNumber = (s.company_number || regData.company_number) && !String(s.company_number || regData.company_number).toLowerCase().includes('not available') && !String(s.company_number || regData.company_number).toLowerCase().includes('n/a');
-    const chNum = hasRegNumber ? (s.company_number || regData.company_number) : '';
-    const chUrl = regData.profile_url || s.ch_profile_url || (chNum && !chNum.startsWith('CF') ? `https://find-and-update.company-information.service.gov.uk/company/${encodeURIComponent(chNum)}` : null);
-
-    const _bc = supplierContactDisplays(s, { underline: true });
-    const bannerEmailDisplay = _bc.email;
-    const bannerPhoneDisplay = _bc.phone;
-    const bannerWebsiteDisplay = _bc.website;
-    const bannerLinkedinCompanyUrl = _bc.linkedinUrl;
-    const bannerLinkedinPeopleUrl = `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(s.name)}`;
-
-    const ringColor = score >= 80 ? "var(--bdx-green)" : (score >= 60 ? "#b45309" : "#b91c1c");
-    const tile = (label, html) => `<div class="bdx-contact"><span>${label}</span>${html}</div>`;
-    const tabs = [["1. Executive summary", "exec"], ["2. Why now", "why"], ["3. Who to contact", "who"], ["4. Outreach angle", "angle"]];
-    const stack = (inner) => `<div style="display:flex; flex-direction:column; gap:20px;">${inner}</div>`;
-
-    content.innerHTML = `
-      <div class="bdx-card">
-        <div class="bdx-hero">
-          <div style="min-width:0;">
-            <div class="bdx-eyebrow">Target prospect account</div>
-            <h2 class="bdx-title">${esc(s.name)}</h2>
-            <div class="bdx-chips">
-              ${chNum ? `<span class="bdx-chip">${chUrl ? `<a href="${esc(chUrl)}" target="_blank" rel="noopener noreferrer">Reg #${esc(chNum)}</a>` : `Reg #${esc(chNum)}`}</span>` : ""}
-              <span class="bdx-chip">${esc(cleanText(s.region, "UK"))}</span>
-            </div>
-            <div class="bdx-contacts">
-              ${tile("Email", bannerEmailDisplay)}
-              ${tile("Phone", bannerPhoneDisplay)}
-              ${tile("Website", bannerWebsiteDisplay)}
-              ${tile("LinkedIn", `<a href="${esc(bannerLinkedinCompanyUrl)}" target="_blank" rel="noopener noreferrer">Company</a> / <a href="${esc(bannerLinkedinPeopleUrl)}" target="_blank" rel="noopener noreferrer">Find people</a>`)}
-            </div>
-            <div class="bdx-facts">
-              <div>Won contract: <strong>${esc(cleanText(a.tender_title, "Public Sector Contract"))}</strong> (${formatCurrencyVal(a.contract_value)})</div>
-              <div>Authority: <strong>${esc(cleanText(a.authority_name, "UK Authority"))}</strong></div>
-            </div>
-          </div>
-          <div class="bdx-side">
-            <div class="bdx-ring" style="--p:${Math.max(0, Math.min(100, score))}; --c:${ringColor};"><div class="bdx-ring__in"><b>${score}</b><small>out of 100</small></div></div>
-            <div class="bdx-side__label">Sales priority</div>
-            <button type="button" class="bdx-btn bdx-btn--primary" data-bdx-draft>Draft outreach email</button>
-            <button type="button" class="bdx-btn" onclick="window.downloadBDPlaybook('markdown')" title="Download full playbook as Markdown file (.md)">Download playbook (.md)</button>
-          </div>
-        </div>
-        <div id="rawFullPlaybookText" style="display:none;">${esc(JSON.stringify(pb, null, 2))}</div>
-        <div id="rawMarkdownPlaybookText" style="display:none;">${esc(fullMarkdownText)}</div>
-      </div>
-
-      <div class="bdx-tabs" role="tablist">
-        ${tabs.map(([label, key], i) => `<button type="button" role="tab" class="bdx-tab" data-bdx-tab="${key}" aria-selected="${i === 0}">${label}</button>`).join("")}
-      </div>
-
-      <div class="bdx-panel is-active" data-bdx-panel="exec">
-        ${stack(`
-        <!-- 1. Executive Summary -->
-        <div style="background:linear-gradient(135deg, #ffffff, #faf5ff); border:1px solid #e9d5ff; border-left:5px solid #7c3aed; border-radius:12px; padding:20px; box-shadow:0 2px 5px rgba(0,0,0,0.02);">
-          <h4 style="margin:0 0 10px; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;">
-            <span>🎯 1. Executive Summary: Live Opportunity Driver</span>
-          </h4>
-          <p style="margin:0; font-size:13.5px; line-height:1.65; color:#1e1b4b; font-weight:500;">${esc(cleanText(pb.executive_summary, `${s.name || 'Target company'} recently secured ${a.tender_title || 'a major public sector contract'} (${formatCurrencyVal(a.contract_value)}), creating immediate requirements for delivery surge capacity and specialist subcontracting support.`))}</p>
-        </div>
-
-        <!-- 2. Who Is [Company] -->
-        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
-          <h4 style="margin:0 0 12px; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;">
-            <span>🏢 2. Who Is ${esc(s.name)}</span>
-          </h4>
-          <p style="margin:0 0 14px; font-size:13px; line-height:1.6; color:#334155;">${esc(cleanText(who.narrative || pb.recent_contract_overview, `${s.name || 'The supplier'} is an established UK public sector enterprise delivering commercial and technical services under public framework agreements.`))}</p>
-          
-          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; margin-bottom:14px; display:flex; gap:16px; flex-wrap:wrap; font-size:12px;">
-            <div><strong>Status:</strong> ${esc(cleanText(who.filings_summary && who.filings_summary.status, regData.status || 'Active'))}</div>
-            <div><strong>Incorporated:</strong> ${esc(cleanText(who.filings_summary && who.filings_summary.incorporation_date, regData.incorporation_date || 'Established UK Entity'))}</div>
-            <div><strong>SIC Code:</strong> ${esc(cleanText(who.filings_summary && who.filings_summary.sic_code, (regData.sic_codes && regData.sic_codes[0]) || '62020 - Information technology consultancy activities / Business Services'))}</div>
-            <div><strong>Entity Size:</strong> ${esc(cleanText(who.filings_summary && who.filings_summary.entity_size, s.sme_status || 'Non-SME'))}</div>
-          </div>
-
-          ${who.signals && Array.isArray(who.signals) && who.signals.length ? `
-            <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:14px;">
-              <div style="font-size:12px; font-weight:800; color:#92400e; margin-bottom:6px;">⚡ Real Unforced Operational Signals (Genuine Need):</div>
-              <ul style="margin:0 0 0 18px; padding:0; font-size:12.5px; color:#78350f; line-height:1.55;">
-                ${who.signals.map(sig => `<li>${esc(cleanText(sig, 'Immediate delivery mobilization pressure under recent contract award.'))}</li>`).join('')}
-              </ul>
-            </div>
-          ` : ''}
-        </div>
-
-        <!-- 3. Contract Battlecard -->
-        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
-          <h4 style="margin:0 0 14px; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;">
-            <span>📜 3. Won Contract Battlecard</span>
-          </h4>
-          ${renderBattlecardHtml()}
-        </div>
-
-        `)}
-      </div>
-      <div class="bdx-panel" data-bdx-panel="why">
-        ${stack(`
-        <!-- 4. Why Now: Context & Delivery Risks -->
-        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
-          <h4 style="margin:0 0 12px; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;">
-            <span>⏳ 4. Why Now: Macro Context &amp; Delivery Risks</span>
-          </h4>
-          <p style="margin:0 0 14px; font-size:13px; line-height:1.6; color:#334155;">${esc(cleanText(whyNow.narrative || pb.why_opportunity, 'Contract mobilisation creates an immediate operational requirement for subcontracting, delivery surge capacity, and SLA compliance assurance.'))}</p>
-          
-          ${whyNow.delivery_risks && Array.isArray(whyNow.delivery_risks) && whyNow.delivery_risks.length ? `
-            <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:14px;">
-              <div style="font-size:12px; font-weight:800; color:#991b1b; margin-bottom:6px;">⚠️ Primary Operational Delivery Risks:</div>
-              <ul style="margin:0 0 0 18px; padding:0; font-size:12.5px; color:#7f1d1d; line-height:1.55;">
-                ${whyNow.delivery_risks.map(r => `<li>${esc(cleanText(r, 'Early milestone ramp-up risk'))}</li>`).join('')}
-              </ul>
-            </div>
-          ` : ''}
-        </div>
-
-        `)}
-      </div>
-      <div class="bdx-panel" data-bdx-panel="who">
-        ${stack(`
-          ${renderContactsHtml()}
-          ${renderWaysInHtml()}
-        `)}
-      </div>
-      <div class="bdx-panel" data-bdx-panel="angle">
-        ${stack(`
-          ${renderSalesScriptsHtml()}
-          ${renderObjectionsHtml()}
-          ${renderCadenceHtml()}
-          ${renderSourcesHtml()}
-        `)}
-      </div>
-    `;
-
-    const showTab = (key) => {
-      content.querySelectorAll("[data-bdx-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.bdxTab === key)));
-      content.querySelectorAll("[data-bdx-panel]").forEach((p) => p.classList.toggle("is-active", p.dataset.bdxPanel === key));
-    };
-    content.querySelectorAll("[data-bdx-tab]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.bdxTab)));
-    const draftBtn = content.querySelector("[data-bdx-draft]");
-    if (draftBtn) draftBtn.addEventListener("click", () => {
-      showTab("angle");
-      const target = content.querySelector("#emailV1ContentText");
-      (target ? target.parentElement : content.querySelector('[data-bdx-panel="angle"]')).scrollIntoView({ behavior: "smooth", block: "start" });
-    });
+    const m = bdPlaybookModel(await res.json());
+    window._currentBDPlaybook = m.keep;
+    drawBDPlaybook(content, m);
   } catch (err) {
-    content.innerHTML = `<div style="padding: 24px; text-align: center; color: #ef4444; font-size: 13px;">Failed to generate BD Playbook: ${esc(err.message)}</div>`;
+    drawBDPlaybook(content, { error: err.message });
   }
 }
 
@@ -3194,7 +3034,7 @@ function initSupplierIntelligenceEvents() {
         _supplierFilterState.locationLabel = "Your GPS Location";
 
         if (lblSupplierStatus) {
-          lblSupplierStatus.innerHTML = `📍 Active: <strong>Your GPS</strong> (${lat.toFixed(2)}, ${lon.toFixed(2)})`;
+          tfLocationNote(lblSupplierStatus, { text: "📍 Active: ", strong: "Your GPS", after: ` (${lat.toFixed(2)}, ${lon.toFixed(2)})` });
         }
 
         let gpsOpt = selSupplierCity?.querySelector("option[value='gps']");
@@ -3227,17 +3067,17 @@ function initSupplierIntelligenceEvents() {
           txtSupplierCustom.classList.remove("hidden");
           txtSupplierCustom.focus();
         }
-        if (lblSupplierStatus) lblSupplierStatus.textContent = "Enter a UK postcode or city name below";
+        if (lblSupplierStatus) tfLocationNote(lblSupplierStatus, "Enter a UK postcode or city name below");
       } else if (val === "profile" && window._profileOrigin) {
         if (txtSupplierCustom) txtSupplierCustom.classList.add("hidden");
         _supplierFilterState.userLat = window._profileOrigin.lat;
         _supplierFilterState.userLon = window._profileOrigin.lon;
         _supplierFilterState.locationLabel = window._profileOrigin.pc;
-        if (lblSupplierStatus) lblSupplierStatus.textContent = `Measuring distance from ${window._profileOrigin.pc} (your company profile)`;
+        if (lblSupplierStatus) tfLocationNote(lblSupplierStatus, `Measuring distance from ${window._profileOrigin.pc} (your company profile)`);
         refreshSuppliersNow();
       } else if (val === "gps") {
         if (txtSupplierCustom) txtSupplierCustom.classList.add("hidden");
-        if (lblSupplierStatus) lblSupplierStatus.innerHTML = `📍 Active: <strong>Your GPS</strong> (${_supplierFilterState.userLat.toFixed(2)}, ${_supplierFilterState.userLon.toFixed(2)})`;
+        if (lblSupplierStatus) tfLocationNote(lblSupplierStatus, { text: "📍 Active: ", strong: "Your GPS", after: ` (${_supplierFilterState.userLat.toFixed(2)}, ${_supplierFilterState.userLon.toFixed(2)})` });
         refreshSuppliersNow();
       } else {
         if (txtSupplierCustom) txtSupplierCustom.classList.add("hidden");
@@ -3245,7 +3085,7 @@ function initSupplierIntelligenceEvents() {
         _supplierFilterState.userLat = preset.lat;
         _supplierFilterState.userLon = preset.lon;
         _supplierFilterState.locationLabel = preset.name;
-        if (lblSupplierStatus) lblSupplierStatus.innerHTML = `Measuring distance from <strong>${escapeHtml(preset.name)}</strong>`;
+        if (lblSupplierStatus) tfLocationNote(lblSupplierStatus, { text: "Measuring distance from ", strong: preset.name });
         refreshSuppliersNow();
       }
     });
@@ -3255,16 +3095,16 @@ function initSupplierIntelligenceEvents() {
     const handleCustomSupplierLocation = async () => {
       const txt = txtSupplierCustom.value.trim();
       if (!txt) return;
-      if (lblSupplierStatus) lblSupplierStatus.textContent = "Looking up location…";
+      if (lblSupplierStatus) tfLocationNote(lblSupplierStatus, "Looking up location…");
       const found = await resolveLocationAsync(txt);
       if (found) {
         _supplierFilterState.userLat = found.lat;
         _supplierFilterState.userLon = found.lon;
         _supplierFilterState.locationLabel = found.name === txt ? txt : `${txt} (~${found.name})`;
-        if (lblSupplierStatus) lblSupplierStatus.innerHTML = `📍 Centered on <strong>${escapeHtml(found.name)}</strong>${found.name === txt ? "" : ` (${escapeHtml(txt)})`}`;
+        if (lblSupplierStatus) tfLocationNote(lblSupplierStatus, { text: "📍 Centered on ", strong: found.name, after: found.name === txt ? "" : ` (${txt})` });
         refreshSuppliersNow();
       } else if (lblSupplierStatus) {
-        lblSupplierStatus.innerHTML = `⚠️ Couldn’t find “${escapeHtml(txt)}”. Enter a UK postcode (e.g. CM9 5ED) or a city name.`;
+        tfLocationNote(lblSupplierStatus, `⚠️ Couldn’t find “${txt}”. Enter a UK postcode (e.g. CM9 5ED) or a city name.`);
       }
     };
     txtSupplierCustom.addEventListener("change", handleCustomSupplierLocation);
@@ -3508,7 +3348,10 @@ function openBuyerProfileDrawer(authorityName) {
   $("drawerBuyerTypePill").textContent = "";   // the previous buyer's type must not show while this one loads (re-test 2 BN3)
   if (window.RecentViews) window.RecentViews.record("buyer", String(authorityName).toUpperCase(), authorityName, "");
   const watchSlot = $("drawerBuyerWatch");
-  if (watchSlot && window.TFWatch) watchSlot.innerHTML = window.TFWatch.buttonHtml("buyer", authorityName, authorityName, "buyer_intelligence", { label: true });
+  if (watchSlot && window.TFWatch) {
+    const w = window.TFWatch.buttonModel("buyer", authorityName, authorityName, "buyer_intelligence");
+    if (!window.TFDraw || !window.TFDraw("watchButton", watchSlot, { w, label: true })) watchSlot.innerHTML = window.TFWatch.modelHtml(w, { label: true });
+  }
   const inviteBtn = $("drawerInviteSuppliers");
   if (inviteBtn) inviteBtn.onclick = () => openBuyerSupplierInvite(authorityName);
   drawerModal.classList.remove("hidden");
@@ -3748,26 +3591,15 @@ function renderBuyerFeedSkeleton() {
   const cardsList = $("feedCardsList");
   if (!cardsList) return;
   cardsList.setAttribute("aria-busy", "true");
-  cardsList.innerHTML = Array.from({ length: 4 }).map(() => `
-    <div class="tf-skeleton-card">
-      <span class="tf-skeleton-block"></span>
-      <span class="tf-skeleton-block"></span>
-      <span class="tf-skeleton-block"></span>
-    </div>
-  `).join("");
+  drawBuyerState(cardsList, { kind: "feedLoading" });
 }
 
 function renderBuyerFeedError() {
   const cardsList = $("feedCardsList");
   if (!cardsList) return;
   cardsList.removeAttribute("aria-busy");
-  cardsList.innerHTML = `
-    <div style="padding:32px 20px; text-align:center; background:var(--surface-2,#f8fafc); border-radius:8px; border:1px solid var(--border,#e2e8f0);">
-      <div style="font-weight:700; color:var(--text,#0f172a); margin-bottom:6px; font-size:14px;">Could not load buyers</div>
-      <div style="font-size:12px; color:var(--muted,#64748b); margin-bottom:10px;">Check your connection and try again.</div>
-      <button type="button" class="btn btn--small" onclick="window.refreshBuyerIntelligenceView && window.refreshBuyerIntelligenceView()">Retry</button>
-    </div>
-  `;
+  drawBuyerState(cardsList, { kind: "feedError" });
+  cardsList.querySelector("[data-buyer-retry]")?.addEventListener("click", () => window.refreshBuyerIntelligenceView && window.refreshBuyerIntelligenceView());
 }
 
 function renderBuyerRadarSkeleton() {
@@ -3775,10 +3607,47 @@ function renderBuyerRadarSkeleton() {
   const table = tbody?.closest("table");
   if (!tbody) return;
   table?.setAttribute("aria-busy", "true");
-  tbody.innerHTML = `<tr><td colspan="6" style="padding:28px 16px; text-align:center; color:var(--muted,#64748b); font-size:12.5px;">
-    <svg class="spin-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" style="vertical-align:-3px; margin-right:6px;"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle><path d="M12 2 a10 10 0 0 1 10 10"></path></svg>
-    Loading renewals…
-  </td></tr>`;
+  drawBuyerState(tbody, { kind: "radarLoading" });
+}
+
+// The buyer feed and the renewals table while they load or after an error: { kind }, drawn by buyerStateHtml() or by React
+// (IntelStates.tsx, BuyerState). kind: feedLoading (four placeholder cards), feedError (with Retry), radarLoading (one row).
+function buyerStateHtml(m) {
+  if (m.kind === "feedLoading") {
+    return Array.from({ length: 4 }).map(() => `<div class="tf-skeleton-card"><span class="tf-skeleton-block"></span><span class="tf-skeleton-block"></span><span class="tf-skeleton-block"></span></div>`).join("");
+  }
+  if (m.kind === "feedError") {
+    return `<div style="padding:32px 20px; text-align:center; background:var(--surface-2,#f8fafc); border-radius:8px; border:1px solid var(--border,#e2e8f0);">` +
+      `<div style="font-weight:700; color:var(--text,#0f172a); margin-bottom:6px; font-size:14px;">Could not load buyers</div>` +
+      `<div style="font-size:12px; color:var(--muted,#64748b); margin-bottom:10px;">Check your connection and try again.</div>` +
+      `<button type="button" class="btn btn--small" data-buyer-retry="1">Retry</button></div>`;
+  }
+  if (m.kind === "radarLoading") {
+    return `<tr><td colspan="6" style="padding:28px 16px; text-align:center; color:var(--muted,#64748b); font-size:12.5px;">` +
+      `<svg class="spin-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" style="vertical-align:-3px; margin-right:6px;"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle><path d="M12 2 a10 10 0 0 1 10 10"></path></svg>` +
+      ` Loading renewals…</td></tr>`;
+  }
+  return "";
+}
+
+function drawBuyerState(el, m) {
+  if (!window.TFDraw || !window.TFDraw("buyerState", el, m)) el.innerHTML = buyerStateHtml(m);
+}
+
+// The note under the buyer count: buyers hidden for having no spend in the sector or no known location, as a plain model
+// drawn by buyerHiddenNoteHtml() or by React (IntelStates.tsx, BuyerHiddenNote)
+function buyerHiddenNoteModel(data, showAll) {
+  const n = Number((data && data.hidden_no_sector) || 0);
+  const noLoc = Number((data && data.hidden_no_location) || 0);
+  return { noSector: n && !showAll ? n.toLocaleString() : "", showAll: !!showAll, noLocation: noLoc ? noLoc.toLocaleString() : "" };
+}
+
+function buyerHiddenNoteHtml(m) {
+  const head = m.noSector
+    ? `${esc(m.noSector)} buyers with no spend in your sector are hidden. <button type="button" class="btn btn--small btn--secondary buyer-note-btn" id="buyerShowAll">Show them</button>`
+    : (m.showAll ? `Showing every buyer. <button type="button" class="btn btn--small btn--secondary buyer-note-btn" id="buyerHideNoSector">Hide buyers with no spend in your sector</button>` : "");
+  const loc = m.noLocation ? `${esc(m.noLocation)} buyers are not shown because their location is not known, so the distance filter cannot place them. Set the distance to "Any" to see them.` : "";
+  return head + (head && loc ? "<br>" : "") + loc;
 }
 
 function showBuyerMapLoading(show) {
@@ -3839,12 +3708,8 @@ function renderOpportunityFeed(data) {
     return el;
   })() : null);
   if (hiddenNote) {
-    const n = Number(data.hidden_no_sector || 0);
-    hiddenNote.innerHTML = n && !_buyerFilterState.showAll
-      ? `${n.toLocaleString()} buyers with no spend in your sector are hidden. <button type="button" class="btn btn--small btn--secondary buyer-note-btn" id="buyerShowAll">Show them</button>`
-      : (_buyerFilterState.showAll ? `Showing every buyer. <button type="button" class="btn btn--small btn--secondary buyer-note-btn" id="buyerHideNoSector">Hide buyers with no spend in your sector</button>` : "");
-    const noLoc = Number(data.hidden_no_location || 0);
-    if (noLoc) hiddenNote.innerHTML += `${hiddenNote.innerHTML ? "<br>" : ""}${noLoc.toLocaleString()} buyers are not shown because their location is not known, so the distance filter cannot place them. Set the distance to "Any" to see them.`;
+    const note = buyerHiddenNoteModel(data, _buyerFilterState.showAll);
+    if (!window.TFDraw || !window.TFDraw("buyerHiddenNote", hiddenNote, note)) hiddenNote.innerHTML = buyerHiddenNoteHtml(note);
     hiddenNote.querySelectorAll("button").forEach((a) => a.addEventListener("click", (e) => {
       e.preventDefault();
       _buyerFilterState.showAll = a.id === "buyerShowAll";
@@ -4329,7 +4194,7 @@ function initBuyerIntelligenceEvents() {
         _buyerFilterState.locationLabel = "Your GPS Location";
 
         if (lblStatus) {
-          lblStatus.innerHTML = `📍 Active: <strong>Your GPS</strong> (${lat.toFixed(2)}, ${lon.toFixed(2)})`;
+          tfLocationNote(lblStatus, { text: "📍 Active: ", strong: "Your GPS", after: ` (${lat.toFixed(2)}, ${lon.toFixed(2)})` });
         }
 
         let gpsOpt = selCity?.querySelector("option[value='gps']");
@@ -4365,17 +4230,17 @@ function initBuyerIntelligenceEvents() {
           txtCustom.classList.remove("hidden");
           txtCustom.focus();
         }
-        if (lblStatus) lblStatus.textContent = "Enter a UK postcode or city name below";
+        if (lblStatus) tfLocationNote(lblStatus, "Enter a UK postcode or city name below");
       } else if (val === "profile" && window._profileOrigin) {
         if (txtCustom) txtCustom.classList.add("hidden");
         _buyerFilterState.userLat = window._profileOrigin.lat;
         _buyerFilterState.userLon = window._profileOrigin.lon;
         _buyerFilterState.locationLabel = window._profileOrigin.pc;
-        if (lblStatus) lblStatus.textContent = `Measuring distance from ${window._profileOrigin.pc} (your company profile)`;
+        if (lblStatus) tfLocationNote(lblStatus, `Measuring distance from ${window._profileOrigin.pc} (your company profile)`);
         refreshBuyerIntelligenceView();
       } else if (val === "gps") {
         if (txtCustom) txtCustom.classList.add("hidden");
-        if (lblStatus) lblStatus.innerHTML = `📍 Active: <strong>Your GPS</strong> (${_buyerFilterState.userLat.toFixed(2)}, ${_buyerFilterState.userLon.toFixed(2)})`;
+        if (lblStatus) tfLocationNote(lblStatus, { text: "📍 Active: ", strong: "Your GPS", after: ` (${_buyerFilterState.userLat.toFixed(2)}, ${_buyerFilterState.userLon.toFixed(2)})` });
         refreshBuyerIntelligenceView();
       } else {
         if (txtCustom) txtCustom.classList.add("hidden");
@@ -4383,7 +4248,7 @@ function initBuyerIntelligenceEvents() {
         _buyerFilterState.userLat = preset.lat;
         _buyerFilterState.userLon = preset.lon;
         _buyerFilterState.locationLabel = preset.name;
-        if (lblStatus) lblStatus.innerHTML = `Measuring distance from <strong>${escapeHtml(preset.name)}</strong>`;
+        if (lblStatus) tfLocationNote(lblStatus, { text: "Measuring distance from ", strong: preset.name });
         refreshBuyerIntelligenceView();
       }
     });
@@ -4393,16 +4258,16 @@ function initBuyerIntelligenceEvents() {
     const handleCustomLocation = async () => {
       const txt = txtCustom.value.trim();
       if (!txt) return;
-      if (lblStatus) lblStatus.textContent = "Looking up location…";
+      if (lblStatus) tfLocationNote(lblStatus, "Looking up location…");
       const found = await resolveLocationAsync(txt);
       if (found) {
         _buyerFilterState.userLat = found.lat;
         _buyerFilterState.userLon = found.lon;
         _buyerFilterState.locationLabel = found.name === txt ? txt : `${txt} (~${found.name})`;
-        if (lblStatus) lblStatus.innerHTML = `📍 Centered on <strong>${escapeHtml(found.name)}</strong>${found.name === txt ? "" : ` (${escapeHtml(txt)})`}`;
+        if (lblStatus) tfLocationNote(lblStatus, { text: "📍 Centered on ", strong: found.name, after: found.name === txt ? "" : ` (${txt})` });
         refreshBuyerIntelligenceView();
       } else if (lblStatus) {
-        lblStatus.innerHTML = `⚠️ Couldn’t find “${escapeHtml(txt)}”. Enter a UK postcode (e.g. CM9 5ED) or a city name.`;
+        tfLocationNote(lblStatus, `⚠️ Couldn’t find “${txt}”. Enter a UK postcode (e.g. CM9 5ED) or a city name.`);
       }
     };
     txtCustom.addEventListener("change", handleCustomLocation);

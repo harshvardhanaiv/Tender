@@ -7,27 +7,32 @@ import { Billing, type BillingHost } from "./Billing";
 import { CompanyLookupResults, CompanyProfiles } from "./CompanyProfiles";
 import { Connections } from "./Connections";
 import { CreditHistory } from "./CreditHistory";
-import { DocChips, UserDocs } from "./Documents";
+import { AddDocButton, DocChips, DocPreview, DocsState, UploadZone, UserDocs, WinningBids } from "./Documents";
 import { FundingChips, FundingDetail, FundingEmpty, FundingList, FundingPager } from "./Funding";
+import { FundingAi } from "./FundingAi";
 import { CampaignsPane, ConnChips, PerformancePane, SignalsPane } from "./Growth";
 import { BuilderPane } from "./GrowthBuilder";
 import { CallsPane, InboxPane, ServicesCpv, ServicesList, SocialPane } from "./GrowthChannels";
 import { insideForeign } from "./foreign";
 import { HistoryList, RecentViews } from "./History";
-import { BuyerFeed, BuyerRadar, SupplierList } from "./Intelligence";
+import { BuyerFeed, BuyerRadar, SupplierList, WatchButton } from "./Intelligence";
+import { BuyerHiddenNote, BuyerState, SupplierGroup, SupplierHints, SupplierPager, SupplierState } from "./IntelStates";
+import { BdPlaybook, SubInvite, SubInviteNote, SupplierSummary } from "./IntelWindows";
 import { BuyerHistory, BuyerOpps, BuyerRenewals, BuyerSectors, BuyerTopSuppliers, GrantsSlot, SupplierPanel } from "./IntelProfiles";
 import { KeyPeople } from "./KeyPeople";
 import { MessageCenter } from "./MessageCenter";
 import { PipelineBoard } from "./PipelineBoard";
 import { PlanningDetail, PlanningList } from "./Planning";
+import { PlanningCount, PlanningEmpty, PlanningMessage, PlanningStats } from "./PlanningFrame";
+import { LocationNote } from "./LocationNote";
 import { ProfileCountries } from "./Profile";
 import { SearchCards, SearchDups, SearchPager, SearchRows } from "./Search";
 import { HiddenHint, ResultsTotal, SearchWait, TableCols, TableHead } from "./SearchFrame";
 import { PortalSummary, RmCountryPills, RmCountyChips, RmCountyOptions, RmCountyTabs, RmPortalPills, SearchChips } from "./SearchFilters";
 import { Summary, SummaryPrompt } from "./Summary";
 import { TenderDetails } from "./TenderDetails";
-import { TeamComments, TeamInvite, TeamMembers, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
-import { TeamActivity, TeamRoleMembers, TeamRoles } from "./TeamRoles";
+import { TeamAsk, TeamComments, TeamFrame, TeamIntegrations, TeamInvite, TeamMembers, TeamNote, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
+import { TeamActivity, TeamForm, TeamInviteBar, TeamRoleMembers, TeamRoles } from "./TeamRoles";
 
 const roots = new WeakMap<Element, Root>();
 const watched = new WeakMap<Element, MutationObserver>();
@@ -73,6 +78,11 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   abFileBadges: (p) => <AnswerBankFileBadges key={++fresh} {...p} />,
   docChips: (p) => <DocChips key={++fresh} {...p} />,
   userDocs: (p) => <UserDocs key={++fresh} {...p} />,
+  winningBids: (p) => <WinningBids key={++fresh} {...p} />,
+  addDocButton: (p) => <AddDocButton key={++fresh} {...p} />,
+  docPreview: (p) => <DocPreview key={++fresh} {...p} />,
+  docsState: (p) => <DocsState key={++fresh} {...p} />,
+  uploadZone: (p) => <UploadZone key={++fresh} {...p} />,
   profileCountries: (p) => <ProfileCountries key={++fresh} {...p} />,
   teamStart: (p) => <TeamStart key={++fresh} {...p} />,
   teamInvite: (p) => <TeamInvite key={++fresh} {...p} />,
@@ -84,6 +94,14 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   teamRoles: (p) => <TeamRoles key={++fresh} {...p} />,
   teamRoleMembers: (p) => <TeamRoleMembers key={++fresh} {...p} />,
   teamActivity: (p) => <TeamActivity key={++fresh} {...p} />,
+  teamFrame: (p) => <TeamFrame key={++fresh} {...p} />,
+  teamAsk: (p) => <TeamAsk key={++fresh} {...p} />,
+  teamNote: (p) => <TeamNote key={++fresh} {...p} />,
+  // a new nonce each time the page opens; within one, the copy tick, the calendar menu and the message redraw in place
+  teamIntegrations: (p) => <TeamIntegrations key={p.nonce} v={p} />,
+  teamInviteBar: () => <TeamInviteBar key={++fresh} />,
+  // a new nonce per dialog; within one, Use role / Allow / Remove redraw only the buttons that changed (focus stays)
+  teamForm: (p) => <TeamForm key={p.nonce} {...p} />,
   supplierList: (p) => <SupplierList key={++fresh} {...p} />,
   buyerFeed: (p) => <BuyerFeed key={++fresh} {...p} />,
   buyerRadar: (p) => <BuyerRadar key={++fresh} {...p} />,
@@ -94,15 +112,35 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   buyerSectors: (p) => <BuyerSectors key={++fresh} {...p} />,
   buyerRenewals: (p) => <BuyerRenewals key={++fresh} {...p} />,
   buyerHistory: (p) => <BuyerHistory key={++fresh} {...p} />,
+  supplierState: (p) => <SupplierState key={++fresh} {...p} />,
+  supplierHints: (p) => <SupplierHints key={++fresh} {...p} />,
+  supplierGroup: (p) => <SupplierGroup key={++fresh} {...p} />,
+  supplierPager: (p) => <SupplierPager key={++fresh} m={p} />,
+  buyerState: (p) => <BuyerState key={++fresh} {...p} />,
+  buyerHiddenNote: (p) => <BuyerHiddenNote key={++fresh} {...p} />,
+  watchButton: (p) => <WatchButton key={++fresh} {...p} />,
+  // a new nonce when the invite window opens; within one, ticking a row or changing the tab redraws only what changed
+  subInvite: (p) => <SubInvite key={p.nonce} m={p.m} />,
+  subInviteNote: (p) => <SubInviteNote key={++fresh} {...p} />,
+  supplierSummary: (p) => <SupplierSummary key={++fresh} {...p} />,
+  bdPlaybook: (p) => <BdPlaybook key={++fresh} {...p} />,
   // no fresh key: choosing a lead, or tracking it, redraws only what changed, so the focused button keeps its focus
   planningList: (p) => <PlanningList {...p} />,
   planningDetail: (p) => <PlanningDetail {...p} />,
+  planningMessage: (p) => <PlanningMessage key={++fresh} {...p} />,
+  planningCount: (p) => <PlanningCount {...p} />,
+  planningStats: (p) => <PlanningStats {...p} />,
+  planningEmpty: (p) => <PlanningEmpty key={++fresh} {...p} />,
+  // a fresh key: each write changes the line, as innerHTML did, so location-pin.js (which watches it) sees every choice
+  locationNote: (p) => <LocationNote key={++fresh} {...p} />,
   // no fresh key either: saving a grant redraws only its Save buttons, which keep their focus
   fundingList: (p) => <FundingList {...p} />,
   fundingDetail: (p) => <FundingDetail {...p} />,
   fundingPager: (p) => <FundingPager key={++fresh} {...p} />,
   fundingChips: (p) => <FundingChips key={++fresh} {...p} />,
   fundingEmpty: (p) => <FundingEmpty key={++fresh} {...p} />,
+  // a new nonce draws the AI tools window afresh (a tab, a result, the editor); typing redraws only the progress and sums
+  fundingAi: (p) => <FundingAi key={p.nonce} {...p} />,
   // no fresh key: ticking a signal, opening its fit or changing a filter redraws only what changed
   gsSignals: (p) => <SignalsPane {...p} />,
   gsCampaigns: (p) => <CampaignsPane {...p} />,

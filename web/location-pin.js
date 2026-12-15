@@ -54,6 +54,13 @@
     st.userLat = loc.lat; st.userLon = loc.lon; st.locationLabel = loc.label; return true;
   }
 
+  // The panel's status line, drawn by tfLocationNote() in app.js (React when it is there)
+  function note(lbl, m) {
+    if (!lbl) return;
+    if (typeof root.tfLocationNote === "function") return root.tfLocationNote(lbl, m);
+    lbl.innerHTML = esc(m.text) + (m.strong ? "<strong>" + esc(m.strong) + "</strong>" + esc(m.after || "") : "");
+  }
+
   function setPinOption(p, loc) {
     var sel = byId(p.sel), lbl = byId(p.lbl), txt = byId(p.txt);
     if (sel) {
@@ -63,7 +70,7 @@
       sel.value = "pin";
     }
     if (txt) txt.classList.add("hidden");
-    if (lbl) lbl.innerHTML = "📌 Measuring distance from <strong>" + esc(loc.label) + "</strong> (" + fmt(loc) + ")";
+    note(lbl, { text: "📌 Measuring distance from ", strong: loc.label, after: " (" + fmt(loc) + ")" });
   }
 
   // Put a place into a panel. refresh=true re-runs the panel's search the way its own distance slider does.
@@ -197,7 +204,7 @@
         var s = byId(q.sel); if (!s) return;
         write(q, london);
         var o = s.querySelector("option[value='pin']"); if (o) o.remove();
-        var l = byId(q.lbl); if (l) l.textContent = "Measuring distance from London";
+        note(byId(q.lbl), { text: "Measuring distance from London" });
         s.value = s.querySelector("option[value='London']") ? "London" : s.value;
       });
       var r = byId(p.radius); if (r) r.dispatchEvent(new Event("change", { bubbles: true }));

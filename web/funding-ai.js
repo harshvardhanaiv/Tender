@@ -267,9 +267,25 @@
   // ── controller ────────────────────────────────────────────────────────────────────────────────
   const ctl = { grant: null, active: "eligibility", states: {}, costs: DEFAULT_COSTS, el: null };
 
+  // With React (frontend/src/screens/FundingAi.tsx) the window is drawn from these props. A new nonce draws it afresh,
+  // as innerHTML did; the same nonce redraws only what changed, so a box being typed in keeps its focus and text.
+  let drawNo = 0;
+  function drawProps() {
+    const st = ctl.states[ctl.active] || null;
+    const edited = st && st.state && typeof st.state.edited === "string" && st.state.edited.trim() ? st.state.edited : "";
+    const editText = st && st.status === "done" && st.editing ? edited || toText(ctl.active, st.result, ctl.grant) : "";
+    return { grant: ctl.grant, active: ctl.active, states: ctl.states, costs: ctl.costs, note: ctl.note || "", editText, nonce: drawNo };
+  }
+
+  function reactDraw() {
+    return !!(ctl.el && ctl.grant && window.TFDraw && window.TFDraw("fundingAi", ctl.el, drawProps()));
+  }
+
   function render() {
     if (!ctl.el) return;
-    ctl.el.innerHTML = modalHtml(ctl.grant, ctl.active, ctl.states, ctl.costs);
+    drawNo += 1;
+    ctl.note = "";
+    if (!reactDraw()) ctl.el.innerHTML = modalHtml(ctl.grant, ctl.active, ctl.states, ctl.costs);
   }
 
   async function post(kind, extra) {
@@ -344,12 +360,12 @@
       if (t.matches("[data-fai-qstatus]")) cur.status = t.value; else cur.note = t.value.slice(0, 400);
       const n = (st.result.questions || []).filter((q) => ((st.state.q[keyOf(q.question)] || {}).status) === "answered").length;
       const p = ctl.el.querySelector("#faiQProgress");
-      if (p) p.textContent = n + " of " + (st.result.questions || []).length + " answered";
+      if (!reactDraw() && p) p.textContent = n + " of " + (st.result.questions || []).length + " answered";
       keep(ctl.active);
     } else if (t.matches("[data-fai-cost]")) {
       st.state.cost = t.value;
       const out = ctl.el.querySelector("#faiCalc");
-      if (out) out.innerHTML = calcHtml(ctl.grant, st.result, t.value);
+      if (!reactDraw() && out) out.innerHTML = calcHtml(ctl.grant, st.result, t.value);
       keep(ctl.active);
     } else if (t.matches("[data-fai-have]")) {
       st.state.have = st.state.have || {};
@@ -357,7 +373,7 @@
       const items = st.result.items || [];
       const n = items.filter((i) => st.state.have[keyOf(i.item)] || (i.documents || []).some((d) => !d.expired)).length;
       const p = ctl.el.querySelector("#faiEvProgress");
-      if (p) p.textContent = n + " of " + items.length + " ready";
+      if (!reactDraw() && p) p.textContent = n + " of " + items.length + " ready";
       keep(ctl.active);
     }
   }
@@ -369,8 +385,9 @@
   }
 
   function note(text) {
+    ctl.note = text;
     const el = ctl.el && ctl.el.querySelector("#faiActNote");
-    if (el) el.textContent = text;
+    if (!reactDraw() && el) el.textContent = text;
   }
 
   function fileTitle(kind) {
@@ -525,6 +542,7 @@
         else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
       });
       document.body.appendChild(ctl.el);
+      window.addEventListener("tf:react-screens", () => { if (ctl.grant && !ctl.el.classList.contains("hidden")) render(); });
       fetch("/api/funding/ai/costs", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null))
         .then((d) => { if (d && d.costs) { ctl.costs = d.costs; if (ctl.grant) render(); } }).catch(() => {});
     }

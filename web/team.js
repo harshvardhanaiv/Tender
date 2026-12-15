@@ -168,7 +168,7 @@
     if (shellMode()) ov = pageHost(title);
     else { ov = document.createElement("div"); ov.className = "tm-ov"; }
     var page = ov.classList.contains("tm-page");
-    ov.innerHTML = '<div class="tm-box"' + (page ? ' role="region"' : ' role="dialog" aria-modal="true"') + ' aria-label="'  + esc(title) + '"><div class="tm-head"><span class="tm-hicon">' + (title === "Integrations" ? ICON.calAdd : ICON.users) + '</span><div class="tm-htext"><h2>' + esc(title) + '</h2><small>' + esc(sub || "") + '</small></div><button class="tm-x" type="button" aria-label="Close">×</button></div><div class="tm-tabs" hidden></div><div class="tm-body"></div><div class="tm-foot"><span class="tm-muted">Changes are saved as you make them.</span><button class="tm-btn" type="button" data-close>Close</button></div></div>';
+    paint(ov, "teamFrame", { title: title, sub: sub || "", page: page }, frameHtml);
     ov.addEventListener("mousedown", function (e) { if (e.target === ov) close(); });
     ov.querySelector(".tm-x").addEventListener("click", close);
     ov.querySelector("[data-close]").addEventListener("click", close);
@@ -183,9 +183,7 @@
       if (!ov) { resolve(false); return; }
       var d = document.createElement("div");
       d.className = "tm-dlg";
-      d.innerHTML = '<div class="tm-dlg__box" role="alertdialog" aria-modal="true" aria-label="' + esc(title) + '"><h3>' + esc(title) + '</h3><p>' + esc(message) + '</p>' +
-        '<div class="tm-row" style="justify-content:flex-end;margin:0"><button type="button" class="tm-btn" data-no>' + (okLabel ? "Cancel" : "OK") + '</button>' +
-        (okLabel ? '<button type="button" class="tm-btn tm-btn--p' + (danger ? " tm-btn--danger" : "") + '" data-yes>' + esc(okLabel) + '</button>' : "") + '</div></div>';
+      paint(d, "teamAsk", { title: title, message: message, okLabel: okLabel || "", danger: !!danger }, askHtml);
       var done = function (v) { document.removeEventListener("keydown", key, true); d.remove(); resolve(v); };
       var key = function (e) { if (e.key === "Escape") { e.stopPropagation(); done(false); } };
       document.addEventListener("keydown", key, true);
@@ -307,9 +305,57 @@
     return '<div class="tm-two">' + left + right + '</div>';
   }
 
+  // v: { title, sub, page } — the panel's frame; team.js fills .tm-tabs and .tm-body
+  function frameHtml(v) {
+    return '<div class="tm-box"' + (v.page ? ' role="region"' : ' role="dialog" aria-modal="true"') + ' aria-label="' + esc(v.title) + '"><div class="tm-head"><span class="tm-hicon">' +
+      (v.title === "Integrations" ? ICON.calAdd : ICON.users) + '</span><div class="tm-htext"><h2>' + esc(v.title) + '</h2><small>' + esc(v.sub || "") + '</small></div>' +
+      '<button class="tm-x" type="button" aria-label="Close">×</button></div><div class="tm-tabs" hidden></div><div class="tm-body"></div>' +
+      '<div class="tm-foot"><span class="tm-muted">Changes are saved as you make them.</span><button class="tm-btn" type="button" data-close>Close</button></div></div>';
+  }
+  // v: { title, message, okLabel, danger } — the in-panel confirm() / alert()
+  function askHtml(v) {
+    return '<div class="tm-dlg__box" role="alertdialog" aria-modal="true" aria-label="' + esc(v.title) + '"><h3>' + esc(v.title) + '</h3><p>' + esc(v.message) + '</p>' +
+      '<div class="tm-row" style="justify-content:flex-end;margin:0"><button type="button" class="tm-btn" data-no>' + (v.okLabel ? "Cancel" : "OK") + '</button>' +
+      (v.okLabel ? '<button type="button" class="tm-btn tm-btn--p' + (v.danger ? " tm-btn--danger" : "") + '" data-yes>' + esc(v.okLabel) + '</button>' : "") + '</div></div>';
+  }
+  // v: { kind: "loading" | "error", text } — what a tab shows while it loads, or why it could not
+  function noteHtml(v) {
+    return '<p class="' + (v.kind === "error" ? "tm-err" : "tm-muted") + '">' + esc(v.text) + '</p>';
+  }
+  // The Integrations page from its plain model (integrationsModel)
+  function integrationsModel(d, origin) {
+    var cal = d.calendar_url ? (origin + d.calendar_url) : "";
+    var webcal = cal.replace(/^https?:/, "webcal:");
+    return { cal: cal, webcal: webcal, google: cal ? "https://calendar.google.com/calendar/r?cid=" + encodeURIComponent(webcal) : "",
+      hook: (d.webhook && d.webhook.url) || "", menu: false, copied: false, copyNote: "", msg: null };
+  }
+  function integrationsHtml(v) {
+    return '<div class="tm-card"><h3>Calendar: tender deadlines</h3><p class="tm-muted">Every tender in your pipeline with a deadline, as calendar events. Subscribe once in Google Calendar, Outlook or Apple Calendar (add by URL) and it stays up to date.</p>' +
+      (v.cal
+        ? '<div class="tm-linkbox"><code id="icUrl">' + esc(v.cal) + '</code>' +
+          '<button id="icCopy" class="tm-ibtn" type="button" title="Copy link" aria-label="Copy link">' + (v.copied ? ICON.check : ICON.copy) + '</button>' +
+          '<a class="tm-ibtn" href="/api/calendar/deadlines.ics" download title="Download .ics file (one-off)" aria-label="Download .ics file">' + ICON.download + '</a>' +
+          '<div class="tm-menuwrap"><button id="icAdd" class="tm-ibtn tm-ibtn--p" type="button" title="Add to calendar" aria-label="Add to calendar" aria-haspopup="true" aria-expanded="' + (v.menu ? "true" : "false") + '">' + ICON.calAdd + '</button>' +
+          '<div id="icMenu" class="tm-menu"' + (v.menu ? "" : " hidden") + '>' +
+          '<a href="' + esc(v.google) + '" target="_blank" rel="noopener">Google Calendar</a>' +
+          '<a href="' + esc(v.webcal) + '">Outlook or Apple Calendar</a></div></div></div>' +
+          '<div id="icCopied" class="tm-ok" style="min-height:20px">' + esc(v.copyNote) + '</div>' +
+          '<div class="tm-row" style="margin:0"><button id="icMake" class="tm-btn tm-btn--link" type="button">' + ICON.refresh + ' Create a new link</button></div>'
+        : '<div class="tm-row"><button id="icMake" class="tm-btn tm-btn--p" type="button">Create subscription link</button>' +
+          '<a class="tm-btn" href="/api/calendar/deadlines.ics" download>' + ICON.download + ' Download .ics once</a></div>') +
+      '<div class="tm-muted">Anyone with the link can see these tender titles and deadlines, so keep it private. Creating a new link stops the old one working.</div></div>' +
+      '<div class="tm-card"><h3>Export</h3><p class="tm-muted">Your pipeline as a spreadsheet, or laid out for a CRM import.</p><div class="tm-row">' +
+      '<a class="tm-btn" href="/api/export/pipeline.csv">Pipeline (CSV)</a><a class="tm-btn" href="/api/export/pipeline.csv?crm=hubspot">For HubSpot</a><a class="tm-btn" href="/api/export/pipeline.csv?crm=salesforce">For Salesforce</a><a class="tm-btn" href="/api/export/pipeline.csv?crm=pipedrive">For Pipedrive</a><a class="tm-btn" href="/api/export/team.csv">Team pipeline (CSV)</a></div></div>' +
+      '<div class="tm-card"><h3>CRM webhook</h3><p class="tm-muted">Send your pipeline to any tool that accepts a webhook (Zapier, Make, n8n, or your CRM\'s own). We POST JSON to the address below when you press Send. https addresses only.</p>' +
+      '<div class="tm-row"><input id="icHook" class="tm-in" type="url" placeholder="https://hooks.example.com/…" value="' + esc(v.hook) + '"><button id="icSave" class="tm-btn" type="button">Save</button></div>' +
+      '<div class="tm-row"><button id="icTest" class="tm-btn" type="button">Send a test</button><button id="icSend" class="tm-btn tm-btn--p" type="button">Send my pipeline</button></div>' +
+      '<div id="icMsg" class="' + (v.msg ? (v.msg.bad ? "tm-err" : "tm-ok") : "tm-muted") + '">' + esc(v.msg ? v.msg.text : "") + '</div></div>';
+  }
+
   if (typeof module === "object" && module.exports) {
     module.exports = { noTeamHtml: noTeamHtml, inviteStepHtml: inviteStepHtml, tabsHtml: tabsHtml, pipelineHtml: pipelineHtml,
-      commentsHtml: commentsHtml, tasksHtml: tasksHtml, membersHtml: membersHtml };
+      commentsHtml: commentsHtml, tasksHtml: tasksHtml, membersHtml: membersHtml, frameHtml: frameHtml, askHtml: askHtml, noteHtml: noteHtml,
+      integrationsModel: integrationsModel, integrationsHtml: integrationsHtml };
   }
   if (typeof document === "undefined") return;
 
@@ -335,7 +381,7 @@
   }
   function load() {
     var body = ov && ov.querySelector(".tm-body"); if (!body) return;
-    body.innerHTML = '<p class="tm-muted">Loading…</p>';
+    note(body, "loading", "Loading…");
     api("/api/team").then(function (d) { T.data = d; render(); });
   }
   // React's file arrived while the Team panel was open: draw it again with React (it looks the same)
@@ -344,8 +390,10 @@
   });
   // Reads the team again without drawing (the Roles screens redraw their own part).
   function refresh() { return api("/api/team").then(function (d) { T.data = d; return d; }); }
+  // The loading line, or why a tab could not load (also for team-roles.js)
+  function note(el, kind, text) { paint(el, "teamNote", { kind: kind, text: text }, noteHtml); }
   window.TFTeam = {
-    api: api, esc: esc, ask: ask, load: load, refresh: refresh,
+    api: api, esc: esc, ask: ask, load: load, refresh: refresh, note: note,
     data: function () { return T.data; },
     body: function () { return ov && ov.querySelector(".tm-body"); },
     overlay: function () { return ov; }
@@ -354,7 +402,7 @@
   function render() {
     if (!ov) return;
     var body = ov.querySelector(".tm-body"), tabs = ov.querySelector(".tm-tabs"), d = T.data || {};
-    if (d._status && d._status >= 400 && !d.team && d.error) { tabs.hidden = true; body.innerHTML = '<p class="tm-err">' + esc(d.error) + '</p>'; return; }
+    if (d._status && d._status >= 400 && !d.team && d.error) { tabs.hidden = true; note(body, "error", d.error); return; }
     if (!d.team) {
       tabs.hidden = true;
       var invList = (d.invites && d.invites.length && window.TFTeamRoles) ? d.invites : [];
@@ -539,55 +587,49 @@
   function openIntegrations() {
     open("Integrations", "Calendar, export and CRM");
     var body = ov.querySelector(".tm-body");
-    body.innerHTML = '<p class="tm-muted">Loading…</p>';
+    note(body, "loading", "Loading…");
     api("/api/integrations").then(function (d) {
       if (!ov) return;
-      var cal = d.calendar_url ? (location.origin + d.calendar_url) : "";
-      body.innerHTML =
-        '<div class="tm-card"><h3>Calendar: tender deadlines</h3><p class="tm-muted">Every tender in your pipeline with a deadline, as calendar events. Subscribe once in Google Calendar, Outlook or Apple Calendar (add by URL) and it stays up to date.</p>' +
-        (cal
-          ? '<div class="tm-linkbox"><code id="icUrl">' + esc(cal) + '</code>' +
-            '<button id="icCopy" class="tm-ibtn" type="button" title="Copy link" aria-label="Copy link">' + ICON.copy + '</button>' +
-            '<a class="tm-ibtn" href="/api/calendar/deadlines.ics" download title="Download .ics file (one-off)" aria-label="Download .ics file">' + ICON.download + '</a>' +
-            '<div class="tm-menuwrap"><button id="icAdd" class="tm-ibtn tm-ibtn--p" type="button" title="Add to calendar" aria-label="Add to calendar" aria-haspopup="true" aria-expanded="false">' + ICON.calAdd + '</button>' +
-            '<div id="icMenu" class="tm-menu" hidden>' +
-            '<a href="https://calendar.google.com/calendar/r?cid=' + encodeURIComponent(cal.replace(/^https?:/, "webcal:")) + '" target="_blank" rel="noopener">Google Calendar</a>' +
-            '<a href="' + esc(cal.replace(/^https?:/, "webcal:")) + '">Outlook or Apple Calendar</a></div></div></div>' +
-            '<div id="icCopied" class="tm-ok" style="min-height:20px"></div>' +
-            '<div class="tm-row" style="margin:0"><button id="icMake" class="tm-btn tm-btn--link" type="button">' + ICON.refresh + ' Create a new link</button></div>'
-          : '<div class="tm-row"><button id="icMake" class="tm-btn tm-btn--p" type="button">Create subscription link</button>' +
-            '<a class="tm-btn" href="/api/calendar/deadlines.ics" download>' + ICON.download + ' Download .ics once</a></div>') +
-        '<div class="tm-muted">Anyone with the link can see these tender titles and deadlines, so keep it private. Creating a new link stops the old one working.</div></div>' +
-        '<div class="tm-card"><h3>Export</h3><p class="tm-muted">Your pipeline as a spreadsheet, or laid out for a CRM import.</p><div class="tm-row">' +
-        '<a class="tm-btn" href="/api/export/pipeline.csv">Pipeline (CSV)</a><a class="tm-btn" href="/api/export/pipeline.csv?crm=hubspot">For HubSpot</a><a class="tm-btn" href="/api/export/pipeline.csv?crm=salesforce">For Salesforce</a><a class="tm-btn" href="/api/export/pipeline.csv?crm=pipedrive">For Pipedrive</a><a class="tm-btn" href="/api/export/team.csv">Team pipeline (CSV)</a></div></div>' +
-        '<div class="tm-card"><h3>CRM webhook</h3><p class="tm-muted">Send your pipeline to any tool that accepts a webhook (Zapier, Make, n8n, or your CRM\'s own). We POST JSON to the address below when you press Send. https addresses only.</p>' +
-        '<div class="tm-row"><input id="icHook" class="tm-in" type="url" placeholder="https://hooks.example.com/…" value="' + esc((d.webhook && d.webhook.url) || "") + '"><button id="icSave" class="tm-btn" type="button">Save</button></div>' +
-        '<div class="tm-row"><button id="icTest" class="tm-btn" type="button">Send a test</button><button id="icSend" class="tm-btn tm-btn--p" type="button">Send my pipeline</button></div><div id="icMsg" class="tm-muted"></div></div>';
-      var msg = function (t, bad) { var m = body.querySelector("#icMsg"); m.className = bad ? "tm-err" : "tm-ok"; m.textContent = t; };
-      body.querySelector("#icMake").addEventListener("click", function () {
-        var rotate = function () { api("/api/integrations/calendar/rotate", "POST", {}).then(function () { openIntegrations(); }); };
-        if (!cal) { rotate(); return; }
-        ask("Create a new link?", "The current link stops working, so any calendar already subscribed to it will stop updating until you add the new one.", "Create new link").then(function (ok) { if (ok) rotate(); });
+      var v = integrationsModel(d, location.origin), first = true, timer = null;
+      // React redraws only what changed (the webhook address being typed stays); the HTML view is drawn once, then
+      // changed in place for the same reason
+      var draw = function () {
+        v.nonce = drawNo;
+        if (root.TFDraw && root.TFDraw("teamIntegrations", body, v)) return;
+        if (first) { body.innerHTML = integrationsHtml(v); return; }
+        var cp = body.querySelector("#icCopy"), menu = body.querySelector("#icMenu"), add = body.querySelector("#icAdd"), m = body.querySelector("#icMsg");
+        if (cp) { cp.innerHTML = v.copied ? ICON.check : ICON.copy; body.querySelector("#icCopied").textContent = v.copyNote; }
+        if (menu) { menu.hidden = !v.menu; add.setAttribute("aria-expanded", String(v.menu)); }
+        m.className = v.msg ? (v.msg.bad ? "tm-err" : "tm-ok") : "tm-muted"; m.textContent = v.msg ? v.msg.text : "";
+      };
+      var drawNo = ++integrationsDraws;
+      draw(); first = false;
+      var msg = function (text, bad) { v.msg = { text: text, bad: !!bad }; draw(); };
+      var copyNote = function (copied, text) { v.copied = copied; v.copyNote = text; draw(); };
+      body.addEventListener("click", function (e) {
+        var t = e.target.closest ? e.target.closest("button") : null, id = t && t.id;
+        if (id !== "icAdd" && v.menu) { v.menu = false; draw(); }   // a click anywhere else closes the calendar menu
+        if (id === "icAdd") { v.menu = !v.menu; draw(); }
+        else if (id === "icMake") {
+          var rotate = function () { api("/api/integrations/calendar/rotate", "POST", {}).then(function () { openIntegrations(); }); };
+          if (!v.cal) { rotate(); return; }
+          ask("Create a new link?", "The current link stops working, so any calendar already subscribed to it will stop updating until you add the new one.", "Create new link").then(function (ok) { if (ok) rotate(); });
+        } else if (id === "icCopy") {
+          var u = body.querySelector("#icUrl");
+          var showSel = function () { var rg = document.createRange(); rg.selectNodeContents(u); var sl = window.getSelection(); sl.removeAllRanges(); sl.addRange(rg); copyNote(false, "Press Ctrl+C to copy the selected link"); };
+          var ok = function () { copyNote(true, "Link copied"); clearTimeout(timer); timer = setTimeout(function () { if (ov) copyNote(false, ""); }, 2000); };
+          try { navigator.clipboard.writeText(v.cal).then(ok, showSel); } catch (err) { showSel(); }
+        } else if (id === "icSave") {
+          api("/api/integrations/webhook", "POST", { url: body.querySelector("#icHook").value.trim() }).then(function (r) { r.ok ? msg("Saved.") : msg(r.error || "Could not save.", true); });
+        } else if (id === "icTest" || id === "icSend") {
+          var test = id === "icTest";
+          msg("Sending…");
+          api("/api/integrations/webhook/send", "POST", { test: test }).then(function (r) { r.ok ? msg(test ? "Test delivered." : "Sent " + (r.sent || 0) + " tender(s).") : msg(r.error || "Delivery failed.", true); });
+        }
       });
-      var cp = body.querySelector("#icCopy"), copied = body.querySelector("#icCopied");
-      if (cp) cp.addEventListener("click", function () {
-        var u = body.querySelector("#icUrl");
-        var showSel = function () { var rg = document.createRange(); rg.selectNodeContents(u); var sl = window.getSelection(); sl.removeAllRanges(); sl.addRange(rg); };
-        var ok = function () { cp.innerHTML = ICON.check; copied.textContent = "Link copied"; setTimeout(function () { cp.innerHTML = ICON.copy; copied.textContent = ""; }, 2000); };
-        try { navigator.clipboard.writeText(cal).then(ok, function () { showSel(); copied.textContent = "Press Ctrl+C to copy the selected link"; }); }
-        catch (e) { showSel(); copied.textContent = "Press Ctrl+C to copy the selected link"; }
-      });
-      var add = body.querySelector("#icAdd"), menu = body.querySelector("#icMenu");
-      if (add) {
-        add.addEventListener("click", function (e) { e.stopPropagation(); menu.hidden = !menu.hidden; add.setAttribute("aria-expanded", String(!menu.hidden)); });
-        body.addEventListener("click", function () { menu.hidden = true; add.setAttribute("aria-expanded", "false"); });
-      }
-      body.querySelector("#icSave").addEventListener("click", function () { api("/api/integrations/webhook", "POST", { url: body.querySelector("#icHook").value.trim() }).then(function (r) { r.ok ? msg("Saved.") : msg(r.error || "Could not save.", true); }); });
-      var send = function (test) { msg("Sending…"); api("/api/integrations/webhook/send", "POST", { test: !!test }).then(function (r) { r.ok ? msg(test ? "Test delivered." : "Sent " + (r.sent || 0) + " tender(s).") : msg(r.error || "Delivery failed.", true); }); };
-      body.querySelector("#icTest").addEventListener("click", function () { send(true); });
-      body.querySelector("#icSend").addEventListener("click", function () { send(false); });
     });
   }
+  var integrationsDraws = 0;
 
   function wire() {
     var t = document.getElementById("btnTeam"), i = document.getElementById("btnIntegrations");

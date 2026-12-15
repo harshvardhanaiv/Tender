@@ -52,6 +52,7 @@
     creditsWarningShown: false,
     searchController: null,
     detailController: null,
+    emptyShown: true, // the detail panel shows "Pick an application" (no lead or message in it)
   };
 
   // ── Formatting ──────────────────────────────────────────────────────────
@@ -254,28 +255,81 @@
       : "";
   }
 
+  // ── Messages, the count line, the figures and the empty panel ──────────
+  // Plain models, drawn by the *Html views here or by frontend/src/screens/PlanningFrame.tsx (the same markup).
+  const ACTION_LABEL = { retry: "Try again", upgrade: "See plans" };
+
+  /** A message in the list or the detail panel: { text, error, action: "retry" | "upgrade" | null } */
+  function messageHtml(m) {
+    const action = m.action && ACTION_LABEL[m.action]
+      ? `<div><button type="button" class="tf-chip" data-planning-action="${m.action}">${ACTION_LABEL[m.action]}</button></div>` : "";
+    return `<div class="planning-alert${m.error ? " planning-alert--error" : ""}">${esc(m.text)}${action}</div>`;
+  }
+
+  /** A message as one line of plain text (a toast, the map's status line) */
+  function messageText(m) {
+    return (String(m.text || "").trim() + (m.action === "retry" ? " Try again." : "")).trim();
+  }
+
+  function drawMessage(el, m) {
+    if (!window.TFDraw || !window.TFDraw("planningMessage", el, m)) el.innerHTML = messageHtml(m);
+  }
+
+  const SPIN_SVG = `<svg class="spin-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" style="vertical-align:-2px; margin-right:5px;"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle><path d="M12 2 a10 10 0 0 1 10 10"></path></svg>`;
+
+  /** The line above the list: { busy } while a search runs, else { text } */
+  function countHtml(m) {
+    return m.busy ? `${SPIN_SVG}Searching…` : esc(m.text || "");
+  }
+
+  function setCount(m) {
+    const el = byId("planningResultsCount");
+    if (el && (!window.TFDraw || !window.TFDraw("planningCount", el, m))) el.innerHTML = countHtml(m);
+  }
+
+  /** The three figure tiles above the list */
+  function statsModel(data) {
+    const n = (v) => (v == null ? "–" : fmtInt(v));
+    return { label: `Major and medium ${data.includes_low_value ? "applications" : "schemes"}`,
+      total: n(data.total), submitted: n(data.new_last_7_days), approved: n(data.approved_last_7_days) };
+  }
+
+  function statsHtml(m) {
+    return `<div class="pl-stat"><span>${esc(m.label)}</span><b id="plStatTotal">${esc(m.total)}</b></div>` +
+      `<div class="pl-stat"><span>Submitted in the last 7 days</span><b id="plStatSubmitted">${esc(m.submitted)}</b></div>` +
+      `<div class="pl-stat"><span>Approved in the last 7 days</span><b id="plStatApproved">${esc(m.approved)}</b></div>`;
+  }
+
+  /** The detail panel before a lead is opened, with the note about the search company: { note } (null hides it) */
+  function emptyHtml(m) {
+    return `<div class="planning-empty">` +
+      `<div id="planningProfileNote" class="planning-empty__note${m.note ? "" : " hidden"}" role="note">${esc(m.note || "")}</div>` +
+      `<h3>Pick an application</h3>` +
+      `<p>Each lead shows where it is in planning and why it scores the way it does, and names the applicant or agent where the council publishes one.</p>` +
+      `<p class="planning-empty__note">Planning registers do not publish contract values, so none is shown or estimated.</p></div>`;
+  }
+
   // ── Results ─────────────────────────────────────────────────────────────
-  function showListMessage(html, isError) {
+  function showListMessage(m) {
     view.listShown = false;
-    byId("planningResults").innerHTML = `<div class="planning-alert${isError ? " planning-alert--error" : ""}">${html}</div>`;
+    drawMessage(byId("planningResults"), m);
     byId("planningPager").classList.add("hidden");
   }
 
-  async function errorMessage(res) {
+  /** What a failed search or lead says, as a message model (without `error`) */
+  async function errorModel(res) {
     let data = {};
     try { data = await res.json(); } catch { /* not JSON */ }
     if (res.status === 402) {
-      return `You need ${esc(data.required ?? view.creditCost ?? 1)} credit${data.required === 1 ? "" : "s"} for a filtered search and have ${esc(data.balance ?? 0)}. Clearing the filters shows the ranked list for free.`;
+      return { text: `You need ${data.required ?? view.creditCost ?? 1} credit${data.required === 1 ? "" : "s"} for a filtered search and have ${data.balance ?? 0}. Clearing the filters shows the ranked list for free.` };
     }
     if (res.status === 403 && data.code === "PLAN_REQUIRED") {
-      const upgrade = typeof window.openPricingModal === "function"
-        ? `<div><button type="button" class="tf-chip" data-planning-action="upgrade">See plans</button></div>`
-        : "";
-      return `Planning leads is part of the ${esc(data.required_plan)} plan and above. You are on ${esc(data.current_plan)}.${upgrade}`;
+      return { text: `Planning leads is part of the ${data.required_plan ?? ""} plan and above. You are on ${data.current_plan ?? ""}.`,
+        action: typeof window.openPricingModal === "function" ? "upgrade" : null };
     }
-    if (res.status === 429) return "Too many searches in a short time. Wait a moment and try again.";
-    if (res.status === 400) return esc(data.error || "That search could not be run.");
-    return `Planning leads could not be loaded (error ${res.status}). <div><button type="button" class="tf-chip" data-planning-action="retry">Try again</button></div>`;
+    if (res.status === 429) return { text: "Too many searches in a short time. Wait a moment and try again." };
+    if (res.status === 400) return { text: data.error || "That search could not be run." };
+    return { text: `Planning leads could not be loaded (error ${res.status}). `, action: "retry" };
   }
 
   /* A list heading from a planning description: the legal preamble and long bracketed notes go, and it is
@@ -342,13 +396,12 @@
 
   function renderResults() {
     const list = byId("planningResults");
-    const count = byId("planningResultsCount");
-    count.textContent = view.total === 0
+    setCount({ text: view.total === 0
       ? "No matching applications"
-      : `${fmtInt(view.total)} application${view.total === 1 ? "" : "s"}`;
+      : `${fmtInt(view.total)} application${view.total === 1 ? "" : "s"}` });
 
     if (!view.rows.length) {
-      showListMessage("No applications match these filters. Try a wider date range, another nation, or clear the filters.");
+      showListMessage({ text: "No applications match these filters. Try a wider date range, another nation, or clear the filters." });
       return;
     }
 
@@ -403,14 +456,14 @@
 
     const list = byId("planningResults");
     list.setAttribute("aria-busy", "true");
-    byId("planningResultsCount").innerHTML = `<svg class="spin-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" style="vertical-align:-2px; margin-right:5px;"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle><path d="M12 2 a10 10 0 0 1 10 10"></path></svg>Searching…`;
+    setCount({ busy: true });
 
     try {
       const res = await fetch(`/api/planning/search?${params}`, { signal: controller.signal });
       if (controller !== view.searchController) return;
       if (!res.ok) {
-        byId("planningResultsCount").textContent = "";
-        showListMessage(await errorMessage(res), true);
+        setCount({ text: "" });
+        showListMessage({ ...(await errorModel(res)), error: true });
         return;
       }
       const data = await res.json();
@@ -426,8 +479,8 @@
       }
     } catch (err) {
       if (err.name === "AbortError") return;
-      byId("planningResultsCount").textContent = "";
-      showListMessage(`Could not reach TenderFlow. Check your connection. <div><button type="button" class="tf-chip" data-planning-action="retry">Try again</button></div>`, true);
+      setCount({ text: "" });
+      showListMessage({ text: "Could not reach TenderFlow. Check your connection. ", action: "retry", error: true });
     } finally {
       if (controller === view.searchController) list.removeAttribute("aria-busy");
     }
@@ -597,6 +650,7 @@
 
   function renderDetail(app) {
     view.detail = app;
+    view.emptyShown = false;
     view.detailUi = {};
     drawDetail();
     byId("planningDetail").scrollTop = 0;
@@ -653,7 +707,7 @@
         else window.showToast?.("Removed from your Pipeline.");
         if (typeof window.loadPipeline === "function") window.loadPipeline();
       } else {
-        window.showToast?.((await errorMessage(res)).replace(/<[^>]+>/g, "") || "Could not track this lead.");
+        window.showToast?.(messageText(await errorModel(res)) || "Could not track this lead.");
       }
     } catch (_) {
       window.showToast?.("Could not reach TenderFlow. Check your connection.");
@@ -681,7 +735,7 @@
     syncUrl();
     view.detailController?.abort();
     const panel = byId("planningDetail");
-    if (view.emptyDetailHtml) panel.innerHTML = view.emptyDetailHtml;
+    view.emptyShown = true;
     panel.removeAttribute("aria-busy");
     profileNote();
   }
@@ -711,9 +765,10 @@
       if (controller !== view.detailController) return;
       if (!res.ok) {
         view.detail = null;
-        panel.innerHTML = `<div class="planning-alert planning-alert--error">${res.status === 404
-          ? "This application is no longer available."
-          : await errorMessage(res)}</div>`;
+        view.emptyShown = false;
+        drawMessage(panel, res.status === 404
+          ? { text: "This application is no longer available.", error: true }
+          : { ...(await errorModel(res)), error: true });
         return;
       }
       renderDetail(await res.json());
@@ -723,7 +778,8 @@
     } catch (err) {
       if (err.name !== "AbortError") {
         view.detail = null;
-        panel.innerHTML = `<div class="planning-alert planning-alert--error">Could not load this application. Check your connection.</div>`;
+        view.emptyShown = false;
+        drawMessage(panel, { text: "Could not load this application. Check your connection.", error: true });
       }
     } finally {
       if (controller === view.detailController) panel.removeAttribute("aria-busy");
@@ -846,8 +902,7 @@
       const res = await fetch(`/api/planning/map?${mapParams(useBounds)}`, { signal: controller.signal });
       if (controller !== mapState.controller) return;
       if (!res.ok) {
-        const text = await errorMessage(res);
-        setMapStatus(text.replace(/<[^>]*>/g, "").trim());
+        setMapStatus(messageText(await errorModel(res)));
         return;
       }
       const data = await res.json();
@@ -943,11 +998,11 @@
   // filtered) while this line counted applications as the list does, so they disagreed (36,122 vs 72,596). Both now
   // show the one answer, for the same filters as the list.
   function renderStatTiles(data) {
-    const set = (id, v) => { const el = byId(id); if (el) el.textContent = v == null ? "–" : fmtInt(v); };
-    set("plStatTotal", data.total); set("plStatSubmitted", data.new_last_7_days); set("plStatApproved", data.approved_last_7_days);
-    const label = byId("plStatTotal")?.parentElement?.querySelector("span");
-    if (label) label.textContent = `Major and medium ${data.includes_low_value ? "applications" : "schemes"}`;
-    byId("planningStats")?.classList.remove("is-empty");
+    const box = byId("planningStats");
+    if (!box) return;
+    const m = statsModel(data);
+    if (!window.TFDraw || !window.TFDraw("planningStats", box, m)) box.innerHTML = statsHtml(m);
+    box.classList.remove("is-empty");
   }
 
   let bannerSeq = 0;   // only the newest request draws: an earlier UK-wide answer must not overwrite a filtered one
@@ -1090,7 +1145,7 @@
           const lat = pos.coords.latitude, lon = pos.coords.longitude;
           hidLat.value = lat;
           hidLng.value = lon;
-          if (lblStatus) lblStatus.innerHTML = `📍 Active: <strong>Your GPS</strong> (${lat.toFixed(2)}, ${lon.toFixed(2)})`;
+          if (lblStatus) tfLocationNote(lblStatus, { text: "📍 Active: ", strong: "Your GPS", after: ` (${lat.toFixed(2)}, ${lon.toFixed(2)})` });
 
           let gpsOpt = selCity?.querySelector("option[value='gps']");
           if (!gpsOpt && selCity) {
@@ -1122,21 +1177,21 @@
             txtCustom.classList.remove("hidden");
             txtCustom.focus();
           }
-          if (lblStatus) lblStatus.textContent = "Enter a UK postcode or city name below";
+          if (lblStatus) tfLocationNote(lblStatus, "Enter a UK postcode or city name below");
           event.stopPropagation(); // don't search yet -- wait for the postcode/city text
         } else if (val === "gps") {
           if (txtCustom) txtCustom.classList.add("hidden");
-          if (lblStatus) lblStatus.innerHTML = `📍 Active: <strong>Your GPS</strong> (${parseFloat(hidLat.value).toFixed(2)}, ${parseFloat(hidLng.value).toFixed(2)})`;
+          if (lblStatus) tfLocationNote(lblStatus, { text: "📍 Active: ", strong: "Your GPS", after: ` (${parseFloat(hidLat.value).toFixed(2)}, ${parseFloat(hidLng.value).toFixed(2)})` });
         } else if (val === "pin") {
           if (txtCustom) txtCustom.classList.add("hidden");
           const name = (selCity.selectedOptions[0]?.textContent || "").replace("📌", "").trim() || "your pin";
-          if (lblStatus) lblStatus.innerHTML = `📌 Measuring distance from <strong>${esc(name)}</strong> (${parseFloat(hidLat.value).toFixed(2)}, ${parseFloat(hidLng.value).toFixed(2)})`;
+          if (lblStatus) tfLocationNote(lblStatus, { text: "📌 Measuring distance from ", strong: name, after: ` (${parseFloat(hidLat.value).toFixed(2)}, ${parseFloat(hidLng.value).toFixed(2)})` });
         } else {
           if (txtCustom) txtCustom.classList.add("hidden");
           const preset = UK_BUYER_CITY_COORDS[val.toLowerCase()] || UK_BUYER_CITY_COORDS["london"];
           hidLat.value = preset.lat;
           hidLng.value = preset.lon;
-          if (lblStatus) lblStatus.innerHTML = `Measuring distance from <strong>${esc(preset.name)}</strong>`;
+          if (lblStatus) tfLocationNote(lblStatus, { text: "Measuring distance from ", strong: preset.name });
         }
       });
     }
@@ -1145,15 +1200,15 @@
       const handleCustomLocation = async () => {
         const txt = txtCustom.value.trim();
         if (!txt) return;
-        if (lblStatus) lblStatus.textContent = "Looking up location…";
+        if (lblStatus) tfLocationNote(lblStatus, "Looking up location…");
         const found = await window.resolveLocationAsync(txt);
         if (found) {
           hidLat.value = found.lat;
           hidLng.value = found.lon;
-          if (lblStatus) lblStatus.innerHTML = `📍 Centered on <strong>${esc(found.name)}</strong>${found.name === txt ? "" : ` (${esc(txt)})`}`;
+          if (lblStatus) tfLocationNote(lblStatus, { text: "📍 Centered on ", strong: found.name, after: found.name === txt ? "" : ` (${txt})` });
           search(1);
         } else if (lblStatus) {
-          lblStatus.innerHTML = `⚠️ Couldn’t find “${esc(txt)}”. Enter a UK postcode (e.g. CM9 5ED) or a city name.`;
+          tfLocationNote(lblStatus, `⚠️ Couldn’t find “${txt}”. Enter a UK postcode (e.g. CM9 5ED) or a city name.`);
         }
       };
       txtCustom.addEventListener("change", handleCustomLocation);
@@ -1172,18 +1227,24 @@
   // "developer" in a software profile is not a property developer (re-test 3 PN1): only building words count, and an IT profile is
   // pointed at the schemes that really need it.
   const IT_WORDS = /\b(software|cloud|cyber|digital|data|analytics|saas|it services|technology)\b/i;
-  function profileNote() {
-    const el = byId("planningProfileNote");
-    if (!el) return;
-    let meta = null;
-    try { meta = typeof getActiveProfileMeta === "function" ? getActiveProfileMeta() : null; } catch (_) { meta = null; }
-    if (!meta) { el.classList.add("hidden"); return; }
+  /** The note in the empty panel: how these leads relate to the search company (null with no company) */
+  function profileNoteText(meta) {
+    if (!meta) return null;
     const text = `${meta._text || ""} ${meta._name || ""}`;
     const found = [...new Set((text.match(BUILD_WORDS) || []).map((w) => w.toLowerCase()))].slice(0, 4);
-    el.classList.remove("hidden");
-    el.textContent = found.length
+    return found.length
       ? `Matched to your profile (${meta._name || "selected profile"}): your services mention ${found.join(", ")}, so large schemes here are likely to need them.`
       : `These leads suit construction, trades and property services. Your profile (${meta._name || "selected profile"}) does not mention any, so treat this list as market context, not as leads for your business.${IT_WORDS.test(text) ? " For an IT business the useful schemes are those that need technology: try a search for “data centre”." : ""}`;
+  }
+
+  // Draws the empty panel (only while no lead is open), with the note for the company in use now
+  function profileNote() {
+    const panel = byId("planningDetail");
+    if (!panel || !view.emptyShown) return;
+    let meta = null;
+    try { meta = typeof getActiveProfileMeta === "function" ? getActiveProfileMeta() : null; } catch (_) { meta = null; }
+    const m = { note: profileNoteText(meta) };
+    if (!window.TFDraw || !window.TFDraw("planningEmpty", panel, m)) panel.innerHTML = emptyHtml(m);
   }
 
   // The section has its own address and title (re-test P7: it stayed on "/" and "Tender search").
@@ -1199,7 +1260,6 @@
     try { if (location.pathname !== "/planning") history.replaceState(null, "", "/planning" + location.search); } catch (_) { /* no history */ }
     if (view.initialised) return;
     view.initialised = true;
-    view.emptyDetailHtml = byId("planningDetail").innerHTML;
     const q = fromUrl.get("q");
     if (q) byId("planningFilterBar").elements.q.value = q;
     loadStats(true, false);   // the credit cost; search() draws the figures for the filters in use
@@ -1218,7 +1278,8 @@
   window.openPlanningLeads = openPlanningLeads;
   window.closePlanningLeads = closePlanningLeads;
   // the pure model and view functions, for the tests (frontend/test/planning.test.tsx)
-  window.TFPlanningView = { listModel, listHtml, detailModel, detailHtml, tagsModel, leadHeadline };
+  window.TFPlanningView = { listModel, listHtml, detailModel, detailHtml, tagsModel, leadHeadline, messageHtml, countHtml, statsModel, statsHtml,
+    emptyHtml, profileNoteText };
 
   // React's file arrives after the first draw: draw the list and the open lead again with it
   window.addEventListener("tf:react-screens", () => {

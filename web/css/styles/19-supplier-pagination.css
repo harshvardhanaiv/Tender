@@ -297,3 +297,9 @@
 #supplierDetailPanel .sd-action--download:hover { box-shadow: 0 4px 14px rgba(37,99,235,0.45) !important; }
 /* Buyer names in a supplier profile and supplier names in a buyer profile underline on hover */
 a.sd-auth-link:hover, a.bd-sup-link:hover { text-decoration: underline !important; }
+
+/* The supplier pager's page numbers: hover (was inline onmouseover / onmouseout; the button's own style is inline) */
+.supplier-pager__num:not(:disabled):hover {
+  border-color: var(--primary, #2563eb) !important;
+  background: var(--primary-bg, #eff6ff) !important;
+}

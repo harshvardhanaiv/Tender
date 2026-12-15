@@ -135,13 +135,19 @@
         var bar = document.createElement("div");
         bar.setAttribute("role", "status");
         bar.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:22px;z-index:950;background:#0f766e;color:#fff;border-radius:12px;padding:12px 16px;box-shadow:0 10px 30px rgba(0,0,0,.25);display:flex;gap:12px;align-items:center;font-size:15px";
-        bar.innerHTML = '<span>You have an invitation to join a team.</span><button type="button" style="border:0;border-radius:8px;padding:8px 14px;font:inherit;font-weight:700;cursor:pointer">Open Team</button><button type="button" aria-label="Close" style="border:0;background:none;color:#fff;font-size:20px;cursor:pointer">×</button>';
+        paint(bar, "teamInviteBar", {}, inviteBarHtml);
         var btns = bar.querySelectorAll("button");
         btns[0].addEventListener("click", function () { bar.remove(); b.click(); });
         btns[1].addEventListener("click", function () { bar.remove(); });
         document.body.appendChild(bar);
       }
     });
+  }
+
+  // The bar that says an invitation is waiting (once per visit, for someone signed in another way)
+  function inviteBarHtml() {
+    return '<span>You have an invitation to join a team.</span><button type="button" style="border:0;border-radius:8px;padding:8px 14px;font:inherit;font-weight:700;cursor:pointer">Open Team</button>' +
+      '<button type="button" aria-label="Close" style="border:0;background:none;color:#fff;font-size:20px;cursor:pointer">×</button>';
   }
 
   // ── Invitations waiting for someone not in a team (top of the "create a team" screen) ──────────────────────────
@@ -175,7 +181,7 @@
   }
   function withRoles(fn) {
     return api("/api/team/roles").then(function (d) {
-      if (!d.ok) { TT().body().innerHTML = '<p class="tm-err">' + esc(d.error || "Roles could not be loaded.") + '</p>'; return; }
+      if (!d.ok) { TT().note(TT().body(), "error", d.error || "Roles could not be loaded."); return; }
       R.data = d; fn(d);
     });
   }
@@ -183,7 +189,7 @@
   // ── Roles tab ───────────────────────────────────────────────────────────────────────────────────────────────
   function renderRoles(body) {
     addStyle();
-    body.innerHTML = '<p class="tm-muted">Loading roles…</p>';
+    TT().note(body, "loading", "Loading roles…");
     withRoles(function (d) { drawRoles(body, d); });
   }
 
@@ -334,11 +340,16 @@
   }
 
   // A small form dialog inside the panel (name + description, or a role to move people to).
-  function formDialog(title, fieldsHtml, okLabel, onOk) {
+  // fields: [{ t: "input", label, key, max, placeholder, value } | { t: "select", label, key, options: [{ value, text, selected }] } | { t: "p", text }]
+  var formDialogs = 0;
+  function formDialog(title, fields, okLabel, onOk, boxClass) {
     var box = TT().overlay(); if (!box) return;
     var dlg = document.createElement("div"); dlg.className = "tm-dlg";
-    dlg.innerHTML = '<div class="tm-dlg__box" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><h3>' + esc(title) + '</h3>' + fieldsHtml +
-      '<div class="tm-err" data-err></div><div class="tm-row" style="justify-content:flex-end;margin:10px 0 0"><button type="button" class="tm-btn" data-no>Cancel</button><button type="button" class="tm-btn tm-btn--p" data-yes>' + esc(okLabel) + '</button></div></div>';
+    var v = { title: title, fields: fields, okLabel: okLabel, boxClass: boxClass || "", nonce: ++formDialogs };
+    paint(dlg, "teamForm", v, formHtml);
+    // Draws the dialog again with new fields: React changes only what changed (focus stays); false without React, when
+    // the caller changes the page itself
+    dlg.redraw = function (f) { v.fields = f; return !!(window.TFDraw && window.TFDraw("teamForm", dlg, v)); };
     var close = function () { dlg.remove(); };
     dlg.querySelector("[data-no]").addEventListener("click", close);
     dlg.addEventListener("mousedown", function (e) { if (e.target === dlg) close(); });
@@ -349,14 +360,47 @@
     var first = dlg.querySelector("input,select,textarea"); if (first) first.focus();
     return dlg;
   }
-  var fieldCss = 'style="display:block;font-weight:600;font-size:14px;margin:0 0 6px"';
+  // v: { title, fields, okLabel } (formDialog); the old code writes the error line ([data-err]) itself
+  function formHtml(v) {
+    var field = function (f) {
+      if (f.t === "p") return '<p>' + esc(f.text) + '</p>';
+      if (f.t === "perms") return permsFieldHtml(f);
+      var ctl = f.t === "select"
+        ? '<select class="tm-sel" data-' + f.key + ' style="width:100%' + (f.label ? ";margin-top:6px" : "") + '">' + f.options.map(function (o) {
+            return '<option value="' + esc(o.value) + '"' + (o.selected ? " selected" : "") + '>' + esc(o.text) + '</option>';
+          }).join("") + '</select>'
+        : '<input class="tm-in" data-' + f.key + ' maxlength="' + f.max + '" style="width:100%;margin-top:6px"' + (f.placeholder ? ' placeholder="' + esc(f.placeholder) + '"' : "") +
+          (f.value != null ? ' value="' + esc(f.value) + '"' : "") + '>';
+      return f.label ? '<label style="display:block;font-weight:600;font-size:14px;margin:0 0 6px">' + esc(f.label) + ctl + '</label>' : ctl;
+    };
+    return '<div class="tm-dlg__box' + (v.boxClass ? " " + v.boxClass : "") + '" role="dialog" aria-modal="true" aria-label="' + esc(v.title) + '"><h3>' + esc(v.title) + '</h3>' + v.fields.map(field).join("") +
+      '<div class="tm-err" data-err></div><div class="tm-row" style="justify-content:flex-end;margin:10px 0 0"><button type="button" class="tm-btn" data-no>Cancel</button><button type="button" class="tm-btn tm-btn--p" data-yes>' + esc(v.okLabel) + '</button></div></div>';
+  }
+  // One person's permissions (openMemberPerms): { t: "perms", sum, groups: [{ name, items: [{ key, label, credits, has,
+  // editable, st ("role" | "grant" | "deny"), fromRole, canAllow, allowed }] }] }
+  function permsFieldHtml(f) {
+    return '<p class="tm-muted" style="margin:0 0 10px" data-sum>' + esc(f.sum) + '</p>' + f.groups.map(function (g) {
+      return '<div class="tr-grp"><div class="tr-grp__h"><span>' + esc(g.name) + '</span></div>' + g.items.map(function (c) {
+        return '<div class="tr-perm"><span>' + esc(c.label) + (c.credits ? ' <em class="tr-cr" style="font-style:normal">uses credits</em>' : "") + '</span>' +
+          '<span class="tr-has">' + esc(c.has) + '</span>' +
+          (c.editable ? '<span class="tr-tri" data-k="' + esc(c.key) + '">' +
+            '<button type="button" data-v="role" class="' + (c.st === "role" ? "is-on" : "") + '">Use role</button>' +
+            (c.fromRole ? "" : '<button type="button" data-v="grant" class="' + (c.st === "grant" ? "is-on" : "") + '"' + (c.canAllow ? "" : ' disabled title="You don\'t have this permission yourself"') + '>Allow</button>') +
+            (c.fromRole ? '<button type="button" data-v="deny" class="is-deny' + (c.st === "deny" ? " is-on" : "") + '">Remove</button>' : "") + '</span>'
+            : '<span class="tr-has">' + (c.allowed ? "✓ Allowed" : "Not allowed") + '</span>') + '</div>';
+      }).join("") + '</div>';
+    }).join("");
+  }
+  // The roles someone can be given or moved to, as select options (roleOptions as a model)
+  function roleOptionList(roles, sel) {
+    return roles.filter(function (r) { return !r.locked && (!r.hidden || r.id === sel); }).map(function (r) { return { value: String(r.id), text: r.name, selected: r.id === sel }; });
+  }
 
   function newRole(body, d) {
-    formDialog("New role",
-      '<label ' + fieldCss + '>Name<input class="tm-in" data-n maxlength="60" style="width:100%;margin-top:6px" placeholder="e.g. Bid Writer"></label>' +
-      '<label ' + fieldCss + '>What is it for? (optional)<input class="tm-in" data-d maxlength="300" style="width:100%;margin-top:6px"></label>' +
-      '<label ' + fieldCss + '>Start from<select class="tm-sel" data-c style="width:100%;margin-top:6px"><option value="">No permissions</option>' +
-      d.roles.map(function (r) { return '<option value="' + r.id + '">' + esc(r.name) + "'s permissions</option>"; }).join("") + '</select></label>',
+    formDialog("New role", [
+      { t: "input", label: "Name", key: "n", max: 60, placeholder: "e.g. Bid Writer" },
+      { t: "input", label: "What is it for? (optional)", key: "d", max: 300 },
+      { t: "select", label: "Start from", key: "c", options: [{ value: "", text: "No permissions" }].concat(d.roles.map(function (r) { return { value: String(r.id), text: r.name + "'s permissions" }; })) }],
       "Create role",
       function (dlg, err, close) {
         var name = dlg.querySelector("[data-n]").value.trim();
@@ -370,9 +414,9 @@
   }
 
   function renameRole(role, reload) {
-    formDialog("Rename role",
-      '<label ' + fieldCss + '>Name<input class="tm-in" data-n maxlength="60" style="width:100%;margin-top:6px" value="' + esc(role.name) + '"></label>' +
-      '<label ' + fieldCss + '>What is it for?<input class="tm-in" data-d maxlength="300" style="width:100%;margin-top:6px" value="' + esc(role.description || "") + '"></label>',
+    formDialog("Rename role", [
+      { t: "input", label: "Name", key: "n", max: 60, value: role.name || "" },
+      { t: "input", label: "What is it for?", key: "d", max: 300, value: role.description || "" }],
       "Save",
       function (dlg, err, close) {
         api("/api/team/roles/" + role.id, "PATCH", { name: dlg.querySelector("[data-n]").value.trim(), description: dlg.querySelector("[data-d]").value.trim() }).then(function (r) {
@@ -388,9 +432,9 @@
       });
       return;
     }
-    formDialog("Delete " + role.name + "?",
-      '<p>' + role.people + (role.people === 1 ? " person has" : " people have") + ' this role. Choose the role they move to.</p>' +
-      '<select class="tm-sel" data-m style="width:100%">' + roleOptions(d.roles.filter(function (r) { return r.id !== role.id; }), null) + '</select>',
+    formDialog("Delete " + role.name + "?", [
+      { t: "p", text: role.people + (role.people === 1 ? " person has" : " people have") + " this role. Choose the role they move to." },
+      { t: "select", label: "", key: "m", options: roleOptionList(d.roles.filter(function (r) { return r.id !== role.id; }), null) }],
       "Move them and delete",
       function (dlg, err, close) {
         api("/api/team/roles/" + role.id, "DELETE", { move_to: Number(dlg.querySelector("[data-m]").value) }).then(function (r) {
@@ -407,7 +451,7 @@
 
   function renderMembers(body) {
     addStyle();
-    body.innerHTML = '<p class="tm-muted">Loading…</p>';
+    TT().note(body, "loading", "Loading…");
     withRoles(function (d) {
       var go = function (inv) { drawMembers(body, d, inv || []); };
       if (has("team.members")) api("/api/team/invites").then(function (r) { go(r.invites); }); else go([]);
@@ -507,21 +551,16 @@
       d.denies.forEach(function (k) { state[k] = "deny"; });
       var fromRole = {}; d.role_permissions.forEach(function (k) { fromRole[k] = 1; });
       var mine = {}; (team.perms || []).forEach(function (k) { mine[k] = 1; });
-      var html = d.groups.map(function (g) {
-        return '<div class="tr-grp"><div class="tr-grp__h"><span>' + esc(g) + '</span></div>' + d.catalogue.filter(function (c) { return c.group === g; }).map(function (c) {
-          var st = state[c.key] || "role";
-          var canAllow = team.team.is_owner || mine[c.key];
-          return '<div class="tr-perm"><span>' + esc(c.label) + (c.credits ? ' <em class="tr-cr" style="font-style:normal">uses credits</em>' : "") + '</span>' +
-            '<span class="tr-has">' + (d.is_owner ? "Owner: yes" : fromRole[c.key] ? "Role: yes" : "Role: no") + '</span>' +
-            (editable ? '<span class="tr-tri" data-k="' + c.key + '">' +
-              '<button type="button" data-v="role" class="' + (st === "role" ? "is-on" : "") + '">Use role</button>' +
-              (fromRole[c.key] ? "" : '<button type="button" data-v="grant" class="' + (st === "grant" ? "is-on" : "") + '"' + (canAllow ? "" : ' disabled title="You don\'t have this permission yourself"') + '>Allow</button>') +
-              (fromRole[c.key] ? '<button type="button" data-v="deny" class="is-deny' + (st === "deny" ? " is-on" : "") + '">Remove</button>' : "") + '</span>'
-              : '<span class="tr-has">' + (d.effective.indexOf(c.key) >= 0 ? "✓ Allowed" : "Not allowed") + '</span>') + '</div>';
-        }).join("") + '</div>';
-      }).join("");
-      var dlg = formDialog(String(username).split("@")[0] + "'s permissions",
-        '<p class="tm-muted" style="margin:0 0 10px" data-sum>' + esc(d.summary) + (d.is_owner ? " · the owner always has every permission" : self ? " · you can't change your own permissions" : "") + '</p>' + html,
+      var sumText = d.summary + (d.is_owner ? " · the owner always has every permission" : self ? " · you can't change your own permissions" : "");
+      var fields = function () {
+        return [{ t: "perms", sum: sumText, groups: d.groups.map(function (g) {
+          return { name: g, items: d.catalogue.filter(function (c) { return c.group === g; }).map(function (c) {
+            return { key: c.key, label: c.label, credits: !!c.credits, has: d.is_owner ? "Owner: yes" : fromRole[c.key] ? "Role: yes" : "Role: no",
+              editable: editable, st: state[c.key] || "role", fromRole: !!fromRole[c.key], canAllow: !!(team.team.is_owner || mine[c.key]), allowed: d.effective.indexOf(c.key) >= 0 };
+          }) };
+        }) }];
+      };
+      var dlg = formDialog(String(username).split("@")[0] + "'s permissions", fields(),
         editable ? "Save" : "Close",
         function (box, err, close) {
           if (!editable) { close(); return; }
@@ -530,18 +569,18 @@
           api("/api/team/members/" + encodeURIComponent(username) + "/permissions", "PUT", { grants: grants, denies: denies }).then(function (r) {
             if (!r.ok) { err(r.error); return; } close(); if (after) after();
           });
-        });
+        }, "tr-dlg");
       if (!dlg) return;
-      dlg.querySelector(".tm-dlg__box").classList.add("tr-dlg");
-      var sum = dlg.querySelector("[data-sum]");
-      Array.prototype.forEach.call(dlg.querySelectorAll(".tr-tri button"), function (b) {
-        b.addEventListener("click", function () {
-          var k = b.parentNode.getAttribute("data-k"), v = b.getAttribute("data-v");
-          if (v === "role") delete state[k]; else state[k] = v;
-          Array.prototype.forEach.call(b.parentNode.querySelectorAll("button"), function (x) { x.classList.toggle("is-on", x === b); });
-          var g = 0, n = 0; Object.keys(state).forEach(function (x) { if (state[x] === "grant") g++; else n++; });
-          sum.textContent = d.role_name + (g ? " + " + g + " extra" : "") + (n ? " − " + n + " removed" : "");
-        });
+      dlg.addEventListener("click", function (e) {
+        var b = e.target.closest && e.target.closest(".tr-tri button");
+        if (!b || b.disabled) return;
+        var k = b.parentNode.getAttribute("data-k"), v = b.getAttribute("data-v");
+        if (v === "role") delete state[k]; else state[k] = v;
+        var g = 0, n = 0; Object.keys(state).forEach(function (x) { if (state[x] === "grant") g++; else n++; });
+        sumText = d.role_name + (g ? " + " + g + " extra" : "") + (n ? " − " + n + " removed" : "");
+        if (dlg.redraw(fields())) return;
+        Array.prototype.forEach.call(b.parentNode.querySelectorAll("button"), function (x) { x.classList.toggle("is-on", x === b); });
+        dlg.querySelector("[data-sum]").textContent = sumText;
       });
     });
   }
@@ -555,10 +594,10 @@
   };
   function renderActivity(body) {
     addStyle();
-    body.innerHTML = '<p class="tm-muted">Loading…</p>';
+    TT().note(body, "loading", "Loading…");
     var team = TT().data();
     api("/api/team/activity" + (R.actUser ? "?user=" + encodeURIComponent(R.actUser) : "")).then(function (d) {
-      if (!d.ok) { body.innerHTML = '<p class="tm-err">' + esc(d.error || "The activity log could not be loaded.") + '</p>'; return; }
+      if (!d.ok) { TT().note(body, "error", d.error || "The activity log could not be loaded."); return; }
       paint(body, "teamActivity", { members: team.members || [], actUser: R.actUser, activity: d.activity || [] }, activityHtml);
       body.querySelector("#actWho").addEventListener("change", function (e) { R.actUser = e.target.value; renderActivity(body); });
     });
@@ -580,6 +619,7 @@
 
   window.TFTeamRoles = { renderRoles: renderRoles, renderMembers: renderMembers, renderActivity: renderActivity, openMemberPerms: openMemberPerms,
     invitesHtml: invitesHtml, wireInvites: wireInvites, refreshMine: loadMyPerms, addStyle: addStyle };
-  if (typeof module === "object" && module.exports) module.exports = { rolesHtml: rolesHtml, membersRolesHtml: membersRolesHtml, activityHtml: activityHtml };
+  if (typeof module === "object" && module.exports) module.exports = { rolesHtml: rolesHtml, membersRolesHtml: membersRolesHtml, activityHtml: activityHtml,
+    inviteBarHtml: inviteBarHtml, formHtml: formHtml, roleOptionList: roleOptionList, permsFieldHtml: permsFieldHtml };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startGating); else startGating();
 })();
