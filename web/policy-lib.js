@@ -11,6 +11,8 @@
       `<button type="button" class="pl-card" data-pl-pick="${esc(t.key)}"><strong>${esc(t.title)}</strong><span class="pl-hint">${esc(t.summary)}</span></button>`).join("");
   }
 
+  const WRITING = "Writing… this can take up to a minute";
+
   function formHtml(t, opts) {
     const months = (opts.reviewMonths || [12]).map((m) => `<option value="${m}"${m === opts.defaultReview ? " selected" : ""}>${m === 12 ? "1 year" : m + " months"}</option>`).join("");
     const facts = (t.facts || []).map((f) =>
@@ -22,7 +24,8 @@
       facts +
       `<label class="pl-field">Approved by (name and job title)<input type="text" class="pl-input" data-pl-approved maxlength="120" placeholder="Leave blank to fill in later"></label>` +
       `<label class="pl-field">Review again in <select class="pl-input" data-pl-review>${months}</select></label>` +
-      `<div class="pl-actions"><button type="button" class="btn btn--primary" data-pl-write="${esc(t.key)}">Write policy: ${esc(credits(opts.cost))}</button></div>`
+      `<div class="pl-actions"><button type="button" class="btn btn--primary" data-pl-write="${esc(t.key)}"${opts.busy ? " disabled" : ""}>${opts.busy ? WRITING : "Write policy: " + esc(credits(opts.cost))}</button></div>` +
+      (opts.error ? `<p class="pl-error" role="alert">${esc(opts.error)}</p>` : "")
     );
   }
 
@@ -55,10 +58,10 @@
       groups.map((g) => `<div class="pl-preview__group"><strong>${esc(g.category)}</strong><ul>${g.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul></div>`).join("") + `</details>`;
   }
 
-  function packsHtml(packs) {
+  function packsHtml(packs, busyKey) {
     return (packs || []).map((p) =>
       `<div class="pl-pack"><div><strong>${esc(p.title)}</strong> <span class="pl-hint">${esc(p.count)} answers</span><div class="pl-hint">${esc(p.summary)}</div>${packPreviewHtml(p)}</div>` +
-      `<button type="button" class="btn btn--primary" data-pl-pack="${esc(p.key)}">Add to my Answer Bank</button></div>`).join("") +
+      `<button type="button" class="btn btn--primary" data-pl-pack="${esc(p.key)}"${busyKey != null && busyKey === p.key ? " disabled" : ""}>Add to my Answer Bank</button></div>`).join("") +
     `<p class="pl-hint">Free. Each answer is an editable starting point with [bracketed] gaps for facts only you know. Questions you already have are left alone.</p>`;
   }
 
@@ -87,12 +90,45 @@
     );
   }
 
-  const api = { guideCards, guideHtml, templateCards, formHtml, resultHtml, packsHtml, credits };
+  // Which company the starter answers are added for: [{value, label, selected}] or null (no profiles)
+  function companyPickViewHtml(opts) {
+    if (!opts) return "";
+    return `<label class="pl-company"><span>Add the answers for</span><select data-pl-company>${opts.map((o) => `<option value="${esc(o.value)}"${o.selected ? " selected" : ""}>${esc(o.label)}</option>`).join("")}</select></label>`;
+  }
+
+  const LIST_INTRO = "Pick a policy. It is written for your company from its profile, saved into Documents with a review date, and can be downloaded as a Word file.";
+  const CERTS_INTRO = "Step-by-step help to get the certificates and evidence tenders ask for. Free.";
+  const STARTERS_INTRO = "Standard tender questions with an editable first answer, to add to your Answer Bank in one click.";
+
+  // The window's body from its view (the plain data the window shows): loading, error, list, form, result, certs, guide, starters
+  function bodyHtml(v) {
+    switch (v.kind) {
+      case "loading": return `<p class="pl-hint">Loading…</p>`;
+      case "error": return `<p class="pl-error" role="alert">${esc(v.message)}</p>`;
+      case "list": return `<p class="pl-hint">${LIST_INTRO}</p><div class="pl-cards">${templateCards(v.templates)}</div>`;
+      case "certs": return `<p class="pl-hint">${CERTS_INTRO}</p><div class="pl-cards">${guideCards(v.guides)}</div>`;
+      case "form": return formHtml(v.template, v.opts);
+      case "result": return resultHtml(v.result);
+      case "guide": return guideHtml(v.guide, v.note, v.titles);
+      case "starters": return `<p class="pl-hint">${STARTERS_INTRO}</p>${companyPickViewHtml(v.company)}${packsHtml(v.packs, v.busyKey)}<div id="plNote" class="pl-note" role="status">${esc(v.note || "")}</div>`;
+      default: return "";
+    }
+  }
+
+  function shell(title, inner) {
+    return `<div class="profile-modal pl-page" role="document"><div class="profile-header"><div class="profile-header__left"><h2 class="profile-header__title" id="plTitle" tabindex="-1">${esc(title)}</h2></div>` +
+      `<button type="button" class="profile-header__close" data-pl-close aria-label="Close">×</button></div><div class="pl-body" id="plBody">${inner}</div></div>`;
+  }
+
+  // The whole window: {nonce, title, view}
+  const windowHtml = (m) => shell(m.title, bodyHtml(m.view));
+
+  const api = { guideCards, guideHtml, templateCards, formHtml, resultHtml, packsHtml, credits, companyPickViewHtml, bodyHtml, windowHtml };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof document === "undefined") return;
 
   // ── controller ────────────────────────────────────────────────────────────────────────────────
-  const ctl = { certs: null, el: null, mode: null, lib: null, packs: null, busy: false, profileId: null, company: "", done: null };
+  const ctl = { certs: null, el: null, mode: null, lib: null, packs: null, busy: false, profileId: null, company: "", done: null, title: "", view: null, nonce: 0 };
 
   function profileOf() {
     const sel = document.getElementById("userDocsCompanyFilter");
@@ -121,40 +157,51 @@
     return data;
   }
 
-  function shell(title, inner) {
-    return `<div class="profile-modal pl-page" role="document"><div class="profile-header"><div class="profile-header__left"><h2 class="profile-header__title" id="plTitle" tabindex="-1">${esc(title)}</h2></div>` +
-      `<button type="button" class="profile-header__close" data-pl-close aria-label="Close">×</button></div><div class="pl-body" id="plBody">${inner}</div></div>`;
+  // Draws the window from ctl.title and ctl.view: with React (PolicyLib.tsx) or as HTML. With React, a change inside the
+  // same view (busy, an error, a note) is drawn again without losing what was typed.
+  function paint() {
+    const m = { nonce: ctl.nonce, title: ctl.title, view: ctl.view };
+    if (window.TFDraw && window.TFDraw("policyLib", ctl.el, m)) return true;
+    ctl.el.innerHTML = windowHtml(m);
+    return false;
+  }
+  const byReact = () => ctl.el && ctl.el.dataset.react === "policyLib";
+
+  // A new view: drawn afresh (its boxes start empty)
+  function show(title, view) {
+    ctl.title = title;
+    ctl.view = view;
+    ctl.nonce += 1;
+    paint();
   }
 
-  function show(title, inner) {
-    ctl.el.innerHTML = shell(title, inner);
-  }
+  const formView = (t) => ({ kind: "form", template: t, opts: { company: ctl.company, cost: ctl.lib.cost, reviewMonths: ctl.lib.review_months, defaultReview: ctl.lib.default_review_months } });
 
   function showList() {
     ctl.done = null;
-    show("Generate a policy", `<p class="pl-hint">Pick a policy. It is written for your company from its profile, saved into Documents with a review date, and can be downloaded as a Word file.</p><div class="pl-cards">${templateCards(ctl.lib.templates)}</div>`);
+    show("Generate a policy", { kind: "list", templates: ctl.lib.templates });
   }
 
   async function openPolicies() {
     ensure("policies");
-    show("Generate a policy", `<p class="pl-hint">Loading…</p>`);
+    show("Generate a policy", { kind: "loading" });
     try {
       if (!ctl.lib) ctl.lib = await api2("GET", "/api/policy-templates");
       showList();
-    } catch (e) { show("Generate a policy", `<p class="pl-error" role="alert">${esc(e.message)}</p>`); }
+    } catch (e) { show("Generate a policy", { kind: "error", message: e.message }); }
   }
 
   async function openCerts() {
     ensure("certs");
-    show("Get a certificate", `<p class="pl-hint">Loading…</p>`);
+    show("Get a certificate", { kind: "loading" });
     try {
       ctl.certs = await api2("GET", "/api/certifications");
       showCerts();
-    } catch (e) { show("Get a certificate", `<p class="pl-error" role="alert">${esc(e.message)}</p>`); }
+    } catch (e) { show("Get a certificate", { kind: "error", message: e.message }); }
   }
 
   function showCerts() {
-    show("Get a certificate", `<p class="pl-hint">Step-by-step help to get the certificates and evidence tenders ask for. Free.</p><div class="pl-cards">${guideCards(ctl.certs.guides)}</div>`);
+    show("Get a certificate", { kind: "certs", guides: ctl.certs.guides });
   }
 
   async function openPolicyForm(key) {
@@ -162,16 +209,16 @@
       if (!ctl.lib) ctl.lib = await api2("GET", "/api/policy-templates");
     } catch (e) { return; }
     const t = ctl.lib.templates.find((x) => x.key === key);
-    if (t) show(t.title, formHtml(t, { company: ctl.company, cost: ctl.lib.cost, reviewMonths: ctl.lib.review_months, defaultReview: ctl.lib.default_review_months }));
+    if (t) show(t.title, formView(t));
   }
 
   async function openStarters() {
     ensure("starters");
-    show("Answer Bank starter packs", `<p class="pl-hint">Loading…</p>`);
+    show("Answer Bank starter packs", { kind: "loading" });
     try {
       if (!ctl.packs) ctl.packs = (await api2("GET", "/api/answer-starters")).packs;
-      show("Answer Bank starter packs", `<p class="pl-hint">Standard tender questions with an editable first answer, to add to your Answer Bank in one click.</p>${companyPickHtml()}${packsHtml(ctl.packs)}<div id="plNote" class="pl-note" role="status"></div>`);
-    } catch (e) { show("Answer Bank starter packs", `<p class="pl-error" role="alert">${esc(e.message)}</p>`); }
+      show("Answer Bank starter packs", { kind: "starters", company: companyPickModel(), packs: ctl.packs, busyKey: null, note: "" });
+    } catch (e) { show("Answer Bank starter packs", { kind: "error", message: e.message }); }
   }
 
   async function write(key, btn) {
@@ -181,43 +228,56 @@
     ctl.el.querySelectorAll("[data-pl-fact]").forEach((i) => { if (i.value.trim()) facts[i.getAttribute("data-pl-fact")] = i.value.trim(); });
     const payload = { profile_id: ctl.profileId, facts, approved_by: (ctl.el.querySelector("[data-pl-approved]") || {}).value || "", review_months: Number((ctl.el.querySelector("[data-pl-review]") || {}).value) || 12 };
     ctl.busy = true;
-    btn.disabled = true;
-    btn.textContent = "Writing… this can take up to a minute";
+    const view = ctl.view;
+    // With React the form is drawn again from its view, and the boxes keep what was typed; without it the button and the
+    // error line are changed in place, as before
+    const react = byReact() && view && view.kind === "form";
+    if (react) { view.opts = { ...view.opts, busy: true, error: "" }; paint(); } else { btn.disabled = true; btn.textContent = WRITING; }
     try {
       const r = await api2("POST", "/api/policy-templates/" + encodeURIComponent(key) + "/generate", payload);
       ctl.done = r;
-      body.innerHTML = resultHtml(r);
+      if (react) { if (ctl.view === view) show(ctl.title, { kind: "result", result: r }); }
+      else { ctl.view = { kind: "result", result: r }; body.innerHTML = resultHtml(r); }
       if (typeof window.refreshCredits === "function") window.refreshCredits();
       if (typeof window.loadUserDocuments === "function") window.loadUserDocuments();
     } catch (e) {
-      btn.disabled = false;
-      btn.textContent = "Write policy: " + credits(ctl.lib.cost);
-      body.insertAdjacentHTML("beforeend", `<p class="pl-error" role="alert">${esc(e.message)}</p>`);
+      if (react) { if (ctl.view === view) { view.opts = { ...view.opts, busy: false, error: e.message }; paint(); } }
+      else {
+        btn.disabled = false;
+        btn.textContent = "Write policy: " + credits(ctl.lib.cost);
+        body.insertAdjacentHTML("beforeend", `<p class="pl-error" role="alert">${esc(e.message)}</p>`);
+      }
     }
     ctl.busy = false;
   }
 
   // Which company the starter answers are added for, named and changeable before adding (R3.2).
-  function companyPickHtml() {
+  function companyPickModel() {
     const st = typeof state !== "undefined" ? state : null;
     const lst = (st && st.companyProfiles) || [];
-    if (!lst.length) return "";
-    const opts = [`<option value=""${ctl.profileId ? "" : " selected"}>Shared by all companies</option>`]
-      .concat(lst.map((p) => `<option value="${esc(String(p.id))}"${String(p.id) === String(ctl.profileId) ? " selected" : ""}>${esc(p.name)}${p.is_default ? " (Default)" : ""}</option>`));
-    return `<label class="pl-company"><span>Add the answers for</span><select data-pl-company>${opts.join("")}</select></label>`;
+    if (!lst.length) return null;
+    return [{ value: "", label: "Shared by all companies", selected: !ctl.profileId }]
+      .concat(lst.map((p) => ({ value: String(p.id), label: String(p.name == null ? "" : p.name) + (p.is_default ? " (Default)" : ""), selected: String(p.id) === String(ctl.profileId) })));
   }
 
   async function addPack(key, btn) {
-    btn.disabled = true;
+    const view = ctl.view;
+    // With React the list is drawn again from its view (the button, the note, the chosen company); without it they are
+    // changed in place, as before
+    const react = byReact() && view && view.kind === "starters";
     const note = ctl.el.querySelector("#plNote");
+    const say = (text) => {
+      if (react) { if (ctl.view === view) { view.note = text; view.busyKey = null; paint(); } } else if (note) note.textContent = text;
+    };
+    if (react) { view.company = companyPickModel(); view.busyKey = key; paint(); } else btn.disabled = true;
     try {
       const r = await api2("POST", "/api/answer-starters/" + encodeURIComponent(key) + "/add", { profile_id: ctl.profileId });
-      if (note) note.textContent = r.added + " added" + (ctl.company ? " for " + ctl.company : " as shared answers") + (r.skipped ? ", " + r.skipped + " already in your bank" : "") + ". Open the Answer Bank to edit them.";
+      say(r.added + " added" + (ctl.company ? " for " + ctl.company : " as shared answers") + (r.skipped ? ", " + r.skipped + " already in your bank" : "") + ". Open the Answer Bank to edit them.");
       if (typeof window.loadAnswerBank === "function") window.loadAnswerBank();
     } catch (e) {
-      if (note) note.textContent = e.message;
+      say(e.message);
     }
-    btn.disabled = false;
+    if (!react) btn.disabled = false;
   }
 
   function ensure(mode) {
@@ -240,8 +300,10 @@
           if (g) {
             const titles = {};
             ((ctl.lib && ctl.lib.templates) || []).forEach((t) => { titles[t.key] = t.title; });
-            show(g.title, guideHtml(g, ctl.certs.note, titles));
-            if (!ctl.lib) api2("GET", "/api/policy-templates").then((l) => { ctl.lib = l; const t2 = {}; l.templates.forEach((t) => { t2[t.key] = t.title; }); if (ctl.el && ctl.el.querySelector(".pl-steps")) show(g.title, guideHtml(g, ctl.certs.note, t2)); }).catch(() => {});
+            const view = { kind: "guide", guide: g, note: ctl.certs.note, titles };
+            show(g.title, view);
+            // the policies this certificate needs are offered once the list of policies has loaded
+            if (!ctl.lib) api2("GET", "/api/policy-templates").then((l) => { ctl.lib = l; const t2 = {}; l.templates.forEach((t) => { t2[t.key] = t.title; }); if (ctl.view === view) { view.titles = t2; paint(); } }).catch(() => {});
           }
           return;
         }
@@ -251,7 +313,7 @@
         const pick = e.target.closest("[data-pl-pick]");
         if (pick && ctl.lib) {
           const t = ctl.lib.templates.find((x) => x.key === pick.getAttribute("data-pl-pick"));
-          if (t) show(t.title, formHtml(t, { company: ctl.company, cost: ctl.lib.cost, reviewMonths: ctl.lib.review_months, defaultReview: ctl.lib.default_review_months }));
+          if (t) show(t.title, formView(t));
           return;
         }
         if (e.target.closest("[data-pl-back]")) return showList();

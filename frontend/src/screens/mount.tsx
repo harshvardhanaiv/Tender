@@ -32,6 +32,7 @@ import { KeyPeople } from "./KeyPeople";
 import { MessageCenter } from "./MessageCenter";
 import { PipelineBoard } from "./PipelineBoard";
 import { PlanningDetail, PlanningList } from "./Planning";
+import { PolicyLib } from "./PolicyLib";
 import { PlanningCount, PlanningEmpty, PlanningMessage, PlanningStats } from "./PlanningFrame";
 import { AdminUsers, BusyIcon, ExpandIcon, ProfileSaveLabel } from "./Labels";
 import { LocationNote } from "./LocationNote";
@@ -150,6 +151,9 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   // Pipeline › Grants (GrantsBoard.tsx); no fresh key: a changed stage or reminder redraws only what changed, and the
   // notes box keeps what was typed
   grantsBoard: (p) => <GrantsBoard m={p as any} />,
+  // the policy templates, certificate guides and starter packs window (PolicyLib.tsx): each new view (a list, a form, a
+  // guide) is drawn afresh; within one, busy, an error or a note redraws only what changed, and typed boxes keep their text
+  policyLib: (p) => <PolicyLib key={p.nonce} m={p} />,
   fundingList: (p) => <FundingList {...p} />,
   fundingDetail: (p) => <FundingDetail {...p} />,
   fundingPager: (p) => <FundingPager key={++fresh} {...p} />,
