@@ -315,7 +315,7 @@ function confirmedBidCompanyChange(select, val) {
     state.resolvedPlaceholders = {};
     state.bidCompanyFiles = [];
     if ($("bidCompanyFileList")) $("bidCompanyFileList").innerHTML = "";
-    $("bidModalBody").innerHTML = renderBidModalPlaceholder();
+    showBidState(bidPlaceholderModel());
     $("btnReRunBidAssistant")?.classList.add("hidden");
     const run = $("btnRunBidAssistant");
     if (run) { run.disabled = false; run.textContent = "📝 Generate Bid Response"; run.classList.remove("hidden"); }
@@ -370,7 +370,7 @@ function clearBidDraftOnScreen() {
   _lastProposal = null;
   _activeModalTaskId = null;
   state.resolvedPlaceholders = {};
-  $("bidModalBody").innerHTML = renderBidModalPlaceholder();
+  showBidState(bidPlaceholderModel());
   $("btnReRunBidAssistant")?.classList.add("hidden");
   const run = $("btnRunBidAssistant");
   if (run) { run.disabled = false; run.textContent = "📝 Generate Bid Response"; run.classList.remove("hidden"); }

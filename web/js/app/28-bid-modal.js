@@ -74,7 +74,7 @@ function openBidModal(row) {
     loadBidWinningBids();
   });
 
-  $("bidModalBody").innerHTML = renderBidModalPlaceholder();
+  showBidState(bidPlaceholderModel());
   $("bidModal").classList.remove("hidden");
   try { loadBrandKit(); } catch (e) { /* optional */ }
 
@@ -218,16 +218,108 @@ async function saveProposalToServer(proposalData, tenderKey) {
   }
 }
 
-function renderBidModalPlaceholder() {
-  return `
-    <div class="bid-modal-placeholder-card" style="padding: 24px; text-align: center; background: var(--surface-2, #f8fafc); border: 1px dashed var(--border, #cbd5e1); border-radius: 12px; margin-top: 12px;">
-      <div style="font-size: 32px; margin-bottom: 8px;">📝</div>
-      <div style="font-size: 12.5px; color: var(--muted, #64748b); max-width: 480px; margin: 0 auto; line-height: 1.5;">
-        Click <strong>Generate Bid Response</strong> to compile the checklist and draft proposal covering letter.
-      </div>
-    </div>
-  `;
+// ── The panel under the setup steps (Phase 3 step 9): the card shown before a run, the progress stages while the
+// draft is written and the error line. A plain model; frontend BidState.tsx draws the same from it, and the HTML below
+// is what shows when React is off. Its buttons carry data-bid-task, read by one page-wide listener.
+const BID_STAGES = [
+  "Analysing tender documents...",
+  "Building submission checklist...",
+  "Drafting bid response... (takes 30-60 seconds)",
+  "Generating clarification questions...",
+  "Extracting Gantt project timeline..."
+];
+const BID_STAGE_LOOK = {
+  done: { item: "progress-stage-item stage--completed", icon: "progress-stage-icon icon--completed", mark: "✓" },
+  active: { item: "progress-stage-item stage--active", icon: "progress-stage-icon icon--active", mark: "" },
+  paused: { item: "progress-stage-item stage--paused", icon: "progress-stage-icon icon--paused", mark: "⏸" },
+  todo: { item: "progress-stage-item", icon: "progress-stage-icon icon--pending", mark: "⬜" },
+};
+function bidPlaceholderModel() { return { kind: "placeholder" }; }
+function bidProgressModel(task) {
+  const paused = Boolean(task.isPaused), stage = Number(task.stage) || 0;
+  return {
+    kind: "progress", taskId: String(task.id ?? ""), paused,
+    stages: BID_STAGES.map((label, i) => ({ label, look: BID_STAGE_LOOK[i + 1 < stage ? "done" : i + 1 === stage ? (paused ? "paused" : "active") : "todo"] })),
+    timer: `Time elapsed: ${(Number(task.elapsedSeconds) || 0).toFixed(1)}s${paused ? " (Paused)" : ""}`,
+    message: paused ? "Generation paused. Click Resume to continue." : String(task.message ?? ""),
+  };
 }
+function bidErrorModel(errorMsg) {
+  const rate = /rate.?limit|too many requests/i.test(errorMsg || "");
+  return { kind: "error", rate, title: rate ? "Rate limited by DeepSeek" : "Error", icon: rate ? "⏱️" : "❌", message: String(errorMsg ?? "") };
+}
+const BID_ERROR_LOOK = {
+  rate: { bg: "#fffbeb", border: "#fde68a", title: "#92400e", text: "#78350f" },
+  error: { bg: "#fef2f2", border: "#fecaca", title: "#b91c1c", text: "#b91c1c" },
+};
+const BID_PAUSE_HTML = (paused) => `<span class="pause-icon">${paused ? "▶" : "⏸"}</span> ${paused ? "Resume" : "Pause"}`;
+function bidStateViewHtml(m) {
+  if (m.kind === "progress") {
+    const stages = m.stages.map(s => `<div class="${s.look.item}"><span class="${s.look.icon}">${s.look.mark}</span><span>${esc(s.label)}</span></div>`).join("");
+    return `<div class="progress-stages-list"><h3 style="margin: 0 0 15px; font-size: 14px; font-weight: 700; color: #1e3a8a; display: flex; align-items: center; gap: 8px;">⚙️ Generating Bid Proposal</h3>${stages}`
+      + `<div id="bidLoadingTimer" style="font-size: 13px; font-weight: 600; color: var(--primary); text-align: center; margin-top: 15px; border-top: 1px dashed var(--border); padding-top: 12px; display: flex; flex-direction: column; align-items: center; gap: 8px;">`
+      + `<span id="bidLoadingTimerText">${esc(m.timer)}</span><div style="display: flex; gap: 8px; margin-top: 5px;">`
+      + `<button type="button" class="btn btn--small" data-bid-task="background">Run in Background</button>`
+      + `<button type="button" class="${m.paused ? "bid-btn-pause is-paused" : "bid-btn-pause"}" data-bid-task="pause" data-task-id="${esc(m.taskId)}">${BID_PAUSE_HTML(m.paused)}</button>`
+      + `<button type="button" class="bid-btn-stop" data-bid-task="stop" data-task-id="${esc(m.taskId)}"><span class="stop-sq">⏹</span> Stop Generation</button>`
+      + `</div></div></div><div class="shimmer-container" style="max-width: 480px;"><div class="shimmer-line"></div><div class="shimmer-line"></div><div class="shimmer-line"></div></div>`
+      + `<p id="bidLoadingMsg" class="muted blink-cursor" style="text-align: center; font-size: 12px; margin-top: 10px;">${esc(m.message)}</p>`;
+  }
+  if (m.kind === "error") {
+    const c = BID_ERROR_LOOK[m.rate ? "rate" : "error"];
+    return `<div style="margin:16px 0;padding:12px 16px;background:${c.bg};border:1px solid ${c.border};border-radius:10px;display:flex;align-items:flex-start;gap:10px;">`
+      + `<span style="font-size:20px;flex-shrink:0;">${m.icon}</span><div>`
+      + `<div style="font-weight:700;color:${c.title};font-size:13px;margin-bottom:2px;">${esc(m.title)}</div>`
+      + `<div style="color:${c.text};font-size:12px;">${esc(m.message)}</div></div></div>`;
+  }
+  return `<div class="bid-modal-placeholder-card" style="padding: 24px; text-align: center; background: var(--surface-2, #f8fafc); border: 1px dashed var(--border, #cbd5e1); border-radius: 12px; margin-top: 12px;">`
+    + `<div style="font-size: 32px; margin-bottom: 8px;">📝</div>`
+    + `<div style="font-size: 12.5px; color: var(--muted, #64748b); max-width: 480px; margin: 0 auto; line-height: 1.5;">Click <strong>Generate Bid Response</strong> to compile the checklist and draft proposal covering letter.</div></div>`;
+}
+// The old name, kept for anything still asking for the card's HTML
+function renderBidModalPlaceholder() { return bidStateViewHtml(bidPlaceholderModel()); }
+// Puts a state in #bidModalBody. A progress tick reuses the box: React draws it again; the plain HTML is changed in
+// place, so a button pressed between two ticks (every 100 ms) is not swapped out under the pointer.
+function showBidState(m) {
+  const body = $("bidModalBody");
+  if (!body) return;
+  let el = body.children.length === 1 ? body.querySelector(":scope > .bid-state-view") : null;
+  if (!el) {
+    body.innerHTML = "";
+    el = document.createElement("div");
+    el.className = "bid-state-view";
+    body.appendChild(el);
+  }
+  if (typeof window.TFDraw === "function" && window.TFDraw("bidState", el, m)) return;
+  if (m.kind === "progress" && el._bidKind === "progress" && bidPatchProgress(el, m)) return;
+  el.innerHTML = bidStateViewHtml(m);
+  el._bidKind = m.kind;
+}
+function bidPatchProgress(el, m) {
+  const timer = el.querySelector("#bidLoadingTimerText"), msg = el.querySelector("#bidLoadingMsg");
+  const items = el.querySelectorAll(".progress-stage-item"), pause = el.querySelector('[data-bid-task="pause"]');
+  if (!timer || !msg || !pause || items.length !== m.stages.length) return false;
+  timer.textContent = m.timer;
+  msg.textContent = m.message;
+  items.forEach((item, i) => {
+    const look = m.stages[i].look, icon = item.firstElementChild;
+    if (item.className !== look.item) item.className = look.item;
+    if (icon && icon.className !== look.icon) icon.className = look.icon;
+    if (icon && icon.textContent !== look.mark) icon.textContent = look.mark;
+  });
+  const cls = m.paused ? "bid-btn-pause is-paused" : "bid-btn-pause";
+  if (pause.className !== cls) { pause.className = cls; pause.innerHTML = BID_PAUSE_HTML(m.paused); }
+  pause.dataset.taskId = m.taskId;
+  return true;
+}
+document.addEventListener("click", (e) => {
+  const b = e.target && e.target.closest ? e.target.closest(".bid-state-view [data-bid-task]") : null;
+  if (!b) return;
+  const what = b.dataset.bidTask;
+  if (what === "background") closeBidModal();
+  else if (what === "pause") togglePauseTask(b.dataset.taskId);
+  else if (what === "stop") stopTask(b.dataset.taskId);
+});
 
 function openCustomBidModal() {
   _bidRow = null;
@@ -286,7 +378,7 @@ function openCustomBidModal() {
     }, 50);
   });
 
-  $("bidModalBody").innerHTML = renderBidModalPlaceholder();
+  showBidState(bidPlaceholderModel());
   $("bidModal").classList.remove("hidden");
 }
 
@@ -320,14 +412,6 @@ function closeBidModal() {
 let _activeModalTaskId = null;
 
 function updateActiveModalProgress(task) {
-  const stages = [
-    "Analysing tender documents...",
-    "Building submission checklist...",
-    "Drafting bid response... (takes 30-60 seconds)",
-    "Generating clarification questions...",
-    "Extracting Gantt project timeline..."
-  ];
-
   // Sync footer action buttons state
   const footerPauseBtn = $("btnPauseBidAssistant");
   if (footerPauseBtn) {
@@ -352,96 +436,7 @@ function updateActiveModalProgress(task) {
     btnReRun.textContent = task.isPaused ? "Paused" : "Generating...";
   }
 
-  const timerTextEl = document.getElementById("bidLoadingTimerText");
-  const msgEl = document.getElementById("bidLoadingMsg");
-
-  if (timerTextEl && msgEl) {
-    // In-place update existing DOM
-    timerTextEl.textContent = `Time elapsed: ${task.elapsedSeconds.toFixed(1)}s${task.isPaused ? ' (Paused)' : ''}`;
-    msgEl.textContent = task.isPaused ? 'Generation paused. Click Resume to continue.' : task.message;
-
-    const stageItems = document.querySelectorAll(".progress-stage-item");
-    stageItems.forEach((item, idx) => {
-      const stageNum = idx + 1;
-      const iconSpan = item.querySelector(".progress-stage-icon");
-      if (stageNum < task.stage) {
-        item.className = "progress-stage-item stage--completed";
-        if (iconSpan) {
-          iconSpan.className = "progress-stage-icon icon--completed";
-          iconSpan.textContent = "✓";
-        }
-      } else if (stageNum === task.stage) {
-        item.className = task.isPaused ? "progress-stage-item stage--paused" : "progress-stage-item stage--active";
-        if (iconSpan) {
-          iconSpan.className = task.isPaused ? "progress-stage-icon icon--paused" : "progress-stage-icon icon--active";
-          iconSpan.textContent = task.isPaused ? "⏸" : "";
-        }
-      } else {
-        item.className = "progress-stage-item";
-        if (iconSpan) {
-          iconSpan.className = "progress-stage-icon icon--pending";
-          iconSpan.textContent = "⬜";
-        }
-      }
-    });
-
-    const inlinePauseBtn = document.querySelector("#bidLoadingTimer .bid-btn-pause");
-    if (inlinePauseBtn) {
-      if (task.isPaused) {
-        inlinePauseBtn.classList.add("is-paused");
-        inlinePauseBtn.innerHTML = '<span class="pause-icon">▶</span> Resume';
-      } else {
-        inlinePauseBtn.classList.remove("is-paused");
-        inlinePauseBtn.innerHTML = '<span class="pause-icon">⏸</span> Pause';
-      }
-    }
-    return;
-  }
-
-  // First render: build full HTML structure
-  let stagesHtml = '<div class="progress-stages-list">';
-  stagesHtml += '<h3 style="margin: 0 0 15px; font-size: 14px; font-weight: 700; color: #1e3a8a; display: flex; align-items: center; gap: 8px;">⚙️ Generating Bid Proposal</h3>';
-  stages.forEach((label, idx) => {
-    const stageNum = idx + 1;
-    let iconClass = "icon--pending";
-    let itemClass = "";
-    let iconHtml = "⬜";
-
-    if (stageNum < task.stage) {
-      iconClass = "icon--completed";
-      itemClass = "stage--completed";
-      iconHtml = "✓";
-    } else if (stageNum === task.stage) {
-      iconClass = task.isPaused ? "icon--paused" : "icon--active";
-      itemClass = task.isPaused ? "stage--paused" : "stage--active";
-      iconHtml = task.isPaused ? "⏸" : "";
-    }
-
-    stagesHtml += `
-      <div class="progress-stage-item ${itemClass}">
-        <span class="progress-stage-icon ${iconClass}">${iconHtml}</span>
-        <span>${label}</span>
-      </div>
-    `;
-  });
-  stagesHtml += `
-      <div id="bidLoadingTimer" style="font-size: 13px; font-weight: 600; color: var(--primary); text-align: center; margin-top: 15px; border-top: 1px dashed var(--border); padding-top: 12px; display: flex; flex-direction: column; align-items: center; gap: 8px;">
-        <span id="bidLoadingTimerText">Time elapsed: ${task.elapsedSeconds.toFixed(1)}s ${task.isPaused ? '(Paused)' : ''}</span>
-        <div style="display: flex; gap: 8px; margin-top: 5px;">
-          <button type="button" class="btn btn--small" onclick="closeBidModal()">Run in Background</button>
-          <button type="button" class="bid-btn-pause ${task.isPaused ? 'is-paused' : ''}" onclick="togglePauseTask(${jsArg(task.id)})"><span class="pause-icon">${task.isPaused ? '▶' : '⏸'}</span> ${task.isPaused ? 'Resume' : 'Pause'}</button>
-          <button type="button" class="bid-btn-stop" onclick="stopTask(${jsArg(task.id)})"><span class="stop-sq">⏹</span> Stop Generation</button>
-        </div>
-      </div>
-    </div>
-    <div class="shimmer-container" style="max-width: 480px;">
-      <div class="shimmer-line"></div>
-      <div class="shimmer-line"></div>
-      <div class="shimmer-line"></div>
-    </div>
-    <p id="bidLoadingMsg" class="muted blink-cursor" style="text-align: center; font-size: 12px; margin-top: 10px;">${task.isPaused ? 'Generation paused. Click Resume to continue.' : esc(task.message)}</p>`;
-
-  $("bidModalBody").innerHTML = stagesHtml;
+  showBidState(bidProgressModel(task));
 }
 
 function togglePauseTask(taskId) {
@@ -553,15 +548,7 @@ function showProposalResultInModal(task) {
 }
 
 function showModalError(errorMsg) {
-  const isRateLimit = /rate.?limit|too many requests/i.test(errorMsg || '');
-  $("bidModalBody").innerHTML = `
-    <div style="margin:16px 0;padding:12px 16px;background:${isRateLimit ? '#fffbeb' : '#fef2f2'};border:1px solid ${isRateLimit ? '#fde68a' : '#fecaca'};border-radius:10px;display:flex;align-items:flex-start;gap:10px;">
-      <span style="font-size:20px;flex-shrink:0;">${isRateLimit ? '⏱️' : '❌'}</span>
-      <div>
-        <div style="font-weight:700;color:${isRateLimit ? '#92400e' : '#b91c1c'};font-size:13px;margin-bottom:2px;">${isRateLimit ? 'Rate limited by DeepSeek' : 'Error'}</div>
-        <div style="color:${isRateLimit ? '#78350f' : '#b91c1c'};font-size:12px;">${esc(errorMsg)}</div>
-      </div>
-    </div>`;
+  showBidState(bidErrorModel(errorMsg));
   const btnRun = $("btnRunBidAssistant");
   if (btnRun) {
     btnRun.disabled = false;
