@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
-import { BidPrices, FileChips, GettingStarted, PillCount, SummaryStale, TourText } from "../src/screens/Labels";
+import { BidPrices, FileChips, GettingStarted, NoticeBanner, PillCount, SummaryStale, TourText, WsAsk, WsFacts, WsKpis } from "../src/screens/Labels";
 import { fromAppJs } from "./appjs";
 import { sameHtml } from "./htmlsame";
 
@@ -55,4 +55,21 @@ test("the Your prices card is drawn exactly as bidPricesHtml() draws it", () => 
   assert.equal(m.blocks[0].rows.length, 2, "empty lines are left out");
   assert.equal(m.blocks[0].rows[0].label, "Laptop - 14in");
   assert.equal(m.blocks[1].sheet, "Price schedule");
+});
+
+test("the workspace's extra blocks are drawn exactly as their old views draw them", () => {
+  const W = fromAppJs(["preMarketBannerModel", "noticeBannerInnerHtml", "wsFactsInnerHtml", "wsAskInnerHtml", "wsKpisInnerHtml"]);
+  const rows = [{ description: "Speculative notice. Register by emailing a@example.test and b@example.test", title: "Services" }, { title: "Plain" }, { description: evil }];
+  for (const row of rows) for (const compact of [true, false]) {
+    const m = W.preMarketBannerModel(row, compact);
+    sameHtml(draw(<NoticeBanner {...m} />), wrap(W.noticeBannerInnerHtml(m)), "banner", { space: true });
+  }
+  assert.deepEqual(W.preMarketBannerModel(rows[0], false).emails, ["a@example.test", "b@example.test"]);
+  for (const r of [[{ label: "Buyer", value: "Kent County Council" }], [{ label: "Value", value: evil }, { label: "Portal", value: "Find a Tender" }]]) {
+    sameHtml(draw(<WsFacts rows={r} />), wrap(W.wsFactsInnerHtml({ rows: r })), "facts");
+  }
+  for (const m of [{ fold: false, draft: "" }, { fold: true, draft: "Regarding the tender…\n" + evil }]) {
+    sameHtml(draw(<WsAsk {...m} />), wrap(W.wsAskInnerHtml(m)), "ask", { space: true });
+  }
+  for (const m of [{ total: 7, done: 0 }, { total: 3, done: 3 }]) sameHtml(draw(<WsKpis {...m} />), wrap(W.wsKpisInnerHtml(m)), "kpis", { space: true });
 });

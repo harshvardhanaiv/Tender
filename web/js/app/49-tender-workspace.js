@@ -21,6 +21,31 @@ function tourTextHtml(parts) {
   return parts.map((p) => (p.tag ? `<${p.tag}>${esc(p.text)}</${p.tag}>` : esc(p.text))).join("");
 }
 
+// The extra blocks the workspace adds under its views (see enhanceView below). The page makes each block's box, with the
+// class and data attributes other code looks for, and draws the insides with React (Labels.tsx) or these views:
+// Key facts { rows: [{ label, value }] }, Ask the buyer { fold, draft } and the Deep analysis counts { total, done }.
+function wsFactsInnerHtml(m) {
+  return `<h3 class="ws-extra__h">Key facts</h3><div class="ws-facts">${m.rows.map((r) => `<div class="ws-fact"><span class="ws-fact__k">${esc(r.label)}</span><span class="ws-fact__v">${esc(r.value)}</span></div>`).join("")}</div>`;
+}
+function wsAskInnerHtml(m) {
+  const inner = `<p class="ws-extra__p">Write your question here, copy it, and send it through the buyer's portal message area. TenderFlow does not send messages to buyers.</p>
+        <textarea class="ws-ask__text" rows="6" aria-label="Question for the buyer">${esc(m.draft)}</textarea>
+        <button type="button" class="btn btn--secondary ws-ask__copy">Copy question</button> <span class="ws-ask__done" aria-live="polite"></span>`;
+  return m.fold ? `<summary>Write your own question to the buyer</summary><div class="ws-fold__body">${inner}</div>` : `<h3 class="ws-extra__h">Ask the buyer</h3>${inner}`;
+}
+function wsKpisInnerHtml(m) {
+  return `<div class="ws-kpi"><b>${m.total}</b><span>steps found</span></div>
+        <div class="ws-kpi"><b class="ws-kpi__done">${m.done}</b><span>done</span></div><div class="ws-kpi"><b class="ws-kpi__left">${m.total - m.done}</b><span>left</span></div>`;
+}
+// One block: a <tag class=cls data-…> box whose insides are drawn by TFDraw(name) or by html(m)
+function wsExtraBlock(tag, cls, data, name, m, html) {
+  const el = document.createElement(tag);
+  el.className = cls;
+  Object.keys(data).forEach((k) => { if (data[k] != null) el.dataset[k] = data[k]; });
+  if (!window.TFDraw || !window.TFDraw(name, el, m)) el.innerHTML = html(m);
+  return el;
+}
+
 (function initWalkthrough() {
   let activeLsKey = "tf_walkthrough_seen_v2";
 
@@ -613,7 +638,7 @@ function wsBarHtml(m) {
   // The three views each get one extra block from the design: Summary a key-facts card, Clarifications an "Ask the buyer" box,
   // Deep analysis a row of counts. They are added to what the existing renderers draw, so those stay as they are.
   function factRow(label, value) {
-    return value ? `<div class="ws-fact"><span class="ws-fact__k">${esc(label)}</span><span class="ws-fact__v">${esc(String(value))}</span></div>` : "";
+    return value ? [{ label, value: String(value) }] : [];
   }
   // CQ-R5.4: the "Ask the buyer" box is for the tender on this page: its title as the page header shows it, the
   // buyer's own reference, the named contact and deadline, and the first question not yet sent, once the analysis of
@@ -649,41 +674,40 @@ function wsBarHtml(m) {
     if (have && have.dataset.view === view && have.dataset.key === key) return;
     body.querySelectorAll(":scope > .ws-extra").forEach(e => e.remove());
     if (body.querySelector(".modal-placeholder, .analysis-loading")) return;
-    let html = "";
-    const noticeBanner = isPreMarketNotice(row) ? preMarketBannerHtml(row, view !== "summary", view) : "";
+    const banner = () => isPreMarketNotice(row)
+      ? wsExtraBlock("div", "ws-extra ws-extra--notice", { notice: "pre_market", view }, "noticeBanner", preMarketBannerModel(row, view !== "summary"), noticeBannerInnerHtml)
+      : null;
+    const first = (...els) => body.prepend(...els.filter(Boolean));
     if (view === "summary") {
       const rows = [
         factRow("Buyer", row.contracting_authority || row.authority_name || row.authority || row.buyer),
-        factRow("Deadline", noticeBanner ? "None: a notice, not open for bids" : (row.submission_deadline || row.deadline)),
+        factRow("Deadline", isPreMarketNotice(row) ? "None: a notice, not open for bids" : (row.submission_deadline || row.deadline)),
         factRow("Value", row.estimated_value || row.value),
         factRow("Portal", row.source_label || row.source),
         factRow("Reference", row.reference || row.resource_id),
-      ].join("");
-      if (!rows && !noticeBanner) return;
+      ].flat();
+      const notice = banner();
+      if (!rows.length && !notice) return;
       // 8 Dec UI refresh: a Summary result has its own key-facts card at the top; this one only fills the empty page
-      if (body.querySelector(".ws-overview")) { if (noticeBanner) body.insertAdjacentHTML("afterbegin", noticeBanner); return; }
-      html = noticeBanner + (rows ? `<div class="ws-extra ws-extra--facts" data-view="summary" data-key="${esc(key)}"><h3 class="ws-extra__h">Key facts</h3><div class="ws-facts">${rows}</div></div>` : "");
+      if (body.querySelector(".ws-overview")) { first(notice); return; }
+      first(notice, rows.length ? wsExtraBlock("div", "ws-extra ws-extra--facts", { view: "summary", key }, "wsFacts", { rows }, wsFactsInnerHtml) : null);
     } else if (view === "clarifications") {
-      const draft = askBuyerDraft(row, body, overlay);
-      const inner = `<p class="ws-extra__p">Write your question here, copy it, and send it through the buyer's portal message area. TenderFlow does not send messages to buyers.</p>
-        <textarea class="ws-ask__text" rows="6" aria-label="Question for the buyer">${esc(draft)}</textarea>
-        <button type="button" class="btn btn--secondary ws-ask__copy">Copy question</button> <span class="ws-ask__done" aria-live="polite"></span>`;
+      const m = { fold: false, draft: String(askBuyerDraft(row, body, overlay) ?? "") };
       // 8 Dec UI refresh: with a result on screen the results come first; the box for one's own question is folded below
       if (body.querySelector(".ws-overview")) {
-        if (noticeBanner) body.insertAdjacentHTML("afterbegin", noticeBanner);
-        body.insertAdjacentHTML("beforeend", `<details class="ws-extra ws-fold ws-extra--ask" data-view="clarifications" data-key="${esc(key)}"><summary>Write your own question to the buyer</summary><div class="ws-fold__body">${inner}</div></details>`);
+        first(banner());
+        body.append(wsExtraBlock("details", "ws-extra ws-fold ws-extra--ask", { view: "clarifications", key }, "wsAsk", { ...m, fold: true }, wsAskInnerHtml));
         return;
       }
-      html = noticeBanner + `<div class="ws-extra ws-extra--ask" data-view="clarifications" data-key="${esc(key)}"><h3 class="ws-extra__h">Ask the buyer</h3>${inner}</div>`;
+      first(banner(), wsExtraBlock("div", "ws-extra ws-extra--ask", { view: "clarifications", key }, "wsAsk", m, wsAskInnerHtml));
     } else if (view === "analysis") {
       const all = body.querySelectorAll(".deep-check");
-      if (!all.length && !noticeBanner) return;
-      if (!all.length) { body.insertAdjacentHTML("afterbegin", noticeBanner); return; }
+      const notice = banner();
+      if (!all.length && !notice) return;
+      if (!all.length) { first(notice); return; }
       const done = Array.from(all).filter(b => b.checked).length;
-      html = noticeBanner + `<div class="ws-extra ws-extra--kpis" data-view="analysis" data-key="${esc(key)}"><div class="ws-kpi"><b>${all.length}</b><span>steps found</span></div>
-        <div class="ws-kpi"><b class="ws-kpi__done">${done}</b><span>done</span></div><div class="ws-kpi"><b class="ws-kpi__left">${all.length - done}</b><span>left</span></div></div>`;
+      first(notice, wsExtraBlock("div", "ws-extra ws-extra--kpis", { view: "analysis", key }, "wsKpis", { total: all.length, done }, wsKpisInnerHtml));
     }
-    if (html) body.insertAdjacentHTML("afterbegin", html);
   }
   function startViewExtras() {
     const body = $("modalBody");
@@ -700,6 +724,8 @@ function wsBarHtml(m) {
     body.addEventListener("change", e => {
       if (!(e.target.classList && e.target.classList.contains("deep-check"))) return;
       const all = body.querySelectorAll(".deep-check"), n = Array.from(all).filter(b => b.checked).length;
+      const box = body.querySelector(":scope > .ws-extra--kpis");
+      if (box && box.dataset.react && window.TFDraw && window.TFDraw("wsKpis", box, { total: all.length, done: n })) return;
       const d = body.querySelector(".ws-kpi__done"), l = body.querySelector(".ws-kpi__left");
       if (d) d.textContent = n;
       if (l) l.textContent = all.length - n;

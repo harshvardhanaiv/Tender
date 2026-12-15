@@ -205,3 +205,54 @@ export function BidPrices({ blocks, text }: { blocks: { sheet: string; rows: Pri
     </>
   );
 }
+
+// ── The workspace's extra blocks (49-tender-workspace.js enhanceView): the page makes each box and React draws its
+// insides. NoticeBanner = noticeBannerInnerHtml() (31-bid-checks.js), WsFacts = wsFactsInnerHtml(), WsAsk = wsAskInnerHtml(),
+// WsKpis = wsKpisInnerHtml(). The Copy button and the step ticks are handled by page-wide listeners. ──
+
+/** "Notice, not open for bids" */
+export function NoticeBanner({ compact, emails }: { compact: boolean; emails: string[] }) {
+  const how = emails.length ? ` Register by emailing ${emails.map(s).join(" and ")}.` : "";
+  const todo = compact ? "" : ` What to do: register for the briefing if you want to attend,${how ? "" : " by the route the notice gives,"} raise your questions there, and watch for the tender itself.`;
+  return (
+    <>
+      <strong>Notice, not open for bids</strong>{" "}
+      <p className="ws-extra__p">{`This is a pre-market notice: there are no tender documents and nothing to submit yet.${todo}${compact ? "" : how}`}</p>
+    </>
+  );
+}
+
+/** The Summary page's Key facts card, before a Summary is run */
+export function WsFacts({ rows }: { rows: { label: string; value: string }[] }) {
+  return (
+    <>
+      <h3 className="ws-extra__h">Key facts</h3>
+      <div className="ws-facts">
+        {rows.map((r, i) => <div key={i} className="ws-fact"><span className="ws-fact__k">{s(r.label)}</span><span className="ws-fact__v">{s(r.value)}</span></div>)}
+      </div>
+    </>
+  );
+}
+
+/** "Ask the buyer": a box, or folded under the Clarifications results (the box itself is a <details> then) */
+export function WsAsk({ fold, draft }: { fold: boolean; draft: string }) {
+  const inner = (
+    <>
+      <p className="ws-extra__p">Write your question here, copy it, and send it through the buyer's portal message area. TenderFlow does not send messages to buyers.</p>{" "}
+      <textarea className="ws-ask__text" rows={6} aria-label="Question for the buyer" defaultValue={s(draft)}></textarea>{" "}
+      <button type="button" className="btn btn--secondary ws-ask__copy">Copy question</button> <span className="ws-ask__done" aria-live="polite"></span>
+    </>
+  );
+  return fold ? <><summary>Write your own question to the buyer</summary><div className="ws-fold__body">{inner}</div></> : <><h3 className="ws-extra__h">Ask the buyer</h3>{inner}</>;
+}
+
+/** Deep analysis: steps found, done, left */
+export function WsKpis({ total, done }: { total: number; done: number }) {
+  return (
+    <>
+      <div className="ws-kpi"><b>{total}</b><span>steps found</span></div>{" "}
+      <div className="ws-kpi"><b className="ws-kpi__done">{done}</b><span>done</span></div>
+      <div className="ws-kpi"><b className="ws-kpi__left">{total - done}</b><span>left</span></div>
+    </>
+  );
+}

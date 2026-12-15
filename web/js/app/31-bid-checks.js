@@ -70,13 +70,21 @@ function isPreMarketNotice(row) {
   if (_PM_PIN.test(body.slice(0, 400))) return !soft;
   return false;
 }
-// The banner shown on the tender page when the notice is not open for bids.
-function preMarketBannerHtml(row, compact, view) {
+// The banner shown on the tender page when the notice is not open for bids: { compact, emails } (up to 3 registration
+// addresses found in the notice). The workspace makes its box (.ws-extra--notice) and draws the insides with React
+// (NoticeBanner in frontend/src/screens/Labels.tsx) or noticeBannerInnerHtml().
+function preMarketBannerModel(row, compact) {
   const text = [row && row.description, row && row.title].filter(Boolean).join(" ");
   const emails = Array.from(new Set((text.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []))).slice(0, 3);
-  const how = emails.length ? ` Register by emailing ${emails.map(esc).join(" and ")}.` : "";
-  return `<div class="ws-extra ws-extra--notice" data-notice="pre_market" data-view="${view || ""}"><strong>Notice, not open for bids</strong>
-    <p class="ws-extra__p">This is a pre-market notice: there are no tender documents and nothing to submit yet.${compact ? "" : ` What to do: register for the briefing if you want to attend,${how ? "" : " by the route the notice gives,"} raise your questions there, and watch for the tender itself.`}${compact ? "" : how}</p></div>`;
+  return { compact: !!compact, emails };
+}
+function noticeBannerInnerHtml(m) {
+  const how = m.emails.length ? ` Register by emailing ${m.emails.map(esc).join(" and ")}.` : "";
+  return `<strong>Notice, not open for bids</strong>
+    <p class="ws-extra__p">This is a pre-market notice: there are no tender documents and nothing to submit yet.${m.compact ? "" : ` What to do: register for the briefing if you want to attend,${how ? "" : " by the route the notice gives,"} raise your questions there, and watch for the tender itself.`}${m.compact ? "" : how}</p>`;
+}
+function preMarketBannerHtml(row, compact, view) {
+  return `<div class="ws-extra ws-extra--notice" data-notice="pre_market" data-view="${view || ""}">${noticeBannerInnerHtml(preMarketBannerModel(row, compact))}</div>`;
 }
 
 // The "Before we write your bid" box (fix plan M15): expected documents, portal steps, deadline, past bids, cost.
