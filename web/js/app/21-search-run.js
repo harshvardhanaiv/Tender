@@ -834,23 +834,45 @@ function setSearchControlsHidden(hidden) {
 }
 
 // Which portals have answered and which are still working, on one line.
-function searchProgressDetailHtml(portalList) {
-  if (!portalList || !portalList.length) return "";
-  const waiting = portalList.filter((p) => p.status === "pending" || p.status === "running");
-  const done = portalList.filter((p) => p.status === "ok" || p.status === "empty");
-  const failed = portalList.filter((p) => p.status === "error" || p.status === "timeout");
-  // The line is one row that is cut short when it is long, so the portals still to answer come first, then any that failed,
-  // then the ones already in; the whole list is in the tooltip.
-  const parts = [];
+// Which portals are still working, failed or answered, for the end of the "Searching portals" line: null with no list
+function searchProgressDetailModel(portalList) {
+  if (!portalList || !portalList.length) return null;
+  const waiting = portalList.filter((p) => p.status === "pending" || p.status === "running").map((p) => p.label);
+  const done = portalList.filter((p) => p.status === "ok" || p.status === "empty").map((p) => `${p.label}${p.count ? " (" + p.count.toLocaleString() + ")" : ""}`);
+  const failed = portalList.filter((p) => p.status === "error" || p.status === "timeout").map((p) => p.label);
   const plain = [];
-  if (waiting.length) { parts.push(`<span class="sp-wait" title="Still working">⏳ ${waiting.map((p) => esc(p.label)).join(", ")}</span>`); plain.push("Still working: " + waiting.map((p) => p.label).join(", ")); }
-  if (failed.length) { parts.push(`<span class="sp-fail" title="No answer">No answer: ${failed.map((p) => esc(p.label)).join(", ")}</span>`); plain.push("No answer: " + failed.map((p) => p.label).join(", ")); }
-  if (done.length) {
-    const names = done.map((p) => `${p.label}${p.count ? " (" + p.count.toLocaleString() + ")" : ""}`);
-    parts.push(`<span class="sp-done" title="Answered">✓ ${names.map(esc).join(", ")}</span>`);
-    plain.push("Answered: " + names.join(", "));
+  if (waiting.length) plain.push("Still working: " + waiting.join(", "));
+  if (failed.length) plain.push("No answer: " + failed.join(", "));
+  if (done.length) plain.push("Answered: " + done.join(", "));
+  return { waiting, failed, done, tip: plain.join(" · ") };
+}
+
+// The line is one row that is cut short when it is long, so the portals still to answer come first, then any that failed,
+// then the ones already in; the whole list is in the tooltip.
+function searchProgressDetailHtml(d) {
+  if (!d) return "";
+  const parts = [];
+  if (d.waiting.length) parts.push(`<span class="sp-wait" title="Still working">⏳ ${d.waiting.map(esc).join(", ")}</span>`);
+  if (d.failed.length) parts.push(`<span class="sp-fail" title="No answer">No answer: ${d.failed.map(esc).join(", ")}</span>`);
+  if (d.done.length) parts.push(`<span class="sp-done" title="Answered">✓ ${d.done.map(esc).join(", ")}</span>`);
+  return `<span class="sp-sources" title="${esc(d.tip)}">${parts.join(" · ")}</span>`;
+}
+
+// The search progress line (#searchProgressText). v.kind: "finished" (with portals that gave no full answer), "complete",
+// "stopped" / "paused" (label, detail), "background" (results ready, some portals still out), "searching"
+function searchLineHtml(v) {
+  if (v.kind === "finished") return `✓ Search finished — ${esc(v.shown)} found. No full answer from ${v.failed.map(esc).join(", ")}.${v.late ? " Late answers will be added as they arrive." : ""}`;
+  if (v.kind === "complete") return `✓ ${esc(v.text)}`;
+  if (v.kind === "stopped" || v.kind === "paused") return `<span class="search-progress-state search-progress-state--${v.kind}">${esc(v.label)}</span> — ${esc(v.detail)}`;
+  if (v.kind === "background") {
+    return `<span title="${esc(v.stillOut)}"><strong>Results ready to use</strong> — ${v.slow
+      ? `${esc(v.stillOut)} is still being searched (it takes 2–3 minutes); its tenders are added when it answers`
+      : `still checking ${v.left} portal${v.left === 1 ? "" : "s"}`}${v.saved ? ` (showing ${esc(v.saved)})` : ""}</span>`;
   }
-  return `<span class="sp-sources" title="${esc(plain.join(" · "))}">${parts.join(" · ")}</span>`;
+  return `<span class="search-progress-spinner"></span> Searching portals: ${v.done} of ${v.all} finished${esc(v.wait)}...${searchProgressDetailHtml(v.detail)}`;
+}
+function drawSearchLine(el, v) {
+  if (!window.TFDraw || !window.TFDraw("searchLine", el, v)) el.innerHTML = searchLineHtml(v);
 }
 
 const SEARCH_BACKGROUND_MS = 60000;
@@ -880,7 +902,6 @@ function updateSearchProgressUI() {
       // the raw total counts only this search's portals (the list also holds tenders saved from earlier searches of other portals)
       const searchedIds = new Set(portalList.map((p) => p.id));
       const inSearch = searchedIds.size ? state.rows.filter((r) => searchedIds.has(r.source)).length : state.rows.length;
-      const beforeFilters = "";
       const shownText = tl(shownCount === 1 ? "n_tender" : "n_tenders", { n: shownCount.toLocaleString() });
 
       const errors = state.meta?.errors || {};
@@ -893,9 +914,7 @@ function updateSearchProgressUI() {
         );
 
       if (failedPortals.length > 0) {
-        const failedNames = failedPortals.map((id) => esc(SOURCES_LABEL[id] || id)).join(", ");
-        const lateNote = (state.meta?.late_pending || []).length ? " Late answers will be added as they arrive." : "";
-        textEl.innerHTML = `✓ Search finished — ${shownText} found${beforeFilters}. No full answer from ${failedNames}.${lateNote}`;
+        drawSearchLine(textEl, { kind: "finished", shown: shownText, failed: failedPortals.map((id) => SOURCES_LABEL[id] || id), late: (state.meta?.late_pending || []).length > 0 });
         setTimeout(() => {
           if (state.searchPhase === "complete") {
             track.classList.add("hidden");
@@ -907,7 +926,7 @@ function updateSearchProgressUI() {
           }
         }, 5000);
       } else {
-        textEl.innerHTML = `✓ ${esc(tl("search_complete", { n: shownText }))}${beforeFilters}`;
+        drawSearchLine(textEl, { kind: "complete", text: tl("search_complete", { n: shownText }) });
         setTimeout(() => {
           if (state.searchPhase === "complete") {
             track.classList.add("hidden");
@@ -963,13 +982,13 @@ function updateSearchProgressUI() {
     if (btnStop) btnStop.disabled = true;
     const finished = Math.max(0, allPortals - stoppedIds.length);
     const detailText = tl("portals_finished", { n: finished, m: allPortals }) + (stoppedIds.length ? ", " + tl("portals_stopped", { k: stoppedIds.length }) : "");
-    textEl.innerHTML = `<span class="search-progress-state search-progress-state--stopped">${esc(t("search_stopped"))}</span> — ${esc(detailText)}`;
+    drawSearchLine(textEl, { kind: "stopped", label: t("search_stopped"), detail: detailText });
   } else if (state.searchPaused) {
     if (btnPause) btnPause.disabled = true;
     if (btnResume) btnResume.disabled = false;
     if (btnStop) btnStop.disabled = false;
     const detailText = tl("portals_finished", { n: completedCount, m: allPortals });
-    textEl.innerHTML = `<span class="search-progress-state search-progress-state--paused">${esc(t("search_paused"))}</span> — ${esc(detailText)}`;
+    drawSearchLine(textEl, { kind: "paused", label: t("search_paused"), detail: detailText });
   } else {
     if (btnPause) btnPause.disabled = false;
     if (btnResume) btnResume.disabled = true;
@@ -977,9 +996,9 @@ function updateSearchProgressUI() {
     // Name the portal(s) a search is still waiting on once only one or two are left -- a bare
     // "2 of 3 finished" for a minute reads as a hang, while "waiting on Contracts Finder" says why.
     const waitNote = portalList.length
-      ? SearchStatus.waitingNote(portalList, esc)
+      ? SearchStatus.waitingNote(portalList, (s) => s)
       : (loadingSources.length > 0 && loadingSources.length <= 2
-        ? ` — waiting on ${loadingSources.map((id) => esc(SOURCES_LABEL[id] || id)).join(" and ")}`
+        ? ` — waiting on ${loadingSources.map((id) => SOURCES_LABEL[id] || id).join(" and ")}`
         : "")
       // every portal is in but the saved notices of earlier searches are still being read (server: meta.stored_loading)
       + (!loadingSources.length && state.meta?.stored_loading ? " — adding saved notices…" : "");
@@ -997,11 +1016,9 @@ function updateSearchProgressUI() {
     const stillOut = portalList.filter((p) => loadingSources.includes(p.id)).map((p) => p.label).join(", ");
     const savedShown = portalList.filter((p) => loadingSources.includes(p.id) && p.savedAt)
       .map((p) => `${p.label} results saved at ${SearchStatus.savedLabel(p.savedAt)}`).join(", ");
-    textEl.innerHTML = background
-      ? `<span title="${esc(stillOut)}"><strong>Results ready to use</strong> — ${onlySlowLeft && stillOut
-        ? `${esc(stillOut)} is still being searched (it takes 2–3 minutes); its tenders are added when it answers`
-        : `still checking ${loadingSources.length} portal${loadingSources.length === 1 ? "" : "s"}`}${savedShown ? ` (showing ${esc(savedShown)})` : ""}</span>`
-      : `<span class="search-progress-spinner"></span> Searching portals: ${completedCount} of ${allPortals} finished${waitNote}...${searchProgressDetailHtml(portalList)}`;
+    drawSearchLine(textEl, background
+      ? { kind: "background", stillOut, slow: !!(onlySlowLeft && stillOut), left: loadingSources.length, saved: savedShown }
+      : { kind: "searching", done: completedCount, all: allPortals, wait: waitNote, detail: searchProgressDetailModel(portalList) });
   }
   if (typeof updateActiveSearchKeywordBadge === "function") {
     updateActiveSearchKeywordBadge();
@@ -1028,6 +1045,7 @@ async function pollSearchProgress() {
       stopSearchPoll();
       state.pollTimer = setTimeout(() => pollSearchProgress(), Math.min(3000 * state._pollFailures, 15000));
       const line = $("searchProgressText");
+      // plain text: when React drew the line, the mount sees the change and draws afresh next time
       if (line && state._pollFailures > 1) line.textContent = "Reconnecting to the server… results found so far stay on screen.";
       return;
     }

@@ -17,11 +17,11 @@ import { CreditHistory } from "./CreditHistory";
 import { AddDocButton, DocChips, DocPreview, DocsState, UploadZone, UserDocs, WinningBids } from "./Documents";
 import { FundingChips, FundingDetail, FundingEmpty, FundingList, FundingPager } from "./Funding";
 import { FundingAi } from "./FundingAi";
-import { CampaignsPane, ConnChips, PerformancePane, SignalsPane } from "./Growth";
+import { CampaignsPane, ConnChips, GrowthToast, PerformancePane, SignalsPane } from "./Growth";
 import { BuilderPane } from "./GrowthBuilder";
 import { CallsPane, InboxPane, ServicesCpv, ServicesList, SocialPane } from "./GrowthChannels";
 import { insideForeign } from "./foreign";
-import { HistoryList, RecentViews } from "./History";
+import { HistoryEmpty, HistoryList, HistoryState, RecentViews } from "./History";
 import { BuyerFeed, BuyerRadar, SupplierList, WatchButton } from "./Intelligence";
 import { BuyerHiddenNote, BuyerState, SupplierGroup, SupplierHints, SupplierPager, SupplierState } from "./IntelStates";
 import { BdPlaybook, SubInvite, SubInviteNote, SupplierSummary } from "./IntelWindows";
@@ -31,13 +31,15 @@ import { MessageCenter } from "./MessageCenter";
 import { PipelineBoard } from "./PipelineBoard";
 import { PlanningDetail, PlanningList } from "./Planning";
 import { PlanningCount, PlanningEmpty, PlanningMessage, PlanningStats } from "./PlanningFrame";
+import { AdminUsers, BusyIcon, ExpandIcon, ProfileSaveLabel } from "./Labels";
 import { LocationNote } from "./LocationNote";
 import { ProfileCountries } from "./Profile";
 import { SearchCards, SearchDups, SearchPager, SearchRows } from "./Search";
-import { HiddenHint, ResultsTotal, SearchWait, TableCols, TableHead } from "./SearchFrame";
+import { HiddenHint, ResultsTotal, SearchLine, SearchWait, TableCols, TableHead } from "./SearchFrame";
 import { PortalSummary, RmCountryPills, RmCountyChips, RmCountyOptions, RmCountyTabs, RmPortalPills, SearchChips } from "./SearchFilters";
 import { Summary, SummaryPrompt } from "./Summary";
 import { TenderDetails } from "./TenderDetails";
+import { TopbarValue } from "./Topbar";
 import { TeamAsk, TeamComments, TeamFrame, TeamIntegrations, TeamInvite, TeamMembers, TeamNote, TeamPipeline, TeamStart, TeamTabs, TeamTasks } from "./Team";
 import { TeamActivity, TeamForm, TeamInviteBar, TeamRoleMembers, TeamRoles } from "./TeamRoles";
 
@@ -77,6 +79,8 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   // the old code adds its own listeners to these rows after each draw, so each draw makes new rows (as innerHTML did)
   historyList: (p) => <HistoryList key={++fresh} {...p} />,
   recentViews: (p) => <RecentViews key={++fresh} {...p} />,
+  historyState: (p) => <HistoryState key={++fresh} {...p} />,
+  historyEmpty: (p) => <HistoryEmpty key={++fresh} {...p} />,
   pipelineBoard: (p) => <PipelineBoard key={++fresh} {...p} />,
   cpProfiles: (p) => <CompanyProfiles key={++fresh} {...p} />,
   cpChResults: (p) => <CompanyLookupResults key={++fresh} {...p} />,
@@ -169,6 +173,16 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   // no fresh key: the header cells, the "tick all" box and the term chips stay while they are redrawn (a column being
   // dragged is redrawn on each move; the line above the results keeps its sideways scroll)
   searchWait: (p) => <SearchWait {...p} />,
+  // drawn on every poll; nothing in it takes typing, so React changes only what changed
+  searchLine: (p) => <SearchLine {...p} />,
+  topbarValue: (p) => <TopbarValue {...p} />,
+  profileSaveLabel: (p) => <ProfileSaveLabel {...p} />,
+  busyIcon: (p) => <BusyIcon {...p} />,
+  expandIcon: (p) => <ExpandIcon {...p} />,
+  // the role boxes start on each person's role: a fresh draw each time
+  adminUsers: (p) => <AdminUsers key={++fresh} {...p} />,
+  // a new button each time: growth-studio.js adds the action's listener to the button it finds after the draw
+  gsToast: (p) => <GrowthToast key={++fresh} {...p} />,
   tableHead: (p) => <TableHead {...p} />,
   tableCols: (p) => <TableCols {...p} />,
   resultsTotal: (p) => <ResultsTotal {...p} />,

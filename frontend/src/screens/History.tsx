@@ -127,3 +127,15 @@ export function RecentViews({ items, ago }: { items: View[]; ago: string[] }) {
     </>
   );
 }
+
+/** The list's loading and error line (historyStateHtml() in 38-history.js) */
+export function HistoryState({ kind, text }: { kind: string; text?: string }) {
+  return kind === "loading"
+    ? <div style={{ textAlign: "center", padding: "20px", color: "var(--muted)" }}>⏳ Loading history...</div>
+    : <div style={{ textAlign: "center", color: "#b91c1c", padding: "20px" }}>{"Error: " + str(text)}</div>;
+}
+
+/** The message when nothing is listed (historyEmptyHtml()) */
+export function HistoryEmpty({ icon, text }: { icon: string; text: string }) {
+  return <><span style={{ fontSize: "36px", display: "block", marginBottom: "10px" }}>{icon}</span>{str(text)}</>;
+}

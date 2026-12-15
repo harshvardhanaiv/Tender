@@ -1511,6 +1511,18 @@
     return performancePaneHtml(performanceView(m));
   }
 
+  // The notice at the foot of Growth Studio (#gsToast): { message, button } with button null, { kind: "link", label }
+  // (the action named in the notice) or { kind: "undo" } (Inbox, after a delete). The callers keep its classes and timer.
+  function toastHtml(v) {
+    const b = v.button;
+    return `<span>${esc(v.message)}</span>` + (!b ? "" : b.kind === "undo"
+      ? ` <button type="button" class="gs-btn gs-btn--sm" data-action="in-undo">Undo</button>`
+      : `<button type="button" class="gs-link" data-toast-action>${esc(b.label)}</button>`);
+  }
+  function drawToast(el, v) {
+    if (!root.TFDraw || !root.TFDraw("gsToast", el, v)) el.innerHTML = toastHtml(v);
+  }
+
   // Shown when the browser will not let the page copy: the text is there to select by hand.
   function mailchimpBox(text) {
     return (
@@ -1523,7 +1535,7 @@
   const api = {
     esc, safeUrl, fmtDate, fmtMoney, fmtMoneyShort, plural, inDays, parseServerTime, timeAgo, fitBand, filenameFromDisposition, insertAt,
     hasCategory, defaultFilters, filtersBody, signalsQuery, campaignKeys, safeHtml, textToHtml, fillRich, richToolbar, attachmentsBlock, companySelect,
-    signalCard, signalsPane, selectionBar, campaignsPane, builderPane, connectionChips, emailConnectNotice, channelConnectNotice,previewHtml, warningsHtml, mailchimpBox, targetRow, mergeChips, performancePane,
+    signalCard, signalsPane, selectionBar, campaignsPane, builderPane, connectionChips, emailConnectNotice, channelConnectNotice,previewHtml, warningsHtml, mailchimpBox, toastHtml, drawToast, targetRow, mergeChips, performancePane,
     badge, note, empty, loading, errorBox,
     outreachPanel, outreachConnectBox, openConnections, outreachMailboxLine, senderPicker, senderChoice, ownAccount, ownAccounts, isOwnChoice, accountForChoice, outreachSeenNote, outreachDraftRow, outreachResult,
     suppressionsBlock, fitParts, funnelBars, countsLine, TYPES, TARGET_STATUS, CAMPAIGN_STATUS,

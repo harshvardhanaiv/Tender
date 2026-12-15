@@ -17,7 +17,7 @@ function cutFunction(name) {
   while (end < appLines.length && !/^\}\s*;?\s*$/.test(appLines[end])) end += 1;
   return appLines.slice(start, end + 1).join("\n");
 }
-const CODE = ["t", "tl", "setSearchControlsHidden", "searchProgressDetailHtml", "updateSearchProgressUI"].map(cutFunction).join("\n\n");
+const CODE = ["t", "tl", "setSearchControlsHidden", "searchProgressDetailModel", "searchProgressDetailHtml", "searchLineHtml", "drawSearchLine", "updateSearchProgressUI"].map(cutFunction).join("\n\n");
 new vm.Script(CODE);
 
 const SearchStatus = require(path.join(WEB, "search-status.js"));

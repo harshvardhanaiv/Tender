@@ -245,7 +245,7 @@
     const el = byId("gsToast");
     if (!el) return;
     el.className = "gs-toast is-on" + (error ? " is-error" : "");
-    el.innerHTML = `<span>${esc(message)}</span>`;
+    V.drawToast(el, { message, button: null });
     clearTimeout(toast.t);
     toast.t = setTimeout(() => el.classList.remove("is-on"), error ? 7000 : 3500);
   }
@@ -372,7 +372,7 @@
     const el = byId("gsToast");
     if (!el) return;
     el.className = "gs-toast is-on";
-    el.innerHTML = `<span>${esc(message)}</span> <button type="button" class="gs-btn gs-btn--sm" data-action="in-undo">Undo</button>`;
+    V.drawToast(el, { message, button: { kind: "undo" } });
     clearTimeout(toast.t);
     toast.t = setTimeout(() => { el.classList.remove("is-on"); model.lastDeleted = null; }, 9000);
   }

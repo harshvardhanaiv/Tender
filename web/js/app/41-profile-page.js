@@ -176,12 +176,7 @@ function initProfile() {
     btnSaveGlobal.addEventListener("click", async () => {
       btnSaveGlobal.disabled = true;
       btnSaveGlobal.classList.remove("profile-btn-save--lit", "profile-btn-saved");
-      btnSaveGlobal.innerHTML = `
-        <svg class="spin-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="10" stroke-opacity="0.25" stroke="currentColor" stroke-width="3"></circle>
-          <path d="M12 2 a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3"></path>
-        </svg>
-        Saving...`;
+      drawProfileSaveLabel(btnSaveGlobal, "saving");
       try {
         saveProfileColor({ quiet: true });
         saveAiSettings();
@@ -202,22 +197,12 @@ function initProfile() {
         btnSaveGlobal.disabled = true;
         btnSaveGlobal.classList.remove("profile-btn-save--lit");
         btnSaveGlobal.classList.add("profile-btn-saved");
-        btnSaveGlobal.innerHTML = `
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="20 6 9 17 4 12"></polyline>
-          </svg>
-          Profile Saved`;
+        drawProfileSaveLabel(btnSaveGlobal, "saved");
       } catch (err) {
         cpShowToast("Error saving profile: " + err.message, "error");
         btnSaveGlobal.disabled = false;
         btnSaveGlobal.classList.add("profile-btn-save--lit");
-        btnSaveGlobal.innerHTML = `
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
-            <polyline points="17 21 17 13 7 13 7 21"></polyline>
-            <polyline points="7 3 7 8 15 8"></polyline>
-          </svg>
-          Save changes`;
+        drawProfileSaveLabel(btnSaveGlobal, "save");
       }
     });
   }
@@ -373,7 +358,7 @@ function tfRequestGpsLocation(btn, statusEl, onSuccess) {
     // "Locating..." text here doesn't make it grow, it just overflows past the button's own
     // edge and gets clipped at the popover boundary. The status line below already says
     // "Requesting GPS permission..." in words, so the button only needs the spinner itself.
-    btn.innerHTML = `<span style="display:inline-block; animation:spin 1s linear infinite;">⏳</span>`;
+    drawBusyIcon(btn, { busy: true });
     tfLocationNote(statusEl, { text: "📡 Requesting GPS permission...", tone: "busy" });
 
     // On some Windows/Chrome setups, enableHighAccuracy's GPS-chip code path never calls back
@@ -471,14 +456,7 @@ function toggleSupplierIntelExpand(forceState) {
       btn.style.color = "var(--primary, #2563eb)";
     }
     if (icon) {
-      icon.innerHTML = `
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M4 14h6v6"></path>
-          <path d="M20 10h-6V4"></path>
-          <path d="M14 10l7-7"></path>
-          <path d="M10 14l-7 7"></path>
-        </svg>
-      `;
+      drawExpandIcon(icon, { expanded: true });
     }
     try { localStorage.setItem("supplierIntelExpanded", "1"); } catch (_) {}
   } else {
@@ -503,14 +481,7 @@ function toggleSupplierIntelExpand(forceState) {
       btn.style.color = "var(--text, #334155)";
     }
     if (icon) {
-      icon.innerHTML = `
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M15 3h6v6"></path>
-          <path d="M9 21H3v-6"></path>
-          <path d="M21 3l-7 7"></path>
-          <path d="M3 21l7-7"></path>
-        </svg>
-      `;
+      drawExpandIcon(icon, { expanded: false });
     }
     try { localStorage.setItem("supplierIntelExpanded", "0"); } catch (_) {}
   }
@@ -864,7 +835,7 @@ async function syncContractsFinderAwards() {
     btn.disabled = true;
     btn.style.opacity = "0.7";
   }
-  if (icon) icon.innerHTML = `<span style="display:inline-block; animation:spin 1s linear infinite;">⏳</span>`;
+  if (icon) drawBusyIcon(icon, { busy: true });
 
   try {
     const res = await fetch("/api/suppliers/sync-contracts-finder?limit=50", { method: "POST" });
@@ -884,7 +855,7 @@ async function syncContractsFinderAwards() {
       btn.disabled = false;
       btn.style.opacity = "1";
     }
-    if (icon) icon.textContent = "↻";
+    if (icon) drawBusyIcon(icon, { busy: false, rest: "↻" });
   }
 }
 window.syncContractsFinderAwards = syncContractsFinderAwards;

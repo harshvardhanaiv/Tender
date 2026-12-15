@@ -124,11 +124,7 @@ async function loadCurrentUser() {
     const initialsSpan = $("navProfileInitials");
     if (initialsSpan) {
       const nameToUse = state.username || state.email;
-      if (nameToUse) {
-        initialsSpan.textContent = nameToUse.trim().charAt(0).toUpperCase();
-      } else {
-        initialsSpan.innerHTML = '<span class="topbar-skeleton topbar-skeleton--avatar"></span>';
-      }
+      drawTopbarValue(initialsSpan, { kind: "avatar", text: nameToUse ? nameToUse.trim().charAt(0).toUpperCase() : null });
     }
 
     // Update detailed profile dropdown header
@@ -146,15 +142,15 @@ async function loadCurrentUser() {
       dropdownPlan.className = "topbar-dropdown__profile-badge";
       dropdownPlan.onclick = null;
       if (plan === "advance" || plan === "teams" || plan === "business" || plan === "premium" || plan === "enterprise") {
-        dropdownPlan.innerHTML = "★ Teams";
+        dropdownPlan.textContent = "★ Teams";
         dropdownPlan.classList.add("topbar-dropdown__profile-badge--business");
       } else if (plan === "standard" || plan === "solo") {
-        dropdownPlan.innerHTML = "★ Solo";
+        dropdownPlan.textContent = "★ Solo";
         dropdownPlan.classList.add("topbar-dropdown__profile-badge--pro");
       } else {
         // Free plan: this used to fall into the Solo branch above and mislabel free users as
         // paying subscribers. Show an upgrade CTA instead of a (wrong) plan name.
-        dropdownPlan.innerHTML = "⚡ Upgrade to paid plan";
+        dropdownPlan.textContent = "⚡ Upgrade to paid plan";
         dropdownPlan.classList.add("topbar-dropdown__profile-badge--upgrade");
         dropdownPlan.onclick = () => {
           $("profileDropdownWrap")?.classList.remove("topbar-dropdown--open");
@@ -174,6 +170,15 @@ async function loadCurrentUser() {
       window.maybeTriggerWalkthroughForUser(state.username || state.email);
     }
   } catch {/* ignore */ }
+}
+
+// The avatar's initial and the credit balance in the top bar: the text, or a grey loading bar while the account is read.
+// v: { kind: "avatar" | "credits", text } (text null while loading)
+function topbarValueHtml(v) {
+  return v.text == null ? `<span class="topbar-skeleton topbar-skeleton--${v.kind}"></span>` : esc(v.text);
+}
+function drawTopbarValue(el, v) {
+  if (!window.TFDraw || !window.TFDraw("topbarValue", el, v)) el.innerHTML = topbarValueHtml(v);
 }
 
 function updatePlanBadge() {
@@ -198,11 +203,11 @@ function updateCreditDisplay() {
   const btn = $("btnCredits");
   if (!el) return;
   if (state.creditBalance == null) {
-    el.innerHTML = '<span class="topbar-skeleton topbar-skeleton--credits"></span>';
+    drawTopbarValue(el, { kind: "credits", text: null });
     if (btn) btn.classList.add("topbar-btn--loading");
     return;
   }
-  el.textContent = state.creditBalance.toLocaleString();
+  drawTopbarValue(el, { kind: "credits", text: state.creditBalance.toLocaleString() });
   el.classList.toggle("credit-balance--low", state.lowCredit);
   if (btn) {
     btn.classList.remove("topbar-btn--loading");
