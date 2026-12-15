@@ -460,17 +460,24 @@ function readableDeadline(v) {
     return `${Number(m[3])} ${months[Number(m[2]) - 1]} ${m[1]}, ${m[4]}:${m[5]}`;
   }
 }
+// Gives a row with no deadline the submission date of its Summary. True when the row changed. Used when the Summary is
+// shown and when a workspace opens on a tender whose saved Summary has a date (the header then shows it at once).
+function summaryDateBlank(v) { return /^[-–—.\s]*$|^(unknown|not stated|not specified|n\/a|none)/i.test(String(v == null ? "" : v).trim()); }
+function applySummaryDeadline(row, s) {
+  const when = s && s.key_deadlines ? s.key_deadlines.submission : "";
+  if (!row || summaryDateBlank(when) || !summaryDateBlank(row.submission_deadline)) return false;
+  row.submission_deadline = String(when).trim();
+  row.deadline_source = "summary";
+  delete row.form_deadline;
+  return true;
+}
 function renderSummary(s, row) {
   // 8 Dec UI refresh: the same layout as Clarifications. The key facts and the overview first, then the detail.
   let html = getDeadlinePassedBannerHtml(row);
   const kd = s.key_deadlines || {};
   // Live test 14 Dec: a tender reopened from History has no deadline on its row, so the page header said "No deadline
   // stated" under a Summary showing 15 January 2027. The Summary's date fills a row that has none, and the header redraws.
-  const blankDate = v => /^[-–—.\s]*$|^(unknown|not stated|not specified|n\/a|none)/i.test(String(v == null ? "" : v).trim());
-  if (row && !blankDate(kd.submission) && blankDate(row.submission_deadline)) {
-    row.submission_deadline = String(kd.submission).trim();
-    row.deadline_source = "summary";
-    delete row.form_deadline;
+  if (applySummaryDeadline(row, s)) {
     setTimeout(() => { const t = $("modalTitle"); if (t) t.textContent = t.textContent; }, 0);  // the header listens to the title
   }
   const kv =(k, v) => `<div class="ws-kv"><div class="ws-kv__k">${k}</div><div class="ws-kv__v">${esc(v || "—")}</div></div>`;
