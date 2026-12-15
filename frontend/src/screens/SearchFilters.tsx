@@ -254,3 +254,39 @@ export function RmCountyOptions({ groups }: County) {
     </>
   );
 }
+
+// ── the Saved searches window (Phase 3 step 12) ─────────────────────────────────────────────────────────────────
+// savedSearchesHtml(savedSearchesModel()) in 11-search-chips.js. The window's own listener handles the clicks
+// (data-saved-run, data-saved-rename, data-saved-alert, data-saved-delete).
+type SavedRow = { id: string | null; label: string; q: string; scope: string; scopeText: string; alertOn: boolean };
+type SavedList = { kind: "failed" | "empty" | "list"; rows: SavedRow[] };
+
+export function SavedSearches({ kind, rows }: SavedList) {
+  if (kind === "failed") {
+    return <p className="muted" role="alert" style={{ margin: "12px 0" }}>Your saved searches could not be loaded just now. Close this window and open it again.</p>;
+  }
+  if (kind === "empty") {
+    return <p className="muted" style={{ margin: "12px 0" }}>No saved searches yet. Run a search and click <strong>☆</strong> to save it here.</p>;
+  }
+  return (
+    <>
+      {rows.map((r, i) => (
+        <div key={i} className="saved-search-row" data-id={s(r.id)}>
+          <div className="saved-search-row__text">
+            <div style={{ fontWeight: 600 }}>{s(r.label)}</div>
+            <div className="muted" style={{ fontSize: "12px" }}>Search: <code>{s(r.q)}</code>{` · ${s(r.scopeText)}`}</div>
+          </div>
+          <div className="saved-search-row__actions">
+            <button type="button" className="btn btn--small btn--primary" data-saved-run={s(r.id)} data-q={s(r.q)} data-scope={s(r.scope)}>Run</button>
+            {r.id != null ? <button type="button" className="btn btn--small btn--secondary" data-saved-rename={r.id}>Rename</button> : null}
+            {r.id != null ? (
+              <button type="button" className={"btn btn--small " + (r.alertOn ? "btn--primary" : "btn--secondary")} data-saved-alert={r.id}
+                title="Toggle email alerts">{r.alertOn ? "🔔 Alerts on" : "🔕 Alerts off"}</button>
+            ) : null}
+            <button type="button" className="btn btn--small btn--secondary" data-saved-delete="1" data-q={s(r.q)} data-scope={s(r.scope)} aria-label="Delete">Delete</button>
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}

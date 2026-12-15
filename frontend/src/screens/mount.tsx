@@ -44,7 +44,7 @@ import { LocationNote } from "./LocationNote";
 import { ProfileCountries } from "./Profile";
 import { SearchCards, SearchDups, SearchPager, SearchRows } from "./Search";
 import { HiddenHint, ResultsTotal, SearchLine, SearchWait, TableCols, TableHead } from "./SearchFrame";
-import { PortalSummary, RmCountryPills, RmCountyChips, RmCountyOptions, RmCountyTabs, RmPortalPills, SearchChips } from "./SearchFilters";
+import { PortalSummary, RmCountryPills, RmCountyChips, RmCountyOptions, RmCountyTabs, RmPortalPills, SavedSearches, SearchChips } from "./SearchFilters";
 import { Summary, SummaryPrompt } from "./Summary";
 import { TenderDetails } from "./TenderDetails";
 import { TopbarValue } from "./Topbar";
@@ -229,6 +229,7 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   // no fresh key: the portal chips keep spinning and the line keeps its scroll; a clicked pill, tab or county box keeps its focus
   portalSummary: (p) => <PortalSummary {...p} />,
   searchChips: (p) => <SearchChips {...p} />,
+  savedSearches: (p) => <SavedSearches key={++fresh} {...p} />,
   rmCountryPills: (p) => <RmCountryPills {...p} />,
   rmPortalPills: (p) => <RmPortalPills {...p} />,
   rmCountyChips: (p) => <RmCountyChips {...p} />,
