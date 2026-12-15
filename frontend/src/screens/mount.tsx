@@ -25,9 +25,9 @@ import { EoHistory, EoParts, EoStatus } from "./EmailOutreach";
 import { insideForeign } from "./foreign";
 import { GrantsBoard } from "./GrantsBoard";
 import { PricingPacks, PricingPlans } from "./PricingPage";
-import { RadarHeader, RadarPanel, RadarResults } from "./BuyerRadar";
+import { RadarHeader, RadarPanel, RadarResults, RadarState, Suggestions, VerifyNote } from "./BuyerRadar";
 import { Dashboard, Drawer, ErrorCard, OrgResults, Settings, Watchlist } from "./BuyerPages";
-import { DeleteEngagement, EngagementDetail, EngagementList, NewEngagement } from "./BuyerEngagement";
+import { BadNote, DeleteEngagement, EngagementDetail, EngagementList, NewEngagement } from "./BuyerEngagement";
 import { HistoryEmpty, HistoryList, HistoryState, RecentViews } from "./History";
 import { BuyerFeed, BuyerRadar, SupplierList, WatchButton } from "./Intelligence";
 import { BuyerHiddenNote, BuyerState, SupplierGroup, SupplierHints, SupplierPager, SupplierState } from "./IntelStates";
@@ -174,6 +174,10 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   bwError: (p) => <ErrorCard m={p} />,
   bwRadarResults: (p) => <RadarResults m={p} />,
   bwRadarPanel: (p) => <RadarPanel m={p} />,
+  bwRadarState: (p) => <RadarState m={p} />,
+  bwSuggest: (p) => <Suggestions m={p} />,
+  bwVerifyNote: (p) => <VerifyNote m={p} />,
+  bwBadNote: (p) => <BadNote m={p} />,
   // Market engagement (BuyerEngagement.tsx): each draw is a fresh one, as the old innerHTML was, so the boxes the page's
   // listeners read start from the model and the old code's class toggles (the custom category box, the supplier-day row) hold
   bwEngList: (p) => <EngagementList key={++fresh} m={p} />,

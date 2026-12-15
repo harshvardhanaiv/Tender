@@ -339,3 +339,8 @@ export function EngagementDetail({ m }: { m: any }) {
     </div>
   );
 }
+
+/** The New market engagement dialog's error line (#engNewError): badNoteViewHtml() in buyer-engagement.js */
+export function BadNote({ m }: { m: { text: string } }) {
+  return m.text ? <div className="bw-note bw-note--bad">{m.text}</div> : null;
+}
