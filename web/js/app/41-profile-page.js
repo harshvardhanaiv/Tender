@@ -2111,729 +2111,509 @@ function closeSupplierSummaryModal() {
   if (modal) modal.classList.add("hidden");
 }
 
+// The BD Playbook window's content as a plain model: every line already worked out (the AI's text, else a fallback), and
+// the Markdown export. Drawn by bdPlaybookHtml() or by React (IntelWindows.tsx, BdPlaybook). { loading } / { error } too.
+function bdPlaybookModel(data) {
+  const s = data.supplier || {};
+  const a = data.target_award || {};
+  const pb = data.playbook || {};
+  const regData = data.registry_data || {};
+  const sellerServices = data.seller_services || [];
+  const str = (v) => (v == null ? "" : String(v));
+
+  const cleanText = (val, fallback = '') => {
+    if (val === null || val === undefined) return fallback;
+    const str = String(val).trim();
+    if (!str || /^(n\/?a|unknown|none|null|undefined|not available|not found in registry|role-based: n\/a)$/i.test(str) || str.toLowerCase().startsWith('not found')) {
+      return fallback;
+    }
+    return str;
+  };
+
+  // renderList(): nothing, a text, a list of items, or anything else as text
+  const listModel = (items, fallback = 'No additional notes provided.') => {
+    if (!items) return { kind: "none", text: fallback };
+    if (typeof items === 'string') return { kind: "text", text: items };
+    if (Array.isArray(items)) {
+      if (!items.length) return { kind: "none", text: fallback };
+      return { kind: "list", items: items.map(item => String(typeof item === 'object' ? (item.title || item.action || item.objection || item.point || JSON.stringify(item)) : String(item))) };
+    }
+    return { kind: "other", text: String(items) };
+  };
+
+  const score = parseInt(pb.sales_priority_score) || 85;
+  const scoreColor = score >= 80 ? '#15803d' : (score >= 60 ? '#b45309' : '#b91c1c');
+  const scoreBg = score >= 80 ? '#dcfce7' : (score >= 60 ? '#fef3c7' : '#fee2e2');
+
+  // Build Markdown export text for 1-click export to Notion / Docs / CRM
+  const mdLines = [];
+  mdLines.push(`# B2B Business Development Playbook: ${s.name || 'Target Company'}`);
+  mdLines.push(`**Target Contract:** ${a.tender_title || 'Public Contract'} | **Value:** ${formatCurrencyVal(a.contract_value)} | **Authority:** ${a.authority_name || 'Public Authority'}`);
+  mdLines.push(`**Companies House Reg #:** ${cleanText(s.company_number || regData.company_number, 'UK Registered Entity')} | **Sales Priority Score:** ${score}/100\n`);
+
+  mdLines.push(`## 1. Executive Summary\n${cleanText(pb.executive_summary, `${s.name || 'Target company'} recently secured ${a.tender_title || 'a major public sector contract'} (${formatCurrencyVal(a.contract_value)}), creating immediate requirements for delivery surge capacity and specialist subcontracting support.`)}\n`);
+
+  const who = pb.who_is_company || {};
+  mdLines.push(`## 2. Who Is ${s.name || 'Target Company'}\n${cleanText(who.narrative || pb.recent_contract_overview, `${s.name || 'The supplier'} is an established UK public sector enterprise delivering commercial and technical services under public framework agreements.`)}\n`);
+  if (who.signals && Array.isArray(who.signals) && who.signals.length) {
+    mdLines.push(`### Unforced Operational Signals:\n` + who.signals.map(sig => `- ${cleanText(sig, 'Operational scale requirement')}`).join('\n') + '\n');
+  }
+
+  const battlecard = pb.contract_battlecard || [
+    {
+      contract_title: a.tender_title || 'Public Contract Award',
+      contracting_authority: a.authority_name || 'Public Authority',
+      contract_value: formatCurrencyVal(a.contract_value),
+      dates: `${a.date_signed || 'Recent'} (${a.contract_duration || '24-36 months'})`,
+      procurement_route: a.procurement_type || 'Open competition',
+      competition_level: 'Open tender; competitive bidding',
+      scope: pb.recent_contract_overview || 'Delivery of awarded public sector services.'
+    }
+  ];
+
+  mdLines.push(`## 3. Contract Battlecard\n`);
+  mdLines.push(`| Field | Details |`);
+  mdLines.push(`|---|---|`);
+  const primaryCard = Array.isArray(battlecard) ? battlecard[0] : battlecard;
+  if (primaryCard) {
+    mdLines.push(`| **Contract Title** | ${cleanText(primaryCard.contract_title || primaryCard.tender_title, a.tender_title || 'Public Sector Contract Award')} |`);
+    mdLines.push(`| **Authority** | ${cleanText(primaryCard.contracting_authority || primaryCard.authority, a.authority_name || 'UK Contracting Authority')} |`);
+    mdLines.push(`| **Contract Value** | ${cleanText(primaryCard.contract_value, formatCurrencyVal(a.contract_value))} |`);
+    mdLines.push(`| **Award Dates & Duration** | ${cleanText(primaryCard.dates, (a.date_signed ? `${a.date_signed} (${a.contract_duration || '24-36m'})` : 'Active Framework Period'))} |`);
+    mdLines.push(`| **Procurement Route** | ${cleanText(primaryCard.procurement_route || primaryCard.route, a.procurement_type || 'Open competition')} |`);
+    mdLines.push(`| **Competition Level** | ${cleanText(primaryCard.competition_level, 'Open competition (estimated 3-6 bidders under CPV category; Inferred)')} |`);
+    mdLines.push(`| **Scope of Work** | ${cleanText(primaryCard.scope, a.tender_title ? `Delivery of deliverables under ${a.tender_title}` : 'Full scope contract execution and delivery')} |`);
+  }
+  mdLines.push('');
+
+  const whyNow = pb.why_now || {};
+  mdLines.push(`## 4. Why Now: Context & Delivery Risk\n${cleanText(whyNow.narrative || pb.why_opportunity, 'Contract mobilisation creates an immediate operational requirement for subcontracting, delivery surge capacity, and SLA compliance assurance.')}\n`);
+  if (whyNow.delivery_risks && Array.isArray(whyNow.delivery_risks) && whyNow.delivery_risks.length) {
+    mdLines.push(`### Critical Delivery Risks:\n` + whyNow.delivery_risks.map(r => `- ${cleanText(r, 'Early milestone ramp-up risk')}`).join('\n') + '\n');
+  }
+
+  const targetContacts = pb.target_contacts || {};
+  const contactsList = targetContacts.contacts || pb.target_decision_makers || [];
+  mdLines.push(`## 5. Target Contacts\n`);
+  if (Array.isArray(contactsList) && contactsList.length) {
+    mdLines.push(`| Role / Persona | Name | Confidence | Responsibility | LinkedIn Action |`);
+    mdLines.push(`|---|---|---|---|---|`);
+    contactsList.forEach((c, idx) => {
+      if (typeof c === 'object') {
+        const r = cleanText(c.role, idx === 0 ? 'Commercial Director' : (idx === 1 ? 'Head of Operations' : 'Framework Lead'));
+        const n = cleanText(c.name, `${r} (Bid Owner)`);
+        const conf = cleanText(c.confidence, 'Role-Based Inference — Confirm on LinkedIn before outreach');
+        const resp = cleanText(c.responsibility, 'Accountable for delivery milestones, resource mobilization, and supplier margin.');
+        const query = conf.toLowerCase().includes('verified') && n && !n.includes('(') ? `${n} ${s.name}` : `${r} ${s.name}`;
+        const lnUrl = `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(query)}`;
+        mdLines.push(`| ${r} | ${n} | ${conf} | ${resp} | [Find on LinkedIn](${lnUrl}) |`);
+      } else {
+        const lnUrl = `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(String(c) + ' ' + s.name)}`;
+        mdLines.push(`| ${c} | Commercial Lead | Role-Based Inference | Delivery Oversight | [Find on LinkedIn](${lnUrl}) |`);
+      }
+    });
+    mdLines.push('');
+  }
+  if (targetContacts.finding_tip) {
+    mdLines.push(`**Finding Tip:** ${cleanText(targetContacts.finding_tip, 'Search LinkedIn for Commercial Director or Framework Lead at this company.')}\n`);
+  }
+
+  const waysIn = pb.ways_in || [];
+  mdLines.push(`## 6. Ways In (Matched to Our Actual Services)\n*Directive: Select ONE or TWO angles below; do not pitch all angles at once.*\n`);
+  if (Array.isArray(waysIn) && waysIn.length) {
+    waysIn.forEach((w, idx) => {
+      mdLines.push(`### Angle ${w.angle_number || (idx + 1)}: ${cleanText(w.angle_title, 'Opportunity Angle')} (${cleanText(w.recommendation_badge, idx === 0 ? 'Recommended Primary Angle' : 'Alternative Angle')})`);
+      mdLines.push(`- **Matched Genuine Service:** ${cleanText(w.matched_service, sellerServices[idx % sellerServices.length] || 'Public Sector Subcontracting & Surge Support')}`);
+      mdLines.push(`- **Pitch Rationale:** ${cleanText(w.pitch_rationale || w.pitch, 'Offer immediate, vetted capacity to guarantee zero penalty slippage on early contract mobilization milestones.')}\n`);
+    });
+  }
+
+  const scripts = pb.sales_scripts || {};
+  mdLines.push(`## 7. Sales Scripts\n`);
+  if (scripts.cold_email_v1) {
+    mdLines.push(`### Cold Email (Delivery Risk Focus)\n**Subject:** ${cleanText(scripts.cold_email_v1.subject, `Delivery Assurance & Surge Support: ${a.tender_title || 'Public Contract'}`)}\n\n${cleanText(scripts.cold_email_v1.body, 'I am reaching out regarding your recent contract award to offer specialized delivery and surge capacity.')}\n`);
+  } else if (pb.personalized_cold_email) {
+    mdLines.push(`### Cold Email Template\n${pb.personalized_cold_email}\n`);
+  }
+  if (scripts.cold_email_v2) {
+    mdLines.push(`### Cold Email (Capacity & Surge Focus)\n**Subject:** ${cleanText(scripts.cold_email_v2.subject, `Capacity & Surge Resourcing: ${a.tender_title || 'Contract Mobilization'}`)}\n\n${cleanText(scripts.cold_email_v2.body, 'Congratulations on the contract win. We provide pre-cleared specialist delivery support.')}\n`);
+  }
+  if (scripts.linkedin_note) {
+    mdLines.push(`### LinkedIn Connection Note (<300 chars)\n${cleanText(scripts.linkedin_note, `Noticed your contract win with ${a.authority_name || 'the public sector'}. Would be great to connect on delivery surge capacity.`)}\n`);
+  }
+  if (scripts.linkedin_followup) {
+    mdLines.push(`### LinkedIn Follow-up Note\n${cleanText(scripts.linkedin_followup, 'Thanks for connecting. Wanted to briefly check if you need subcontractor staffing for upcoming framework milestones.')}\n`);
+  }
+  if (scripts.cold_call) {
+    mdLines.push(`### Cold Call Phone Opener\n${cleanText(scripts.cold_call.opening, `Hello, I'm reaching out regarding your recent contract win with ${a.authority_name || 'the public sector'} to discuss delivery surge resourcing.`)}\n`);
+    if (scripts.cold_call.discovery_questions && Array.isArray(scripts.cold_call.discovery_questions)) {
+      mdLines.push(`### Discovery Questions:\n` + scripts.cold_call.discovery_questions.map(q => `- ${cleanText(q, 'How are you approaching initial delivery ramp-up?')}`).join('\n') + '\n');
+    }
+    if (scripts.cold_call.voicemail) {
+      mdLines.push(`### Voicemail Script (25s):\n${cleanText(scripts.cold_call.voicemail, `Hi, reaching out regarding your ${a.tender_title || 'recent contract award'}. We provide pre-cleared surge delivery support.`)}\n`);
+    }
+  }
+  if (scripts.meeting_agenda && Array.isArray(scripts.meeting_agenda)) {
+    mdLines.push(`### 20-Minute Discovery Call Agenda:\n` + scripts.meeting_agenda.map((item, i) => `${i + 1}. ${cleanText(item, 'Operational Alignment')}`).join('\n') + '\n');
+  }
+
+  const objections = pb.objection_handling || [];
+  mdLines.push(`## 8. Objection Handling Guide\n`);
+  if (Array.isArray(objections) && objections.length) {
+    mdLines.push(`| Plausible Objection | Likely Internal Context | Winning Conversational Pivot |`);
+    mdLines.push(`|---|---|---|`);
+    objections.forEach(obj => {
+      if (typeof obj === 'object') {
+        const o = cleanText(obj.objection, 'We already have internal delivery capacity');
+        const ctx = cleanText(obj.likely_context || obj.likely_meaning, 'Internal resource contention during initial mobilization');
+        const win = cleanText(obj.winning_response, 'Completely understand. We act strictly as an on-demand surge partner for peak milestone crunches.');
+        mdLines.push(`| **"${o}"** | ${ctx} | ${win} |`);
+      } else {
+        mdLines.push(`| ${obj} | Context | Response |`);
+      }
+    });
+    mdLines.push('');
+  }
+
+  const cadence = pb.outreach_cadence || pb.outreach_followup_plan || [];
+  mdLines.push(`## 9. Outreach Cadence\n`);
+  if (Array.isArray(cadence) && cadence.length) {
+    cadence.forEach(c => {
+      if (typeof c === 'object') {
+        mdLines.push(`- **${cleanText(c.day, 'Day 1')}:** [${cleanText(c.channel, 'Email')}] ${cleanText(c.action, 'Execute outreach step')}`);
+      } else {
+        mdLines.push(`- ${c}`);
+      }
+    });
+    mdLines.push('');
+  }
+
+  const sources = pb.sources || pb.sources_and_evidence || {};
+  mdLines.push(`## 10. Traceable Sources & Verification Ledger\n`);
+  if (sources.verified_facts && Array.isArray(sources.verified_facts)) {
+    mdLines.push(`### Verified Facts:\n` + sources.verified_facts.map(f => `- [VERIFIED] ${cleanText(f, 'Official notice record verified')}`).join('\n') + '\n');
+  }
+  if (sources.inferences && Array.isArray(sources.inferences)) {
+    mdLines.push(`### Inferences & Strategic Hypotheses:\n` + sources.inferences.map(i => `- [INFERENCE] ${cleanText(i, 'Operational delivery pressure inferred from contract scope')}`).join('\n') + '\n');
+  }
+  if (sources.data_inconsistencies && Array.isArray(sources.data_inconsistencies)) {
+    mdLines.push(`### Internal Data Inconsistencies:\n` + sources.data_inconsistencies.map(d => `- [INTERNAL NOTE] ${cleanText(d, 'Source data reconciled')}`).join('\n') + '\n');
+  }
+
+  const fullMarkdownText = mdLines.join('\n');
+
+  const cards = Array.isArray(battlecard) ? battlecard : [battlecard];
+  const contacts = targetContacts.contacts || pb.target_decision_makers || [];
+  const defaultRoles = ['Commercial Director', 'Head of Programme Delivery', 'Procurement & Subcontracting Lead'];
+  const ways = pb.ways_in || [];
+  const email1 = scripts.cold_email_v1 || (pb.personalized_cold_email ? { subject: `Delivery Assurance & Surge Support: ${a.tender_title || 'Public Contract'}`, body: pb.personalized_cold_email } : null);
+  const email2 = scripts.cold_email_v2;
+  const ln = scripts.linkedin_note || pb.linkedin_message;
+  const lnFollow = scripts.linkedin_followup;
+  const cc = scripts.cold_call || (pb.cold_call_script ? { opening: pb.cold_call_script, discovery_questions: pb.discovery_questions } : null);
+  const agenda = scripts.meeting_agenda;
+  const objList = pb.objection_handling || [];
+  const cadList = pb.outreach_cadence || pb.outreach_followup_plan || [];
+  const src = pb.sources || pb.sources_and_evidence || {};
+  const verified = src.verified_facts || [];
+  const inferences = src.inferences || [];
+  const inconsistencies = src.data_inconsistencies || [];
+  const links = src.links || [];
+
+  const hasRegNumber = (s.company_number || regData.company_number) && !String(s.company_number || regData.company_number).toLowerCase().includes('not available') && !String(s.company_number || regData.company_number).toLowerCase().includes('n/a');
+  const chNum = hasRegNumber ? (s.company_number || regData.company_number) : '';
+  const chUrl = regData.profile_url || s.ch_profile_url || (chNum && !chNum.startsWith('CF') ? `https://find-and-update.company-information.service.gov.uk/company/${encodeURIComponent(chNum)}` : null);
+  const bc = supplierContactModel(s);
+  const fs = who.filings_summary;
+
+  return {
+    keep: { companyName: s.name || 'Target_Company', contractTitle: a.tender_title || '', authority: a.authority_name || '', markdown: fullMarkdownText, json: pb, score },
+    md: fullMarkdownText,
+    json: JSON.stringify(pb, null, 2),
+    name: str(s.name),
+    chNum: str(chNum), chUrl: str(chUrl),
+    region: cleanText(s.region, "UK"),
+    email: bc.email, phone: bc.phone, website: bc.website,
+    linkedinCompany: bc.linkedinUrl,
+    linkedinPeople: `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(s.name)}`,
+    contract: cleanText(a.tender_title, "Public Sector Contract"),
+    contractValue: formatCurrencyVal(a.contract_value),
+    authority: cleanText(a.authority_name, "UK Authority"),
+    score, ring: Math.max(0, Math.min(100, score)), ringColor: score >= 80 ? "var(--bdx-green)" : (score >= 60 ? "#b45309" : "#b91c1c"),
+    exec: cleanText(pb.executive_summary, `${s.name || 'Target company'} recently secured ${a.tender_title || 'a major public sector contract'} (${formatCurrencyVal(a.contract_value)}), creating immediate requirements for delivery surge capacity and specialist subcontracting support.`),
+    whoText: cleanText(who.narrative || pb.recent_contract_overview, `${s.name || 'The supplier'} is an established UK public sector enterprise delivering commercial and technical services under public framework agreements.`),
+    filings: [
+      ["Status:", cleanText(fs && fs.status, regData.status || 'Active')],
+      ["Incorporated:", cleanText(fs && fs.incorporation_date, regData.incorporation_date || 'Established UK Entity')],
+      ["SIC Code:", cleanText(fs && fs.sic_code, (regData.sic_codes && regData.sic_codes[0]) || '62020 - Information technology consultancy activities / Business Services')],
+      ["Entity Size:", cleanText(fs && fs.entity_size, s.sme_status || 'Non-SME')],
+    ],
+    signals: who.signals && Array.isArray(who.signals) && who.signals.length ? who.signals.map(sig => cleanText(sig, 'Immediate delivery mobilization pressure under recent contract award.')) : [],
+    battle: cards.map((c) => ({
+      title: cleanText(c.contract_title || c.tender_title || a.tender_title, 'Public Sector Award'),
+      scope: c.scope ? cleanText(c.scope, 'Full lifecycle implementation and managed delivery.') : "",
+      authority: cleanText(c.contracting_authority || c.authority || a.authority_name, 'UK Authority'),
+      value: cleanText(c.contract_value, formatCurrencyVal(a.contract_value)),
+      dates: cleanText(c.dates, (a.date_signed ? `${a.date_signed} (${a.contract_duration || '24-36m'})` : 'Active Framework Period')),
+      route: cleanText(c.procurement_route || a.procurement_type, 'Open competition'),
+      competition: cleanText(c.competition_level, 'Open tender competition (estimated 3-6 bidders)'),
+    })),
+    whyText: cleanText(whyNow.narrative || pb.why_opportunity, 'Contract mobilisation creates an immediate operational requirement for subcontracting, delivery surge capacity, and SLA compliance assurance.'),
+    risks: whyNow.delivery_risks && Array.isArray(whyNow.delivery_risks) && whyNow.delivery_risks.length ? whyNow.delivery_risks.map(r => cleanText(r, 'Early milestone ramp-up risk')) : [],
+    contacts: Array.isArray(contacts) && contacts.length ? contacts.map((c, idx) => {
+      const isObj = typeof c === 'object';
+      const role = cleanText(isObj ? c.role : String(c), defaultRoles[idx % defaultRoles.length]);
+      const name = cleanText(isObj ? c.name : '', `${role} (Bid Lead)`);
+      const conf = cleanText(isObj ? c.confidence : '', 'Role-Based Inference — Confirm on LinkedIn before outreach');
+      const resp = cleanText(isObj ? c.responsibility : '', 'Accountable for delivery milestones, resource mobilization, and supplier margin.');
+      const isVerified = conf.toLowerCase().includes('verified');
+      const isHigh = conf.toLowerCase().includes('high');
+      const keyword = isVerified && name && !name.includes('(') ? `${name} ${s.name}` : `${role} ${s.name}`;
+      return { role, name, conf, resp, color: isVerified ? '#15803d' : (isHigh ? '#2563eb' : '#d97706'), bg: isVerified ? '#dcfce7' : (isHigh ? '#dbeafe' : '#fef3c7'),
+        url: `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(keyword)}`, title: `Find ${role} at ${str(s.name)} on LinkedIn` };
+    }) : [],
+    tip: cleanText(targetContacts.finding_tip, "Search LinkedIn for current Commercial, Bid, or Delivery Directors at this company. Check public procurement transparency portals for named contract officers."),
+    waysFallback: !Array.isArray(ways) || !ways.length ? cleanText(pb.recommended_sales_opportunity, 'Position our pre-cleared specialists to fulfill surge capacity requirements.') : "",
+    ways: Array.isArray(ways) ? ways.map((w, idx) => {
+      const isRec = (w.recommendation_badge || '').toLowerCase().includes('primary') || idx === 0;
+      return {
+        title: `${idx + 1}. ${cleanText(w.angle_title, `Delivery Angle ${idx + 1}`)}`,
+        badge: str(w.recommendation_badge || (isRec ? 'Primary Angle' : 'Alternative Angle')), bg: isRec ? '#ede9fe' : '#f1f5f9', color: isRec ? '#6d28d9' : '#475569',
+        service: `💼 Genuine Service: ${cleanText(w.matched_service, sellerServices[idx % sellerServices.length] || 'Public Sector Subcontracting Support')}`,
+        rationale: cleanText(w.pitch_rationale || w.pitch, 'Position our certified team to alleviate surge delivery hurdles.'),
+      };
+    }) : [],
+    email1: email1 ? { subject: `Subject: ${cleanText(email1.subject, `Delivery Assurance & Surge Support: ${a.tender_title || 'Public Contract'}`)}`,
+      body: cleanText(email1.body || email1, 'I am reaching out regarding your recent contract award to offer specialized delivery and surge capacity.') } : null,
+    email2: email2 ? { subject: `Subject: ${cleanText(email2.subject, `Capacity Support: ${a.tender_title || 'Contract Delivery'}`)}`,
+      body: cleanText(email2.body || email2, 'Congratulations on the contract win. We provide pre-cleared specialist delivery support.') } : null,
+    linkedin: ln ? { note: cleanText(ln, `Saw your contract win with ${a.authority_name || 'the public sector'}. Would be great to connect on delivery surge capacity.`),
+      follow: lnFollow ? cleanText(lnFollow, 'Thanks for connecting. Wanted to briefly check if you need subcontractor staffing for upcoming framework milestones.') : "" } : null,
+    call: cc ? {
+      opening: cleanText(cc.opening || pb.cold_call_script, `Hello, I'm reaching out regarding your recent contract win with ${a.authority_name || 'the public sector'} to discuss delivery surge resourcing.`),
+      questions: cc.discovery_questions && Array.isArray(cc.discovery_questions) ? cc.discovery_questions.map(q => cleanText(q, 'How are you approaching initial delivery ramp-up?')) : null,
+      voicemail: cc.voicemail ? cleanText(cc.voicemail, `Hi, reaching out regarding your ${a.tender_title || 'recent contract award'}. We provide pre-cleared surge delivery support.`) : "",
+    } : null,
+    agenda: agenda && Array.isArray(agenda) ? agenda.map(pt => cleanText(pt, 'Operational Alignment & Scope Overview')) : null,
+    objections: Array.isArray(objList) && objList.length ? objList.map(obj => {
+      const isObj = typeof obj === 'object';
+      return {
+        title: `"${cleanText(isObj ? obj.objection : String(obj), 'We already have internal capacity for this contract')}"`,
+        ctx: cleanText(isObj ? (obj.likely_context || obj.likely_meaning) : '', 'Internal resource contention during initial mobilization'),
+        win: cleanText(isObj ? obj.winning_response : '', 'Completely understand. We act strictly as an on-demand surge partner for peak milestone crunches.'),
+      };
+    }) : null,
+    objectionsList: Array.isArray(objList) && objList.length ? null : listModel(objList),
+    cadence: Array.isArray(cadList) ? cadList.map((c, i) => {
+      const isObj = typeof c === 'object';
+      return { day: cleanText(isObj ? c.day : '', `Day ${i === 0 ? '1' : i * 3}`), channel: cleanText(isObj ? c.channel : '', 'Email'), action: cleanText(isObj ? c.action : String(c), 'Execute outreach touchpoint.') };
+    }) : null,
+    cadenceList: Array.isArray(cadList) ? null : listModel(cadList),
+    inconsistencies: inconsistencies && inconsistencies.length ? inconsistencies.map(inc => cleanText(inc, 'Registry details reconciled against public transparency records.')) : [],
+    verified: Array.isArray(verified) && verified.length ? verified.map(f => cleanText(f, 'Award notice and supplier registration verified on public procurement registers.')) : [],
+    inferences: Array.isArray(inferences) && inferences.length ? inferences.map(inf => cleanText(inf, 'Capacity constraints inferred from contract value and milestone duration.')) : [],
+    links: links && links.length ? links.map(l => ({ url: str(l.url || '#'), title: `${cleanText(l.title, 'Official Notice Link')} ↗` })) : [],
+  };
+}
+
+function bdPlaybookHtml(m) {
+  if (m.loading) {
+    return `<div style="padding: 50px 20px; text-align: center; color: #64748b;">` +
+      `<svg class="spin-icon" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" stroke-width="2.5"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle><path d="M12 2 a10 10 0 0 1 10 10"></path></svg>` +
+      `<div style="font-size: 15px; margin-top: 14px; font-weight: 700; color: #4c1d95;">Generating BD Playbook...</div>` +
+      `<div style="font-size: 12px; color: #64748b; margin-top: 6px;">Analyzing won contract scope, decision makers, pain points, cold emails, scripts &amp; objection handling...</div></div>`;
+  }
+  if (m.error != null) return `<div style="padding: 24px; text-align: center; color: #ef4444; font-size: 13px;">Failed to generate BD Playbook: ${esc(m.error)}</div>`;
+  const CARD = "background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.02);";
+  const H4 = (mb, text, color = "#4c1d95") => `<h4 style="margin:0 0 ${mb}px; font-size:15px; font-weight:800; color:${color}; display:flex; align-items:center; gap:8px;"><span>${esc(text)}</span></h4>`;
+  const li = (items, style = "") => items.map((x) => `<li${style ? ` style="${style}"` : ""}>${esc(x)}</li>`).join("");
+  const listHtml = (l) => l.kind === "list"
+    ? `<ul style="margin:0 0 0 18px; padding:0; font-size:12.5px; color:#334155; line-height:1.55;">${li(l.items)}</ul>`
+    : l.kind === "none" ? `<div style="font-size:12.5px; color:#64748b; font-style:italic;">${esc(l.text)}</div>`
+    : l.kind === "text" ? `<div style="font-size:12.5px; color:#334155; line-height:1.5;">${esc(l.text)}</div>`
+    : `<div style="font-size:12.5px; color:#334155;">${esc(l.text)}</div>`;
+  const copyBtn = (id, bg, label) => `<button type="button" class="btn" style="background:${bg}; color:#fff; font-size:11px; padding:5px 12px; font-weight:700; border-radius:6px; border:none; cursor:pointer;" data-bdx-copy="${id}">${label}</button>`;
+  const scriptHead = (color, title, btn) => `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;"><div style="font-size:13px; font-weight:800; color:${color}; display:flex; align-items:center; gap:6px;"><span>${esc(title)}</span></div>${btn}</div>`;
+  const email = (e, id, color, bg, title, label) => `<div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:16px;">` + scriptHead(color, title, copyBtn(id, bg, label)) +
+    `<div id="${id}" style="font-size:12.5px; line-height:1.6; color:#1e293b; white-space:pre-wrap; background:#ffffff; padding:14px; border-radius:8px; border:1px solid #e2e8f0; font-family:sans-serif;"><strong>${esc(e.subject)}</strong>\n\n${esc(e.body)}</div></div>`;
+  const tile = (label, inner) => `<div class="bdx-contact"><span>${label}</span>${inner}</div>`;
+  const stack = (inner) => `<div style="display:flex; flex-direction:column; gap:20px;">${inner}</div>`;
+  const TH = (pad, text, extra = "") => `<th style="padding:${pad};${extra}">${text}</th>`;
+
+  const battle = `<div style="overflow-x:auto; border-radius:10px; border:1px solid #e2e8f0; background:#ffffff;"><table style="width:100%; border-collapse:collapse; font-size:12.5px; text-align:left;">` +
+    `<thead><tr style="background:#f1f5f9; border-bottom:2px solid #cbd5e1; color:#334155; font-weight:800; font-size:11px; text-transform:uppercase; letter-spacing:0.04em;">` +
+    ["Contract Scope &amp; Title", "Authority", "Value", "Timeline &amp; Dates", "Procurement Route", "Competition Level"].map((h) => TH("10px 14px", h)).join("") + `</tr></thead><tbody>` +
+    m.battle.map((c, i) => `<tr style="border-bottom:1px solid #f1f5f9; background:${i % 2 === 0 ? "#ffffff" : "#fafafa"};">` +
+      `<td style="padding:12px 14px; font-weight:700; color:#0f172a; max-width:260px;"><div>${esc(c.title)}</div>` +
+      (c.scope ? `<div style="font-size:11.5px; font-weight:normal; color:#64748b; margin-top:4px; line-height:1.4;">${esc(c.scope)}</div>` : "") + `</td>` +
+      `<td style="padding:12px 14px; color:#334155; font-weight:600;">${esc(c.authority)}</td>` +
+      `<td style="padding:12px 14px; font-weight:800; color:#059669; font-family:monospace; font-size:13px;">${esc(c.value)}</td>` +
+      `<td style="padding:12px 14px; color:#475569; font-size:12px;">${esc(c.dates)}</td>` +
+      `<td style="padding:12px 14px; color:#475569;"><span style="background:#e0f2fe; color:#0369a1; padding:3px 8px; border-radius:12px; font-size:11px; font-weight:700;">${esc(c.route)}</span></td>` +
+      `<td style="padding:12px 14px; color:#64748b; font-size:11.5px; line-height:1.4;">${esc(c.competition)}</td></tr>`).join("") +
+    `</tbody></table></div>`;
+
+  const contacts = `<div style="${CARD}">` +
+    H4(14, "👤 Target Decision Makers & Buyer Personas") +
+    `<div style="overflow-x:auto; margin-bottom:16px;"><table style="width:100%; border-collapse:collapse; font-size:12.5px; text-align:left;">` +
+    `<thead><tr style="background:#f8fafc; border-bottom:1px solid #e2e8f0; color:#475569; font-weight:800; font-size:11px; text-transform:uppercase;">` +
+    TH("8px 12px", "Target Role") + TH("8px 12px", "Name / Designation") + TH("8px 12px", "Confidence Rating") + TH("8px 12px", "Why They Own Delivery / Budget") + TH("8px 12px", "LinkedIn Action", " text-align:center;") +
+    `</tr></thead><tbody>` +
+    (m.contacts.length ? m.contacts.map((c) => `<tr style="border-bottom:1px solid #f1f5f9;">` +
+      `<td style="padding:10px 12px; font-weight:700; color:#0f172a;">${esc(c.role)}</td>` +
+      `<td style="padding:10px 12px; color:#334155;">${esc(c.name)}</td>` +
+      `<td style="padding:10px 12px;"><span style="background:${c.bg}; color:${c.color}; padding:3px 8px; border-radius:12px; font-size:10.5px; font-weight:800;">${esc(c.conf)}</span></td>` +
+      `<td style="padding:10px 12px; color:#475569; line-height:1.4;">${esc(c.resp)}</td>` +
+      `<td style="padding:10px 12px; text-align:center; white-space:nowrap;"><a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:5px; padding:4px 9px; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; border-radius:6px; font-size:11px; font-weight:700; text-decoration:none;" title="${esc(c.title)}"><span>💼</span> Find on LinkedIn ↗</a></td></tr>`).join("")
+      : `<tr><td colspan="5" style="padding:12px; color:#64748b;">No contacts structured.</td></tr>`) +
+    `</tbody></table></div>` +
+    `<div style="background:#eff6ff; border-left:4px solid #3b82f6; border-radius:0 8px 8px 0; padding:12px 16px; font-size:12.5px; color:#1e40af; line-height:1.5;"><strong>💡 Tip to Pinpoint the Actual Bid/Delivery Owner:</strong> ${esc(m.tip)}</div></div>`;
+
+  const ways = m.waysFallback
+    ? `<div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:18px;"><h4 style="margin:0 0 8px; font-size:14px; font-weight:800; color:#4c1d95;">🚀 Recommended Sales Opportunity</h4>` +
+      `<div style="font-size:13px; line-height:1.6; color:#334155;">${esc(m.waysFallback)}</div></div>`
+    : `<div style="${CARD}"><div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px;">` +
+      `<h4 style="margin:0; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;"><span>🎯 Ways In: Honest Differentiated Angles</span></h4>` +
+      `<span style="background:#fef3c7; color:#92400e; border:1px solid #fde68a; padding:4px 10px; border-radius:12px; font-size:11px; font-weight:800;">👉 Sales Directive: Select ONE or TWO angles below; do NOT pitch all at once</span></div>` +
+      `<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:14px;">` +
+      m.ways.map((w) => `<div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:16px; display:flex; flex-direction:column; justify-content:space-between; position:relative;"><div>` +
+        `<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:8px;"><div style="font-size:13.5px; font-weight:800; color:#0f172a;">${esc(w.title)}</div>` +
+        `<span style="background:${w.bg}; color:${w.color}; font-size:10px; font-weight:800; padding:2px 8px; border-radius:10px; white-space:nowrap;">${esc(w.badge)}</span></div>` +
+        `<div style="display:inline-block; background:#e0e7ff; color:#3730a3; font-size:11px; font-weight:700; padding:2px 8px; border-radius:6px; margin-bottom:10px;">${esc(w.service)}</div>` +
+        `<p style="margin:0; font-size:12.5px; line-height:1.55; color:#334155;">${esc(w.rationale)}</p></div></div>`).join("") + `</div></div>`;
+
+  const scripts = `<div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:12px; padding:20px; box-shadow:0 2px 6px rgba(0,0,0,0.03);">` +
+    H4(16, "💬 Complete Sales Scripts & Conversation Suite", "#1e3a8a") + `<div style="display:grid; grid-template-columns:1fr; gap:18px;">` +
+    (m.email1 ? email(m.email1, "emailV1ContentText", "#1e3a8a", "#2563eb", "✉️ Cold Email Option 1 (Delivery Risk Focus)", "Copy Email 1") : "") +
+    (m.email2 ? email(m.email2, "emailV2ContentText", "#0369a1", "#0284c7", "✉️ Cold Email Option 2 (Capacity & Acceleration Focus)", "Copy Email 2") : "") +
+    (m.linkedin ? `<div style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:10px; padding:16px;">` +
+      scriptHead("#0369a1", "💼 LinkedIn Connection Note (<300 chars) & Follow-up", copyBtn("lnNoteText", "#0284c7", "Copy LinkedIn Note")) +
+      `<div id="lnNoteText" style="font-size:12.5px; line-height:1.6; color:#0c4a6e; white-space:pre-wrap; background:#ffffff; padding:12px; border-radius:8px; border:1px solid #bae6fd; margin-bottom:10px;">${esc(m.linkedin.note)}</div>` +
+      (m.linkedin.follow ? `<div style="font-size:12px; font-weight:700; color:#0369a1; margin-bottom:6px;">Follow-up Message (After Connection Accepted):</div>` +
+        `<div style="font-size:12.5px; line-height:1.6; color:#0c4a6e; white-space:pre-wrap; background:#ffffff; padding:12px; border-radius:8px; border:1px solid #bae6fd;">${esc(m.linkedin.follow)}</div>` : "") + `</div>` : "") +
+    (m.call ? `<div style="background:#faf5ff; border:1px solid #e9d5ff; border-radius:10px; padding:16px;">` +
+      scriptHead("#6b21a8", "📞 Cold Call Opener & Voicemail Script", copyBtn("coldCallText", "#7c3aed", "Copy Phone Script")) +
+      `<div id="coldCallText" style="font-size:12.5px; line-height:1.6; color:#3b0764; background:#ffffff; padding:14px; border-radius:8px; border:1px solid #e9d5ff;">` +
+      `<strong>Direct Opener:</strong><div style="margin:4px 0 12px; white-space:pre-wrap;">${esc(m.call.opening)}</div>` +
+      (m.call.questions ? `<strong>Key Discovery Questions (Open-Ended):</strong><ul style="margin:6px 0 12px 18px; padding:0;">${li(m.call.questions, "margin-bottom:4px;")}</ul>` : "") +
+      (m.call.voicemail ? `<strong>Crisp 25-Second Voicemail Script:</strong><div style="margin-top:4px; font-style:italic; background:#f5f3ff; padding:10px; border-radius:6px; border-left:3px solid #7c3aed;">${esc(m.call.voicemail)}</div>` : "") +
+      `</div></div>` : "") +
+    (m.agenda ? `<div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:10px; padding:16px;"><div style="font-size:13px; font-weight:800; color:#166534; margin-bottom:8px;">🗓️ Proposed 20-Minute Introductory Discovery Agenda</div>` +
+      `<ol style="margin:0 0 0 20px; padding:0; font-size:12.5px; color:#14532d; line-height:1.6;">${li(m.agenda, "margin-bottom:4px;")}</ol></div>` : "") +
+    `</div></div>`;
+
+  const objections = m.objections
+    ? `<div style="${CARD}">` + H4(14, "🛡️ Objection Handling Table (Prospect-Specific Context)") +
+      `<div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; font-size:12.5px; text-align:left;">` +
+      `<thead><tr style="background:#f8fafc; border-bottom:1px solid #cbd5e1; color:#475569; font-weight:800; font-size:11px; text-transform:uppercase;">` +
+      TH("10px 14px", "Plausible Objection", " width:28%;") + TH("10px 14px", "Likely Internal Context", " width:32%;") + TH("10px 14px", "Winning Conversational Pivot", " width:40%;") +
+      `</tr></thead><tbody>` +
+      m.objections.map((o) => `<tr style="border-bottom:1px solid #f1f5f9; vertical-align:top;">` +
+        `<td style="padding:12px 14px; font-weight:800; color:#991b1b; line-height:1.4;">${esc(o.title)}</td>` +
+        `<td style="padding:12px 14px; color:#475569; line-height:1.5;">${esc(o.ctx)}</td>` +
+        `<td style="padding:12px 14px; color:#065f46; background:#f0fdf4; font-weight:600; line-height:1.5; border-radius:6px;">${esc(o.win)}</td></tr>`).join("") +
+      `</tbody></table></div></div>`
+    : `<div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:18px;"><h4 style="margin:0 0 8px; font-size:14px; font-weight:800; color:#4c1d95;">🛡️ Objection Handling Guide</h4><div>${listHtml(m.objectionsList)}</div></div>`;
+
+  const cadence = `<div style="${CARD}">` + H4(14, "📅 Multi-Channel Day-by-Day Cadence Plan") +
+    `<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px;">` +
+    (m.cadence ? m.cadence.map((c) => `<div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px;">` +
+      `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;"><strong style="color:#7c3aed; font-size:12px;">${esc(c.day)}</strong>` +
+      `<span style="background:#ede9fe; color:#6d28d9; padding:2px 6px; border-radius:10px; font-size:10px; font-weight:800;">${esc(c.channel)}</span></div>` +
+      `<div style="font-size:12px; color:#334155; line-height:1.4;">${esc(c.action)}</div></div>`).join("") : listHtml(m.cadenceList)) + `</div></div>`;
+
+  const sources = `<div style="${CARD}">` + H4(14, "📌 Traceable Sources & Verification Ledger") +
+    (m.inconsistencies.length ? `<div style="background:#fff1f2; border:1px solid #fecdd3; border-radius:8px; padding:14px; margin-bottom:16px;"><div style="font-size:12px; font-weight:800; color:#be123c; margin-bottom:6px;">⚠️ Internal Source Data Discrepancy Note:</div>` +
+      `<ul style="margin:0 0 0 18px; padding:0; font-size:12px; color:#9f1239; line-height:1.5;">${li(m.inconsistencies)}</ul></div>` : "") +
+    `<div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">` +
+    `<div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:14px;"><div style="font-size:12px; font-weight:800; color:#166534; margin-bottom:8px; text-transform:uppercase; letter-spacing:0.04em;">✅ Verified Facts (Named Sources)</div>` +
+    `<ul style="margin:0 0 0 18px; padding:0; font-size:12px; color:#14532d; line-height:1.55;">${m.verified.length ? li(m.verified, "margin-bottom:4px;") : "<li>Company registration &amp; award dates verified against public registers.</li>"}</ul></div>` +
+    `<div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:14px;"><div style="font-size:12px; font-weight:800; color:#475569; margin-bottom:8px; text-transform:uppercase; letter-spacing:0.04em;">🔍 Strategic Inferences (Hypotheses)</div>` +
+    `<ul style="margin:0 0 0 18px; padding:0; font-size:12px; color:#334155; line-height:1.55;">${m.inferences.length ? li(m.inferences, "margin-bottom:4px;") : "<li>Capacity constraints inferred from win volume.</li>"}</ul></div></div>` +
+    (m.links.length ? `<div style="margin-top:14px; padding-top:12px; border-top:1px dashed #e2e8f0; display:flex; gap:12px; flex-wrap:wrap; align-items:center;"><span style="font-size:11px; font-weight:700; color:#64748b;">🔗 Linked Verification Sources:</span>` +
+      m.links.map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px; color:#2563eb; text-decoration:underline; font-weight:600;">${esc(l.title)}</a>`).join("") + `</div>` : "") +
+    `</div>`;
+
+  const tabs = [["1. Executive summary", "exec"], ["2. Why now", "why"], ["3. Who to contact", "who"], ["4. Outreach angle", "angle"]];
+  return `<div class="bdx-card"><div class="bdx-hero"><div style="min-width:0;">` +
+    `<div class="bdx-eyebrow">Target prospect account</div><h2 class="bdx-title">${esc(m.name)}</h2>` +
+    `<div class="bdx-chips">${m.chNum ? `<span class="bdx-chip">${m.chUrl ? `<a href="${esc(m.chUrl)}" target="_blank" rel="noopener noreferrer">Reg #${esc(m.chNum)}</a>` : `Reg #${esc(m.chNum)}`}</span>` : ""}<span class="bdx-chip">${esc(m.region)}</span></div>` +
+    `<div class="bdx-contacts">${tile("Email", contactItemHtml(m.email, true))}${tile("Phone", contactItemHtml(m.phone, true))}${tile("Website", contactItemHtml(m.website, true))}` +
+    tile("LinkedIn", `<a href="${esc(m.linkedinCompany)}" target="_blank" rel="noopener noreferrer">Company</a> / <a href="${esc(m.linkedinPeople)}" target="_blank" rel="noopener noreferrer">Find people</a>`) + `</div>` +
+    `<div class="bdx-facts"><div>Won contract: <strong>${esc(m.contract)}</strong> (${esc(m.contractValue)})</div><div>Authority: <strong>${esc(m.authority)}</strong></div></div></div>` +
+    `<div class="bdx-side"><div class="bdx-ring" style="--p:${m.ring}; --c:${m.ringColor};"><div class="bdx-ring__in"><b>${m.score}</b><small>out of 100</small></div></div>` +
+    `<div class="bdx-side__label">Sales priority</div>` +
+    `<button type="button" class="bdx-btn bdx-btn--primary" data-bdx-draft>Draft outreach email</button>` +
+    `<button type="button" class="bdx-btn" data-bdx-download="markdown" title="Download full playbook as Markdown file (.md)">Download playbook (.md)</button></div></div>` +
+    `<div id="rawFullPlaybookText" style="display:none;">${esc(m.json)}</div><div id="rawMarkdownPlaybookText" style="display:none;">${esc(m.md)}</div></div>` +
+    `<div class="bdx-tabs" role="tablist">${tabs.map(([label, key], i) => `<button type="button" role="tab" class="bdx-tab" data-bdx-tab="${key}" aria-selected="${i === 0}">${label}</button>`).join("")}</div>` +
+    `<div class="bdx-panel is-active" data-bdx-panel="exec">` + stack(
+      `<div style="background:linear-gradient(135deg, #ffffff, #faf5ff); border:1px solid #e9d5ff; border-left:5px solid #7c3aed; border-radius:12px; padding:20px; box-shadow:0 2px 5px rgba(0,0,0,0.02);">` +
+      H4(10, "🎯 1. Executive Summary: Live Opportunity Driver") +
+      `<p style="margin:0; font-size:13.5px; line-height:1.65; color:#1e1b4b; font-weight:500;">${esc(m.exec)}</p></div>` +
+      `<div style="${CARD}">` + H4(12, `🏢 2. Who Is ${m.name}`) +
+      `<p style="margin:0 0 14px; font-size:13px; line-height:1.6; color:#334155;">${esc(m.whoText)}</p>` +
+      `<div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; margin-bottom:14px; display:flex; gap:16px; flex-wrap:wrap; font-size:12px;">` +
+      m.filings.map(([k, v]) => `<div><strong>${k}</strong> ${esc(v)}</div>`).join("") + `</div>` +
+      (m.signals.length ? `<div style="background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:14px;"><div style="font-size:12px; font-weight:800; color:#92400e; margin-bottom:6px;">⚡ Real Unforced Operational Signals (Genuine Need):</div>` +
+        `<ul style="margin:0 0 0 18px; padding:0; font-size:12.5px; color:#78350f; line-height:1.55;">${li(m.signals)}</ul></div>` : "") + `</div>` +
+      `<div style="${CARD}">` + H4(14, "📜 3. Won Contract Battlecard") + battle + `</div>`) + `</div>` +
+    `<div class="bdx-panel" data-bdx-panel="why">` + stack(`<div style="${CARD}">` + H4(12, "⏳ 4. Why Now: Macro Context & Delivery Risks") +
+      `<p style="margin:0 0 14px; font-size:13px; line-height:1.6; color:#334155;">${esc(m.whyText)}</p>` +
+      (m.risks.length ? `<div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:14px;"><div style="font-size:12px; font-weight:800; color:#991b1b; margin-bottom:6px;">⚠️ Primary Operational Delivery Risks:</div>` +
+        `<ul style="margin:0 0 0 18px; padding:0; font-size:12.5px; color:#7f1d1d; line-height:1.55;">${li(m.risks)}</ul></div>` : "") + `</div>`) + `</div>` +
+    `<div class="bdx-panel" data-bdx-panel="who">` + stack(contacts + ways) + `</div>` +
+    `<div class="bdx-panel" data-bdx-panel="angle">` + stack(scripts + objections + cadence + sources) + `</div>`;
+}
+
+function drawBDPlaybook(content, m) {
+  if (!window.TFDraw || !window.TFDraw("bdPlaybook", content, m)) content.innerHTML = bdPlaybookHtml(m);
+}
+
 async function showBDPlaybookModal(supplierId, awardId) {
   const modal = document.getElementById("bdPlaybookModal");
   const content = document.getElementById("bdPlaybookContent");
   if (!modal || !content) return;
+  if (!content.dataset.bound) {   // the tabs, Draft outreach email, the Copy buttons and Download, for every playbook drawn here
+    content.dataset.bound = "1";
+    const showTab = (key) => {
+      content.querySelectorAll("[data-bdx-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.bdxTab === key)));
+      content.querySelectorAll("[data-bdx-panel]").forEach((p) => p.classList.toggle("is-active", p.dataset.bdxPanel === key));
+    };
+    content.addEventListener("click", (e) => {
+      const tab = e.target.closest("[data-bdx-tab]");
+      if (tab) return showTab(tab.dataset.bdxTab);
+      if (e.target.closest("[data-bdx-draft]")) {
+        showTab("angle");
+        const target = content.querySelector("#emailV1ContentText");
+        (target ? target.parentElement : content.querySelector('[data-bdx-panel="angle"]')).scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
+      }
+      const copy = e.target.closest("[data-bdx-copy]");
+      if (copy) {
+        const el = document.getElementById(copy.dataset.bdxCopy);
+        const said = { emailV1ContentText: "Cold Email v1 copied!", emailV2ContentText: "Cold Email v2 copied!", lnNoteText: "LinkedIn Note copied!", coldCallText: "Phone script copied!" }[copy.dataset.bdxCopy];
+        navigator.clipboard.writeText(el ? el.innerText : "").then(() => window.showToast && window.showToast(said));
+        return;
+      }
+      const dl = e.target.closest("[data-bdx-download]");
+      if (dl && typeof window.downloadBDPlaybook === "function") window.downloadBDPlaybook(dl.dataset.bdxDownload);
+    });
+  }
 
   modal.classList.remove("hidden");
-  content.innerHTML = `
-    <div style="padding: 50px 20px; text-align: center; color: #64748b;">
-      <svg class="spin-icon" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" stroke-width="2.5">
-        <circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle>
-        <path d="M12 2 a10 10 0 0 1 10 10"></path>
-      </svg>
-      <div style="font-size: 15px; margin-top: 14px; font-weight: 700; color: #4c1d95;">Generating BD Playbook...</div>
-      <div style="font-size: 12px; color: #64748b; margin-top: 6px;">Analyzing won contract scope, decision makers, pain points, cold emails, scripts &amp; objection handling...</div>
-    </div>`;
+  drawBDPlaybook(content, { loading: true });
 
   try {
     const query = awardId ? `?award_id=${awardId}` : '';
     const res = await fetch(`/api/suppliers/${supplierId}/bd-playbook${query}`);
     if (res.status === 402) { modal.classList.add("hidden"); return; }   // the credits dialog is already showing
     if (!res.ok) throw new Error("Failed to generate Business Development Playbook");
-    const data = await res.json();
-    const s = data.supplier || {};
-    const a = data.target_award || {};
-    const pb = data.playbook || {};
-    const regData = data.registry_data || {};
-    const sellerServices = data.seller_services || [];
-
-    const cleanText = (val, fallback = '') => {
-      if (val === null || val === undefined) return fallback;
-      const str = String(val).trim();
-      if (!str || /^(n\/?a|unknown|none|null|undefined|not available|not found in registry|role-based: n\/a)$/i.test(str) || str.toLowerCase().startsWith('not found')) {
-        return fallback;
-      }
-      return str;
-    };
-
-    const renderList = (items, fallback = 'No additional notes provided.') => {
-      if (!items) return `<div style="font-size:12.5px; color:#64748b; font-style:italic;">${fallback}</div>`;
-      if (typeof items === 'string') return `<div style="font-size:12.5px; color:#334155; line-height:1.5;">${esc(items)}</div>`;
-      if (Array.isArray(items)) {
-        if (!items.length) return `<div style="font-size:12.5px; color:#64748b; font-style:italic;">${fallback}</div>`;
-        return `<ul style="margin:0 0 0 18px; padding:0; font-size:12.5px; color:#334155; line-height:1.55;">
-          ${items.map(item => `<li>${esc(typeof item === 'object' ? (item.title || item.action || item.objection || item.point || JSON.stringify(item)) : String(item))}</li>`).join('')}
-        </ul>`;
-      }
-      return `<div style="font-size:12.5px; color:#334155;">${esc(String(items))}</div>`;
-    };
-
-    const score = parseInt(pb.sales_priority_score) || 85;
-    const scoreColor = score >= 80 ? '#15803d' : (score >= 60 ? '#b45309' : '#b91c1c');
-    const scoreBg = score >= 80 ? '#dcfce7' : (score >= 60 ? '#fef3c7' : '#fee2e2');
-
-    // Build Markdown export text for 1-click export to Notion / Docs / CRM
-    const mdLines = [];
-    mdLines.push(`# B2B Business Development Playbook: ${s.name || 'Target Company'}`);
-    mdLines.push(`**Target Contract:** ${a.tender_title || 'Public Contract'} | **Value:** ${formatCurrencyVal(a.contract_value)} | **Authority:** ${a.authority_name || 'Public Authority'}`);
-    mdLines.push(`**Companies House Reg #:** ${cleanText(s.company_number || regData.company_number, 'UK Registered Entity')} | **Sales Priority Score:** ${score}/100\n`);
-
-    mdLines.push(`## 1. Executive Summary\n${cleanText(pb.executive_summary, `${s.name || 'Target company'} recently secured ${a.tender_title || 'a major public sector contract'} (${formatCurrencyVal(a.contract_value)}), creating immediate requirements for delivery surge capacity and specialist subcontracting support.`)}\n`);
-
-    const who = pb.who_is_company || {};
-    mdLines.push(`## 2. Who Is ${s.name || 'Target Company'}\n${cleanText(who.narrative || pb.recent_contract_overview, `${s.name || 'The supplier'} is an established UK public sector enterprise delivering commercial and technical services under public framework agreements.`)}\n`);
-    if (who.signals && Array.isArray(who.signals) && who.signals.length) {
-      mdLines.push(`### Unforced Operational Signals:\n` + who.signals.map(sig => `- ${cleanText(sig, 'Operational scale requirement')}`).join('\n') + '\n');
-    }
-
-    const battlecard = pb.contract_battlecard || [
-      {
-        contract_title: a.tender_title || 'Public Contract Award',
-        contracting_authority: a.authority_name || 'Public Authority',
-        contract_value: formatCurrencyVal(a.contract_value),
-        dates: `${a.date_signed || 'Recent'} (${a.contract_duration || '24-36 months'})`,
-        procurement_route: a.procurement_type || 'Open competition',
-        competition_level: 'Open tender; competitive bidding',
-        scope: pb.recent_contract_overview || 'Delivery of awarded public sector services.'
-      }
-    ];
-
-    mdLines.push(`## 3. Contract Battlecard\n`);
-    mdLines.push(`| Field | Details |`);
-    mdLines.push(`|---|---|`);
-    const primaryCard = Array.isArray(battlecard) ? battlecard[0] : battlecard;
-    if (primaryCard) {
-      mdLines.push(`| **Contract Title** | ${cleanText(primaryCard.contract_title || primaryCard.tender_title, a.tender_title || 'Public Sector Contract Award')} |`);
-      mdLines.push(`| **Authority** | ${cleanText(primaryCard.contracting_authority || primaryCard.authority, a.authority_name || 'UK Contracting Authority')} |`);
-      mdLines.push(`| **Contract Value** | ${cleanText(primaryCard.contract_value, formatCurrencyVal(a.contract_value))} |`);
-      mdLines.push(`| **Award Dates & Duration** | ${cleanText(primaryCard.dates, (a.date_signed ? `${a.date_signed} (${a.contract_duration || '24-36m'})` : 'Active Framework Period'))} |`);
-      mdLines.push(`| **Procurement Route** | ${cleanText(primaryCard.procurement_route || primaryCard.route, a.procurement_type || 'Open competition')} |`);
-      mdLines.push(`| **Competition Level** | ${cleanText(primaryCard.competition_level, 'Open competition (estimated 3-6 bidders under CPV category; Inferred)')} |`);
-      mdLines.push(`| **Scope of Work** | ${cleanText(primaryCard.scope, a.tender_title ? `Delivery of deliverables under ${a.tender_title}` : 'Full scope contract execution and delivery')} |`);
-    }
-    mdLines.push('');
-
-    const whyNow = pb.why_now || {};
-    mdLines.push(`## 4. Why Now: Context & Delivery Risk\n${cleanText(whyNow.narrative || pb.why_opportunity, 'Contract mobilisation creates an immediate operational requirement for subcontracting, delivery surge capacity, and SLA compliance assurance.')}\n`);
-    if (whyNow.delivery_risks && Array.isArray(whyNow.delivery_risks) && whyNow.delivery_risks.length) {
-      mdLines.push(`### Critical Delivery Risks:\n` + whyNow.delivery_risks.map(r => `- ${cleanText(r, 'Early milestone ramp-up risk')}`).join('\n') + '\n');
-    }
-
-    const targetContacts = pb.target_contacts || {};
-    const contactsList = targetContacts.contacts || pb.target_decision_makers || [];
-    mdLines.push(`## 5. Target Contacts\n`);
-    if (Array.isArray(contactsList) && contactsList.length) {
-      mdLines.push(`| Role / Persona | Name | Confidence | Responsibility | LinkedIn Action |`);
-      mdLines.push(`|---|---|---|---|---|`);
-      contactsList.forEach((c, idx) => {
-        if (typeof c === 'object') {
-          const r = cleanText(c.role, idx === 0 ? 'Commercial Director' : (idx === 1 ? 'Head of Operations' : 'Framework Lead'));
-          const n = cleanText(c.name, `${r} (Bid Owner)`);
-          const conf = cleanText(c.confidence, 'Role-Based Inference — Confirm on LinkedIn before outreach');
-          const resp = cleanText(c.responsibility, 'Accountable for delivery milestones, resource mobilization, and supplier margin.');
-          const query = conf.toLowerCase().includes('verified') && n && !n.includes('(') ? `${n} ${s.name}` : `${r} ${s.name}`;
-          const lnUrl = `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(query)}`;
-          mdLines.push(`| ${r} | ${n} | ${conf} | ${resp} | [Find on LinkedIn](${lnUrl}) |`);
-        } else {
-          const lnUrl = `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(String(c) + ' ' + s.name)}`;
-          mdLines.push(`| ${c} | Commercial Lead | Role-Based Inference | Delivery Oversight | [Find on LinkedIn](${lnUrl}) |`);
-        }
-      });
-      mdLines.push('');
-    }
-    if (targetContacts.finding_tip) {
-      mdLines.push(`**Finding Tip:** ${cleanText(targetContacts.finding_tip, 'Search LinkedIn for Commercial Director or Framework Lead at this company.')}\n`);
-    }
-
-    const waysIn = pb.ways_in || [];
-    mdLines.push(`## 6. Ways In (Matched to Our Actual Services)\n*Directive: Select ONE or TWO angles below; do not pitch all angles at once.*\n`);
-    if (Array.isArray(waysIn) && waysIn.length) {
-      waysIn.forEach((w, idx) => {
-        mdLines.push(`### Angle ${w.angle_number || (idx + 1)}: ${cleanText(w.angle_title, 'Opportunity Angle')} (${cleanText(w.recommendation_badge, idx === 0 ? 'Recommended Primary Angle' : 'Alternative Angle')})`);
-        mdLines.push(`- **Matched Genuine Service:** ${cleanText(w.matched_service, sellerServices[idx % sellerServices.length] || 'Public Sector Subcontracting & Surge Support')}`);
-        mdLines.push(`- **Pitch Rationale:** ${cleanText(w.pitch_rationale || w.pitch, 'Offer immediate, vetted capacity to guarantee zero penalty slippage on early contract mobilization milestones.')}\n`);
-      });
-    }
-
-    const scripts = pb.sales_scripts || {};
-    mdLines.push(`## 7. Sales Scripts\n`);
-    if (scripts.cold_email_v1) {
-      mdLines.push(`### Cold Email (Delivery Risk Focus)\n**Subject:** ${cleanText(scripts.cold_email_v1.subject, `Delivery Assurance & Surge Support: ${a.tender_title || 'Public Contract'}`)}\n\n${cleanText(scripts.cold_email_v1.body, 'I am reaching out regarding your recent contract award to offer specialized delivery and surge capacity.')}\n`);
-    } else if (pb.personalized_cold_email) {
-      mdLines.push(`### Cold Email Template\n${pb.personalized_cold_email}\n`);
-    }
-    if (scripts.cold_email_v2) {
-      mdLines.push(`### Cold Email (Capacity & Surge Focus)\n**Subject:** ${cleanText(scripts.cold_email_v2.subject, `Capacity & Surge Resourcing: ${a.tender_title || 'Contract Mobilization'}`)}\n\n${cleanText(scripts.cold_email_v2.body, 'Congratulations on the contract win. We provide pre-cleared specialist delivery support.')}\n`);
-    }
-    if (scripts.linkedin_note) {
-      mdLines.push(`### LinkedIn Connection Note (<300 chars)\n${cleanText(scripts.linkedin_note, `Noticed your contract win with ${a.authority_name || 'the public sector'}. Would be great to connect on delivery surge capacity.`)}\n`);
-    }
-    if (scripts.linkedin_followup) {
-      mdLines.push(`### LinkedIn Follow-up Note\n${cleanText(scripts.linkedin_followup, 'Thanks for connecting. Wanted to briefly check if you need subcontractor staffing for upcoming framework milestones.')}\n`);
-    }
-    if (scripts.cold_call) {
-      mdLines.push(`### Cold Call Phone Opener\n${cleanText(scripts.cold_call.opening, `Hello, I'm reaching out regarding your recent contract win with ${a.authority_name || 'the public sector'} to discuss delivery surge resourcing.`)}\n`);
-      if (scripts.cold_call.discovery_questions && Array.isArray(scripts.cold_call.discovery_questions)) {
-        mdLines.push(`### Discovery Questions:\n` + scripts.cold_call.discovery_questions.map(q => `- ${cleanText(q, 'How are you approaching initial delivery ramp-up?')}`).join('\n') + '\n');
-      }
-      if (scripts.cold_call.voicemail) {
-        mdLines.push(`### Voicemail Script (25s):\n${cleanText(scripts.cold_call.voicemail, `Hi, reaching out regarding your ${a.tender_title || 'recent contract award'}. We provide pre-cleared surge delivery support.`)}\n`);
-      }
-    }
-    if (scripts.meeting_agenda && Array.isArray(scripts.meeting_agenda)) {
-      mdLines.push(`### 20-Minute Discovery Call Agenda:\n` + scripts.meeting_agenda.map((item, i) => `${i + 1}. ${cleanText(item, 'Operational Alignment')}`).join('\n') + '\n');
-    }
-
-    const objections = pb.objection_handling || [];
-    mdLines.push(`## 8. Objection Handling Guide\n`);
-    if (Array.isArray(objections) && objections.length) {
-      mdLines.push(`| Plausible Objection | Likely Internal Context | Winning Conversational Pivot |`);
-      mdLines.push(`|---|---|---|`);
-      objections.forEach(obj => {
-        if (typeof obj === 'object') {
-          const o = cleanText(obj.objection, 'We already have internal delivery capacity');
-          const ctx = cleanText(obj.likely_context || obj.likely_meaning, 'Internal resource contention during initial mobilization');
-          const win = cleanText(obj.winning_response, 'Completely understand. We act strictly as an on-demand surge partner for peak milestone crunches.');
-          mdLines.push(`| **"${o}"** | ${ctx} | ${win} |`);
-        } else {
-          mdLines.push(`| ${obj} | Context | Response |`);
-        }
-      });
-      mdLines.push('');
-    }
-
-    const cadence = pb.outreach_cadence || pb.outreach_followup_plan || [];
-    mdLines.push(`## 9. Outreach Cadence\n`);
-    if (Array.isArray(cadence) && cadence.length) {
-      cadence.forEach(c => {
-        if (typeof c === 'object') {
-          mdLines.push(`- **${cleanText(c.day, 'Day 1')}:** [${cleanText(c.channel, 'Email')}] ${cleanText(c.action, 'Execute outreach step')}`);
-        } else {
-          mdLines.push(`- ${c}`);
-        }
-      });
-      mdLines.push('');
-    }
-
-    const sources = pb.sources || pb.sources_and_evidence || {};
-    mdLines.push(`## 10. Traceable Sources & Verification Ledger\n`);
-    if (sources.verified_facts && Array.isArray(sources.verified_facts)) {
-      mdLines.push(`### Verified Facts:\n` + sources.verified_facts.map(f => `- [VERIFIED] ${cleanText(f, 'Official notice record verified')}`).join('\n') + '\n');
-    }
-    if (sources.inferences && Array.isArray(sources.inferences)) {
-      mdLines.push(`### Inferences & Strategic Hypotheses:\n` + sources.inferences.map(i => `- [INFERENCE] ${cleanText(i, 'Operational delivery pressure inferred from contract scope')}`).join('\n') + '\n');
-    }
-    if (sources.data_inconsistencies && Array.isArray(sources.data_inconsistencies)) {
-      mdLines.push(`### Internal Data Inconsistencies:\n` + sources.data_inconsistencies.map(d => `- [INTERNAL NOTE] ${cleanText(d, 'Source data reconciled')}`).join('\n') + '\n');
-    }
-
-    const fullMarkdownText = mdLines.join('\n');
-    window._currentBDPlaybook = {
-      companyName: s.name || 'Target_Company',
-      contractTitle: a.tender_title || '',
-      authority: a.authority_name || '',
-      markdown: fullMarkdownText,
-      json: pb,
-      score: score
-    };
-
-    // UI Render Helpers
-    const renderBattlecardHtml = () => {
-      const cards = Array.isArray(battlecard) ? battlecard : [battlecard];
-      return `
-        <div style="overflow-x:auto; border-radius:10px; border:1px solid #e2e8f0; background:#ffffff;">
-          <table style="width:100%; border-collapse:collapse; font-size:12.5px; text-align:left;">
-            <thead>
-              <tr style="background:#f1f5f9; border-bottom:2px solid #cbd5e1; color:#334155; font-weight:800; font-size:11px; text-transform:uppercase; letter-spacing:0.04em;">
-                <th style="padding:10px 14px;">Contract Scope &amp; Title</th>
-                <th style="padding:10px 14px;">Authority</th>
-                <th style="padding:10px 14px;">Value</th>
-                <th style="padding:10px 14px;">Timeline &amp; Dates</th>
-                <th style="padding:10px 14px;">Procurement Route</th>
-                <th style="padding:10px 14px;">Competition Level</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${cards.map((c, i) => `
-                <tr style="border-bottom:1px solid #f1f5f9; background:${i % 2 === 0 ? '#ffffff' : '#fafafa'};">
-                  <td style="padding:12px 14px; font-weight:700; color:#0f172a; max-width:260px;">
-                    <div>${esc(cleanText(c.contract_title || c.tender_title || a.tender_title, 'Public Sector Award'))}</div>
-                    ${c.scope ? `<div style="font-size:11.5px; font-weight:normal; color:#64748b; margin-top:4px; line-height:1.4;">${esc(cleanText(c.scope, 'Full lifecycle implementation and managed delivery.'))}</div>` : ''}
-                  </td>
-                  <td style="padding:12px 14px; color:#334155; font-weight:600;">${esc(cleanText(c.contracting_authority || c.authority || a.authority_name, 'UK Authority'))}</td>
-                  <td style="padding:12px 14px; font-weight:800; color:#059669; font-family:monospace; font-size:13px;">${esc(cleanText(c.contract_value, formatCurrencyVal(a.contract_value)))}</td>
-                  <td style="padding:12px 14px; color:#475569; font-size:12px;">${esc(cleanText(c.dates, (a.date_signed ? `${a.date_signed} (${a.contract_duration || '24-36m'})` : 'Active Framework Period')))}</td>
-                  <td style="padding:12px 14px; color:#475569;"><span style="background:#e0f2fe; color:#0369a1; padding:3px 8px; border-radius:12px; font-size:11px; font-weight:700;">${esc(cleanText(c.procurement_route || a.procurement_type, 'Open competition'))}</span></td>
-                  <td style="padding:12px 14px; color:#64748b; font-size:11.5px; line-height:1.4;">${esc(cleanText(c.competition_level, 'Open tender competition (estimated 3-6 bidders)'))}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      `;
-    };
-
-    const renderContactsHtml = () => {
-      const contacts = targetContacts.contacts || pb.target_decision_makers || [];
-      const tip = cleanText(targetContacts.finding_tip, "Search LinkedIn for current Commercial, Bid, or Delivery Directors at this company. Check public procurement transparency portals for named contract officers.");
-      return `
-        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
-          <h4 style="margin:0 0 14px; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;">
-            <span>👤 Target Decision Makers &amp; Buyer Personas</span>
-          </h4>
-          <div style="overflow-x:auto; margin-bottom:16px;">
-            <table style="width:100%; border-collapse:collapse; font-size:12.5px; text-align:left;">
-              <thead>
-                <tr style="background:#f8fafc; border-bottom:1px solid #e2e8f0; color:#475569; font-weight:800; font-size:11px; text-transform:uppercase;">
-                  <th style="padding:8px 12px;">Target Role</th>
-                  <th style="padding:8px 12px;">Name / Designation</th>
-                  <th style="padding:8px 12px;">Confidence Rating</th>
-                  <th style="padding:8px 12px;">Why They Own Delivery / Budget</th>
-                  <th style="padding:8px 12px; text-align:center;">LinkedIn Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${Array.isArray(contacts) && contacts.length ? contacts.map((c, idx) => {
-                  const isObj = typeof c === 'object';
-                  const defaultRoles = ['Commercial Director', 'Head of Programme Delivery', 'Procurement & Subcontracting Lead'];
-                  const role = cleanText(isObj ? c.role : String(c), defaultRoles[idx % defaultRoles.length]);
-                  const name = cleanText(isObj ? c.name : '', `${role} (Bid Lead)`);
-                  const conf = cleanText(isObj ? c.confidence : '', 'Role-Based Inference — Confirm on LinkedIn before outreach');
-                  const resp = cleanText(isObj ? c.responsibility : '', 'Accountable for delivery milestones, resource mobilization, and supplier margin.');
-                  const isVerified = conf.toLowerCase().includes('verified');
-                  const isHigh = conf.toLowerCase().includes('high');
-                  const badgeColor = isVerified ? '#15803d' : (isHigh ? '#2563eb' : '#d97706');
-                  const badgeBg = isVerified ? '#dcfce7' : (isHigh ? '#dbeafe' : '#fef3c7');
-                  const searchKeyword = isVerified && name && !name.includes('(') ? `${name} ${s.name}` : `${role} ${s.name}`;
-                  const linkedinUrl = `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(searchKeyword)}`;
-                  return `
-                    <tr style="border-bottom:1px solid #f1f5f9;">
-                      <td style="padding:10px 12px; font-weight:700; color:#0f172a;">${esc(role)}</td>
-                      <td style="padding:10px 12px; color:#334155;">${esc(name)}</td>
-                      <td style="padding:10px 12px;"><span style="background:${badgeBg}; color:${badgeColor}; padding:3px 8px; border-radius:12px; font-size:10.5px; font-weight:800;">${esc(conf)}</span></td>
-                      <td style="padding:10px 12px; color:#475569; line-height:1.4;">${esc(resp)}</td>
-                      <td style="padding:10px 12px; text-align:center; white-space:nowrap;">
-                        <a href="${esc(linkedinUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:5px; padding:4px 9px; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; border-radius:6px; font-size:11px; font-weight:700; text-decoration:none;" title="Find ${esc(role)} at ${esc(s.name)} on LinkedIn">
-                          <span>💼</span> Find on LinkedIn ↗
-                        </a>
-                      </td>
-                    </tr>
-                  `;
-                }).join('') : '<tr><td colspan="5" style="padding:12px; color:#64748b;">No contacts structured.</td></tr>'}
-              </tbody>
-            </table>
-          </div>
-          <div style="background:#eff6ff; border-left:4px solid #3b82f6; border-radius:0 8px 8px 0; padding:12px 16px; font-size:12.5px; color:#1e40af; line-height:1.5;">
-            <strong>💡 Tip to Pinpoint the Actual Bid/Delivery Owner:</strong> ${esc(tip)}
-          </div>
-        </div>
-      `;
-    };
-
-    const renderWaysInHtml = () => {
-      const items = pb.ways_in || [];
-      if (!Array.isArray(items) || !items.length) {
-        return `
-          <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:18px;">
-            <h4 style="margin:0 0 8px; font-size:14px; font-weight:800; color:#4c1d95;">🚀 Recommended Sales Opportunity</h4>
-            <div style="font-size:13px; line-height:1.6; color:#334155;">${esc(cleanText(pb.recommended_sales_opportunity, 'Position our pre-cleared specialists to fulfill surge capacity requirements.'))}</div>
-          </div>
-        `;
-      }
-      return `
-        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px;">
-            <h4 style="margin:0; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;">
-              <span>🎯 Ways In: Honest Differentiated Angles</span>
-            </h4>
-            <span style="background:#fef3c7; color:#92400e; border:1px solid #fde68a; padding:4px 10px; border-radius:12px; font-size:11px; font-weight:800;">
-              👉 Sales Directive: Select ONE or TWO angles below; do NOT pitch all at once
-            </span>
-          </div>
-          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:14px;">
-            ${items.map((w, idx) => {
-              const isRec = (w.recommendation_badge || '').toLowerCase().includes('primary') || idx === 0;
-              const badgeBg = isRec ? '#ede9fe' : '#f1f5f9';
-              const badgeColor = isRec ? '#6d28d9' : '#475569';
-              const title = cleanText(w.angle_title, `Delivery Angle ${idx + 1}`);
-              const svc = cleanText(w.matched_service, sellerServices[idx % sellerServices.length] || 'Public Sector Subcontracting Support');
-              const rationale = cleanText(w.pitch_rationale || w.pitch, 'Position our certified team to alleviate surge delivery hurdles.');
-              return `
-                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:16px; display:flex; flex-direction:column; justify-content:space-between; position:relative;">
-                  <div>
-                    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:8px;">
-                      <div style="font-size:13.5px; font-weight:800; color:#0f172a;">${idx + 1}. ${esc(title)}</div>
-                      <span style="background:${badgeBg}; color:${badgeColor}; font-size:10px; font-weight:800; padding:2px 8px; border-radius:10px; white-space:nowrap;">${esc(w.recommendation_badge || (isRec ? 'Primary Angle' : 'Alternative Angle'))}</span>
-                    </div>
-                    <div style="display:inline-block; background:#e0e7ff; color:#3730a3; font-size:11px; font-weight:700; padding:2px 8px; border-radius:6px; margin-bottom:10px;">
-                      💼 Genuine Service: ${esc(svc)}
-                    </div>
-                    <p style="margin:0; font-size:12.5px; line-height:1.55; color:#334155;">${esc(rationale)}</p>
-                  </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        </div>
-      `;
-    };
-
-    const renderSalesScriptsHtml = () => {
-      const email1 = scripts.cold_email_v1 || (pb.personalized_cold_email ? { subject: `Delivery Assurance & Surge Support: ${a.tender_title || 'Public Contract'}`, body: pb.personalized_cold_email } : null);
-      const email2 = scripts.cold_email_v2;
-      const ln = scripts.linkedin_note || pb.linkedin_message;
-      const lnFollow = scripts.linkedin_followup;
-      const cc = scripts.cold_call || (pb.cold_call_script ? { opening: pb.cold_call_script, discovery_questions: pb.discovery_questions } : null);
-      const agenda = scripts.meeting_agenda;
-
-      return `
-        <div style="background:#ffffff; border:1px solid #cbd5e1; border-radius:12px; padding:20px; box-shadow:0 2px 6px rgba(0,0,0,0.03);">
-          <h4 style="margin:0 0 16px; font-size:15px; font-weight:800; color:#1e3a8a; display:flex; align-items:center; gap:8px;">
-            <span>💬 Complete Sales Scripts &amp; Conversation Suite</span>
-          </h4>
-
-          <div style="display:grid; grid-template-columns:1fr; gap:18px;">
-            <!-- Cold Email V1 -->
-            ${email1 ? `
-              <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:16px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                  <div style="font-size:13px; font-weight:800; color:#1e3a8a; display:flex; align-items:center; gap:6px;">
-                    <span>✉️ Cold Email Option 1 (Delivery Risk Focus)</span>
-                  </div>
-                  <button type="button" class="btn" style="background:#2563eb; color:#fff; font-size:11px; padding:5px 12px; font-weight:700; border-radius:6px; border:none; cursor:pointer;" onclick="navigator.clipboard.writeText(document.getElementById('emailV1ContentText').innerText).then(() => window.showToast &amp;&amp; window.showToast('Cold Email v1 copied!'))">Copy Email 1</button>
-                </div>
-                <div id="emailV1ContentText" style="font-size:12.5px; line-height:1.6; color:#1e293b; white-space:pre-wrap; background:#ffffff; padding:14px; border-radius:8px; border:1px solid #e2e8f0; font-family:sans-serif;"><strong>Subject: ${esc(cleanText(email1.subject, `Delivery Assurance & Surge Support: ${a.tender_title || 'Public Contract'}`))}</strong>\n\n${esc(cleanText(email1.body || email1, 'I am reaching out regarding your recent contract award to offer specialized delivery and surge capacity.'))}</div>
-              </div>
-            ` : ''}
-
-            <!-- Cold Email V2 -->
-            ${email2 ? `
-              <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:16px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                  <div style="font-size:13px; font-weight:800; color:#0369a1; display:flex; align-items:center; gap:6px;">
-                    <span>✉️ Cold Email Option 2 (Capacity &amp; Acceleration Focus)</span>
-                  </div>
-                  <button type="button" class="btn" style="background:#0284c7; color:#fff; font-size:11px; padding:5px 12px; font-weight:700; border-radius:6px; border:none; cursor:pointer;" onclick="navigator.clipboard.writeText(document.getElementById('emailV2ContentText').innerText).then(() => window.showToast &amp;&amp; window.showToast('Cold Email v2 copied!'))">Copy Email 2</button>
-                </div>
-                <div id="emailV2ContentText" style="font-size:12.5px; line-height:1.6; color:#1e293b; white-space:pre-wrap; background:#ffffff; padding:14px; border-radius:8px; border:1px solid #e2e8f0; font-family:sans-serif;"><strong>Subject: ${esc(cleanText(email2.subject, `Capacity Support: ${a.tender_title || 'Contract Delivery'}`))}</strong>\n\n${esc(cleanText(email2.body || email2, 'Congratulations on the contract win. We provide pre-cleared specialist delivery support.'))}</div>
-              </div>
-            ` : ''}
-
-            <!-- LinkedIn Suite -->
-            ${ln ? `
-              <div style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:10px; padding:16px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                  <div style="font-size:13px; font-weight:800; color:#0369a1; display:flex; align-items:center; gap:6px;">
-                    <span>💼 LinkedIn Connection Note (&lt;300 chars) &amp; Follow-up</span>
-                  </div>
-                  <button type="button" class="btn" style="background:#0284c7; color:#fff; font-size:11px; padding:5px 12px; font-weight:700; border-radius:6px; border:none; cursor:pointer;" onclick="navigator.clipboard.writeText(document.getElementById('lnNoteText').innerText).then(() => window.showToast &amp;&amp; window.showToast('LinkedIn Note copied!'))">Copy LinkedIn Note</button>
-                </div>
-                <div id="lnNoteText" style="font-size:12.5px; line-height:1.6; color:#0c4a6e; white-space:pre-wrap; background:#ffffff; padding:12px; border-radius:8px; border:1px solid #bae6fd; margin-bottom:10px;">${esc(cleanText(ln, `Saw your contract win with ${a.authority_name || 'the public sector'}. Would be great to connect on delivery surge capacity.`))}</div>
-                ${lnFollow ? `
-                  <div style="font-size:12px; font-weight:700; color:#0369a1; margin-bottom:6px;">Follow-up Message (After Connection Accepted):</div>
-                  <div style="font-size:12.5px; line-height:1.6; color:#0c4a6e; white-space:pre-wrap; background:#ffffff; padding:12px; border-radius:8px; border:1px solid #bae6fd;">${esc(cleanText(lnFollow, 'Thanks for connecting. Wanted to briefly check if you need subcontractor staffing for upcoming framework milestones.'))}</div>
-                ` : ''}
-              </div>
-            ` : ''}
-
-            <!-- Cold Call Phone Script & Voicemail -->
-            ${cc ? `
-              <div style="background:#faf5ff; border:1px solid #e9d5ff; border-radius:10px; padding:16px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                  <div style="font-size:13px; font-weight:800; color:#6b21a8; display:flex; align-items:center; gap:6px;">
-                    <span>📞 Cold Call Opener &amp; Voicemail Script</span>
-                  </div>
-                  <button type="button" class="btn" style="background:#7c3aed; color:#fff; font-size:11px; padding:5px 12px; font-weight:700; border-radius:6px; border:none; cursor:pointer;" onclick="navigator.clipboard.writeText(document.getElementById('coldCallText').innerText).then(() => window.showToast &amp;&amp; window.showToast('Phone script copied!'))">Copy Phone Script</button>
-                </div>
-                <div id="coldCallText" style="font-size:12.5px; line-height:1.6; color:#3b0764; background:#ffffff; padding:14px; border-radius:8px; border:1px solid #e9d5ff;">
-                  <strong>Direct Opener:</strong>
-                  <div style="margin:4px 0 12px; white-space:pre-wrap;">${esc(cleanText(cc.opening || pb.cold_call_script, `Hello, I'm reaching out regarding your recent contract win with ${a.authority_name || 'the public sector'} to discuss delivery surge resourcing.`))}</div>
-                  ${cc.discovery_questions && Array.isArray(cc.discovery_questions) ? `
-                    <strong>Key Discovery Questions (Open-Ended):</strong>
-                    <ul style="margin:6px 0 12px 18px; padding:0;">
-                      ${cc.discovery_questions.map(q => `<li style="margin-bottom:4px;">${esc(cleanText(q, 'How are you approaching initial delivery ramp-up?'))}</li>`).join('')}
-                    </ul>
-                  ` : ''}
-                  ${cc.voicemail ? `
-                    <strong>Crisp 25-Second Voicemail Script:</strong>
-                    <div style="margin-top:4px; font-style:italic; background:#f5f3ff; padding:10px; border-radius:6px; border-left:3px solid #7c3aed;">${esc(cleanText(cc.voicemail, `Hi, reaching out regarding your ${a.tender_title || 'recent contract award'}. We provide pre-cleared surge delivery support.`))}</div>
-                  ` : ''}
-                </div>
-              </div>
-            ` : ''}
-
-            <!-- Meeting Agenda -->
-            ${agenda && Array.isArray(agenda) ? `
-              <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:10px; padding:16px;">
-                <div style="font-size:13px; font-weight:800; color:#166534; margin-bottom:8px;">🗓️ Proposed 20-Minute Introductory Discovery Agenda</div>
-                <ol style="margin:0 0 0 20px; padding:0; font-size:12.5px; color:#14532d; line-height:1.6;">
-                  ${agenda.map(pt => `<li style="margin-bottom:4px;">${esc(cleanText(pt, 'Operational Alignment & Scope Overview'))}</li>`).join('')}
-                </ol>
-              </div>
-            ` : ''}
-          </div>
-        </div>
-      `;
-    };
-
-    const renderObjectionsHtml = () => {
-      const list = pb.objection_handling || [];
-      if (!Array.isArray(list) || !list.length) {
-        return `
-          <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:18px;">
-            <h4 style="margin:0 0 8px; font-size:14px; font-weight:800; color:#4c1d95;">🛡️ Objection Handling Guide</h4>
-            <div>${renderList(list)}</div>
-          </div>
-        `;
-      }
-      return `
-        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
-          <h4 style="margin:0 0 14px; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;">
-            <span>🛡️ Objection Handling Table (Prospect-Specific Context)</span>
-          </h4>
-          <div style="overflow-x:auto;">
-            <table style="width:100%; border-collapse:collapse; font-size:12.5px; text-align:left;">
-              <thead>
-                <tr style="background:#f8fafc; border-bottom:1px solid #cbd5e1; color:#475569; font-weight:800; font-size:11px; text-transform:uppercase;">
-                  <th style="padding:10px 14px; width:28%;">Plausible Objection</th>
-                  <th style="padding:10px 14px; width:32%;">Likely Internal Context</th>
-                  <th style="padding:10px 14px; width:40%;">Winning Conversational Pivot</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${list.map(obj => {
-                  const isObj = typeof obj === 'object';
-                  const title = cleanText(isObj ? obj.objection : String(obj), 'We already have internal capacity for this contract');
-                  const ctx = cleanText(isObj ? (obj.likely_context || obj.likely_meaning) : '', 'Internal resource contention during initial mobilization');
-                  const win = cleanText(isObj ? obj.winning_response : '', 'Completely understand. We act strictly as an on-demand surge partner for peak milestone crunches.');
-                  return `
-                    <tr style="border-bottom:1px solid #f1f5f9; vertical-align:top;">
-                      <td style="padding:12px 14px; font-weight:800; color:#991b1b; line-height:1.4;">"${esc(title)}"</td>
-                      <td style="padding:12px 14px; color:#475569; line-height:1.5;">${esc(ctx)}</td>
-                      <td style="padding:12px 14px; color:#065f46; background:#f0fdf4; font-weight:600; line-height:1.5; border-radius:6px;">${esc(win)}</td>
-                    </tr>
-                  `;
-                }).join('')}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      `;
-    };
-
-    const renderCadenceHtml = () => {
-      const list = pb.outreach_cadence || pb.outreach_followup_plan || [];
-      return `
-        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
-          <h4 style="margin:0 0 14px; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;">
-            <span>📅 Multi-Channel Day-by-Day Cadence Plan</span>
-          </h4>
-          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px;">
-            ${Array.isArray(list) ? list.map((c, i) => {
-              const isObj = typeof c === 'object';
-              const day = cleanText(isObj ? c.day : '', `Day ${i === 0 ? '1' : i * 3}`);
-              const chan = cleanText(isObj ? c.channel : '', 'Email');
-              const act = cleanText(isObj ? c.action : String(c), 'Execute outreach touchpoint.');
-              return `
-                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px;">
-                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                    <strong style="color:#7c3aed; font-size:12px;">${esc(day)}</strong>
-                    <span style="background:#ede9fe; color:#6d28d9; padding:2px 6px; border-radius:10px; font-size:10px; font-weight:800;">${esc(chan)}</span>
-                  </div>
-                  <div style="font-size:12px; color:#334155; line-height:1.4;">${esc(act)}</div>
-                </div>
-              `;
-            }).join('') : renderList(list)}
-          </div>
-        </div>
-      `;
-    };
-
-    const renderSourcesHtml = () => {
-      const src = pb.sources || pb.sources_and_evidence || {};
-      const verified = src.verified_facts || [];
-      const inferences = src.inferences || [];
-      const inconsistencies = src.data_inconsistencies || [];
-      const links = src.links || [];
-
-      return `
-        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
-          <h4 style="margin:0 0 14px; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;">
-            <span>📌 Traceable Sources &amp; Verification Ledger</span>
-          </h4>
-
-          ${inconsistencies && inconsistencies.length ? `
-            <div style="background:#fff1f2; border:1px solid #fecdd3; border-radius:8px; padding:14px; margin-bottom:16px;">
-              <div style="font-size:12px; font-weight:800; color:#be123c; margin-bottom:6px;">⚠️ Internal Source Data Discrepancy Note:</div>
-              <ul style="margin:0 0 0 18px; padding:0; font-size:12px; color:#9f1239; line-height:1.5;">
-                ${inconsistencies.map(inc => `<li>${esc(cleanText(inc, 'Registry details reconciled against public transparency records.'))}</li>`).join('')}
-              </ul>
-            </div>
-          ` : ''}
-
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
-            <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:14px;">
-              <div style="font-size:12px; font-weight:800; color:#166534; margin-bottom:8px; text-transform:uppercase; letter-spacing:0.04em;">✅ Verified Facts (Named Sources)</div>
-              <ul style="margin:0 0 0 18px; padding:0; font-size:12px; color:#14532d; line-height:1.55;">
-                ${Array.isArray(verified) && verified.length ? verified.map(f => `<li style="margin-bottom:4px;">${esc(cleanText(f, 'Award notice and supplier registration verified on public procurement registers.'))}</li>`).join('') : '<li>Company registration & award dates verified against public registers.</li>'}
-              </ul>
-            </div>
-            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:14px;">
-              <div style="font-size:12px; font-weight:800; color:#475569; margin-bottom:8px; text-transform:uppercase; letter-spacing:0.04em;">🔍 Strategic Inferences (Hypotheses)</div>
-              <ul style="margin:0 0 0 18px; padding:0; font-size:12px; color:#334155; line-height:1.55;">
-                ${Array.isArray(inferences) && inferences.length ? inferences.map(inf => `<li style="margin-bottom:4px;">${esc(cleanText(inf, 'Capacity constraints inferred from contract value and milestone duration.'))}</li>`).join('') : '<li>Capacity constraints inferred from win volume.</li>'}
-              </ul>
-            </div>
-          </div>
-
-          ${links && links.length ? `
-            <div style="margin-top:14px; padding-top:12px; border-top:1px dashed #e2e8f0; display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
-              <span style="font-size:11px; font-weight:700; color:#64748b;">🔗 Linked Verification Sources:</span>
-              ${links.map(l => `<a href="${esc(l.url || '#')}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px; color:#2563eb; text-decoration:underline; font-weight:600;">${esc(cleanText(l.title, 'Official Notice Link'))} ↗</a>`).join('')}
-            </div>
-          ` : ''}
-        </div>
-      `;
-    };
-
-    const hasRegNumber = (s.company_number || regData.company_number) && !String(s.company_number || regData.company_number).toLowerCase().includes('not available') && !String(s.company_number || regData.company_number).toLowerCase().includes('n/a');
-    const chNum = hasRegNumber ? (s.company_number || regData.company_number) : '';
-    const chUrl = regData.profile_url || s.ch_profile_url || (chNum && !chNum.startsWith('CF') ? `https://find-and-update.company-information.service.gov.uk/company/${encodeURIComponent(chNum)}` : null);
-
-    const _bc = supplierContactDisplays(s, { underline: true });
-    const bannerEmailDisplay = _bc.email;
-    const bannerPhoneDisplay = _bc.phone;
-    const bannerWebsiteDisplay = _bc.website;
-    const bannerLinkedinCompanyUrl = _bc.linkedinUrl;
-    const bannerLinkedinPeopleUrl = `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(s.name)}`;
-
-    const ringColor = score >= 80 ? "var(--bdx-green)" : (score >= 60 ? "#b45309" : "#b91c1c");
-    const tile = (label, html) => `<div class="bdx-contact"><span>${label}</span>${html}</div>`;
-    const tabs = [["1. Executive summary", "exec"], ["2. Why now", "why"], ["3. Who to contact", "who"], ["4. Outreach angle", "angle"]];
-    const stack = (inner) => `<div style="display:flex; flex-direction:column; gap:20px;">${inner}</div>`;
-
-    content.innerHTML = `
-      <div class="bdx-card">
-        <div class="bdx-hero">
-          <div style="min-width:0;">
-            <div class="bdx-eyebrow">Target prospect account</div>
-            <h2 class="bdx-title">${esc(s.name)}</h2>
-            <div class="bdx-chips">
-              ${chNum ? `<span class="bdx-chip">${chUrl ? `<a href="${esc(chUrl)}" target="_blank" rel="noopener noreferrer">Reg #${esc(chNum)}</a>` : `Reg #${esc(chNum)}`}</span>` : ""}
-              <span class="bdx-chip">${esc(cleanText(s.region, "UK"))}</span>
-            </div>
-            <div class="bdx-contacts">
-              ${tile("Email", bannerEmailDisplay)}
-              ${tile("Phone", bannerPhoneDisplay)}
-              ${tile("Website", bannerWebsiteDisplay)}
-              ${tile("LinkedIn", `<a href="${esc(bannerLinkedinCompanyUrl)}" target="_blank" rel="noopener noreferrer">Company</a> / <a href="${esc(bannerLinkedinPeopleUrl)}" target="_blank" rel="noopener noreferrer">Find people</a>`)}
-            </div>
-            <div class="bdx-facts">
-              <div>Won contract: <strong>${esc(cleanText(a.tender_title, "Public Sector Contract"))}</strong> (${formatCurrencyVal(a.contract_value)})</div>
-              <div>Authority: <strong>${esc(cleanText(a.authority_name, "UK Authority"))}</strong></div>
-            </div>
-          </div>
-          <div class="bdx-side">
-            <div class="bdx-ring" style="--p:${Math.max(0, Math.min(100, score))}; --c:${ringColor};"><div class="bdx-ring__in"><b>${score}</b><small>out of 100</small></div></div>
-            <div class="bdx-side__label">Sales priority</div>
-            <button type="button" class="bdx-btn bdx-btn--primary" data-bdx-draft>Draft outreach email</button>
-            <button type="button" class="bdx-btn" onclick="window.downloadBDPlaybook('markdown')" title="Download full playbook as Markdown file (.md)">Download playbook (.md)</button>
-          </div>
-        </div>
-        <div id="rawFullPlaybookText" style="display:none;">${esc(JSON.stringify(pb, null, 2))}</div>
-        <div id="rawMarkdownPlaybookText" style="display:none;">${esc(fullMarkdownText)}</div>
-      </div>
-
-      <div class="bdx-tabs" role="tablist">
-        ${tabs.map(([label, key], i) => `<button type="button" role="tab" class="bdx-tab" data-bdx-tab="${key}" aria-selected="${i === 0}">${label}</button>`).join("")}
-      </div>
-
-      <div class="bdx-panel is-active" data-bdx-panel="exec">
-        ${stack(`
-        <!-- 1. Executive Summary -->
-        <div style="background:linear-gradient(135deg, #ffffff, #faf5ff); border:1px solid #e9d5ff; border-left:5px solid #7c3aed; border-radius:12px; padding:20px; box-shadow:0 2px 5px rgba(0,0,0,0.02);">
-          <h4 style="margin:0 0 10px; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;">
-            <span>🎯 1. Executive Summary: Live Opportunity Driver</span>
-          </h4>
-          <p style="margin:0; font-size:13.5px; line-height:1.65; color:#1e1b4b; font-weight:500;">${esc(cleanText(pb.executive_summary, `${s.name || 'Target company'} recently secured ${a.tender_title || 'a major public sector contract'} (${formatCurrencyVal(a.contract_value)}), creating immediate requirements for delivery surge capacity and specialist subcontracting support.`))}</p>
-        </div>
-
-        <!-- 2. Who Is [Company] -->
-        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
-          <h4 style="margin:0 0 12px; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;">
-            <span>🏢 2. Who Is ${esc(s.name)}</span>
-          </h4>
-          <p style="margin:0 0 14px; font-size:13px; line-height:1.6; color:#334155;">${esc(cleanText(who.narrative || pb.recent_contract_overview, `${s.name || 'The supplier'} is an established UK public sector enterprise delivering commercial and technical services under public framework agreements.`))}</p>
-          
-          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; margin-bottom:14px; display:flex; gap:16px; flex-wrap:wrap; font-size:12px;">
-            <div><strong>Status:</strong> ${esc(cleanText(who.filings_summary && who.filings_summary.status, regData.status || 'Active'))}</div>
-            <div><strong>Incorporated:</strong> ${esc(cleanText(who.filings_summary && who.filings_summary.incorporation_date, regData.incorporation_date || 'Established UK Entity'))}</div>
-            <div><strong>SIC Code:</strong> ${esc(cleanText(who.filings_summary && who.filings_summary.sic_code, (regData.sic_codes && regData.sic_codes[0]) || '62020 - Information technology consultancy activities / Business Services'))}</div>
-            <div><strong>Entity Size:</strong> ${esc(cleanText(who.filings_summary && who.filings_summary.entity_size, s.sme_status || 'Non-SME'))}</div>
-          </div>
-
-          ${who.signals && Array.isArray(who.signals) && who.signals.length ? `
-            <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:14px;">
-              <div style="font-size:12px; font-weight:800; color:#92400e; margin-bottom:6px;">⚡ Real Unforced Operational Signals (Genuine Need):</div>
-              <ul style="margin:0 0 0 18px; padding:0; font-size:12.5px; color:#78350f; line-height:1.55;">
-                ${who.signals.map(sig => `<li>${esc(cleanText(sig, 'Immediate delivery mobilization pressure under recent contract award.'))}</li>`).join('')}
-              </ul>
-            </div>
-          ` : ''}
-        </div>
-
-        <!-- 3. Contract Battlecard -->
-        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
-          <h4 style="margin:0 0 14px; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;">
-            <span>📜 3. Won Contract Battlecard</span>
-          </h4>
-          ${renderBattlecardHtml()}
-        </div>
-
-        `)}
-      </div>
-      <div class="bdx-panel" data-bdx-panel="why">
-        ${stack(`
-        <!-- 4. Why Now: Context & Delivery Risks -->
-        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:12px; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,0.02);">
-          <h4 style="margin:0 0 12px; font-size:15px; font-weight:800; color:#4c1d95; display:flex; align-items:center; gap:8px;">
-            <span>⏳ 4. Why Now: Macro Context &amp; Delivery Risks</span>
-          </h4>
-          <p style="margin:0 0 14px; font-size:13px; line-height:1.6; color:#334155;">${esc(cleanText(whyNow.narrative || pb.why_opportunity, 'Contract mobilisation creates an immediate operational requirement for subcontracting, delivery surge capacity, and SLA compliance assurance.'))}</p>
-          
-          ${whyNow.delivery_risks && Array.isArray(whyNow.delivery_risks) && whyNow.delivery_risks.length ? `
-            <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:14px;">
-              <div style="font-size:12px; font-weight:800; color:#991b1b; margin-bottom:6px;">⚠️ Primary Operational Delivery Risks:</div>
-              <ul style="margin:0 0 0 18px; padding:0; font-size:12.5px; color:#7f1d1d; line-height:1.55;">
-                ${whyNow.delivery_risks.map(r => `<li>${esc(cleanText(r, 'Early milestone ramp-up risk'))}</li>`).join('')}
-              </ul>
-            </div>
-          ` : ''}
-        </div>
-
-        `)}
-      </div>
-      <div class="bdx-panel" data-bdx-panel="who">
-        ${stack(`
-          ${renderContactsHtml()}
-          ${renderWaysInHtml()}
-        `)}
-      </div>
-      <div class="bdx-panel" data-bdx-panel="angle">
-        ${stack(`
-          ${renderSalesScriptsHtml()}
-          ${renderObjectionsHtml()}
-          ${renderCadenceHtml()}
-          ${renderSourcesHtml()}
-        `)}
-      </div>
-    `;
-
-    const showTab = (key) => {
-      content.querySelectorAll("[data-bdx-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.bdxTab === key)));
-      content.querySelectorAll("[data-bdx-panel]").forEach((p) => p.classList.toggle("is-active", p.dataset.bdxPanel === key));
-    };
-    content.querySelectorAll("[data-bdx-tab]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.bdxTab)));
-    const draftBtn = content.querySelector("[data-bdx-draft]");
-    if (draftBtn) draftBtn.addEventListener("click", () => {
-      showTab("angle");
-      const target = content.querySelector("#emailV1ContentText");
-      (target ? target.parentElement : content.querySelector('[data-bdx-panel="angle"]')).scrollIntoView({ behavior: "smooth", block: "start" });
-    });
+    const m = bdPlaybookModel(await res.json());
+    window._currentBDPlaybook = m.keep;
+    drawBDPlaybook(content, m);
   } catch (err) {
-    content.innerHTML = `<div style="padding: 24px; text-align: center; color: #ef4444; font-size: 13px;">Failed to generate BD Playbook: ${esc(err.message)}</div>`;
+    drawBDPlaybook(content, { error: err.message });
   }
 }
 

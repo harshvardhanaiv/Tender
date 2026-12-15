@@ -147,7 +147,7 @@ test("the buyer feed's placeholders and error, the renewals loading row and the 
 });
 
 // ── the invite window and the AI Summary (IntelWindows.tsx) ──
-import { SubInvite, SubInviteNote, SupplierSummary } from "../src/screens/IntelWindows";
+import { BdPlaybook, SubInvite, SubInviteNote, SupplierSummary } from "../src/screens/IntelWindows";
 
 test("the invite window's body is drawn exactly as 41-profile-page.js draws it", () => {
   const W = fromAppJs(["escapeHtml", "subInviteListHtml", "subInviteTabHtml", "subInviteShellHtml", "subInviteNoteHtml"]);
@@ -183,4 +183,40 @@ test("the AI Summary window is drawn exactly as 41-profile-page.js draws it", ()
   for (const m of [{ loading: true }, { error: bad }]) sameHtml(renderToStaticMarkup(<SupplierSummary {...(m as any)} />), W.supplierSummaryHtml(m), JSON.stringify(m));
   const runs = W.supplierSummaryModel(data).bullets[1].map((r: any) => (r.b ? `[${r.t}]` : r.t)).join("");
   assert.equal(runs, "Has [bold part] and [more]");
+});
+
+test("the BD Playbook window is drawn exactly as 41-profile-page.js draws it", () => {
+  const W = fromAppJs(["escapeHtml", "displayName", "formatCurrencyVal", "safeHttpUrl", "supplierContactModel", "contactItemHtml", "bdPlaybookModel", "bdPlaybookHtml"]);
+  const full = {
+    supplier: { id: 7, name: bad, company_number: "0123", region: "London", email: "a@b.example", phone: "n/a", website: "x.example", sme_status: "SME" },
+    target_award: { tender_title: bad, authority_name: "Kent", contract_value: 1e6, date_signed: "2026-01-02", contract_duration: "24 months", procurement_type: "Open" },
+    registry_data: { status: "Active", sic_codes: ["62020"], profile_url: "https://ch.example/1" },
+    seller_services: ["Cleaning", bad],
+    playbook: {
+      sales_priority_score: "72", executive_summary: bad,
+      who_is_company: { narrative: "N", signals: ["a", bad, "n/a"], filings_summary: { status: "Dissolved", sic_code: null } },
+      contract_battlecard: [{ contract_title: "T", scope: bad }, { tender_title: "U", contract_value: "£5" }],
+      why_now: { narrative: "", delivery_risks: [bad] },
+      target_contacts: { contacts: [{ role: "CD", name: "Ann", confidence: "Verified", responsibility: "R" }, "Ops", { confidence: "High" }], finding_tip: bad },
+      ways_in: [{ angle_title: "A", recommendation_badge: "Primary", pitch: bad }, { matched_service: "" }],
+      sales_scripts: { cold_email_v1: { subject: bad, body: "B\nline" }, cold_email_v2: { body: "x" }, linkedin_note: bad, linkedin_followup: "f",
+        cold_call: { opening: "o", discovery_questions: ["q", bad], voicemail: "v" }, meeting_agenda: ["1", bad] },
+      objection_handling: [{ objection: bad, likely_context: "c", winning_response: "w" }, "plain"],
+      outreach_cadence: [{ day: "D1", channel: "Phone", action: bad }, "two"],
+      sources: { verified_facts: [bad], inferences: [], data_inconsistencies: ["i"], links: [{ url: "https://n.example", title: bad }, {}] },
+    },
+  };
+  const cases = [full, {},
+    { supplier: { name: "S", company_number: "not available" }, target_award: {}, playbook: { personalized_cold_email: "E", linkedin_message: "L", cold_call_script: "C",
+      discovery_questions: ["d"], objection_handling: "a string", outreach_followup_plan: "text", ways_in: [], recommended_sales_opportunity: bad, sources_and_evidence: { verified_facts: "x" } } },
+    { supplier: { name: "S", company_number: "CF123" }, playbook: { objection_handling: { a: 1 }, outreach_cadence: { b: 2 }, sales_priority_score: "95" } },
+    { supplier: { name: "S" }, playbook: { objection_handling: [], outreach_cadence: [], sales_priority_score: "40" } }];
+  for (const d of cases) {
+    const m = JSON.parse(JSON.stringify(W.bdPlaybookModel(d)));
+    sameHtml(renderToStaticMarkup(<BdPlaybook {...m} />), W.bdPlaybookHtml(m), "playbook " + m.name);
+  }
+  for (const m of [{ loading: true }, { error: bad }]) sameHtml(renderToStaticMarkup(<BdPlaybook {...(m as any)} />), W.bdPlaybookHtml(m), JSON.stringify(m));
+  const m = W.bdPlaybookModel(full);
+  assert.equal(m.keep.markdown, m.md);
+  assert.ok(m.md.startsWith("# B2B Business Development Playbook: " + bad));
 });
