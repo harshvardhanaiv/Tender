@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
-import { HiddenHint, ResultsTotal, SearchWait, TableCols, TableHead } from "../src/screens/SearchFrame";
+import { HiddenHint, ResultsTotal, SearchLine, SearchWait, TableCols, TableHead } from "../src/screens/SearchFrame";
 import { fromAppJs } from "./appjs";
 import { sameHtml } from "./htmlsame";
 
@@ -18,7 +18,8 @@ const joined: string = require(path.join(here, "..", "joined-files.cjs")).readJo
 const columns = joined.match(/\nconst TABLE_COLUMNS = \{[\s\S]*?\n\};\n/);
 if (!columns) throw new Error("no TABLE_COLUMNS in app.js");
 const V = fromAppJs(["tableHeadHtml", "tableColsHtml", "tableHeaderModel", "sortHeaderBase", "tableColumnKey", "searchWaitHtml", "loadingNoteViewHtml",
-  "resultsTotalHtml", "hiddenStatusViewHtml", "looseHintViewHtml", "profileSearchNoteViewHtml", "hiddenHintHtml"], columns[0]);
+  "resultsTotalHtml", "hiddenStatusViewHtml", "looseHintViewHtml", "profileSearchNoteViewHtml", "hiddenHintHtml",
+  "searchLineHtml", "searchProgressDetailHtml", "searchProgressDetailModel"], columns[0]);
 const F: any = require(path.join(here, "..", "test", "searchframe.fixtures.cjs"));
 
 // What tableHeaderModel() reads, as globals (the old scripts' own globals)
@@ -115,4 +116,20 @@ test("no markup from the data reaches the page, and the clicks the old code list
     'data-relax-filter="distance-partly"', "skel-row", "skel-card", "search-wait-row"]) {
     assert.ok(all.includes(a), a);
   }
+});
+
+test("the search progress line is drawn as searchLineHtml() draws it", () => {
+  const bad = `<b>"x"</b> & 'y'`;
+  const list: any[] = [{ label: "Find a Tender", status: "ok", count: 1200 }, { label: bad, status: "running" }, { label: "Sell2Wales", status: "timeout" },
+    { label: "Empty one", status: "empty", count: 0 }, { label: "Waiting", status: "pending" }];
+  const details = [V.searchProgressDetailModel(list), V.searchProgressDetailModel(list.slice(0, 1)), V.searchProgressDetailModel(list.slice(1, 2)), null];
+  const lines: any[] = [
+    { kind: "finished", shown: "12 tenders", failed: ["Find a Tender", bad], late: true }, { kind: "finished", shown: "1 tender", failed: ["X"], late: false },
+    { kind: "complete", text: "Search complete: " + bad }, { kind: "stopped", label: "Stopped", detail: bad }, { kind: "paused", label: "Paused", detail: "3 of 5 portals finished" },
+    { kind: "background", stillOut: bad, slow: true, left: 1, saved: "" }, { kind: "background", stillOut: "A, B", slow: false, left: 2, saved: bad },
+    { kind: "background", stillOut: "", slow: false, left: 1, saved: "" },
+    ...details.map((detail, i) => ({ kind: "searching", done: i, all: 5, wait: i ? " — waiting on " + bad : "", detail })),
+  ];
+  for (const [i, v] of lines.entries()) sameHtml(renderToStaticMarkup(<SearchLine {...v} />), V.searchLineHtml(v), "line " + i + " " + v.kind);
+  assert.equal(V.searchProgressDetailModel([]), null);
 });

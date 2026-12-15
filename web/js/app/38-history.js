@@ -104,7 +104,7 @@ async function loadHistory() {
   const countLabel = $("historyCountLabel");
   if (!container) return;
 
-  container.innerHTML = `<div style="text-align: center; padding: 20px; color: var(--muted);">⏳ Loading history...</div>`;
+  drawHistoryState(container, { kind: "loading" });
   emptyState.style.display = "none";
   if (countLabel) countLabel.textContent = "";
 
@@ -118,8 +118,25 @@ async function loadHistory() {
     showAllIfNewestHidden();
     renderHistoryList();
   } catch (err) {
-    container.innerHTML = `<div style="text-align: center; color: #b91c1c; padding: 20px;">Error: ${esc(String(err))}</div>`;
+    drawHistoryState(container, { kind: "error", text: String(err) });
   }
+}
+
+// The list's loading and error line: { kind: "loading" | "error", text }
+function historyStateHtml(v) {
+  return v.kind === "loading"
+    ? `<div style="text-align: center; padding: 20px; color: var(--muted);">⏳ Loading history...</div>`
+    : `<div style="text-align: center; color: #b91c1c; padding: 20px;">Error: ${esc(v.text)}</div>`;
+}
+function drawHistoryState(el, v) {
+  if (!window.TFDraw || !window.TFDraw("historyState", el, v)) el.innerHTML = historyStateHtml(v);
+}
+// The message when nothing is listed: { icon, text }
+function historyEmptyHtml(v) {
+  return `<span style="font-size: 36px; display: block; margin-bottom: 10px;">${v.icon}</span>${esc(v.text)}`;
+}
+function drawHistoryEmpty(el, v) {
+  if (!window.TFDraw || !window.TFDraw("historyEmpty", el, v)) el.innerHTML = historyEmptyHtml(v);
 }
 
 // History opens on the default company. When that would hide what was made in the last day (a bid for another company),
@@ -146,7 +163,7 @@ function renderRecentViews(container, emptyState, countLabel) {
   const items = (window.RecentViews ? window.RecentViews.list() : []).filter(e => !q || `${e.title} ${e.sub}`.toLowerCase().includes(q));
   if (countLabel) countLabel.textContent = `${items.length} ${items.length === 1 ? "item" : "items"}`;
   if (!items.length) {
-    emptyState.innerHTML = `<span style="font-size: 36px; display: block; margin-bottom: 10px;">🕘</span>${q ? "Nothing viewed matches that." : "Tenders, buyers and suppliers you open will be listed here so you can get back to them."}`;
+    drawHistoryEmpty(emptyState, { icon: "🕘", text: q ? "Nothing viewed matches that." : "Tenders, buyers and suppliers you open will be listed here so you can get back to them." });
     emptyState.style.display = "block";
     return;
   }
@@ -252,9 +269,9 @@ function renderHistoryList() {
 
   if (filtered.length === 0) {
     if (searchQuery || (state.historyCompanyFilter && state.historyCompanyFilter !== "all") || state.historyFilterType !== "all") {
-      emptyState.innerHTML = `<span style="font-size: 36px; display: block; margin-bottom: 10px;">🔍</span>No matching history items found for the selected filters. Try changing company or search query!`;
+      drawHistoryEmpty(emptyState, { icon: "🔍", text: "No matching history items found for the selected filters. Try changing company or search query!" });
     } else {
-      emptyState.innerHTML = `<span style="font-size: 36px; display: block; margin-bottom: 10px;">📭</span>No generation history found. Try summarizing, analyzing, or preparing a bid for a tender first!`;
+      drawHistoryEmpty(emptyState, { icon: "📭", text: "No generation history found. Try summarizing, analyzing, or preparing a bid for a tender first!" });
     }
     emptyState.style.display = "block";
     return;

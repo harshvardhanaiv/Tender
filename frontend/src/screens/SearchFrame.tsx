@@ -190,3 +190,31 @@ export function HiddenHint({ kind, m }: Hint) {
   ) : null;
   return <><span>Hidden by the distance limit:</span>{" "}{unknown}{unknown && partly ? " " : null}{partly}</>;
 }
+
+// ── the search progress line (#searchProgressText), searchLineHtml() in 21-search-run.js ─────────────────────────
+type Detail = { waiting: string[]; failed: string[]; done: string[]; tip: string } | null;
+type Line = { kind: string; shown?: string; failed?: string[]; late?: boolean; text?: string; label?: string; detail?: any; stillOut?: string;
+  slow?: boolean; left?: number; saved?: string; done?: number; all?: number; wait?: string };
+
+function LineDetail({ d }: { d: Detail }) {
+  if (!d) return null;
+  const parts = [];
+  if (d.waiting.length) parts.push(<span key="w" className="sp-wait" title="Still working">{"⏳ " + d.waiting.map(s).join(", ")}</span>);
+  if (d.failed.length) parts.push(<span key="f" className="sp-fail" title="No answer">{"No answer: " + d.failed.map(s).join(", ")}</span>);
+  if (d.done.length) parts.push(<span key="d" className="sp-done" title="Answered">{"✓ " + d.done.map(s).join(", ")}</span>);
+  return <span className="sp-sources" title={s(d.tip)}>{parts.flatMap((p, i) => (i ? [" · ", p] : [p]))}</span>;
+}
+
+export function SearchLine(v: Line) {
+  if (v.kind === "finished") return <>{"✓ Search finished — " + s(v.shown) + " found. No full answer from " + (v.failed || []).map(s).join(", ") + "." + (v.late ? " Late answers will be added as they arrive." : "")}</>;
+  if (v.kind === "complete") return <>{"✓ " + s(v.text)}</>;
+  if (v.kind === "stopped" || v.kind === "paused") return <><span className={"search-progress-state search-progress-state--" + v.kind}>{s(v.label)}</span>{" — " + s(v.detail)}</>;
+  if (v.kind === "background") {
+    return (
+      <span title={s(v.stillOut)}><strong>Results ready to use</strong>{" — " + (v.slow
+        ? s(v.stillOut) + " is still being searched (it takes 2–3 minutes); its tenders are added when it answers"
+        : "still checking " + v.left + " portal" + (v.left === 1 ? "" : "s")) + (v.saved ? " (showing " + s(v.saved) + ")" : "")}</span>
+    );
+  }
+  return <><span className="search-progress-spinner"></span>{" Searching portals: " + v.done + " of " + v.all + " finished" + s(v.wait) + "..."}<LineDetail d={v.detail} /></>;
+}

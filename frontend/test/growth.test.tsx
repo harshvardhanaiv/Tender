@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CampaignsPane, ConnChips, PerformancePane, SignalsPane } from "../src/screens/Growth";
+import { CampaignsPane, ConnChips, GrowthToast, PerformancePane, SignalsPane } from "../src/screens/Growth";
 import { BuilderPane, PreviewBody } from "../src/screens/GrowthBuilder";
 import { sameHtml } from "./htmlsame";
 
@@ -105,4 +105,10 @@ test("nothing a buyer, a campaign or Outreach sends becomes markup in the builde
     const html = renderToStaticMarkup(<BuilderPane {...V.builderView(m)} />);
     assert.ok(!/<img|<script/i.test(html), "no markup from the data");
   }
+});
+
+test("the notice at the foot of Growth Studio, plain, with an action and with Undo", () => {
+  const bad = `<b>"x"</b> & 'y'`;
+  for (const v of [{ message: bad, button: null }, { message: "Saved", button: { kind: "link", label: bad } }, { message: "Deleted " + bad, button: { kind: "undo" } }])
+    sameHtml(renderToStaticMarkup(<GrowthToast {...v} />), V.toastHtml(v), "toast " + (v.button ? v.button.kind : "plain"));
 });

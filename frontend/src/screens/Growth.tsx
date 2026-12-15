@@ -354,3 +354,15 @@ export function ConnChips(v: ConnV) {
     </>
   );
 }
+
+/** The notice at the foot of Growth Studio (#gsToast), toastHtml() in growth-view.js: the message and, at times, one button */
+export function GrowthToast({ message, button }: { message: string; button: { kind: string; label?: string } | null }) {
+  return (
+    <>
+      <span>{String(message == null ? "" : message)}</span>
+      {!button ? null : button.kind === "undo"
+        ? <>{" "}<button type="button" className="gs-btn gs-btn--sm" data-action="in-undo">Undo</button></>
+        : <button type="button" className="gs-link" data-toast-action="">{String(button.label == null ? "" : button.label)}</button>}
+    </>
+  );
+}

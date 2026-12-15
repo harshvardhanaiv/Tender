@@ -2,12 +2,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
-import { HistoryList, RecentViews } from "../src/screens/History";
+import { HistoryEmpty, HistoryList, HistoryState, RecentViews } from "../src/screens/History";
 import { fromAppJs } from "./appjs";
 import { sameHtml } from "./htmlsame";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const H = fromAppJs(["serverDate", "historyListHtml", "recentViewsHtml", "groupHistoryRuns"]);
+const H = fromAppJs(["serverDate", "historyListHtml", "recentViewsHtml", "groupHistoryRuns", "historyStateHtml", "historyEmptyHtml"]);
 const now = Date.parse("2026-12-10T15:00:00Z");
 const evil = `<img src=x onerror=alert(1)> & "q"`;
 const runs: any[] = [
@@ -58,4 +58,11 @@ test("a saved time with no zone is UTC, in both History views (live test 14 Dec:
   const draw = (r: any) => renderToStaticMarkup(<HistoryList groups={[{ latest: r, runs: [r] }]} now={Date.parse("2026-12-14T12:00:00Z")} />);
   const local = new Date(Date.UTC(2026, 11, 14, 10, 30)).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   assert.ok(draw({ id: 1, type: "summary", tender_title: "T", created_at: "2026-12-14T10:30:00" }).includes(local));
+});
+
+test("the History loading, error and empty lines are drawn as 38-history.js draws them", () => {
+  for (const v of [{ kind: "loading" }, { kind: "error", text: "Error: " + evil }, { kind: "error", text: "" }])
+    sameHtml(renderToStaticMarkup(<HistoryState {...v} />), H.historyStateHtml(v), "state " + v.kind);
+  for (const v of [{ icon: "🕘", text: "Nothing viewed matches that." }, { icon: "🔍", text: evil }])
+    sameHtml(renderToStaticMarkup(<HistoryEmpty {...v} />), H.historyEmptyHtml(v), "empty " + v.icon);
 });

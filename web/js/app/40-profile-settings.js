@@ -379,6 +379,38 @@ function checkProfileDirty() {
   updateProfileSaveButtonState(dirty);
 }
 
+// These sit at the top level (not inside initProfile, where the GPS and Supplier intelligence code is) so both files reach them.
+// The My Profile Save button's label: "save" (Save changes), "saving" (a turning ring), "saved" (Profile Saved). The old
+// code keeps the button's disabled state and classes.
+function profileSaveLabelHtml(v) {
+  const svg = (inner, cls) => `<svg${cls ? ` class="${cls}"` : ""} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
+  if (v.kind === "saving") return svg(`<circle cx="12" cy="12" r="10" stroke-opacity="0.25" stroke="currentColor" stroke-width="3"></circle><path d="M12 2 a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="3"></path>`, "spin-icon") + " Saving...";
+  if (v.kind === "saved") return svg(`<polyline points="20 6 9 17 4 12"></polyline>`) + " Profile Saved";
+  return svg(`<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline>`) + " Save changes";
+}
+function drawProfileSaveLabel(btn, kind) {
+  const v = { kind };
+  if (!window.TFDraw || !window.TFDraw("profileSaveLabel", btn, v)) btn.innerHTML = profileSaveLabelHtml(v);
+}
+
+// A small icon that turns while something runs (the GPS buttons, Sync more awards): { busy, rest } (rest: the text shown
+// when not busy). A GPS button puts its own icon back itself.
+function busyIconHtml(v) {
+  return v.busy ? `<span style="display:inline-block; animation:spin 1s linear infinite;">⏳</span>` : esc(v.rest);
+}
+function drawBusyIcon(el, v) {
+  if (!window.TFDraw || !window.TFDraw("busyIcon", el, v)) el.innerHTML = busyIconHtml(v);
+}
+
+// The Supplier intelligence window's expand / collapse icon: { expanded }
+function expandIconHtml(v) {
+  const paths = v.expanded ? ["M4 14h6v6", "M20 10h-6V4", "M14 10l7-7", "M10 14l-7 7"] : ["M15 3h6v6", "M9 21H3v-6", "M21 3l-7 7", "M3 21l7-7"];
+  return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${paths.map((d) => `<path d="${d}"></path>`).join("")}</svg>`;
+}
+function drawExpandIcon(el, v) {
+  if (!window.TFDraw || !window.TFDraw("expandIcon", el, v)) el.innerHTML = expandIconHtml(v);
+}
+
 function updateProfileSaveButtonState(isDirty) {
   const btn = document.getElementById("btnSaveProfileGlobal");
   if (!btn) return;
@@ -386,23 +418,11 @@ function updateProfileSaveButtonState(isDirty) {
   if (isDirty) {
     btn.classList.remove("profile-btn-saved");
     btn.classList.add("profile-btn-save--lit");
-    btn.innerHTML = `
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
-        <polyline points="17 21 17 13 7 13 7 21"></polyline>
-        <polyline points="7 3 7 8 15 8"></polyline>
-      </svg>
-      Save changes`;
+    drawProfileSaveLabel(btn, "save");
   } else {
     btn.classList.remove("profile-btn-save--lit");
     if (!btn.classList.contains("profile-btn-saved")) {
-      btn.innerHTML = `
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
-          <polyline points="17 21 17 13 7 13 7 21"></polyline>
-          <polyline points="7 3 7 8 15 8"></polyline>
-        </svg>
-        Save changes`;
+      drawProfileSaveLabel(btn, "save");
     }
   }
 }
@@ -498,45 +518,29 @@ async function loadAdminUsers() {
   }
 }
 
+// The admin user table's rows (#adminUsersTable tbody): { rows: [{ name, email, plan, balance, username, role, self }] }
+function adminUsersHtml(v) {
+  if (!v.rows.length) return `<tr><td colspan="6" style="text-align: center; color: var(--muted); padding: 20px;">No users found</td></tr>`;
+  const opt = (r, value, label) => `<option value="${value}"${r.role === value ? " selected" : ""}>${label}</option>`;
+  return v.rows.map(r => `<tr><td><strong>${esc(r.name)}</strong></td><td>${esc(r.email)}</td><td><span class="plan-badge">${esc(r.plan)}</span></td>` +
+    `<td>${esc(r.balance)} cr</td>` +
+    `<td><select class="admin-role-select" data-username="${esc(r.username)}"${r.self ? ' disabled title="You cannot change your own role"' : ""}>` +
+    opt(r, "member", "Member") + opt(r, "viewer", "Viewer") + opt(r, "admin", "Admin") + `</select></td>` +
+    `<td><button class="btn-adjust-credits" data-username="${esc(r.username)}">+/- Credits</button></td></tr>`).join("");
+}
+
 function renderAdminUsers() {
   const tbody = $("adminUsersTable")?.querySelector("tbody");
   if (!tbody) return;
-  tbody.innerHTML = "";
-
   const searchLower = (profileState.search || "").toLowerCase().trim();
   const filtered = profileState.users.filter(u =>
     (u.username || "").toLowerCase().includes(searchLower) ||
     (u.email || "").toLowerCase().includes(searchLower) ||
     (u.display_name || "").toLowerCase().includes(searchLower)
   );
-
-  if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--muted); padding: 20px;">No users found</td></tr>`;
-    return;
-  }
-
-  filtered.forEach(u => {
-    const tr = document.createElement("tr");
-    const isSelf = u.username.toLowerCase() === state.username.toLowerCase();
-
-    tr.innerHTML = `
-      <td><strong>${esc(u.display_name || u.username)}</strong></td>
-      <td>${esc(u.email || "—")}</td>
-      <td><span class="plan-badge">${esc(u.plan.toUpperCase())}</span></td>
-      <td>${esc(u.balance)} cr</td>
-      <td>
-        <select class="admin-role-select" data-username="${esc(u.username)}" ${isSelf ? 'disabled title="You cannot change your own role"' : ''}>
-          <option value="member" ${u.role === 'member' ? 'selected' : ''}>Member</option>
-          <option value="viewer" ${u.role === 'viewer' ? 'selected' : ''}>Viewer</option>
-          <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin</option>
-        </select>
-      </td>
-      <td>
-        <button class="btn-adjust-credits" data-username="${esc(u.username)}">+/- Credits</button>
-      </td>
-    `;
-    tbody.appendChild(tr);
-  });
+  const rows = filtered.map(u => ({ name: u.display_name || u.username, email: u.email || "—", plan: String(u.plan || "").toUpperCase(),
+    balance: u.balance, username: u.username, role: u.role, self: u.username.toLowerCase() === state.username.toLowerCase() }));
+  if (!window.TFDraw || !window.TFDraw("adminUsers", tbody, { rows })) tbody.innerHTML = adminUsersHtml({ rows });
 
   // Bind change listener for role dropdowns
   tbody.querySelectorAll(".admin-role-select").forEach(select => {
