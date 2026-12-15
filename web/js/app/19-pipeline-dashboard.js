@@ -114,6 +114,11 @@ function pipelineEntityCardHtml(w) {
   </div>`;
 }
 
+// The inside of a pipeline filter pill: { label, count }. React draws it in the built app (PillCount in Labels.tsx).
+function pillCountHtml(m) {
+  return `${esc(m.label)} <span class="pill__count">${esc(m.count)}</span>`;
+}
+
 // The number on each kind pill: everything tracked or watched of that kind, whatever the search or portal filter says.
 function updatePipelineKindCounts() {
   const watched = window.TFWatch ? window.TFWatch.items() : [];
@@ -126,7 +131,8 @@ function updatePipelineKindCounts() {
   if (window.TFGrantsBoard) { window.TFGrantsBoard.ensure(); n.grant = window.TFGrantsBoard.count(); }  // saved grants are counted apart from tenders
   $("pipelineKindPills")?.querySelectorAll("button[data-kind]").forEach((b) => {
     if (!b.dataset.label) b.dataset.label = b.textContent.trim();
-    b.innerHTML = `${esc(b.dataset.label)} <span class="pill__count">${n[b.dataset.kind] ?? 0}</span>`;
+    const m = { label: b.dataset.label, count: String(n[b.dataset.kind] ?? 0) };
+    if (!window.TFDraw || !window.TFDraw("pillCount", b, m)) b.innerHTML = pillCountHtml(m);
   });
 }
 

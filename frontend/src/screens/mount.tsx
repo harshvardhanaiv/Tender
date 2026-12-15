@@ -39,7 +39,7 @@ import { PipelineBoard } from "./PipelineBoard";
 import { PlanningDetail, PlanningList } from "./Planning";
 import { PolicyLib } from "./PolicyLib";
 import { PlanningCount, PlanningEmpty, PlanningMessage, PlanningStats } from "./PlanningFrame";
-import { AdminUsers, BidLabel, BusyIcon, ExpandIcon, LangFlag, PipelineExpandIcon, PipelineUndo, ProfileSaveLabel } from "./Labels";
+import { AdminUsers, BidLabel, BidPrices, BusyIcon, ExpandIcon, FileChips, GettingStarted, LangFlag, PillCount, PipelineExpandIcon, PipelineUndo, ProfileSaveLabel, SummaryStale, TourText } from "./Labels";
 import { LocationNote, PinBox } from "./LocationNote";
 import { ProfileCountries } from "./Profile";
 import { SearchCards, SearchDups, SearchPager, SearchRows } from "./Search";
@@ -163,6 +163,12 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   bidLabel: (p) => <BidLabel {...p} />,
   pipelineExpandIcon: (p) => <PipelineExpandIcon {...p} />,
   langFlag: (p) => <LangFlag {...p} />,
+  gettingStarted: (p) => <GettingStarted key={++fresh} {...p} />,
+  tourText: (p) => <TourText {...p} />,
+  pillCount: (p) => <PillCount {...p} />,
+  summaryStale: (p) => <SummaryStale key={++fresh} {...p} />,
+  fileChips: (p) => <FileChips key={++fresh} {...p} />,
+  bidPrices: (p) => <BidPrices key={++fresh} {...p} />,
   // no fresh key either: saving a grant redraws only its Save buttons, which keep their focus
   // Pipeline › Grants (GrantsBoard.tsx); no fresh key: a changed stage or reminder redraws only what changed, and the
   // notes box keeps what was typed

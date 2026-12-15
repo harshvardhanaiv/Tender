@@ -339,6 +339,12 @@ function summaryMadeForOther() {
   if (!made || !now) return "";
   return companyNameKey(made) === companyNameKey(now) ? "" : made;
 }
+// The note above a Summary made for another company: { other, now, cost }. React draws it in the built app
+// (SummaryStale in Labels.tsx); markSummaryCompany() wires the button after each draw.
+function summaryStaleHtml(m) {
+  return `This Summary was made for <strong>${esc(m.other)}</strong>. This tender is now bid as <strong>${esc(m.now)}</strong>, `
+    + `so nothing below is for ${esc(m.now)}. <button type="button" class="btn btn--small btn--summary" data-summary-rerun>Run Summary for ${esc(m.now)}${m.cost ? ` (${esc(m.cost)})` : ""}</button>`;
+}
 function markSummaryCompany() {
   const body = $("modalBody");
   if (!body) return;
@@ -356,8 +362,8 @@ function markSummaryCompany() {
     body.prepend(note);
   }
   const cost = typeof creditCostText === "function" ? creditCostText("summary") : "";
-  note.innerHTML = `This Summary was made for <strong>${esc(other)}</strong>. This tender is now bid as <strong>${esc(now)}</strong>, `
-    + `so nothing below is for ${esc(now)}. <button type="button" class="btn btn--small btn--summary" data-summary-rerun>Run Summary for ${esc(now)}${cost ? ` (${esc(cost)})` : ""}</button>`;
+  const m = { other: String(other), now: String(now ?? ""), cost: String(cost || "") };
+  if (!window.TFDraw || !window.TFDraw("summaryStale", note, m)) note.innerHTML = summaryStaleHtml(m);
   note.querySelector("[data-summary-rerun]").onclick = () => openSummaryModal(_analyseRow, true);
 }
 const _CLAR_EXPORT_SEL = "#btnCopyQuestionnaire, #btnDownloadQuestionnaire, #btnCopyAssumptions, #btnClarMailto, #btnClarMarkSent, [data-clar-copy], [data-clar-mark-sent], [data-clar-copy-portal], a[href*='/clarification-log']";

@@ -912,16 +912,17 @@ async function handleFileSelect(e) {
   e.target.value = "";
 }
 
+// The files added to the workspace's upload box: { names }. React draws it in the built app (FileChips in Labels.tsx);
+// renderUploadedFiles() wires the × after each draw.
+function fileChipsHtml(m) {
+  return m.names.map((name, index) => `<div class="file-chip">${esc(name)} <span class="remove-file" data-index="${index}" style="margin-left: 6px; cursor: pointer; font-weight: bold; color: #b91c1c;">×</span></div>`).join("");
+}
+
 function renderUploadedFiles() {
   const container = $("fileList");
   if (!container) return;
-  container.innerHTML = "";
-  state.uploadedFiles.forEach((file, index) => {
-    const chip = document.createElement("div");
-    chip.className = "file-chip";
-    chip.innerHTML = `${esc(file.filename)} <span class="remove-file" data-index="${index}" style="margin-left: 6px; cursor: pointer; font-weight: bold; color: #b91c1c;">×</span>`;
-    container.appendChild(chip);
-  });
+  const m = { names: state.uploadedFiles.map((f) => String(f.filename ?? "")) };
+  if (!window.TFDraw || !window.TFDraw("fileChips", container, m)) container.innerHTML = fileChipsHtml(m);
   container.querySelectorAll(".remove-file").forEach(btn => {
     btn.addEventListener("click", (e) => {
       const index = parseInt(e.target.dataset.index);

@@ -145,7 +145,7 @@
   }
 
   function showFlash(html, ok) {
-    flash.innerHTML = html;
+    flash.textContent = html;   // every message is plain text
     flash.className = "pricing-flash " + (ok ? "pricing-flash--ok" : "pricing-flash--err");
     flash.style.display = "block";
   }

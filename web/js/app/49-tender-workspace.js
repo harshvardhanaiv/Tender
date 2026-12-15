@@ -2,6 +2,25 @@
 //  🚀  FIRST-TIME USER WALKTHROUGH TOUR
 // =============================================================================
 
+// A tour step's text as parts: [{ text, tag: "" | "em" | "strong" }], from the step's text with <em> / <strong> marks.
+// React draws it in the built app (TourText in frontend/src/screens/Labels.tsx).
+function tourTextParts(desc) {
+  const parts = [];
+  const re = /<(em|strong)>(.*?)<\/\1>/g;
+  let at = 0, m;
+  while ((m = re.exec(desc))) {
+    if (m.index > at) parts.push({ text: desc.slice(at, m.index), tag: "" });
+    parts.push({ text: m[2], tag: m[1] });
+    at = re.lastIndex;
+  }
+  if (at < desc.length) parts.push({ text: desc.slice(at), tag: "" });
+  return parts;
+}
+
+function tourTextHtml(parts) {
+  return parts.map((p) => (p.tag ? `<${p.tag}>${esc(p.text)}</${p.tag}>` : esc(p.text))).join("");
+}
+
 (function initWalkthrough() {
   let activeLsKey = "tf_walkthrough_seen_v2";
 
@@ -107,7 +126,8 @@
     _icon.style.animation = "";
     _icon.textContent = step.icon;
     _title.textContent = step.title;
-    _desc.innerHTML = step.desc;
+    const descParts = tourTextParts(step.desc);
+    if (!window.TFDraw || !window.TFDraw("tourText", _desc, { parts: descParts })) _desc.innerHTML = tourTextHtml(descParts);
 
     // Back button
     _backBtn.style.display = index === 0 ? "none" : "";
