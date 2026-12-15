@@ -934,19 +934,56 @@ function supplierRefineParams() {
 }
 
 // Under the list: "Did you mean ...?" when nothing matched, and buyers that match the text (a buyer is not a supplier).
+// A plain model, drawn by supplierHintsHtml() or by React (frontend/src/screens/IntelStates.tsx, SupplierHints).
+function supplierHintsModel(data, query) {
+  return {
+    query: String(query == null ? "" : query),
+    suggest: data && data.did_you_mean && data.did_you_mean.name ? String(data.did_you_mean.name) : "",
+    buyers: ((data && data.buyers) || []).map((b) => ({ name: String(b.name == null ? "" : b.name), contracts: Number(b.contracts || 0).toLocaleString() })),
+  };
+}
+
+function supplierHintsHtml(m) {
+  const parts = [];
+  if (m.suggest) {
+    parts.push(`<div class="supplier-hint">No supplier is called "${esc(m.query)}". Did you mean <button type="button" class="fai-link" data-supplier-suggest="${esc(m.suggest)}">${esc(m.suggest)}</button>?</div>`);
+  }
+  if (m.buyers.length) {
+    parts.push(`<div class="supplier-hint">Also a buyer: ${m.buyers.map((b) => `<button type="button" class="fai-link" data-supplier-buyer="${esc(b.name)}">${esc(b.name)}</button> <span class="supplier-hint__n">${esc(b.contracts)} contracts</span> <button type="button" class="fai-link" data-supplier-wonfrom="${esc(b.name)}">suppliers that won from it</button>`).join(" · ")}. Open it in Buyer intelligence to see what it buys.</div>`);
+  }
+  return parts.join("");
+}
+
 function renderSupplierSearchHints(data, query) {
   const box = $("supplierSearchHints");
   if (!box) return;
-  const parts = [];
-  if (data.did_you_mean && data.did_you_mean.name) {
-    parts.push(`<div class="supplier-hint">No supplier is called "${esc(query)}". Did you mean <button type="button" class="fai-link" data-supplier-suggest="${esc(data.did_you_mean.name)}">${esc(data.did_you_mean.name)}</button>?</div>`);
-  }
-  const buyers = data.buyers || [];
-  if (buyers.length) {
-    parts.push(`<div class="supplier-hint">Also a buyer: ${buyers.map((b) => `<button type="button" class="fai-link" data-supplier-buyer="${esc(b.name)}">${esc(b.name)}</button> <span class="supplier-hint__n">${b.contracts.toLocaleString()} contracts</span> <button type="button" class="fai-link" data-supplier-wonfrom="${esc(b.name)}">suppliers that won from it</button>`).join(" · ")}. Open it in Buyer intelligence to see what it buys.</div>`);
-  }
-  box.innerHTML = parts.join("");
-  box.classList.toggle("hidden", parts.length === 0);
+  const m = supplierHintsModel(data, query);
+  if (!window.TFDraw || !window.TFDraw("supplierHints", box, m)) box.innerHTML = supplierHintsHtml(m);
+  box.classList.toggle("hidden", !m.suggest && !m.buyers.length);
+}
+
+// The supplier list and the profile panel while they load or after an error: { kind, text }, drawn by supplierStateHtml()
+// or by React (IntelStates.tsx, SupplierState). kind: listLoading, listError, detailLoading, detailError, noMatch (text = the query).
+function supplierStateHtml(m) {
+  const spin = (size) => `<svg class="spin-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle><path d="M12 2 a10 10 0 0 1 10 10"></path></svg>`;
+  if (m.kind === "listLoading") return `<div style="padding: 24px; text-align: center; color: var(--muted, #64748b);">${spin(20)}<div style="font-size: 12px; margin-top: 8px;">Loading suppliers...</div></div>`;
+  if (m.kind === "detailLoading") return `<div style="padding: 40px; text-align: center; color: var(--muted, #64748b);">${spin(24)}<div style="font-size: 13px; margin-top: 10px;">Retrieving competitive intelligence profile...</div></div>`;
+  if (m.kind === "listError") return `<div style="padding:16px; color:var(--critical-text, #ef4444); font-size:12px;">Error: ${esc(m.text)}</div>`;
+  if (m.kind === "detailError") return `<div style="padding:20px; color:var(--critical-text, #ef4444);">Error loading supplier profile: ${esc(m.text)}</div>`;
+  if (m.kind !== "noMatch") return "";
+  return `<div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; color: var(--muted, #64748b); text-align: center; padding: 24px;">` +
+    `<div style="font-size: 44px; opacity: 0.6; margin-bottom: 12px;">🔍</div>` +
+    `<h3 style="margin: 0 0 8px; font-size: 17px; color: var(--text, #0f172a); font-weight: 700;">No Matching Supplier Found</h3>` +
+    `<p style="font-size: 13px; max-width: 420px; line-height: 1.6; margin: 0;">${m.text ? `"<strong>${esc(m.text)}</strong>" does not match any supplier in our tracked database.` : "Your current filters have no matching results."}</p>` +
+    `<div style="font-size: 12px; margin-top: 16px; color: var(--muted, #64748b); background: var(--surface-2, #f1f5f9); padding: 14px; border-radius: 8px; border: 1px solid var(--border, #cbd5e1); text-align: left; max-width: 460px;">` +
+    `<div style="font-weight: 700; margin-bottom: 6px;">💡 Growing Tracked Database</div>` +
+    `<div style="line-height: 1.5;">This is a <strong>curated database</strong> of suppliers with verified public sector awards sourced from <strong>Contracts Finder &amp; Find a Tender</strong>. Our pipeline continuously ingests awarded notices directly from official UK OCDS public feeds.</div>` +
+    `<div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border, #e2e8f0);"><strong>Not finding who you're looking for?</strong><br>• Try a shorter or alternate company name<br>• Use the <strong>Sync More Awards</strong> button to expand coverage<br>• The supplier may not have won UK public sector awarded contracts yet</div>` +
+    `</div></div>`;
+}
+
+function drawSupplierState(el, m) {
+  if (el && (!window.TFDraw || !window.TFDraw("supplierState", el, m))) el.innerHTML = supplierStateHtml(m);
 }
 
 async function fetchAndRenderSuppliersList(query = "", options = {}) {
@@ -979,14 +1016,7 @@ async function fetchAndRenderSuppliersList(query = "", options = {}) {
   if (cached) {
     renderSupplierListData(cached, query);
   } else {
-    container.innerHTML = `
-      <div style="padding: 24px; text-align: center; color: var(--muted, #64748b);">
-        <svg class="spin-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-          <circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle>
-          <path d="M12 2 a10 10 0 0 1 10 10"></path>
-        </svg>
-        <div style="font-size: 12px; margin-top: 8px;">Loading suppliers...</div>
-      </div>`;
+    drawSupplierState(container, { kind: "listLoading" });
   }
   setRefreshing(container, true);
 
@@ -1021,7 +1051,7 @@ async function fetchAndRenderSuppliersList(query = "", options = {}) {
   } catch (err) {
     if (token !== _supplierListToken || (err && err.name === "AbortError")) return;
     if (!cached) {  // with something already showing, keep it rather than replacing it with an error
-      container.innerHTML = `<div style="padding:16px; color:var(--critical-text, #ef4444); font-size:12px;">Error: ${esc(err.message)}</div>`;
+      drawSupplierState(container, { kind: "listError", text: err.message });
       updateSupplierResultsCount(0, 0, 0);
     }
   } finally {
@@ -1119,33 +1149,10 @@ function renderSupplierListData(data, query) {
 
   if (suppliers.length === 0) {
     updateSupplierResultsCount(0, 0, 0);  // the "1-25 of N" line of the previous search must not stay over an empty list
-    const qEsc = esc(query);
-    
     // CRITICAL FIX: Clear the detail panel to prevent showing stale/wrong company
     _selectedSupplierId = null;
     const panel = $("supplierDetailPanel");
-    if (panel) {
-      panel.innerHTML = `
-        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; color: var(--muted, #64748b); text-align: center; padding: 24px;">
-          <div style="font-size: 44px; opacity: 0.6; margin-bottom: 12px;">🔍</div>
-          <h3 style="margin: 0 0 8px; font-size: 17px; color: var(--text, #0f172a); font-weight: 700;">No Matching Supplier Found</h3>
-          <p style="font-size: 13px; max-width: 420px; line-height: 1.6; margin: 0;">
-            ${query ? `"<strong>${qEsc}</strong>" does not match any supplier in our tracked database.` : 'Your current filters have no matching results.'}
-          </p>
-          <div style="font-size: 12px; margin-top: 16px; color: var(--muted, #64748b); background: var(--surface-2, #f1f5f9); padding: 14px; border-radius: 8px; border: 1px solid var(--border, #cbd5e1); text-align: left; max-width: 460px;">
-            <div style="font-weight: 700; margin-bottom: 6px;">💡 Growing Tracked Database</div>
-            <div style="line-height: 1.5;">
-              This is a <strong>curated database</strong> of suppliers with verified public sector awards sourced from <strong>Contracts Finder &amp; Find a Tender</strong>. Our pipeline continuously ingests awarded notices directly from official UK OCDS public feeds.
-            </div>
-            <div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border, #e2e8f0);">
-              <strong>Not finding who you're looking for?</strong><br>
-              • Try a shorter or alternate company name<br>
-              • Use the <strong>Sync More Awards</strong> button to expand coverage<br>
-              • The supplier may not have won UK public sector awarded contracts yet
-            </div>
-          </div>
-        </div>`;
-    }
+    drawSupplierState(panel, { kind: "noMatch", text: String(query || "") });
     
     drawSupplierList(container, supplierListModel([], query, null));
 
@@ -1368,101 +1375,52 @@ function renderSupplierPagination() {
     sidebar.appendChild(paginationContainer);
   }
   
-  if (_supplierTotalResults === 0) {
-    paginationContainer.innerHTML = "";
-    return;
+  if (!paginationContainer.dataset.bound) {
+    paginationContainer.dataset.bound = "1";
+    paginationContainer.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-supplier-page]");
+      if (b && !b.disabled) goToSupplierPage(parseInt(b.getAttribute("data-supplier-page"), 10));
+    });
+    paginationContainer.addEventListener("change", (e) => {
+      if (e.target.matches("[data-supplier-per-page]")) changeSupplierPerPage(parseInt(e.target.value, 10));
+    });
   }
-  
-  const startIdx = (_supplierPage - 1) * _supplierPerPage + 1;
-  const endIdx = Math.min(_supplierPage * _supplierPerPage, _supplierTotalResults);
-  
-  // Generate page numbers (show current +/- 2 pages)
-  const pageButtons = [];
+  const m = supplierPagerModel(_supplierPage, _supplierPerPage, _supplierTotalResults, _supplierTotalPages);
+  if (!window.TFDraw || !window.TFDraw("supplierPager", paginationContainer, m)) paginationContainer.innerHTML = supplierPagerHtml(m);
+}
+
+// The pager under the supplier list as a plain model (null with no results), drawn by supplierPagerHtml() or by React
+// (IntelStates.tsx, SupplierPager). Up to five page numbers around the current page.
+function supplierPagerModel(page, perPage, total, pages) {
+  if (!total) return null;
+  const start = (page - 1) * perPage + 1;
+  const end = Math.min(page * perPage, total);
   const maxButtons = 5;
-  let startPage = Math.max(1, _supplierPage - 2);
-  let endPage = Math.min(_supplierTotalPages, startPage + maxButtons - 1);
-  
-  // Adjust if we're near the end
-  if (endPage - startPage < maxButtons - 1) {
-    startPage = Math.max(1, endPage - maxButtons + 1);
-  }
-  
-  for (let i = startPage; i <= endPage; i++) {
-    const isActive = i === _supplierPage;
-    pageButtons.push(`
-      <button 
-        onclick="window.goToSupplierPage(${i})" 
-        style="
-          min-width: 28px; 
-          height: 28px; 
-          padding: 0 6px; 
-          border: 1px solid ${isActive ? 'var(--primary, #2563eb)' : 'var(--border, #cbd5e1)'}; 
-          background: ${isActive ? 'var(--primary, #2563eb)' : 'var(--surface, #fff)'}; 
-          color: ${isActive ? '#fff' : 'var(--text, #334155)'}; 
-          border-radius: 4px; 
-          font-size: 11px; 
-          font-weight: ${isActive ? '700' : '600'}; 
-          cursor: pointer; 
-          transition: all 0.15s ease;
-        "
-        ${isActive ? 'disabled' : ''}
-        onmouseover="if(!this.disabled){this.style.borderColor='var(--primary, #2563eb)'; this.style.background='var(--primary-bg, #eff6ff)';}"
-        onmouseout="if(!this.disabled){this.style.borderColor='var(--border, #cbd5e1)'; this.style.background='var(--surface, #fff)';}"
-      >${i}</button>
-    `);
-  }
-  
-  paginationContainer.innerHTML = `
-    <div style="display: flex; flex-direction: column; gap: 8px;">
-      <div style="display: flex; justify-content: space-between; align-items: center;">
-        <span style="font-weight: 600; color: var(--text, #334155);">
-          Showing ${startIdx}-${endIdx} of ${_supplierTotalResults.toLocaleString()} suppliers
-        </span>
-        <select 
-          id="selSupplierPerPage" 
-          onchange="window.changeSupplierPerPage(parseInt(this.value))"
-          style="height: 26px; font-size: 11px; padding: 2px 6px; border: 1px solid var(--border, #cbd5e1); border-radius: 4px; background: var(--surface, #fff); cursor: pointer;"
-        >
-          <option value="25" ${_supplierPerPage === 25 ? 'selected' : ''}>25 per page</option>
-          <option value="50" ${_supplierPerPage === 50 ? 'selected' : ''}>50 per page</option>
-          <option value="100" ${_supplierPerPage === 100 ? 'selected' : ''}>100 per page</option>
-        </select>
-      </div>
-      <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px;">
-        <div style="display: flex; gap: 4px;">
-          <button 
-            onclick="window.goToSupplierPage(1)" 
-            ${_supplierPage === 1 ? 'disabled' : ''}
-            style="padding: 4px 8px; border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); border-radius: 4px; font-size: 11px; font-weight: 600; cursor: pointer; ${_supplierPage === 1 ? 'opacity: 0.5; cursor: not-allowed;' : ''}"
-            title="First page"
-          >First</button>
-          <button 
-            onclick="window.goToSupplierPage(${_supplierPage - 1})" 
-            ${_supplierPage === 1 ? 'disabled' : ''}
-            style="padding: 4px 8px; border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); border-radius: 4px; font-size: 11px; font-weight: 600; cursor: pointer; ${_supplierPage === 1 ? 'opacity: 0.5; cursor: not-allowed;' : ''}"
-            title="Previous page"
-          >Prev</button>
-        </div>
-        <div style="display: flex; gap: 3px;">
-          ${pageButtons.join('')}
-        </div>
-        <div style="display: flex; gap: 4px;">
-          <button 
-            onclick="window.goToSupplierPage(${_supplierPage + 1})" 
-            ${_supplierPage === _supplierTotalPages ? 'disabled' : ''}
-            style="padding: 4px 8px; border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); border-radius: 4px; font-size: 11px; font-weight: 600; cursor: pointer; ${_supplierPage === _supplierTotalPages ? 'opacity: 0.5; cursor: not-allowed;' : ''}"
-            title="Next page"
-          >Next</button>
-          <button 
-            onclick="window.goToSupplierPage(${_supplierTotalPages})" 
-            ${_supplierPage === _supplierTotalPages ? 'disabled' : ''}
-            style="padding: 4px 8px; border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); border-radius: 4px; font-size: 11px; font-weight: 600; cursor: pointer; ${_supplierPage === _supplierTotalPages ? 'opacity: 0.5; cursor: not-allowed;' : ''}"
-            title="Last page"
-          >Last</button>
-        </div>
-      </div>
-    </div>
-  `;
+  let first = Math.max(1, page - 2);
+  const last = Math.min(pages, first + maxButtons - 1);
+  if (last - first < maxButtons - 1) first = Math.max(1, last - maxButtons + 1);
+  const nums = [];
+  for (let i = first; i <= last; i++) nums.push(i);
+  return { line: `Showing ${start}-${end} of ${total.toLocaleString()} suppliers`, page, pages, perPage, nums };
+}
+
+function supplierPagerHtml(m) {
+  if (!m) return "";
+  const edge = (to, off, title, label) => `<button type="button" data-supplier-page="${to}"${off ? " disabled" : ""} style="padding: 4px 8px; border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); border-radius: 4px; font-size: 11px; font-weight: 600; ${off ? "opacity: 0.5; cursor: not-allowed;" : "cursor: pointer;"}" title="${title}">${label}</button>`;
+  const num = (i) => {
+    const on = i === m.page;
+    return `<button type="button" class="supplier-pager__num" data-supplier-page="${i}"${on ? " disabled" : ""} style="min-width: 28px; height: 28px; padding: 0 6px; border: 1px solid ${on ? "var(--primary, #2563eb)" : "var(--border, #cbd5e1)"}; background: ${on ? "var(--primary, #2563eb)" : "var(--surface, #fff)"}; color: ${on ? "#fff" : "var(--text, #334155)"}; border-radius: 4px; font-size: 11px; font-weight: ${on ? "700" : "600"}; cursor: pointer; transition: all 0.15s ease;">${i}</button>`;
+  };
+  return `<div style="display: flex; flex-direction: column; gap: 8px;">` +
+    `<div style="display: flex; justify-content: space-between; align-items: center;">` +
+    `<span style="font-weight: 600; color: var(--text, #334155);">${esc(m.line)}</span>` +
+    `<select id="selSupplierPerPage" data-supplier-per-page="1" aria-label="Suppliers per page" style="height: 26px; font-size: 11px; padding: 2px 6px; border: 1px solid var(--border, #cbd5e1); border-radius: 4px; background: var(--surface, #fff); cursor: pointer;">` +
+    [25, 50, 100].map((n) => `<option value="${n}"${m.perPage === n ? " selected" : ""}>${n} per page</option>`).join("") + `</select></div>` +
+    `<div style="display: flex; justify-content: space-between; align-items: center; gap: 6px;">` +
+    `<div style="display: flex; gap: 4px;">${edge(1, m.page === 1, "First page", "First")}${edge(m.page - 1, m.page === 1, "Previous page", "Prev")}</div>` +
+    `<div style="display: flex; gap: 3px;">${m.nums.map(num).join("")}</div>` +
+    `<div style="display: flex; gap: 4px;">${edge(m.page + 1, m.page === m.pages, "Next page", "Next")}${edge(m.pages, m.page === m.pages, "Last page", "Last")}</div>` +
+    `</div></div>`;
 }
 
 function goToSupplierPage(page) {
@@ -1479,6 +1437,28 @@ function changeSupplierPerPage(perPage) {
   fetchAndRenderSuppliersList(query);
 }
 
+// The "Records sharing the name" box as a plain model, drawn by supplierGroupHtml() or by React (IntelStates.tsx, SupplierGroup)
+function supplierGroupModel(data) {
+  const t = data.totals || {};
+  const fmt = typeof formatCurrencyVal === "function" ? formatCurrencyVal : (v) => "£" + Math.round(v).toLocaleString();
+  return {
+    brand: String(data.brand == null ? "" : data.brand), note: String(data.note || ""),
+    summary: `${t.records} · ${Number(t.awards || 0).toLocaleString()} awards · ${fmt(t.value)}`,
+    members: (data.members || []).map((m) => ({ id: String(m.id), name: String(m.name == null ? "" : m.name),
+      line: `${m.awards} award${m.awards === 1 ? "" : "s"} · ${fmt(m.value)}` })),
+  };
+}
+
+function supplierGroupHtml(m) {
+  return `<details style="margin-top:12px; border:1px solid var(--border,#e2e8f0); border-radius:8px; padding:8px 12px; font-size:12px;">` +
+    `<summary style="cursor:pointer; font-weight:700;">Records sharing the name "${esc(m.brand)}": ${esc(m.summary)}</summary>` +
+    `<div style="color:var(--muted,#64748b); margin:6px 0;">${esc(m.note)}</div>` +
+    m.members.map((r) => `<div style="display:flex; justify-content:space-between; gap:8px; padding:4px 0; border-top:1px solid var(--border,#e2e8f0);">` +
+      `<a href="#" data-group-open="${esc(r.id)}" style="font-weight:600;">${esc(r.name)}</a>` +
+      `<span style="color:var(--muted,#64748b); white-space:nowrap;">${esc(r.line)}</span></div>`).join("") +
+    `</details>`;
+}
+
 // Records that share the supplier's leading name ("Serco Limited", "Serco Leisure Operating Limited", "Serco Group plc"), with
 // their totals. Related by name only, and labelled that way.
 async function loadSupplierGroup(supplierId) {
@@ -1487,15 +1467,8 @@ async function loadSupplierGroup(supplierId) {
     const data = res.ok ? await res.json() : null;
     const box = $("supplierGroupBox");
     if (!data || !box || String(box.dataset.supplierId) !== String(supplierId) || !data.members || data.members.length < 2) return;
-    const t = data.totals;
-    const fmt = typeof formatCurrencyVal === "function" ? formatCurrencyVal : (v) => "£" + Math.round(v).toLocaleString();
-    box.innerHTML = `<details style="margin-top:12px; border:1px solid var(--border,#e2e8f0); border-radius:8px; padding:8px 12px; font-size:12px;">
-      <summary style="cursor:pointer; font-weight:700;">Records sharing the name "${esc(data.brand)}": ${t.records} · ${t.awards.toLocaleString()} awards · ${fmt(t.value)}</summary>
-      <div style="color:var(--muted,#64748b); margin:6px 0;">${esc(data.note || "")}</div>
-      ${data.members.map((m) => `<div style="display:flex; justify-content:space-between; gap:8px; padding:4px 0; border-top:1px solid var(--border,#e2e8f0);">
-        <a href="#" data-group-open="${m.id}" style="font-weight:600;">${esc(m.name)}</a>
-        <span style="color:var(--muted,#64748b); white-space:nowrap;">${m.awards} award${m.awards === 1 ? "" : "s"} · ${fmt(m.value)}</span></div>`).join("")}
-    </details>`;
+    const m = supplierGroupModel(data);
+    if (!window.TFDraw || !window.TFDraw("supplierGroup", box, m)) box.innerHTML = supplierGroupHtml(m);
     box.querySelectorAll("[data-group-open]").forEach((a) => a.addEventListener("click", (ev) => { ev.preventDefault(); loadSupplierDetail(parseInt(a.dataset.groupOpen, 10)); }));
   } catch (err) { /* the group view is optional */ }
 }
@@ -1574,14 +1547,7 @@ async function loadSupplierDetail(supplierId) {
   const panel = $("supplierDetailPanel");
   if (!panel) return;
 
-  panel.innerHTML = `
-    <div style="padding: 40px; text-align: center; color: var(--muted, #64748b);">
-      <svg class="spin-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-        <circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle>
-        <path d="M12 2 a10 10 0 0 1 10 10"></path>
-      </svg>
-      <div style="font-size: 13px; margin-top: 10px;">Retrieving competitive intelligence profile...</div>
-    </div>`;
+  drawSupplierState(panel, { kind: "detailLoading" });
 
   try {
     // enrich=0: answer from the database at once. The Companies House lookup (seconds, and only for
@@ -1623,7 +1589,7 @@ async function loadSupplierDetail(supplierId) {
     }
   } catch (err) {
     _supplierDetailInflight = "";
-    panel.innerHTML = `<div style="padding:20px; color:var(--critical-text, #ef4444);">Error loading supplier profile: ${esc(err.message)}</div>`;
+    drawSupplierState(panel, { kind: "detailError", text: err.message });
   }
 }
 
@@ -3523,7 +3489,10 @@ function openBuyerProfileDrawer(authorityName) {
   $("drawerBuyerTypePill").textContent = "";   // the previous buyer's type must not show while this one loads (re-test 2 BN3)
   if (window.RecentViews) window.RecentViews.record("buyer", String(authorityName).toUpperCase(), authorityName, "");
   const watchSlot = $("drawerBuyerWatch");
-  if (watchSlot && window.TFWatch) watchSlot.innerHTML = window.TFWatch.buttonHtml("buyer", authorityName, authorityName, "buyer_intelligence", { label: true });
+  if (watchSlot && window.TFWatch) {
+    const w = window.TFWatch.buttonModel("buyer", authorityName, authorityName, "buyer_intelligence");
+    if (!window.TFDraw || !window.TFDraw("watchButton", watchSlot, { w, label: true })) watchSlot.innerHTML = window.TFWatch.modelHtml(w, { label: true });
+  }
   const inviteBtn = $("drawerInviteSuppliers");
   if (inviteBtn) inviteBtn.onclick = () => openBuyerSupplierInvite(authorityName);
   drawerModal.classList.remove("hidden");
@@ -3763,26 +3732,15 @@ function renderBuyerFeedSkeleton() {
   const cardsList = $("feedCardsList");
   if (!cardsList) return;
   cardsList.setAttribute("aria-busy", "true");
-  cardsList.innerHTML = Array.from({ length: 4 }).map(() => `
-    <div class="tf-skeleton-card">
-      <span class="tf-skeleton-block"></span>
-      <span class="tf-skeleton-block"></span>
-      <span class="tf-skeleton-block"></span>
-    </div>
-  `).join("");
+  drawBuyerState(cardsList, { kind: "feedLoading" });
 }
 
 function renderBuyerFeedError() {
   const cardsList = $("feedCardsList");
   if (!cardsList) return;
   cardsList.removeAttribute("aria-busy");
-  cardsList.innerHTML = `
-    <div style="padding:32px 20px; text-align:center; background:var(--surface-2,#f8fafc); border-radius:8px; border:1px solid var(--border,#e2e8f0);">
-      <div style="font-weight:700; color:var(--text,#0f172a); margin-bottom:6px; font-size:14px;">Could not load buyers</div>
-      <div style="font-size:12px; color:var(--muted,#64748b); margin-bottom:10px;">Check your connection and try again.</div>
-      <button type="button" class="btn btn--small" onclick="window.refreshBuyerIntelligenceView && window.refreshBuyerIntelligenceView()">Retry</button>
-    </div>
-  `;
+  drawBuyerState(cardsList, { kind: "feedError" });
+  cardsList.querySelector("[data-buyer-retry]")?.addEventListener("click", () => window.refreshBuyerIntelligenceView && window.refreshBuyerIntelligenceView());
 }
 
 function renderBuyerRadarSkeleton() {
@@ -3790,10 +3748,47 @@ function renderBuyerRadarSkeleton() {
   const table = tbody?.closest("table");
   if (!tbody) return;
   table?.setAttribute("aria-busy", "true");
-  tbody.innerHTML = `<tr><td colspan="6" style="padding:28px 16px; text-align:center; color:var(--muted,#64748b); font-size:12.5px;">
-    <svg class="spin-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" style="vertical-align:-3px; margin-right:6px;"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle><path d="M12 2 a10 10 0 0 1 10 10"></path></svg>
-    Loading renewals…
-  </td></tr>`;
+  drawBuyerState(tbody, { kind: "radarLoading" });
+}
+
+// The buyer feed and the renewals table while they load or after an error: { kind }, drawn by buyerStateHtml() or by React
+// (IntelStates.tsx, BuyerState). kind: feedLoading (four placeholder cards), feedError (with Retry), radarLoading (one row).
+function buyerStateHtml(m) {
+  if (m.kind === "feedLoading") {
+    return Array.from({ length: 4 }).map(() => `<div class="tf-skeleton-card"><span class="tf-skeleton-block"></span><span class="tf-skeleton-block"></span><span class="tf-skeleton-block"></span></div>`).join("");
+  }
+  if (m.kind === "feedError") {
+    return `<div style="padding:32px 20px; text-align:center; background:var(--surface-2,#f8fafc); border-radius:8px; border:1px solid var(--border,#e2e8f0);">` +
+      `<div style="font-weight:700; color:var(--text,#0f172a); margin-bottom:6px; font-size:14px;">Could not load buyers</div>` +
+      `<div style="font-size:12px; color:var(--muted,#64748b); margin-bottom:10px;">Check your connection and try again.</div>` +
+      `<button type="button" class="btn btn--small" data-buyer-retry="1">Retry</button></div>`;
+  }
+  if (m.kind === "radarLoading") {
+    return `<tr><td colspan="6" style="padding:28px 16px; text-align:center; color:var(--muted,#64748b); font-size:12.5px;">` +
+      `<svg class="spin-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" style="vertical-align:-3px; margin-right:6px;"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle><path d="M12 2 a10 10 0 0 1 10 10"></path></svg>` +
+      ` Loading renewals…</td></tr>`;
+  }
+  return "";
+}
+
+function drawBuyerState(el, m) {
+  if (!window.TFDraw || !window.TFDraw("buyerState", el, m)) el.innerHTML = buyerStateHtml(m);
+}
+
+// The note under the buyer count: buyers hidden for having no spend in the sector or no known location, as a plain model
+// drawn by buyerHiddenNoteHtml() or by React (IntelStates.tsx, BuyerHiddenNote)
+function buyerHiddenNoteModel(data, showAll) {
+  const n = Number((data && data.hidden_no_sector) || 0);
+  const noLoc = Number((data && data.hidden_no_location) || 0);
+  return { noSector: n && !showAll ? n.toLocaleString() : "", showAll: !!showAll, noLocation: noLoc ? noLoc.toLocaleString() : "" };
+}
+
+function buyerHiddenNoteHtml(m) {
+  const head = m.noSector
+    ? `${esc(m.noSector)} buyers with no spend in your sector are hidden. <button type="button" class="btn btn--small btn--secondary buyer-note-btn" id="buyerShowAll">Show them</button>`
+    : (m.showAll ? `Showing every buyer. <button type="button" class="btn btn--small btn--secondary buyer-note-btn" id="buyerHideNoSector">Hide buyers with no spend in your sector</button>` : "");
+  const loc = m.noLocation ? `${esc(m.noLocation)} buyers are not shown because their location is not known, so the distance filter cannot place them. Set the distance to "Any" to see them.` : "";
+  return head + (head && loc ? "<br>" : "") + loc;
 }
 
 function showBuyerMapLoading(show) {
@@ -3854,12 +3849,8 @@ function renderOpportunityFeed(data) {
     return el;
   })() : null);
   if (hiddenNote) {
-    const n = Number(data.hidden_no_sector || 0);
-    hiddenNote.innerHTML = n && !_buyerFilterState.showAll
-      ? `${n.toLocaleString()} buyers with no spend in your sector are hidden. <button type="button" class="btn btn--small btn--secondary buyer-note-btn" id="buyerShowAll">Show them</button>`
-      : (_buyerFilterState.showAll ? `Showing every buyer. <button type="button" class="btn btn--small btn--secondary buyer-note-btn" id="buyerHideNoSector">Hide buyers with no spend in your sector</button>` : "");
-    const noLoc = Number(data.hidden_no_location || 0);
-    if (noLoc) hiddenNote.innerHTML += `${hiddenNote.innerHTML ? "<br>" : ""}${noLoc.toLocaleString()} buyers are not shown because their location is not known, so the distance filter cannot place them. Set the distance to "Any" to see them.`;
+    const note = buyerHiddenNoteModel(data, _buyerFilterState.showAll);
+    if (!window.TFDraw || !window.TFDraw("buyerHiddenNote", hiddenNote, note)) hiddenNote.innerHTML = buyerHiddenNoteHtml(note);
     hiddenNote.querySelectorAll("button").forEach((a) => a.addEventListener("click", (e) => {
       e.preventDefault();
       _buyerFilterState.showAll = a.id === "buyerShowAll";

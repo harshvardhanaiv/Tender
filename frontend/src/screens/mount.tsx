@@ -15,7 +15,8 @@ import { BuilderPane } from "./GrowthBuilder";
 import { CallsPane, InboxPane, ServicesCpv, ServicesList, SocialPane } from "./GrowthChannels";
 import { insideForeign } from "./foreign";
 import { HistoryList, RecentViews } from "./History";
-import { BuyerFeed, BuyerRadar, SupplierList } from "./Intelligence";
+import { BuyerFeed, BuyerRadar, SupplierList, WatchButton } from "./Intelligence";
+import { BuyerHiddenNote, BuyerState, SupplierGroup, SupplierHints, SupplierPager, SupplierState } from "./IntelStates";
 import { BuyerHistory, BuyerOpps, BuyerRenewals, BuyerSectors, BuyerTopSuppliers, GrantsSlot, SupplierPanel } from "./IntelProfiles";
 import { KeyPeople } from "./KeyPeople";
 import { MessageCenter } from "./MessageCenter";
@@ -95,6 +96,13 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   buyerSectors: (p) => <BuyerSectors key={++fresh} {...p} />,
   buyerRenewals: (p) => <BuyerRenewals key={++fresh} {...p} />,
   buyerHistory: (p) => <BuyerHistory key={++fresh} {...p} />,
+  supplierState: (p) => <SupplierState key={++fresh} {...p} />,
+  supplierHints: (p) => <SupplierHints key={++fresh} {...p} />,
+  supplierGroup: (p) => <SupplierGroup key={++fresh} {...p} />,
+  supplierPager: (p) => <SupplierPager key={++fresh} m={p} />,
+  buyerState: (p) => <BuyerState key={++fresh} {...p} />,
+  buyerHiddenNote: (p) => <BuyerHiddenNote key={++fresh} {...p} />,
+  watchButton: (p) => <WatchButton key={++fresh} {...p} />,
   // no fresh key: choosing a lead, or tracking it, redraws only what changed, so the focused button keeps its focus
   planningList: (p) => <PlanningList {...p} />,
   planningDetail: (p) => <PlanningDetail {...p} />,

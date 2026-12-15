@@ -97,3 +97,51 @@ test("nothing from the server is drawn as markup, and no buyer name is put into 
   assert.ok(!old.includes("<img"));
   assert.ok(!/onclick|onmouseover/.test(old), "names reach the click handlers through data attributes");
 });
+
+// ── the states around the lists and profiles (IntelStates.tsx) ──
+import { BuyerHiddenNote, BuyerState, SupplierGroup, SupplierHints, SupplierPager, SupplierState } from "../src/screens/IntelStates";
+
+const S = fromAppJs(["escapeHtml", "supplierStateHtml", "supplierHintsModel", "supplierHintsHtml", "supplierGroupModel", "supplierGroupHtml",
+  "supplierPagerModel", "supplierPagerHtml", "buyerStateHtml", "buyerHiddenNoteModel", "buyerHiddenNoteHtml"]);
+const bad = `<img src=x onerror=alert(1)> & "q" 'O'Neill'`;
+
+test("the supplier list's and profile's loading, error and no-match boxes are drawn exactly as 41-profile-page.js draws them", () => {
+  for (const m of [{ kind: "listLoading" }, { kind: "detailLoading" }, { kind: "listError", text: bad }, { kind: "detailError", text: "Failed" },
+    { kind: "noMatch", text: bad }, { kind: "noMatch", text: "" }, { kind: "odd" }]) {
+    sameHtml(renderToStaticMarkup(<SupplierState {...m} />), S.supplierStateHtml(m), `state ${JSON.stringify(m)}`);
+  }
+});
+
+test("the search hints, the name group and the pager are drawn exactly as 41-profile-page.js draws them", () => {
+  for (const [data, q] of [[{}, "x"], [{ did_you_mean: { name: bad } }, bad], [{ buyers: [{ name: "Kent CC", contracts: 1234 }, { name: bad, contracts: 0 }] }, "kent"],
+    [{ did_you_mean: { name: "Serco" }, buyers: [{ name: "Serco", contracts: 2 }] }, "serc"]] as [any, string][]) {
+    const m = S.supplierHintsModel(data, q);
+    sameHtml(renderToStaticMarkup(<SupplierHints {...m} />), S.supplierHintsHtml(m), `hints ${JSON.stringify(data)}`);
+  }
+  const group = { brand: bad, note: "Related by name only", totals: { records: 3, awards: 12345, value: 2500000 },
+    members: [{ id: 1, name: "Serco Limited", awards: 1, value: 10 }, { id: 2, name: bad, awards: 5, value: 999999 }] };
+  for (const d of [group, { ...group, note: null, members: [] }]) {
+    const m = S.supplierGroupModel(d);
+    sameHtml(renderToStaticMarkup(<SupplierGroup {...m} />), S.supplierGroupHtml(m), "group");
+  }
+  for (const [page, per, total, pages] of [[1, 25, 0, 0], [1, 25, 10, 1], [1, 25, 1000, 40], [3, 50, 1000, 20], [20, 50, 1000, 20], [2, 100, 150, 2], [7, 25, 175, 7]]) {
+    const m = S.supplierPagerModel(page, per, total, pages);
+    sameHtml(renderToStaticMarkup(<SupplierPager m={m} />), S.supplierPagerHtml(m), `pager ${page}/${pages}`);
+  }
+  assert.deepEqual([...S.supplierPagerModel(20, 50, 1000, 20).nums], [16, 17, 18, 19, 20]);
+  assert.equal(S.supplierPagerModel(1, 25, 1000, 40).line, "Showing 1-25 of 1,000 suppliers");
+});
+
+test("the buyer feed's placeholders and error, the renewals loading row and the hidden-buyers note are drawn exactly as 41-profile-page.js draws them", () => {
+  for (const kind of ["feedLoading", "feedError", "radarLoading", "odd"]) {
+    const react = kind === "radarLoading"
+      ? renderToStaticMarkup(<table><tbody><BuyerState kind={kind} /></tbody></table>) : renderToStaticMarkup(<BuyerState kind={kind} />);
+    const old = kind === "radarLoading" ? `<table><tbody>${S.buyerStateHtml({ kind })}</tbody></table>` : S.buyerStateHtml({ kind });
+    sameHtml(react, old, kind);
+  }
+  for (const [d, all] of [[{}, false], [{ hidden_no_sector: 12 }, false], [{ hidden_no_sector: 12 }, true], [{}, true], [{ hidden_no_location: 3400 }, false],
+    [{ hidden_no_sector: 5, hidden_no_location: 2 }, false], [{ hidden_no_location: 2 }, true]] as [any, boolean][]) {
+    const m = S.buyerHiddenNoteModel(d, all);
+    sameHtml(renderToStaticMarkup(<BuyerHiddenNote {...m} />), S.buyerHiddenNoteHtml(m), `note ${JSON.stringify(d)} ${all}`);
+  }
+});
