@@ -1598,7 +1598,7 @@ async function loadSupplierDetail(supplierId) {
 // number ("registered") and those without. Nothing is sent from TenderFlow: each draft opens in the user's own email app.
 // The same window serves a supplier's profile (similar suppliers, to invite as subcontractors) and a buyer's profile (suppliers
 // that have won from that buyer, to invite to take part); `buyer` is set in the second case.
-const _subInvite = { key: null, buyer: null, data: null, tab: "registered", picked: new Set(), dirty: false, opener: null };
+const _subInvite = { key: null, buyer: null, data: null, tab: "registered", picked: new Set(), dirty: false, opener: null, nonce: 0 };
 
 function subInviteTemplate(company, opportunity, sector) {
   const who = company || "[your company]";
@@ -1658,36 +1658,108 @@ function subInviteSelectedWithEmail() {
   return [...d.registered, ...d.unregistered].filter(r => _subInvite.picked.has(r.supplier_id) && r.email);
 }
 
+// The window's body as a plain model, drawn by subInviteShellHtml() / subInviteListHtml() or by React (IntelWindows.tsx, SubInvite)
+function subInviteModel() {
+  const d = _subInvite.data;
+  const buyer = !!_subInvite.buyer;
+  const tab = _subInvite.tab;
+  const profiles = (typeof state !== "undefined" && state.companyProfiles) || [];
+  const mine = profiles.find(p => p.is_default) || profiles[0];
+  const rows = subInviteRows().map(r => ({
+    id: String(r.supplier_id),
+    checked: _subInvite.picked.has(r.supplier_id),
+    name: displayName(r.name),
+    sme: r.sme_status === "SME",
+    vcse: r.vcse_status === "VCSE",
+    meta: `${r.company_number ? `#${r.company_number} · ` : ""}${r.region || "UK"} · ${!buyer && r.why ? r.why : `${r.similar_awards} ${buyer ? "award" : "similar award"}${r.similar_awards === 1 ? "" : "s"}${buyer ? " from this buyer" : ""}`}${r.latest_award ? ` · latest ${r.latest_award}` : ""}`,
+    email: r.email ? String(r.email) : "",
+    site: r.website && /^https?:\/\//i.test(r.website) ? String(r.website) : "",
+  }));
+  const total = d.totals[tab];
+  const n = _subInvite.picked.size;
+  return {
+    buyer, name: displayName(d.supplier.name), tab,
+    chips: buyer ? [] : (d.divisions || []).map(x => ({ code: String(x.code == null ? "" : x.code), description: x.description ? String(x.description) : "" })),
+    company: mine && mine.name ? String(mine.name) : "",
+    subject: buyer ? "Invitation to take part in a bid" : "Invitation to take part as a subcontractor",
+    totals: { registered: d.totals.registered, unregistered: d.totals.unregistered },
+    rows,
+    empty: `No ${tab === "registered" ? "registered" : "unregistered"} suppliers found for these sectors.`,
+    more: total > rows.length ? `Showing the ${rows.length} with the most similar awards, of ${total}.` : (total ? `${total} supplier${total === 1 ? "" : "s"}.` : ""),
+    count: n ? `${n} selected` : "None selected",
+  };
+}
+
+function subInviteListHtml(m) {
+  return m.rows.map(r => {
+    const contact = r.email ? `<a href="mailto:${esc(r.email)}">${esc(r.email)}</a>` : `<span class="sub-invite__none">No email on record</span>`;
+    const site = r.site ? ` · <a href="${esc(r.site)}" target="_blank" rel="noopener noreferrer">website ↗</a>` : "";
+    return `<li class="sub-invite__row">` +
+      `<input type="checkbox" class="sub-invite__pick" data-id="${esc(r.id)}"${r.checked ? " checked" : ""} aria-label="Select ${esc(r.name)}" />` +
+      `<div class="sub-invite__who">` +
+      `<div class="sub-invite__name">${esc(r.name)} ${r.sme ? `<span class="sub-invite__pill">SME</span>` : ""}${r.vcse ? `<span class="sub-invite__pill">VCSE</span>` : ""}</div>` +
+      `<div class="sub-invite__meta">${esc(r.meta)}</div>` +
+      `<div class="sub-invite__meta">${contact}${site}</div></div>` +
+      `<button type="button" class="btn btn--secondary btn--small" data-draft="${esc(r.id)}"${r.email ? "" : " disabled"} title="${r.email ? "Open an email draft to this supplier in your email app" : "No email address on record for this supplier"}">Draft email</button>` +
+      `</li>`;
+  }).join("") || `<li class="sub-invite__empty">${esc(m.empty)}</li>`;
+}
+
+function subInviteTabHtml(m, key, label) {
+  const on = m.tab === key;
+  return `<button type="button" role="tab" class="buyer-tab-btn${on ? " active" : ""}" data-tab="${key}" aria-selected="${on ? "true" : "false"}" tabindex="${on ? "0" : "-1"}">${label} (${esc(m.totals[key])})</button>`;
+}
+
+function subInviteShellHtml(m) {
+  const chips = m.chips.map(x => `<span class="sub-invite__chip" title="CPV division ${esc(x.code)}">${esc(x.code)}${x.description ? ` · ${esc(x.description)}` : ""}</span>`).join("");
+  return `<div class="sub-invite__intro">${m.buyer ? "Suppliers that have won contracts from" : "Suppliers that have won work in the same sectors as"} <strong>${esc(m.name)}</strong>:</div>` +
+    `<div class="sub-invite__chips">${chips}</div>` +
+    `<details class="sub-invite__compose"${m.company ? "" : " open"}>` +
+    `<summary>Your invitation: company, subject and message (tap to edit)</summary>` +
+    `<div class="sub-invite__grid">` +
+    `<label>Your company<input type="text" id="subInviteCompany" class="input" maxlength="120" value="${esc(m.company)}" autocomplete="organization" /></label>` +
+    `<label>What you are inviting them to <input type="text" id="subInviteOpp" class="input" maxlength="160" placeholder="e.g. the Ministry of Defence hull maintenance contract" /></label>` +
+    `<label class="sub-invite__wide">Subject<input type="text" id="subInviteSubject" class="input" maxlength="160" value="${esc(m.subject)}" /></label>` +
+    `<label class="sub-invite__wide">Message <span class="sub-invite__hint">{name} is replaced with each supplier's name</span>` +
+    `<textarea id="subInviteBody" class="input" rows="9" maxlength="3000"></textarea></label>` +
+    `</div></details>` +
+    `<div id="subInviteTabs" class="tf-tabs buyer-tabs" role="tablist" aria-label="Registered or not registered">` +
+    subInviteTabHtml(m, "registered", "Registered") + subInviteTabHtml(m, "unregistered", "Not registered") + `</div>` +
+    `<p class="sub-invite__note">Registered means a Companies House number is on record. Not registered covers sole traders, charities, overseas firms and suppliers whose number we could not confirm.</p>` +
+    `<div class="sub-invite__bar">` +
+    `<label class="sub-invite__all"><input type="checkbox" id="subInviteAll" /> Select all with an email</label>` +
+    `<span id="subInviteCount" aria-live="polite">${esc(m.count)}</span>` +
+    `<span id="subInviteMore" class="sub-invite__more">${esc(m.more)}</span></div>` +
+    `<ul id="subInviteList" class="sub-invite__list">${subInviteListHtml(m)}</ul>`;
+}
+
+// While it loads, or when there is nothing to list: { kind: "loading" | "message" | "error", text }
+function subInviteNoteHtml(m) {
+  return `<div class="sub-invite__loading${m.kind === "error" ? " sub-invite__status--bad" : ""}"${m.kind === "error" ? ' role="alert"' : ""}>${esc(m.text)}</div>`;
+}
+
+function subInviteNote(m) {
+  const wrap = $("subInviteBody-wrap");
+  if (wrap && (!window.TFDraw || !window.TFDraw("subInviteNote", wrap, m))) wrap.innerHTML = subInviteNoteHtml(m);
+}
+
+// React draws the body again from the model (the same nonce keeps the boxes and what was typed in them); false without React
+function subInviteDraw() {
+  const wrap = $("subInviteBody-wrap");
+  return !!(wrap && _subInvite.data && window.TFDraw && window.TFDraw("subInvite", wrap, { m: subInviteModel(), nonce: _subInvite.nonce }));
+}
+
 function subInviteRenderList() {
   const d = _subInvite.data;
   const list = $("subInviteList");
-  if (!d || !list) return;
-  const rows = subInviteRows();
-  const total = d.totals[_subInvite.tab];
-  list.innerHTML = rows.map(r => {
-    const checked = _subInvite.picked.has(r.supplier_id) ? " checked" : "";
-    const contact = r.email
-      ? `<a href="mailto:${esc(r.email)}">${esc(r.email)}</a>`
-      : `<span class="sub-invite__none">No email on record</span>`;
-    const site = r.website && /^https?:\/\//i.test(r.website)
-      ? ` · <a href="${esc(r.website)}" target="_blank" rel="noopener noreferrer">website ↗</a>` : "";
-    const size = r.sme_status === "SME" ? `<span class="sub-invite__pill">SME</span>` : "";
-    const vcse = r.vcse_status === "VCSE" ? `<span class="sub-invite__pill">VCSE</span>` : "";
-    return `<li class="sub-invite__row">
-      <input type="checkbox" class="sub-invite__pick" data-id="${r.supplier_id}"${checked} aria-label="Select ${esc(displayName(r.name))}" />
-      <div class="sub-invite__who">
-        <div class="sub-invite__name">${esc(displayName(r.name))} ${size}${vcse}</div>
-        <div class="sub-invite__meta">${r.company_number ? `#${esc(r.company_number)} · ` : ""}${esc(r.region || "UK")} · ${!_subInvite.buyer && r.why ? esc(r.why) : `${r.similar_awards} ${_subInvite.buyer ? "award" : "similar award"}${r.similar_awards === 1 ? "" : "s"}${_subInvite.buyer ? " from this buyer" : ""}`}${r.latest_award ? ` · latest ${esc(r.latest_award)}` : ""}</div>
-        <div class="sub-invite__meta">${contact}${site}</div>
-      </div>
-      <button type="button" class="btn btn--secondary btn--small" data-draft="${r.supplier_id}"${r.email ? "" : " disabled"} title="${r.email ? "Open an email draft to this supplier in your email app" : "No email address on record for this supplier"}">Draft email</button>
-    </li>`;
-  }).join("") || `<li class="sub-invite__empty">No ${_subInvite.tab === "registered" ? "registered" : "unregistered"} suppliers found for these sectors.</li>`;
+  if (!d || !list || subInviteDraw()) return;
+  // without React the rows, the two counts and the tabs are changed in place
+  const m = subInviteModel();
+  list.innerHTML = subInviteListHtml(m);
   const more = $("subInviteMore");
-  if (more) more.textContent = total > rows.length ? `Showing the ${rows.length} with the most similar awards, of ${total}.` : (total ? `${total} supplier${total === 1 ? "" : "s"}.` : "");
-  const n = _subInvite.picked.size;
+  if (more) more.textContent = m.more;
   const count = $("subInviteCount");
-  if (count) count.textContent = n ? `${n} selected` : "None selected";
+  if (count) count.textContent = m.count;
   document.querySelectorAll("#subInviteTabs [role=tab]").forEach(t => {
     const on = t.dataset.tab === _subInvite.tab;
     t.setAttribute("aria-selected", on ? "true" : "false");
@@ -1698,34 +1770,8 @@ function subInviteRenderList() {
 
 function subInviteRenderShell(d) {
   const sector = ((d.divisions || []).map((x) => String(x.description || "").trim()).find((x) => x && !/^(not available|n\/a|none|public sector contract)$/i.test(x))) || "";   // never "Not available" in the invitation (Re-test 8 S3)
-  const chips = _subInvite.buyer ? "" : d.divisions.map(x => `<span class="sub-invite__chip" title="CPV division ${esc(x.code)}">${esc(x.code)}${x.description ? ` · ${esc(x.description)}` : ""}</span>`).join("");
-  const profiles = (typeof state !== "undefined" && state.companyProfiles) || [];
-  const mine = profiles.find(p => p.is_default) || profiles[0];
-  const company = mine && mine.name ? mine.name : "";
-  $("subInviteBody-wrap").innerHTML = `
-    <div class="sub-invite__intro">${_subInvite.buyer ? "Suppliers that have won contracts from" : "Suppliers that have won work in the same sectors as"} <strong>${esc(displayName(d.supplier.name))}</strong>:</div>
-    <div class="sub-invite__chips">${chips}</div>
-    <details class="sub-invite__compose"${company ? "" : " open"}>
-      <summary>Your invitation: company, subject and message (tap to edit)</summary>
-      <div class="sub-invite__grid">
-        <label>Your company<input type="text" id="subInviteCompany" class="input" maxlength="120" value="${esc(company)}" autocomplete="organization" /></label>
-        <label>What you are inviting them to <input type="text" id="subInviteOpp" class="input" maxlength="160" placeholder="e.g. the Ministry of Defence hull maintenance contract" /></label>
-        <label class="sub-invite__wide">Subject<input type="text" id="subInviteSubject" class="input" maxlength="160" value="${_subInvite.buyer ? "Invitation to take part in a bid" : "Invitation to take part as a subcontractor"}" /></label>
-        <label class="sub-invite__wide">Message <span class="sub-invite__hint">{name} is replaced with each supplier's name</span>
-          <textarea id="subInviteBody" class="input" rows="9" maxlength="3000"></textarea></label>
-      </div>
-    </details>
-    <div id="subInviteTabs" class="tf-tabs buyer-tabs" role="tablist" aria-label="Registered or not registered">
-      <button type="button" role="tab" class="buyer-tab-btn" data-tab="registered">Registered (${d.totals.registered})</button>
-      <button type="button" role="tab" class="buyer-tab-btn" data-tab="unregistered">Not registered (${d.totals.unregistered})</button>
-    </div>
-    <p class="sub-invite__note">Registered means a Companies House number is on record. Not registered covers sole traders, charities, overseas firms and suppliers whose number we could not confirm.</p>
-    <div class="sub-invite__bar">
-      <label class="sub-invite__all"><input type="checkbox" id="subInviteAll" /> Select all with an email</label>
-      <span id="subInviteCount" aria-live="polite">None selected</span>
-      <span id="subInviteMore" class="sub-invite__more"></span>
-    </div>
-    <ul id="subInviteList" class="sub-invite__list"></ul>`;
+  _subInvite.nonce += 1;
+  if (!subInviteDraw()) $("subInviteBody-wrap").innerHTML = subInviteShellHtml(subInviteModel());
   const body = $("subInviteBody");
   const regenerate = () => {
     if (_subInvite.dirty) return;
@@ -1735,7 +1781,6 @@ function subInviteRenderShell(d) {
   $("subInviteCompany").addEventListener("input", regenerate);
   $("subInviteOpp").addEventListener("input", regenerate);
   regenerate();
-  subInviteRenderList();
 }
 
 function closeSubcontractorInvite() {
@@ -1806,6 +1851,7 @@ function subInviteEnsureModal() {
     } else if (t.classList.contains("sub-invite__pick")) {
       const id = Number(t.dataset.id);
       if (t.checked) _subInvite.picked.add(id); else _subInvite.picked.delete(id);
+      if (subInviteDraw()) return;   // React draws the tick (it is controlled) and the count
       const c = $("subInviteCount");
       if (c) c.textContent = _subInvite.picked.size ? `${_subInvite.picked.size} selected` : "None selected";
     }
@@ -1875,7 +1921,7 @@ async function subInviteLoad(m, url, title, sub) {
   $("subInviteTitle").textContent = title;
   m.querySelector(".profile-header__sub").textContent = sub;
   subInviteSay("");
-  $("subInviteBody-wrap").innerHTML = `<div class="sub-invite__loading">Finding suppliers that have won similar work…</div>`;
+  subInviteNote({ kind: "loading", text: "Finding suppliers that have won similar work…" });
   m.classList.remove("hidden");
   document.addEventListener("keydown", subInviteKeydown, true);
   $("subInviteClose").focus();
@@ -1886,12 +1932,12 @@ async function subInviteLoad(m, url, title, sub) {
     if (_subInvite.key !== key) return;   // closed or switched while loading
     _subInvite.data = d;
     if (!d.divisions.length) {
-      $("subInviteBody-wrap").innerHTML = `<div class="sub-invite__loading">${esc(d.message || "No similar suppliers could be found.")}</div>`;
+      subInviteNote({ kind: "message", text: d.message || "No similar suppliers could be found." });
       return;
     }
     subInviteRenderShell(d);
   } catch (err) {
-    $("subInviteBody-wrap").innerHTML = `<div class="sub-invite__loading sub-invite__status--bad" role="alert">${esc(err.message)}</div>`;
+    subInviteNote({ kind: "error", text: err.message });
   }
 }
 window.openSubcontractorInvite = openSubcontractorInvite;
@@ -1937,95 +1983,126 @@ async function downloadSupplierReportDocx(supplierId, btnElem = null) {
 }
 window.downloadSupplierReportDocx = downloadSupplierReportDocx;
 
+// The AI Summary window's content as a plain model, drawn by supplierSummaryHtml() or by React (IntelWindows.tsx,
+// SupplierSummary). { loading } / { error } / the summary itself.
+function supplierSummaryModel(data) {
+  const s = data.supplier || {};
+  const m = data.metrics || {};
+  const awards = data.awards || [];
+  const money = (v) => {
+    const n = Number(v) || 0;
+    if (n >= 1e9) return `£${(n / 1e9).toFixed(2).replace(/\.?0+$/, "")}bn`;
+    if (n >= 1e6) return `£${(n / 1e6).toFixed(1).replace(/\.0$/, "")}m`;
+    if (n >= 1e3) return `£${Math.round(n / 1e3)}k`;
+    return `£${Math.round(n)}`;
+  };
+  // "**bold**" in a takeaway is shown in bold: [{ t, b }] runs
+  const runs = (text) => {
+    const out = [];
+    let at = 0;
+    String(text == null ? "" : text).replace(/\*\*(.*?)\*\*/g, (whole, inner, i, all) => {
+      if (i > at) out.push({ t: all.slice(at, i), b: false });
+      out.push({ t: inner, b: true });
+      at = i + whole.length;
+      return whole;
+    });
+    const rest = String(text == null ? "" : text).slice(at);
+    if (rest || !out.length) out.push({ t: rest, b: false });
+    return out;
+  };
+  const contacts = supplierContactModel(s);
+  return {
+    name: displayName(s.name),
+    chips: [
+      s.company_number ? `Reg #${s.company_number}` : "",
+      String(s.region || "UK"),
+      String(s.sme_status || "Non-SME") + (/sme/i.test(s.sme_status || "") ? "" : " enterprise"),
+      String(s.vcse_status || "Non-VCSE"),
+    ].filter(Boolean),
+    stats: [
+      [String(Number(m.total_awards) || 0), "Public sector awards"], [money(m.total_value), "Total stated value"],
+      [money(m.avg_value), "Average award"], [`${Number(m.non_competitive_ratio || 0).toFixed(1)}%`, "Direct awards"],
+    ],
+    raw: (data.company_summary || "") + "\n\n" + (data.contract_win_analysis || ""),
+    overview: String(data.company_summary || ""),
+    analysis: String(data.contract_win_analysis || ""),
+    registration: String(s.company_number || "—"),
+    email: contacts.email, phone: contacts.phone, website: contacts.website,
+    address: String(s.address || "N/A"),
+    bullets: (data.summary_bullets || []).map(runs),
+    authorities: (m.top_authorities || []).map((x) => ({ name: `🏛️ ${x.authority_name == null ? "" : x.authority_name}`, line: `${x.count} won (${formatCurrencyVal(x.total_value)})` })),
+    awards: awards.map((a) => ({
+      title: String(a.tender_title == null ? "" : a.tender_title),
+      line: `${a.authority_name == null ? "" : a.authority_name} · ${formatCurrencyVal(a.contract_value, a.currency)} · ${a.date_signed || "—"}${a.contract_duration ? " · " + a.contract_duration : ""}`,
+      notice: supplierNoticeModel(a, true),
+    })),
+  };
+}
+
+function supplierSummaryHtml(m) {
+  if (m.loading) {
+    return `<div style="padding: 40px; text-align: center; color: var(--muted, #64748b);">` +
+      `<svg class="spin-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle><path d="M12 2 a10 10 0 0 1 10 10"></path></svg>` +
+      `<div style="font-size: 13px; margin-top: 10px; font-weight: 600;">Extracting executive intelligence &amp; contract details...</div></div>`;
+  }
+  if (m.error != null) return `<div style="padding: 24px; text-align: center; color: #ef4444; font-size: 13px;">Failed to load executive summary: ${esc(m.error)}</div>`;
+  const section = (title, bodyHtml, tint = false) =>
+    `<section class="bdx-card bdx-sec${tint ? " bdx-card--tint" : ""}"><div class="bdx-sec-head"><h3>${esc(title)}</h3><button type="button" class="bdx-toggle" data-bdx-toggle>Hide</button></div>` +
+    `<div class="bdx-sec-body">${bodyHtml}</div></section>`;
+  const row = (label, valHtml) => `<div class="bdx-row"><span>${esc(label)}</span><strong>${valHtml}</strong></div>`;
+  const authRows = m.authorities.map((x) => row(x.name, esc(x.line))).join("") || '<p class="bdx-text">No specific authority history</p>';
+  const awardRows = m.awards.map((a) => `<div class="bdx-award"><strong>${esc(a.title)}</strong><small>${esc(a.line)}</small>` +
+    (a.notice ? `<div style="margin-top:6px;">${supplierNoticeHtml(a.notice)}</div>` : "") + `</div>`).join("") || '<p class="bdx-text">No contract awards recorded</p>';
+  return `<div class="bdx-card">` +
+    `<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">` +
+    `<h3 class="bdx-title" style="margin:0 0 14px;">${esc(m.name)}</h3>` +
+    `<button type="button" class="bdx-btn bdx-btn--dark" data-copy-summary>Copy summary text</button></div>` +
+    `<div class="bdx-chips">${m.chips.map((c) => `<span class="bdx-chip">${esc(c)}</span>`).join("")}</div>` +
+    `<div class="bdx-stats">${m.stats.map(([v, l]) => `<div class="bdx-stat"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("")}</div>` +
+    `<div id="rawSummaryText" style="display:none;">${esc(m.raw)}</div></div>` +
+    (m.overview ? section("Company executive overview", `<p class="bdx-text">${esc(m.overview)}</p>`) : "") +
+    (m.analysis ? section("Contract win analysis and procurement strategy", `<p class="bdx-text">${esc(m.analysis)}</p>`, true) : "") +
+    section("Essential supplier information", row("Registration", esc(m.registration)) + row("Email", contactItemHtml(m.email, false)) +
+      row("Phone", contactItemHtml(m.phone, false)) + row("Website", contactItemHtml(m.website, false)) + row("Registered address", esc(m.address))) +
+    (m.bullets.length ? section("Key executive takeaways", m.bullets.map((b) => `<p class="bdx-text" style="margin-bottom:10px;">${b.map((r) => (r.b ? `<strong>${esc(r.t)}</strong>` : esc(r.t))).join("")}</p>`).join("")) : "") +
+    section("Primary contracting clients", authRows) +
+    section(`Extracted contract award highlights (${m.awards.length})`, awardRows);
+}
+
+function drawSupplierSummary(content, m) {
+  if (!window.TFDraw || !window.TFDraw("supplierSummary", content, m)) content.innerHTML = supplierSummaryHtml(m);
+}
+
 async function showSupplierSummaryModal(supplierId) {
   const modal = $("supplierSummaryModal");
   const content = $("supplierSummaryContent");
   if (!modal || !content) return;
+  if (!content.dataset.bound) {   // Copy and the section toggles, for every summary drawn here
+    content.dataset.bound = "1";
+    content.addEventListener("click", (e) => {
+      if (e.target.closest("[data-copy-summary]")) {
+        const raw = document.getElementById("rawSummaryText");
+        navigator.clipboard.writeText(raw ? raw.innerText : "").then(() => window.showToast && window.showToast("Summary copied", "success"));
+        return;
+      }
+      const btn = e.target.closest("[data-bdx-toggle]");
+      if (!btn) return;
+      const sec = btn.closest(".bdx-sec");
+      const collapsed = sec.classList.toggle("is-collapsed");
+      btn.textContent = collapsed ? "Show" : "Hide";
+    });
+  }
 
   modal.classList.remove("hidden");
-  content.innerHTML = `
-    <div style="padding: 40px; text-align: center; color: var(--muted, #64748b);">
-      <svg class="spin-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-        <circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle>
-        <path d="M12 2 a10 10 0 0 1 10 10"></path>
-      </svg>
-      <div style="font-size: 13px; margin-top: 10px; font-weight: 600;">Extracting executive intelligence &amp; contract details...</div>
-    </div>`;
+  drawSupplierSummary(content, { loading: true });
 
   try {
     const res = await fetch(`/api/suppliers/${supplierId}/summary`);
     if (res.status === 402) { modal.classList.add("hidden"); return; }   // the credits dialog is already showing
     if (!res.ok) throw new Error("Failed to fetch supplier summary");
-    const data = await res.json();
-    const s = data.supplier || {};
-    const m = data.metrics || {};
-    const bullets = data.summary_bullets || [];
-    const awards = data.awards || [];
-
-    const money = (v) => {
-      const n = Number(v) || 0;
-      if (n >= 1e9) return `£${(n / 1e9).toFixed(2).replace(/\.?0+$/, "")}bn`;
-      if (n >= 1e6) return `£${(n / 1e6).toFixed(1).replace(/\.0$/, "")}m`;
-      if (n >= 1e3) return `£${Math.round(n / 1e3)}k`;
-      return `£${Math.round(n)}`;
-    };
-    const plain = (b) => esc(b).replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
-    const section = (title, bodyHtml, { tint = false, collapsible = true } = {}) => `
-      <section class="bdx-card bdx-sec${tint ? " bdx-card--tint" : ""}">
-        <div class="bdx-sec-head"><h3>${title}</h3>${collapsible ? `<button type="button" class="bdx-toggle" data-bdx-toggle>Hide</button>` : ""}</div>
-        <div class="bdx-sec-body">${bodyHtml}</div>
-      </section>`;
-    const chips = [
-      s.company_number ? `Reg #${esc(s.company_number)}` : "",
-      esc(s.region || "UK"),
-      esc(s.sme_status || "Non-SME") + (/sme/i.test(s.sme_status || "") ? "" : " enterprise"),
-      esc(s.vcse_status || "Non-VCSE"),
-    ].filter(Boolean).map((c) => `<span class="bdx-chip">${c}</span>`).join("");
-    const contactRow = (label, val) => `<div class="bdx-row"><span>${label}</span><strong>${val}</strong></div>`;
-    const _c = supplierContactDisplays(s);
-    const authRows = (m.top_authorities || []).map((x) => contactRow(`🏛️ ${esc(x.authority_name)}`, `${x.count} won (${formatCurrencyVal(x.total_value)})`)).join("")
-      || '<p class="bdx-text">No specific authority history</p>';
-    const awardRows = awards.map((a) => `
-      <div class="bdx-award"><strong>${esc(a.tender_title)}</strong>
-        <small>${esc(a.authority_name)} · ${formatCurrencyVal(a.contract_value, a.currency)} · ${esc(a.date_signed || "—")}${a.contract_duration ? " · " + esc(a.contract_duration) : ""}</small>
-        ${buildSupplierNoticeHtml(a, true) ? `<div style="margin-top:6px;">${buildSupplierNoticeHtml(a, true)}</div>` : ""}
-      </div>`).join("") || '<p class="bdx-text">No contract awards recorded</p>';
-
-    content.innerHTML = `
-      <div class="bdx-card">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
-          <h3 class="bdx-title" style="margin:0 0 14px;">${esc(displayName(s.name))}</h3>
-          <button type="button" class="bdx-btn bdx-btn--dark" onclick="navigator.clipboard.writeText(document.getElementById('rawSummaryText').innerText).then(()=>window.showToast&&window.showToast('Summary copied','success'))">Copy summary text</button>
-        </div>
-        <div class="bdx-chips">${chips}</div>
-        <div class="bdx-stats">
-          <div class="bdx-stat"><b>${Number(m.total_awards) || 0}</b><span>Public sector awards</span></div>
-          <div class="bdx-stat"><b>${money(m.total_value)}</b><span>Total stated value</span></div>
-          <div class="bdx-stat"><b>${money(m.avg_value)}</b><span>Average award</span></div>
-          <div class="bdx-stat"><b>${Number(m.non_competitive_ratio || 0).toFixed(1)}%</b><span>Direct awards</span></div>
-        </div>
-        <div id="rawSummaryText" style="display:none;">${esc((data.company_summary || "") + "\n\n" + (data.contract_win_analysis || ""))}</div>
-      </div>
-      ${data.company_summary ? section("Company executive overview", `<p class="bdx-text">${esc(data.company_summary)}</p>`) : ""}
-      ${data.contract_win_analysis ? section("Contract win analysis and procurement strategy", `<p class="bdx-text">${esc(data.contract_win_analysis)}</p>`, { tint: true }) : ""}
-      ${section("Essential supplier information", [
-        contactRow("Registration", esc(s.company_number || "—")),
-        contactRow("Email", _c.email),
-        contactRow("Phone", _c.phone),
-        contactRow("Website", _c.website),
-        contactRow("Registered address", esc(s.address || "N/A")),
-      ].join(""))}
-      ${bullets.length ? section("Key executive takeaways", bullets.map((b) => `<p class="bdx-text" style="margin-bottom:10px;">${plain(b)}</p>`).join("")) : ""}
-      ${section("Primary contracting clients", authRows)}
-      ${section(`Extracted contract award highlights (${awards.length})`, awardRows)}
-    `;
-    content.querySelectorAll("[data-bdx-toggle]").forEach((btn) => btn.addEventListener("click", () => {
-      const sec = btn.closest(".bdx-sec");
-      const collapsed = sec.classList.toggle("is-collapsed");
-      btn.textContent = collapsed ? "Show" : "Hide";
-    }));
+    drawSupplierSummary(content, supplierSummaryModel(await res.json()));
   } catch (err) {
-    content.innerHTML = `<div style="padding: 24px; text-align: center; color: #ef4444; font-size: 13px;">Failed to load executive summary: ${esc(err.message)}</div>`;
+    drawSupplierSummary(content, { error: err.message });
   }
 }
 

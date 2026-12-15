@@ -145,3 +145,42 @@ test("the buyer feed's placeholders and error, the renewals loading row and the 
     sameHtml(renderToStaticMarkup(<BuyerHiddenNote {...m} />), S.buyerHiddenNoteHtml(m), `note ${JSON.stringify(d)} ${all}`);
   }
 });
+
+// ── the invite window and the AI Summary (IntelWindows.tsx) ──
+import { SubInvite, SubInviteNote, SupplierSummary } from "../src/screens/IntelWindows";
+
+test("the invite window's body is drawn exactly as 41-profile-page.js draws it", () => {
+  const W = fromAppJs(["escapeHtml", "subInviteListHtml", "subInviteTabHtml", "subInviteShellHtml", "subInviteNoteHtml"]);
+  const row = { id: "1", checked: false, name: "Acme Ltd", sme: true, vcse: false, meta: "#0123 · London · 3 similar awards", email: "a@acme.example", site: "https://acme.example" };
+  const base = { buyer: false, name: bad, tab: "registered", chips: [{ code: "45", description: "Construction" }, { code: bad, description: "" }], company: "AIVHUB LTD",
+    subject: "Invitation to take part as a subcontractor", totals: { registered: 12, unregistered: 0 }, rows: [row], empty: "No registered suppliers found for these sectors.",
+    more: "Showing the 1 with the most similar awards, of 12.", count: "None selected" };
+  for (const m of [base, { ...base, buyer: true, chips: [], company: "", tab: "unregistered", rows: [] },
+    { ...base, rows: [{ ...row, checked: true, vcse: true, sme: false, email: "", site: "" }, { ...row, id: "2", name: bad, meta: bad, email: bad, site: bad }], count: "1 selected" }]) {
+    sameHtml(renderToStaticMarkup(<SubInvite m={m} />), W.subInviteShellHtml(m), `invite ${m.tab} ${m.rows.length}`);
+  }
+  for (const m of [{ kind: "loading", text: "Finding suppliers that have won similar work…" }, { kind: "message", text: bad }, { kind: "error", text: bad }]) {
+    sameHtml(renderToStaticMarkup(<SubInviteNote {...m} />), W.subInviteNoteHtml(m), `note ${m.kind}`);
+  }
+});
+
+test("the AI Summary window is drawn exactly as 41-profile-page.js draws it", () => {
+  const W = fromAppJs(["escapeHtml", "displayName", "formatCurrencyVal", "safeHttpUrl", "supplierNoticeModel", "supplierNoticeHtml", "supplierContactModel",
+    "contactItemHtml", "supplierSummaryModel", "supplierSummaryHtml"]);
+  const data = {
+    supplier: { id: 7, name: bad, company_number: "0123", region: "London", sme_status: "SME", vcse_status: null, email: "info@acme.example", phone: "n/a", website: "acme.example", address: bad,
+      found_contacts: { status: "found", emails: [], phones: ["020 1234"], website: "" } },
+    metrics: { total_awards: 14, total_value: 2.5e9, avg_value: 1234, non_competitive_ratio: 12.345, top_authorities: [{ authority_name: bad, count: 3, total_value: 50000 }] },
+    summary_bullets: ["Plain", "Has **bold part** and **more**", bad, "**all bold**", ""],
+    awards: [{ tender_title: bad, authority_name: "Kent", contract_value: 1e6, currency: "GBP", date_signed: "2026-01-02", contract_duration: "24 months", notice_url: "https://n.example/1" },
+      { tender_title: "B", authority_name: null, contract_value: null, date_signed: null }],
+    company_summary: "Overview " + bad, contract_win_analysis: "",
+  };
+  for (const d of [data, { supplier: {}, metrics: {} }, { ...data, supplier: { name: "X", found_contacts: null }, contract_win_analysis: "Wins", company_summary: "" }]) {
+    const m = W.supplierSummaryModel(d);
+    sameHtml(renderToStaticMarkup(<SupplierSummary {...m} />), W.supplierSummaryHtml(m), "summary");
+  }
+  for (const m of [{ loading: true }, { error: bad }]) sameHtml(renderToStaticMarkup(<SupplierSummary {...(m as any)} />), W.supplierSummaryHtml(m), JSON.stringify(m));
+  const runs = W.supplierSummaryModel(data).bullets[1].map((r: any) => (r.b ? `[${r.t}]` : r.t)).join("");
+  assert.equal(runs, "Has [bold part] and [more]");
+});

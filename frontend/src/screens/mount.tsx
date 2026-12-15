@@ -17,6 +17,7 @@ import { insideForeign } from "./foreign";
 import { HistoryList, RecentViews } from "./History";
 import { BuyerFeed, BuyerRadar, SupplierList, WatchButton } from "./Intelligence";
 import { BuyerHiddenNote, BuyerState, SupplierGroup, SupplierHints, SupplierPager, SupplierState } from "./IntelStates";
+import { SubInvite, SubInviteNote, SupplierSummary } from "./IntelWindows";
 import { BuyerHistory, BuyerOpps, BuyerRenewals, BuyerSectors, BuyerTopSuppliers, GrantsSlot, SupplierPanel } from "./IntelProfiles";
 import { KeyPeople } from "./KeyPeople";
 import { MessageCenter } from "./MessageCenter";
@@ -103,6 +104,10 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   buyerState: (p) => <BuyerState key={++fresh} {...p} />,
   buyerHiddenNote: (p) => <BuyerHiddenNote key={++fresh} {...p} />,
   watchButton: (p) => <WatchButton key={++fresh} {...p} />,
+  // a new nonce when the invite window opens; within one, ticking a row or changing the tab redraws only what changed
+  subInvite: (p) => <SubInvite key={p.nonce} m={p.m} />,
+  subInviteNote: (p) => <SubInviteNote key={++fresh} {...p} />,
+  supplierSummary: (p) => <SupplierSummary key={++fresh} {...p} />,
   // no fresh key: choosing a lead, or tracking it, redraws only what changed, so the focused button keeps its focus
   planningList: (p) => <PlanningList {...p} />,
   planningDetail: (p) => <PlanningDetail {...p} />,
