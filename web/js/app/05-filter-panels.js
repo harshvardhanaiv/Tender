@@ -61,7 +61,6 @@ function restoreSidebarSections() {
     "countriesSection",
     "portalsSection",
     "ukCountyFilterSection",
-    "dateFilterRow",
     "valueSection",
     "saveSearchSection"
   ];
@@ -429,13 +428,6 @@ function initRightmoveFocusFilters() {
         pill.classList.add("active");
         const st = pill.dataset.status || "opportunities";
         state.statusFilter = st === "awarded" ? "awards" : st; // the filters below know the Awarded tab as "awards"
-        const chkOpp = $("chkOpportunities");
-        const chkAwarded = $("chkAwarded");
-        if (chkOpp && chkAwarded) {
-          if (st === "opportunities") { chkOpp.checked = true; chkAwarded.checked = false; }
-          else if (st === "awarded" || st === "awards") { chkOpp.checked = false; chkAwarded.checked = true; }
-          else { chkOpp.checked = true; chkAwarded.checked = true; }
-        }
         lsSet(LS_STATUS_FILTER, state.statusFilter);
         savePrefsToServer({ status_filter: state.statusFilter });
         if (typeof renderRows === "function") renderRows();
@@ -690,35 +682,16 @@ function resetAllFilters() {
   updateRmFitSliderUI(0);
 
   // 4. Status Filter (Show)
-  const chkOpp = $("chkOpportunities");
-  const chkAwarded = $("chkAwarded");
-  if (chkOpp && chkAwarded) {
-    chkOpp.checked = true;
-    chkAwarded.checked = false;
-  }
   state.statusFilter = "opportunities";
   lsSet(LS_STATUS_FILTER, "opportunities");
   savePrefsToServer({ status_filter: "opportunities" });
 
   // 5. Date filter
-  const dateContainer = $("datePillsContainer");
-  if (dateContainer) {
-    dateContainer.querySelectorAll(".pill").forEach(p => {
-      if (p.dataset.days === "all") p.classList.add("active");
-      else p.classList.remove("active");
-    });
-  }
   state.dateFilterPreset = "all";
   state.dateFilterActive = false;
   state.dateFilterValueMin = null;
   state.dateFilterValueMax = null;
 
-  const sliderStart = $("dateSliderStart");
-  const sliderEnd = $("dateSliderEnd");
-  if (sliderStart && sliderEnd) {
-    sliderStart.value = sliderStart.min;
-    sliderEnd.value = sliderEnd.max;
-  }
   if (typeof updateDateSliderDisplay === "function") updateDateSliderDisplay();
 
   // 6. Source Filter

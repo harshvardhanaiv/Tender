@@ -439,61 +439,6 @@
           </div>
         </div>
 
-        <!-- SHOW (STATUS) -->
-        <div class="filter-sidebar__section" id="dateFilterRow">
-          <div class="filter-sidebar__section-label">SHOW</div>
-          <div class="sidebar-checkbox-group">
-            <label class="sidebar-checkbox-label" title="Active / open tender for opportunities">
-              <input type="checkbox" id="chkOpportunities" checked title="Active / open tender for opportunities" />
-              <span data-i18n="pill_opportunities" title="Active / open tender for opportunities">Opportunities</span>
-            </label>
-            <label class="sidebar-checkbox-label" title="Closed tender for awarded contracts">
-              <input type="checkbox" id="chkAwarded" title="Closed tender for awarded contracts" />
-              <span data-i18n="pill_awards" title="Closed tender for awarded contracts">Awarded contracts</span>
-            </label>
-          </div>
-
-          <div class="filter-sidebar__section-label" style="display:none !important;">FILTER BY DATE</div>
-          <select id="dateFilterType" class="sidebar-select" style="display:none !important;">
-            <option value="deadline" data-i18n="option_deadline">Deadline</option>
-            <option value="published" selected data-i18n="option_published">Published</option>
-          </select>
-          <div class="filter-sidebar__section-label" id="datePillsLabel" style="margin-top:12px;" data-i18n="label_within">PUBLISHED WITHIN</div>
-          <div id="datePillsContainer" class="pills-container" style="display:flex; flex-direction:column; gap:4px; width:100%;">
-            <div style="display:flex; align-items:center; gap:4px; width:100%;">
-              <button type="button" class="pill pill--sm" data-days="7" style="flex:1; text-align:center; padding:3px 0; font-size:11px; height:25px; min-width:0;">7d</button>
-              <button type="button" class="pill pill--sm" data-days="14" style="flex:1; text-align:center; padding:3px 0; font-size:11px; height:25px; min-width:0;">14d</button>
-              <button type="button" class="pill pill--sm" data-days="30" style="flex:1; text-align:center; padding:3px 0; font-size:11px; height:25px; min-width:0;">30d</button>
-              <button type="button" class="pill pill--sm" data-days="60" style="flex:1; text-align:center; padding:3px 0; font-size:11px; height:25px; min-width:0;">60d</button>
-            </div>
-            <button type="button" class="pill pill--sm" data-days="custom" style="width:100%; text-align:center; padding:3px 0; font-size:11px; height:25px; min-width:0;">Custom Range</button>
-            <button type="button" class="pill pill--sm active" data-days="all" style="display:none !important;" data-i18n="pill_all">All</button>
-          </div>
-
-          <!-- Custom date range slider -->
-          <div id="customSliderContainer" class="custom-slider-container hidden" style="margin-top:10px">
-            <div class="custom-slider-container__head">
-              <span class="label filter-label" id="dateSliderLabel" data-i18n="label_custom_range">Custom Range:</span>
-              <div class="custom-slider-container__vals">
-                <span id="dateSliderStartVal">All</span>
-                <span>to</span>
-                <span id="dateSliderEndVal">All</span>
-              </div>
-            </div>
-            <div class="custom-slider-container__row">
-              <div class="range-slider-container">
-                <div class="range-slider-track"></div>
-                <input type="range" id="dateSliderStart" class="slider-input" />
-                <input type="range" id="dateSliderEnd" class="slider-input" />
-                <div id="dateSliderStartTooltip" class="slider-tooltip">All</div>
-                <div id="dateSliderEndTooltip" class="slider-tooltip">All</div>
-              </div>
-              <button id="btnResetDate" class="btn btn--small btn--reset-date" disabled
-                data-i18n="btn_reset">Reset</button>
-            </div>
-          </div>
-        </div>
-
         <!-- VALUE RANGE -->
         <div class="filter-sidebar__section" id="valueSection">
           <div class="filter-sidebar__section-header" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
@@ -3714,14 +3659,14 @@
   <script src="/message-center.js?v=4"></script>
   <script src="/key-people.js?v=2"></script>
   <script src="/scoring-view.js?v=4"></script>
-  <script src="/app.js?v=471"></script>
+  <script src="/app.js?v=472"></script>
   <script src="/planning.js?v=30"></script>
   <script src="/funding.js?v=13"></script>
   <script src="/grants-board.js?v=2"></script>
   <script src="/funding-ai.js?v=9"></script>
   <script src="/policy-lib.js?v=5"></script>
   <script src="/responsive-fixes.js?v=1" defer></script>
-  <script src="/tooltips.js?v=5"></script>
+  <script src="/tooltips.js?v=6"></script>
   <script src="/connections.js?v=29"></script>
   <script src="/growth-view.js?v=37"></script>
   <script src="/growth-services.js?v=5"></script>

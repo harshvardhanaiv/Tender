@@ -27,9 +27,12 @@ test("the Any date chip and its popover still offer every choice", () => {
   for (const d of ["all", "7", "14", "30", "60", "custom"]) assert.ok(pills.includes(`data-days="${d}"`), d);
 });
 
-test("the date pills are wired to the popover (and the older filter bar) only", () => {
-  assert.match(app, /const containers = \[\$\("datePillsContainer"\), \$\("rmDatePills"\)\]\.filter\(Boolean\);/);
-  assert.equal((app.match(/\$\("datePillsContainer"\), \$\("rmDatePills"\)\]/g) || []).length, 2);
+// 15 Dec 2026: the hidden sidebar's date pills, custom range and "Published / Deadline" box are gone (sidebar inputs, batch 3)
+test("the date pills are wired to the popover only", () => {
+  assert.equal((app.match(/const containers = \[\$\("rmDatePills"\)\]\.filter\(Boolean\);/g) || []).length, 2);
+  for (const [name, src] of [["index.html", html], ["app.js", app]]) {
+    assert.ok(!/datePillsContainer|customSliderContainer"|"dateSliderStart|id="dateFilterType"|\$\("dateFilterType"\)/.test(src), name + " still mentions the sidebar's date filter");
+  }
 });
 
 test("window.showToast exists, so the watchlist, location and GPS messages are shown", () => {

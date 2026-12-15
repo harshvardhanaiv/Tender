@@ -2,7 +2,7 @@
 
 function syncAllDatePills(preset) {
   state.dateFilterPreset = preset || "all";
-  const containers = [$("datePillsContainer"), $("rmDatePills")].filter(Boolean);
+  const containers = [$("rmDatePills")].filter(Boolean);
   containers.forEach(container => {
     const pills = container.querySelectorAll(".pill, .rm-pill");
     pills.forEach(p => {
@@ -15,7 +15,7 @@ function syncAllDatePills(preset) {
     });
   });
 
-  const sliderContainers = [$("customSliderContainer"), $("rmCustomSliderContainer")].filter(Boolean);
+  const sliderContainers = [$("rmCustomSliderContainer")].filter(Boolean);
   if (state.dateFilterPreset === "custom") {
     sliderContainers.forEach(sc => sc.classList.remove("hidden"));
     state.dateFilterActive = true;
@@ -41,7 +41,7 @@ function syncAllDatePills(preset) {
 }
 
 function initDatePills() {
-  const containers = [$("datePillsContainer"), $("rmDatePills")].filter(Boolean);
+  const containers = [$("rmDatePills")].filter(Boolean);
   if (containers.length === 0) return;
 
   containers.forEach(container => {
@@ -63,8 +63,8 @@ function updateExplanationText() {
   if (state.dateFilterPreset === "all") {
     el.textContent = "Showing all tenders";
   } else if (state.dateFilterPreset === "custom") {
-    const sliderStart = $("dateSliderStart") || $("rmDateSliderStart");
-    const sliderEnd = $("dateSliderEnd") || $("rmDateSliderEnd");
+    const sliderStart = $("rmDateSliderStart");
+    const sliderEnd = $("rmDateSliderEnd");
     if (sliderStart && sliderEnd && state.dateFilterActive && state.dateFilterValueMin !== null && state.dateFilterValueMax !== null) {
       const dStart = new Date(state.dateFilterValueMin);
       const dEnd = new Date(state.dateFilterValueMax);
@@ -81,16 +81,8 @@ function updateExplanationText() {
 }
 
 function updateDateSliderBounds() {
-  const dateType = $("dateFilterType")?.value || "deadline";
-  state.dateFilterType = dateType;
-
-  // Update label text
-  const labelEl = $("datePillsLabel");
-  if (labelEl) {
-    labelEl.textContent = dateType === "published"
-      ? "Published within"
-      : "Deadline within";
-  }
+  // which date the range is on: "published" (what the filter bar's pills are labelled) unless a saved search said otherwise
+  const dateType = state.dateFilterType || "published";
 
   // Extract all valid dates from state.rows
   const dates = (state.rows || []).map(row => {
@@ -100,7 +92,7 @@ function updateDateSliderBounds() {
     return parseDate(dateStr);
   }).filter(Boolean);
 
-  const sliderSets = [["dateSliderStart", "dateSliderEnd"], ["rmDateSliderStart", "rmDateSliderEnd"]]
+  const sliderSets = [["rmDateSliderStart", "rmDateSliderEnd"]]
     .map(([a, b]) => [$(a), $(b)]).filter(([a, b]) => a && b);
   if (!sliderSets.length) return;
 
@@ -127,22 +119,11 @@ function updateDateSliderBounds() {
   if (state.dateFilterValueMax === null || state.dateFilterValueMax < minTime || state.dateFilterValueMax > maxTime) {
     state.dateFilterValueMax = maxTime;
   }
-  // both the sidebar and the top-bar sliders get the same range and values
   sliderSets.forEach(([start, end]) => {
     [start, end].forEach((el) => { el.min = minTime; el.max = maxTime; el.step = 24 * 60 * 60 * 1000; });
     start.value = state.dateFilterValueMin;
     end.value = state.dateFilterValueMax;
   });
-
-  // Update slider container visibility
-  const sliderContainer = $("customSliderContainer");
-  if (sliderContainer) {
-    if (state.dateFilterPreset === "custom") {
-      sliderContainer.classList.remove("hidden");
-    } else {
-      sliderContainer.classList.add("hidden");
-    }
-  }
 
   updateDateSliderDisplay();
   updateExplanationText();
@@ -150,8 +131,7 @@ function updateDateSliderBounds() {
 
 function updateDateSliderDisplay() {
   const fmt = (t) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-  ["", "rm"].forEach((pre) => {
-    const idp = pre ? "rmDateSlider" : "dateSlider";
+  ["rmDateSlider"].forEach((idp) => {
     const sliderStart = $(`${idp}Start`);
     const sliderEnd = $(`${idp}End`);
     const valStartSpan = $(`${idp}StartVal`);
@@ -185,18 +165,6 @@ function updateDateSliderDisplay() {
       tooltipStart.style.bottom = "24px";
     }
   });
-
-  const sliderStart = $("dateSliderStart") || $("rmDateSliderStart");
-  const sliderEnd = $("dateSliderEnd") || $("rmDateSliderEnd");
-  if (!sliderStart || !sliderEnd) return;
-  const valStart = parseInt(sliderStart.value);
-  const valEnd = parseInt(sliderEnd.value);
-
-  const btnReset = $("btnResetDate");
-  if (btnReset) {
-    const isDefault = valStart === parseInt(sliderStart.min) && valEnd === parseInt(sliderEnd.max);
-    btnReset.disabled = !state.dateFilterActive || isDefault;
-  }
 }
 
 // Wire date slider events
@@ -210,7 +178,7 @@ function handleDateSliderStartInput(e) {
     state.dateFilterValueMin = val;
   }
   state.dateFilterActive = true;
-  [$("dateSliderStart"), $("rmDateSliderStart")].forEach(s => { if (s) s.value = state.dateFilterValueMin; });
+  [$("rmDateSliderStart")].forEach(s => { if (s) s.value = state.dateFilterValueMin; });
   updateDateSliderDisplay();
   updateExplanationText();
   renderRows();
@@ -227,71 +195,16 @@ function handleDateSliderEndInput(e) {
     state.dateFilterValueMax = val;
   }
   state.dateFilterActive = true;
-  [$("dateSliderEnd"), $("rmDateSliderEnd")].forEach(s => { if (s) s.value = state.dateFilterValueMax; });
+  [$("rmDateSliderEnd")].forEach(s => { if (s) s.value = state.dateFilterValueMax; });
   updateDateSliderDisplay();
   updateExplanationText();
   renderRows();
   updateResultsTotal();
 }
 
-$("dateSliderStart")?.addEventListener("input", handleDateSliderStartInput);
 $("rmDateSliderStart")?.addEventListener("input", handleDateSliderStartInput);
-$("dateSliderEnd")?.addEventListener("input", handleDateSliderEndInput);
 $("rmDateSliderEnd")?.addEventListener("input", handleDateSliderEndInput);
 
-$("dateFilterType")?.addEventListener("change", () => {
-  // Reset active pill to "All" when filter type changes
-  const container = $("datePillsContainer");
-  if (container) {
-    container.querySelectorAll(".pill").forEach(p => {
-      if (p.dataset.days === "all") p.classList.add("active");
-      else p.classList.remove("active");
-    });
-  }
-  state.dateFilterPreset = "all";
-  state.dateFilterActive = false;
-  state.dateFilterValueMin = null;
-  state.dateFilterValueMax = null;
-
-  updateDateSliderBounds();
-  renderRows();
-  updateResultsTotal();
-});
-
-$("btnResetDate")?.addEventListener("click", () => {
-  const container = $("datePillsContainer");
-  if (container) {
-    container.querySelectorAll(".pill").forEach(p => {
-      if (p.dataset.days === "all") p.classList.add("active");
-      else p.classList.remove("active");
-    });
-  }
-  state.dateFilterPreset = "all";
-  state.dateFilterActive = false;
-  state.dateFilterValueMin = null;
-  state.dateFilterValueMax = null;
-
-  const sliderStart = $("dateSliderStart");
-  if (sliderStart) {
-    sliderStart.value = sliderStart.min;
-  }
-  const sliderEnd = $("dateSliderEnd");
-  if (sliderEnd) {
-    sliderEnd.value = sliderEnd.max;
-  }
-
-  const sliderContainer = $("customSliderContainer");
-  if (sliderContainer) {
-    sliderContainer.classList.add("hidden");
-  }
-
-  updateDateSliderDisplay();
-  updateExplanationText();
-  renderRows();
-  updateResultsTotal();
-});
-
-// "N closed matches hidden. Show them": a link beside the Opportunities / Awards boxes, only when something is hidden.
 // With a county chosen, notices that name no place are hidden by default: say how many, and show them on a click.
 function renderUnstatedHiddenHint(n) {
   // the county note says whether these are hidden or kept, so it follows each change
@@ -338,30 +251,6 @@ function hiddenHintHtml(kind, m) {
 
 function drawHiddenHint(el, kind, m) {
   if (!(window.TFDraw && window.TFDraw("hiddenHint", el, { kind, m }))) el.innerHTML = hiddenHintHtml(kind, m);
-}
-
-function renderClosedHiddenHint(n) {
-  const chkAwarded = $("chkAwarded");
-  if (!chkAwarded) return;
-  let el = document.getElementById("closedHiddenHint");
-  if (!n) { if (el) el.remove(); return; }
-  if (!el) {
-    el = document.createElement("button");
-    el.type = "button";
-    el.id = "closedHiddenHint";
-    el.className = "btn btn--small";
-    el.style.cssText = "margin-left:8px;font-size:12px;padding:2px 8px;border-radius:6px";
-    el.addEventListener("click", () => {
-      state.statusFilter = "all";
-      lsSet(LS_STATUS_FILTER, state.statusFilter);
-      syncStatusFilterUI();
-      renderRows();
-      updateResultsTotal();
-    });
-    const host = chkAwarded.closest("label") || chkAwarded;
-    host.insertAdjacentElement("afterend", el);
-  }
-  el.textContent = `${n} closed match${n === 1 ? "" : "es"} hidden - show`;
 }
 
 // "n more tenders above your maximum value" beside the results, also when other results remain (R2.1).
@@ -412,38 +301,12 @@ function renderDistanceHiddenHint() {
   drawHiddenHint(el, "distance", { unknown: count(h.unknown), partly: count(h.partly) });
 }
 
+// The status the page starts on (Opportunities unless this browser remembers another); the search bar's tabs show it.
 function initStatusPills() {
-  const chkOpp = $("chkOpportunities");
-  const chkAwarded = $("chkAwarded");
-  if (!chkOpp || !chkAwarded) return;
-
-  const currentFilter = state.statusFilter || lsGet(LS_STATUS_FILTER, "opportunities");
-  state.statusFilter = currentFilter;
+  state.statusFilter = state.statusFilter || lsGet(LS_STATUS_FILTER, "opportunities");
   syncStatusFilterUI();
-
-  const updateStatusFilter = () => {
-    if (chkOpp.checked && chkAwarded.checked) {
-      state.statusFilter = "all";
-    } else if (chkOpp.checked) {
-      state.statusFilter = "opportunities";
-    } else if (chkAwarded.checked) {
-      state.statusFilter = "awards";
-    } else {
-      state.statusFilter = "none";
-    }
-    lsSet(LS_STATUS_FILTER, state.statusFilter);
-    savePrefsToServer({ status_filter: state.statusFilter });
-    renderRows();
-    updateResultsTotal();
-  };
-
-  chkOpp.removeEventListener("change", updateStatusFilter);
-  chkAwarded.removeEventListener("change", updateStatusFilter);
-  chkOpp.addEventListener("change", updateStatusFilter);
-  chkAwarded.addEventListener("change", updateStatusFilter);
 }
 
-// Auto-run on script load to sync status filter checkboxes
 initStatusPills();
 
 function initValueRangeStep() {

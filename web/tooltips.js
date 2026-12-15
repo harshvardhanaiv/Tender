@@ -20,7 +20,6 @@
     btnLogout: "Sign out of TenderFlow on this device.",
     btnSelectAllCountyFilter: "Tick every county in the list.",
     btnClearCountyFilter: "Untick every county.",
-    btnResetDate: "Remove the date filter.",
     btnSidebarSearch: "Run the search with the filters on the left.",
     btnSidebarStopSearch: "Stop the search that is running. Results found so far stay on screen.",
     chipProfile: "Choose which company profile tenders are matched against.",

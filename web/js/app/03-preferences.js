@@ -57,26 +57,7 @@ function lsSet(key, value) {
 }
 
 function syncStatusFilterUI() {
-  const chkOpp = $("chkOpportunities");
-  const chkAwarded = $("chkAwarded");
-
   const cur = state.statusFilter || "opportunities";
-  if (chkOpp && chkAwarded) {
-    if (cur === "opportunities") {
-      chkOpp.checked = true;
-      chkAwarded.checked = false;
-    } else if (cur === "awards") {
-      chkOpp.checked = false;
-      chkAwarded.checked = true;
-    } else if (cur === "all") {
-      chkOpp.checked = true;
-      chkAwarded.checked = true;
-    } else if (cur === "none") {
-      chkOpp.checked = false;
-      chkAwarded.checked = false;
-    }
-  }
-
   const statusContainer = $("rmStatusPills");
   if (statusContainer) {
     const status = cur === "awards" ? "awarded" : cur;
