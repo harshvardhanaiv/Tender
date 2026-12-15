@@ -675,8 +675,7 @@ document.addEventListener("click", async (e) => {
   if (!sp) return;
   const tag = sp.dataset.tag || (sp.textContent || "").trim();
   if (!confirmPastFact(tag)) return;
-  $("bidModalBody").innerHTML = renderProposal(_lastProposal, _bidRow);
-  wireBidResultButtons(); wireTabNavigation();
+  showBidResult(_lastProposal, _bidRow);
   try { if (_bidRow) await saveProposalToServer(_lastProposal, rowKey(_bidRow)); } catch (err) { /* kept on screen */ }
   if ($("bidReadinessCard")?.open) loadReadiness(false);
 });
@@ -904,8 +903,7 @@ document.addEventListener("click", async (e) => {
   past.forEach(it => { n += resolveBidTodoText(_lastProposal, it.tag, _todoDrafts[it.tag] != null ? _todoDrafts[it.tag] : it.value); delete _todoDrafts[it.tag]; });
   if (!n) return;
   pushBidUiState({ todo_drafts: _todoDrafts });
-  $("bidModalBody").innerHTML = renderProposal(_lastProposal, _bidRow);
-  wireBidResultButtons(); wireTabNavigation();
+  showBidResult(_lastProposal, _bidRow);
   try { if (_bidRow) await saveProposalToServer(_lastProposal, rowKey(_bidRow)); } catch (err) { /* kept on screen */ }
   if ($("bidReadinessCard")?.open) loadReadiness(false);
   _showToast(`${past.length} values from past bids confirmed`, "success");
@@ -921,8 +919,7 @@ document.addEventListener("click", async (e) => {
   if (!val) { li.querySelector(".bid-todo__in")?.focus(); return; }
   if (!resolveBidTodoText(_lastProposal, it.tag, val)) return;
   delete _todoDrafts[it.tag]; pushBidUiState({ todo_drafts: _todoDrafts });
-  $("bidModalBody").innerHTML = renderProposal(_lastProposal, _bidRow);
-  wireBidResultButtons(); wireTabNavigation();
+  showBidResult(_lastProposal, _bidRow);
   try { if (_bidRow) await saveProposalToServer(_lastProposal, rowKey(_bidRow)); } catch (err) { /* kept on screen */ }
   if ($("bidReadinessCard")?.open) loadReadiness(false);
 });
@@ -943,8 +940,7 @@ async function applyBidPrices() {
     if (!res.ok || !data.ok) throw new Error(data.error || "The prices could not be applied.");
     r.pricing_notes = Object.assign({}, r.pricing_notes || {}, { content: data.pricing_notes });
     try { if (_bidRow) await saveProposalToServer(_lastProposal, rowKey(_bidRow)); } catch (e) { /* kept on screen */ }
-    $("bidModalBody").innerHTML = renderProposal(_lastProposal, _bidRow);
-    wireBidResultButtons();
+    showBidResult(_lastProposal, _bidRow);
     const st2 = $("bidPricesStatus");
     if (st2) st2.textContent = `${data.priced} of ${data.rows} line items priced and in the draft${data.priced < data.rows ? "; the rest still show [NEEDS INPUT]" : ""}.`;
   } catch (e) {
@@ -990,43 +986,9 @@ function wireBidResultButtons() {
   ensureBidUiState();   // resets this bid's typed values at once, then reads the server copy
   try { renderBidPricesCard(); } catch (e) { /* the prices card is optional */ }
   try { renderBidTodosCard(); } catch (e) { /* the to-do list is optional */ }
-  $("btnCopyCoveringLetter")?.addEventListener("click", copyCoveringLetterToClipboard);
-  $("btnDownloadCoveringLetter")?.addEventListener("click", downloadCoveringLetterDoc);
-  $("btnDownloadFullProposal")?.addEventListener("click", downloadFullProposalDoc);
-  $("btnDownloadFullProposalHeader")?.addEventListener("click", downloadFullProposalDoc);
-  $("btnDownloadProposalPdf")?.addEventListener("click", downloadFullProposalPdf);
-  $("btnFinalExport")?.addEventListener("click", () => downloadFullProposalDoc($("btnFinalExport"), { final: true }));
-  $("btnDownloadSubmissionPack")?.addEventListener("click", downloadSubmissionPack);
-  ["btnDownloadDraftBoth", "btnDownloadFullProposalS1", "btnDownloadFullProposalS2", "btnDownloadFullProposalS4"].forEach(id =>
-    $(id)?.addEventListener("click", () => downloadFullProposalDoc($(id), { withPdf: true })));
-  // The "Word only / PDF only" menu closes once a choice is made.
-  document.querySelectorAll(".bid-dl-menu button").forEach(b => b.addEventListener("click", () => b.closest("details")?.removeAttribute("open")));
+  // The buttons, tabs, ticks and placeholder boxes are handled by page-wide listeners (30-bid-proposal.js)
   wireBidBrandChip();
-  $("btnDownloadDissection")?.addEventListener("click", downloadDissectionDoc);
-  $("btnDownloadChecklist")?.addEventListener("click", downloadChecklistDoc);
-  $("btnDownloadClarifications")?.addEventListener("click", downloadClarificationsDoc);
-  $("btnDownloadFinancialModel")?.addEventListener("click", downloadFinancialModel);
   labelChargedDownloads();
-
-  // ── Wire ✨ Enrich Section buttons ─────────────────────────────────────
-  document.querySelectorAll(".btn-enrich-section").forEach(btn => {
-    btn.addEventListener("click", () => openEnrichModal(btn.dataset.section || ""));
-  });
-
-  // ── Wire 🗂 Save to Answer Bank buttons ─────────────────────────────────────
-  document.querySelectorAll(".btn-save-to-ab").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const sectionKey = btn.dataset.sectionKey;
-      const defaultCategory = btn.dataset.category || "General";
-      openSaveToAnswerBankDialog(sectionKey, defaultCategory);
-    });
-  });
-
-  // ── Wire 📊 Build Gantt button ─────────────────────────────────────────
-  document.getElementById("btnBuildGantt")?.addEventListener("click", openGanttPanel);
-
-  // ── Wire 🖼️ Methodology Studio button ────────────────────────────────
-  document.getElementById("btnMethodologyStudio")?.addEventListener("click", () => openMethodologyStudio(true));
 
   // Reset gantt state for this proposal so stale phases from a previous tender don't block a fresh fetch
   _ganttPhases = [];
@@ -1059,23 +1021,5 @@ function wireBidResultButtons() {
   // the timeline and the methodology diagram are built only from their own buttons, which show the cost.
   _methodologyData = null;
 
-
-  // Wire input change/keyup listeners on resolved input fields
-  const inputs = document.querySelectorAll(".placeholder-input");
-  inputs.forEach(input => {
-    input.addEventListener("input", updateResolvedPlaceholders);
-  });
-
-  // Wire interactive checklist check boxes
-  const checkboxes = document.querySelectorAll(".checklist-check-input");
-  checkboxes.forEach(cb => {
-    cb.addEventListener("change", () => {
-      const rowId = cb.dataset.id;
-      const row = $("checklist-row-" + rowId);
-      if (row) {
-        row.classList.toggle("checklist-row--completed", cb.checked);
-      }
-    });
-  });
 }
 

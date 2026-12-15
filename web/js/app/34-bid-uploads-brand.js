@@ -398,10 +398,8 @@ async function showProposalForCompany(val) {
   $("btnRunBidAssistant")?.classList.add("hidden");
   const re = $("btnReRunBidAssistant");
   if (re) { re.classList.remove("hidden"); re.disabled = false; re.textContent = "🔄 Re-run Bid Response"; re.onclick = () => runBidAssistant(true); }
-  $("bidModalBody").innerHTML = renderProposal(p, row);
-  wireBidResultButtons();
+  showBidResult(p, row);
   try { loadBrandKit(); renderBidPreview(); } catch (e) { /* preview is optional */ }
-  wireTabNavigation();
   if (typeof showToast === "function") showToast(`Showing ${name}'s saved draft for this tender.`, "info");
 }
 // Re-test 9 Dec (new bug 1): on Summary / Clarifications the company changed at once, with the work on screen made for

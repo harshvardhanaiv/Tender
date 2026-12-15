@@ -516,18 +516,6 @@ function stopTask(taskId) {
 }
 window.stopTask = stopTask;
 
-// 8 Dec: a Windows Etc draft named a person from Solitaire Group. The server marks another company's people, emails and
-// phones as NEEDS INPUT and lists them; this says so above the draft, in red, before anything is copied or downloaded.
-function companyMixupHtml(p) {
-  const found = (p && Array.isArray(p.company_mixups)) ? p.company_mixups : [];
-  if (!found.length) return "";
-  const issue = ((p.qa_report || {}).issues || []).find(i => i && i.check === "company");
-  return `<div class="placeholder-warning-card" role="alert" style="border-color:#fecaca;background:#fef2f2">
-      <h4 class="placeholder-warning-title" style="color:#991b1b">⛔ Another company's details were found in this draft</h4>
-      <p style="font-size:12px;margin:0;color:#7f1d1d">${esc(issue ? issue.detail : "Check the parts marked NEEDS INPUT before you send it.")}</p>
-    </div>`;
-}
-
 function showProposalResultInModal(task) {
   _lastProposal = task.proposal;
   setTimeout(() => { try { renderBidPreview(); } catch (e) { /* preview is optional */ } }, 0);
@@ -539,9 +527,7 @@ function showProposalResultInModal(task) {
       state.resolvedPlaceholders[ph.placeholder_text] = "";
     });
   }
-  $("bidModalBody").innerHTML = renderProposal(task.proposal, task.row);
-  wireBidResultButtons();
-  wireTabNavigation();
+  showBidResult(task.proposal, task.row);
 
   const btnRun = $("btnRunBidAssistant");
   if (btnRun) {
@@ -929,6 +915,8 @@ function gotoBidSection(label) {
     || heads.find(h => { const t = (h.textContent || "").trim().toLowerCase(); return t.length < 140 && wants.some(w => t.includes(w)); });
   if (!hit) { showToastError("Could not find that part on the page. Look for " + label + " in the draft."); return; }
   hit.scrollIntoView({ behavior: "smooth", block: "center" });
+  // React's headings are not marked (it would draw the result again); the draft texts are this code's own
+  if (bidIsReact() && !hit.closest(".draft-box, .bid-advice-slot")) return;
   const old = hit.style.background; hit.style.background = "#fef3c7";
   setTimeout(() => { hit.style.background = old; }, 2500);
 }
@@ -952,8 +940,7 @@ async function regenerateBidPart(btn, fix, gate) {
     } else if (fix.section) {
       r[fix.section] = { ...(r[fix.section] || {}), content: data.content };
     }
-    $("bidModalBody").innerHTML = renderProposal(_lastProposal, _bidRow);
-    wireBidResultButtons(); wireTabNavigation();
+    showBidResult(_lastProposal, _bidRow);
     await loadReadiness(gate);
   } catch (e) {
     showToastError(e.message || "It could not be written again.");

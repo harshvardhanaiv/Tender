@@ -317,9 +317,10 @@ async function submitEnrichSection() {
     // Update in-memory proposal
     if (data.proposal) { _lastProposal = data.proposal; rememberDeadlineZone(_bidRow, _lastProposal); }
 
-    // Live-patch every draft-box with this section key
+    // React draws the result again from the proposal; the HTML is patched in place
     const enrichedText = data.enriched_content || "";
-    document.querySelectorAll(`.draft-box[data-section-key="${_enrichSection}"]`).forEach(box => {
+    if (data.proposal && _bidUi) _bidUi.p = _lastProposal;
+    if (!(data.proposal && bidRedraw())) document.querySelectorAll(`.draft-box[data-section-key="${_enrichSection}"]`).forEach(box => {
       box.dataset.originalText = enrichedText;
       box.textContent = applyPlaceholders(enrichedText);
     });
@@ -359,28 +360,8 @@ function _showToast(message, type = "info") {
 window.showToast = _showToast;
 
 
-function wireTabNavigation() {
-  const modalBody = $("bidModalBody");
-  if (!modalBody) return;
-  const tabBtns = modalBody.querySelectorAll(".bid-tab-btn");
-  tabBtns.forEach(btn => {
-    btn.addEventListener("click", () => {
-      // Toggle button active state
-      tabBtns.forEach(b => b.classList.remove("active"));
-      btn.classList.add("active");
-
-      // Toggle tab content visibility
-      const targetTab = btn.dataset.tab;
-      modalBody.querySelectorAll(".bid-tab-content").forEach(content => {
-        if (content.id === targetTab) {
-          content.classList.remove("hidden");
-        } else {
-          content.classList.add("hidden");
-        }
-      });
-    });
-  });
-}
+// The tabs are switched by the page-wide listener in 30-bid-proposal.js (bidTabTo); kept for callers
+function wireTabNavigation() {}
 
 async function copyCoveringLetterToClipboard() {
   if (!_bidRow || !_lastProposal?.bid_response?.cover_letter?.content) return;
