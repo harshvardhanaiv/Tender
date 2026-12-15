@@ -373,7 +373,7 @@ function updateTasksUI() {
   }
 
   if (state.tasks.length === 0) {
-    body.innerHTML = `<p class="muted" style="text-align: center; font-size: 12px; margin: 10px 0;">No active background tasks.</p>`;
+    drawTasksList(body);
     panel.classList.add("tasks-panel--collapsed");
     panel.classList.add("hidden");
     return;
@@ -390,91 +390,71 @@ function updateTasksUI() {
   if (!panel.classList.contains("tasks-panel--collapsed")) {
     if (chevron) chevron.textContent = "▼";
   }
+  drawTasksList(body);
+}
 
-  // 1. Remove elements for tasks no longer in state.tasks
-  const currentTaskIds = new Set(state.tasks.map(t => t.id));
-  const existingItems = Array.from(body.querySelectorAll(".task-item"));
-  for (const item of existingItems) {
-    const id = item.dataset.taskId;
-    if (id && !currentTaskIds.has(id)) {
-      item.remove();
-    }
-  }
-
-  // 2. Remove empty placeholder text if tasks exist
-  const placeholder = body.querySelector("p.muted");
-  if (placeholder) placeholder.remove();
-
-  // 3. Insert new tasks or update existing task items in-place without re-creating DOM
-  for (const task of state.tasks) {
-    const elapsed = Math.max(0, Math.round(task.elapsedSeconds || 0));
-    let statusText = "";
-    let statusColor = "";
-    let actionType = "";
-
-    if (task.status === "running") {
-      statusText = `⚙️ ${esc(task.message)} (${elapsed}s)`;
-      statusColor = "color: var(--primary); font-weight: 600;";
-      actionType = "running";
-    } else if (task.status === "completed") {
-      statusText = `✓ Done in ${elapsed}s`;
-      statusColor = "color: #16a34a; font-weight: 600;";
-      actionType = "completed";
-    } else if (task.status === "failed") {
-      statusText = `✕ ${esc(task.error || "Failed")}`;
-      statusColor = "color: #dc2626; font-weight: 600;";
-      actionType = "failed";
-    }
-
-    const item = body.querySelector(`.task-item[data-task-id="${CSS.escape(task.id)}"]`);
+// The background tasks list (Phase 3 step 9): a plain model; frontend BidExtras.tsx draws the same from it, keyed by
+// task so a row being pointed at stays put while its time ticks. When React is off the rows are updated in place, as
+// before. The ✕, View and Open buttons are read by the panel's own listener.
+function tasksListModel(tasks) {
+  return {
+    tasks: (tasks || []).map((task) => {
+      const elapsed = Math.max(0, Math.round(task.elapsedSeconds || 0));
+      const proposal = task.type === "proposal";
+      let status = "", style = "", action = "";
+      if (task.status === "running") { status = `⚙️ ${task.message ?? ""} (${elapsed}s)`; style = "color: var(--primary); font-weight: 600;"; action = "running"; }
+      else if (task.status === "completed") { status = `✓ Done in ${elapsed}s`; style = "color: #16a34a; font-weight: 600;"; action = "completed"; }
+      else if (task.status === "failed") { status = `✕ ${task.error || "Failed"}`; style = "color: #dc2626; font-weight: 600;"; action = "failed"; }
+      return {
+        id: String(task.id), title: String(task.title ?? ""), status, style, action,
+        type: proposal ? "PROPOSAL" : "ANALYSIS", bg: proposal ? "#dbeafe" : "#dcfce7", clr: proposal ? "#1d4ed8" : "#15803d",
+        start: task.startTime ? new Date(task.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
+      };
+    }),
+  };
+}
+function taskActionsHtml(t) {
+  if (t.action === "running") return `<button class="btn btn--small task-view-btn" data-task-id="${esc(t.id)}" style="padding:2px 8px;font-size:10px;">View</button>`;
+  if (t.action === "completed") return `<button class="btn btn--small btn--primary task-view-btn" data-task-id="${esc(t.id)}" style="padding:2px 8px;font-size:10px;">Open</button>`;
+  return "";
+}
+function taskItemHtml(t) {
+  return `
+        <button type="button" class="task-item__close" title="Dismiss task" data-task-id="${esc(t.id)}"><span style="pointer-events:none;">✕</span></button>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;padding-right:24px;">
+          <span style="font-size:9px;font-weight:800;text-transform:uppercase;background:${t.bg};color:${t.clr};padding:1px 5px;border-radius:4px;">${t.type}</span>
+          <span style="font-size:9.5px;color:var(--muted);">${t.start}</span>
+        </div>
+        <div class="task-item__title" title="${esc(t.title)}" style="padding-right:16px;">${esc(t.title)}</div>
+        <div class="task-item__status" style="${t.style}">${esc(t.status)}</div>
+        <div class="task-item__actions" data-action-type="${t.action}">${taskActionsHtml(t)}</div>
+      `;
+}
+const TASKS_EMPTY_HTML = `<p class="muted" style="text-align: center; font-size: 12px; margin: 10px 0;">No active background tasks.</p>`;
+function drawTasksList(body) {
+  const m = tasksListModel(state.tasks);
+  if (typeof window.TFDraw === "function" && window.TFDraw("tasksList", body, m)) return;
+  if (body.dataset.react) { body.textContent = ""; delete body.dataset.react; }
+  if (!m.tasks.length) { body.innerHTML = TASKS_EMPTY_HTML; return; }
+  // 1. Remove elements for tasks no longer listed, and the empty line
+  const ids = new Set(m.tasks.map(t => t.id));
+  body.querySelectorAll(".task-item").forEach(item => { if (!ids.has(item.dataset.taskId)) item.remove(); });
+  body.querySelector("p.muted")?.remove();
+  // 2. Update existing items in place (keeps the close button and hover state), add new ones
+  for (const t of m.tasks) {
+    const item = body.querySelector(`.task-item[data-task-id="${CSS.escape(t.id)}"]`);
     if (item) {
-      // In-place update existing DOM node without touching close button or destroying hover state
       const statusEl = item.querySelector(".task-item__status");
-      if (statusEl && statusEl.textContent !== statusText) {
-        statusEl.textContent = statusText;
-        statusEl.style.cssText = statusColor;
-      }
+      if (statusEl && statusEl.textContent !== t.status) { statusEl.textContent = t.status; statusEl.style.cssText = t.style; }
       const actionsEl = item.querySelector(".task-item__actions");
-      if (actionsEl && actionsEl.dataset.actionType !== actionType) {
-        actionsEl.dataset.actionType = actionType;
-        if (actionType === "running") {
-          actionsEl.innerHTML = `<button class="btn btn--small task-view-btn" data-task-id="${esc(task.id)}" style="padding:2px 8px;font-size:10px;">View</button>`;
-        } else if (actionType === "completed") {
-          actionsEl.innerHTML = `<button class="btn btn--small btn--primary task-view-btn" data-task-id="${esc(task.id)}" style="padding:2px 8px;font-size:10px;">Open</button>`;
-        } else {
-          actionsEl.innerHTML = "";
-        }
-      }
+      if (actionsEl && actionsEl.dataset.actionType !== t.action) { actionsEl.dataset.actionType = t.action; actionsEl.innerHTML = taskActionsHtml(t); }
     } else {
-      // Create new DOM item
-      const closeBtnHtml = `<button type="button" class="task-item__close" title="Dismiss task" data-task-id="${esc(task.id)}"><span style="pointer-events:none;">✕</span></button>`;
-      const typeLabel = task.type === "proposal" ? "PROPOSAL" : "ANALYSIS";
-      const typeBg = task.type === "proposal" ? "#dbeafe" : "#dcfce7";
-      const typeClr = task.type === "proposal" ? "#1d4ed8" : "#15803d";
-      const startTimeStr = task.startTime ? new Date(task.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-
-      let actionsHtml = "";
-      if (actionType === "running") {
-        actionsHtml = `<button class="btn btn--small task-view-btn" data-task-id="${esc(task.id)}" style="padding:2px 8px;font-size:10px;">View</button>`;
-      } else if (actionType === "completed") {
-        actionsHtml = `<button class="btn btn--small btn--primary task-view-btn" data-task-id="${esc(task.id)}" style="padding:2px 8px;font-size:10px;">Open</button>`;
-      }
-
       const div = document.createElement("div");
       div.className = "task-item";
-      div.dataset.taskId = task.id;
-      div.id = `task-item-${task.id}`;
+      div.dataset.taskId = t.id;
+      div.id = `task-item-${t.id}`;
       div.style.position = "relative";
-      div.innerHTML = `
-        ${closeBtnHtml}
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;padding-right:24px;">
-          <span style="font-size:9px;font-weight:800;text-transform:uppercase;background:${typeBg};color:${typeClr};padding:1px 5px;border-radius:4px;">${typeLabel}</span>
-          <span style="font-size:9.5px;color:var(--muted);">${startTimeStr}</span>
-        </div>
-        <div class="task-item__title" title="${esc(task.title)}" style="padding-right:16px;">${esc(task.title)}</div>
-        <div class="task-item__status" style="${statusColor}">${statusText}</div>
-        <div class="task-item__actions" data-action-type="${actionType}">${actionsHtml}</div>
-      `;
+      div.innerHTML = taskItemHtml(t);
       body.appendChild(div);
     }
   }

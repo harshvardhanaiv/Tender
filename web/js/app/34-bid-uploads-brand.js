@@ -203,24 +203,28 @@ async function handleBidCompanyFileSelect(e) {
   e.target.value = "";
 }
 
-function renderBidCompanyFiles() {
-  const container = $("bidCompanyFileList");
-  if (!container) return;
-  container.innerHTML = "";
-  state.bidCompanyFiles.forEach((file, index) => {
-    const chip = document.createElement("div");
-    chip.className = "file-chip";
-    chip.innerHTML = `${esc(file.filename)} <span class="remove-company-file" data-index="${index}" style="margin-left: 6px; cursor: pointer; font-weight: bold; color: #b91c1c;">×</span>`;
-    container.appendChild(chip);
-  });
-  container.querySelectorAll(".remove-company-file").forEach(btn => {
-    btn.addEventListener("click", (e) => {
-      const index = parseInt(e.target.dataset.index);
-      state.bidCompanyFiles.splice(index, 1);
-      renderBidCompanyFiles();
-    });
-  });
+// Step 2's list under the company documents drop zone: the line shown while a file uploads to My Documents, else the
+// files picked for this bid, each with a × (Phase 3 step 9; frontend BidExtras.tsx draws the same model). The × is read
+// by a page-wide listener.
+function bidCompanyFilesModel(uploading) {
+  if (uploading) return { uploading: String(uploading), files: [] };
+  return { uploading: "", files: (state.bidCompanyFiles || []).map((f, index) => ({ index, name: String((f && f.filename) ?? "") })) };
 }
+function bidCompanyFilesHtml(m) {
+  if (m.uploading) return `<div class="file-chip" style="background:#f1f5f9; color:#475569;"><span class="fit-card__spinner" style="width:10px; height:10px; border-width:1.5px; margin-right:6px; display:inline-block; vertical-align:middle;"></span>Uploading ${esc(m.uploading)}…</div>`;
+  return m.files.map(f => `<div class="file-chip">${esc(f.name)} <span class="remove-company-file" data-index="${f.index}" style="margin-left: 6px; cursor: pointer; font-weight: bold; color: #b91c1c;">×</span></div>`).join("");
+}
+function renderBidCompanyFiles(uploading) {
+  bidDraw("bidCompanyFiles", $("bidCompanyFileList"), bidCompanyFilesModel(uploading), bidCompanyFilesHtml);
+}
+document.addEventListener("click", (e) => {
+  const x = e.target && e.target.closest ? e.target.closest("#bidCompanyFileList .remove-company-file") : null;
+  if (!x) return;
+  const index = parseInt(x.dataset.index, 10);
+  if (!(index >= 0) || !state.bidCompanyFiles || index >= state.bidCompanyFiles.length) return;
+  state.bidCompanyFiles.splice(index, 1);
+  renderBidCompanyFiles();
+});
 
 // Wire modal close and run events
 $("btnCloseBidModal")?.addEventListener("click", closeBidModal);
@@ -319,7 +323,7 @@ function confirmedBidCompanyChange(select, val) {
     updateTasksUI();
     state.resolvedPlaceholders = {};
     state.bidCompanyFiles = [];
-    if ($("bidCompanyFileList")) $("bidCompanyFileList").innerHTML = "";
+    renderBidCompanyFiles();
     showBidState(bidPlaceholderModel());
     $("btnReRunBidAssistant")?.classList.add("hidden");
     const run = $("btnRunBidAssistant");

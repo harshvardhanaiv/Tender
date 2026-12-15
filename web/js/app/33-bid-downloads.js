@@ -257,8 +257,9 @@ async function downloadFullProposalDoc(btnElem = null, opts = null) {
 }
 
 // Release 7: a refused final export is a banner on the page, not a pop-up, with one count split by type and the open
-// items grouped by section. Nothing was charged.
-function showFinalExportBanner(info) {
+// items grouped by section. Nothing was charged. A plain model (Phase 3 step 9); frontend BidExtras.tsx draws the same
+// from it, and finalExportBannerHtml is what shows when React is off. Dismiss is read by a page-wide listener.
+function finalExportBannerModel(info) {
   const c = info.counts || {};
   const parts = [];
   if (c.input) parts.push(`${c.input} need input`);
@@ -271,11 +272,30 @@ function showFinalExportBanner(info) {
     if (!bySection.has(it.section)) bySection.set(it.section, []);
     bySection.get(it.section).push(it);
   });
-  const groups = [...bySection.entries()].map(([sec, its]) =>
-    `<div style="margin-top:8px"><strong>${esc(sec)}</strong> (${its.length})<ul style="margin:4px 0 0 18px">`
-    + its.slice(0, 12).map(i => `<li><em>${esc(kindLabel[i.kind] || "Gap")}:</em> ${esc(i.tag)}</li>`).join("")
-    + (its.length > 12 ? `<li>and ${its.length - 12} more in this section</li>` : "") + `</ul></div>`).join("");
-  const others = (info.blockers || []).filter(b => !/still need your input/.test(b));
+  const groups = [...bySection.entries()].map(([sec, its]) => ({
+    section: String(sec ?? ""), count: its.length,
+    items: its.slice(0, 12).map(i => ({ kind: kindLabel[i.kind] || "Gap", tag: String(i.tag ?? "") })),
+    more: Math.max(0, its.length - 12),
+  }));
+  const others = (info.blockers || []).filter(b => !/still need your input/.test(b)).slice(0, 6).map(String);
+  return { total: Number(c.total) || 0, open: parts.join(", "), others, groups, shown: c.total || (info.items || []).length };
+}
+function finalExportBannerHtml(m) {
+  const groups = m.groups.map(g =>
+    `<div style="margin-top:8px"><strong>${esc(g.section)}</strong> (${g.count})<ul style="margin:4px 0 0 18px">`
+    + g.items.map(i => `<li><em>${esc(i.kind)}:</em> ${esc(i.tag)}</li>`).join("")
+    + (g.more ? `<li>and ${g.more} more in this section</li>` : "") + `</ul></div>`).join("");
+  return `<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start">
+      <div><strong>Final export is not available yet. Nothing was charged.</strong><br>${m.total ? `${m.total} items still open: ${esc(m.open)}.` : ""}</div>
+      <button type="button" id="finalExportBannerClose" class="btn btn--small" style="flex:none">Dismiss</button></div>
+    ${m.others.length ? `<ul style="margin:6px 0 0 18px">${m.others.map(b => `<li>${esc(b)}</li>`).join("")}</ul>` : ""}
+    ${groups ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:600">Show the ${m.shown} items, by section</summary>${groups}</details>` : ""}
+    <div style="margin-top:6px">Use Download Full Proposal for a working draft.</div>`;
+}
+document.addEventListener("click", (e) => {
+  if (e.target && e.target.closest && e.target.closest("#finalExportBannerClose")) document.getElementById("finalExportBanner")?.remove();
+});
+function showFinalExportBanner(info) {
   let el = document.getElementById("finalExportBanner");
   if (!el) {
     el = document.createElement("div");
@@ -286,13 +306,8 @@ function showFinalExportBanner(info) {
     else document.body.prepend(el);
   }
   el.style.cssText = "border:1px solid #b45309;background:#fffbeb;color:#78350f;border-radius:8px;padding:12px 14px;margin:0 0 12px;font-size:13px;line-height:1.45";
-  el.innerHTML = `<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start">
-      <div><strong>Final export is not available yet. Nothing was charged.</strong><br>${c.total ? `${c.total} items still open: ${esc(parts.join(", "))}.` : ""}</div>
-      <button type="button" id="finalExportBannerClose" class="btn btn--small" style="flex:none">Dismiss</button></div>
-    ${others.length ? `<ul style="margin:6px 0 0 18px">${others.slice(0, 6).map(b => `<li>${esc(b)}</li>`).join("")}</ul>` : ""}
-    ${groups ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:600">Show the ${c.total || (info.items || []).length} items, by section</summary>${groups}</details>` : ""}
-    <div style="margin-top:6px">Use Download Full Proposal for a working draft.</div>`;
-  document.getElementById("finalExportBannerClose")?.addEventListener("click", () => el.remove());
+  const m = finalExportBannerModel(info);
+  if (!(typeof window.TFDraw === "function" && window.TFDraw("finalExportBanner", el, m))) el.innerHTML = finalExportBannerHtml(m);
   el.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 

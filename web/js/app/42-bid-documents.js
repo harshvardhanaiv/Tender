@@ -47,10 +47,7 @@ async function uploadCompanyDocToMyDocs(file, refreshChecklist = true) {
     return null;
   }
 
-  const listContainer = $("bidCompanyFileList");
-  if (listContainer) {
-    listContainer.innerHTML = `<div class="file-chip" style="background:#f1f5f9; color:#475569;"><span class="fit-card__spinner" style="width:10px; height:10px; border-width:1.5px; margin-right:6px; display:inline-block; vertical-align:middle;"></span>Uploading ${esc(file.name)}…</div>`;
-  }
+  renderBidCompanyFiles(file.name);
 
   const formData = new FormData();
   formData.append("file", file);
@@ -78,9 +75,7 @@ async function uploadCompanyDocToMyDocs(file, refreshChecklist = true) {
     await showAlert("Upload error: " + err.message);
     return null;
   } finally {
-    if (listContainer) {
-      listContainer.innerHTML = "";
-    }
+    renderBidCompanyFiles();
   }
 }
 

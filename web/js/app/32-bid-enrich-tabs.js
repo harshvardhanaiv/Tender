@@ -23,25 +23,13 @@ function openSaveToAnswerBankDialog(sectionKey, defaultCategory) {
   });
 }
 
-// ── Category Picker Modal ──────────────────────────────────────────────────
-function abShowCategoryPicker(defaultCategory, onConfirm) {
-  // Remove any existing picker
-  document.getElementById("abCatPickerModal")?.remove();
-
-  const categories = abGetAllCategories();
-  const preselect = defaultCategory && categories.includes(defaultCategory)
-    ? defaultCategory
-    : (categories[0] || "General");
-
-  const optionsHtml = categories.map(c => `
-    <button type="button" class="ab-cat-picker__opt${c === preselect ? " ab-cat-picker__opt--active" : ""}" data-cat="${esc(c)}">
-      ${esc(c)}
-    </button>
+// The Answer Bank category picker (Phase 3 step 9): { categories, preselect }; frontend BidExtras.tsx draws the same.
+// It is drawn once per opening; the listeners below are on its buttons.
+function abCatPickerHtml(m) {
+  const optionsHtml = m.categories.map(c => `
+    <button type="button" class="ab-cat-picker__opt${c === m.preselect ? " ab-cat-picker__opt--active" : ""}" data-cat="${esc(c)}">${esc(c)}</button>
   `).join("");
-
-  const modal = document.createElement("div");
-  modal.id = "abCatPickerModal";
-  modal.innerHTML = `
+  return `
     <div class="ab-cat-picker__backdrop"></div>
     <div class="ab-cat-picker__box" role="dialog" aria-modal="true" aria-label="Choose category">
       <div class="ab-cat-picker__header">
@@ -53,9 +41,7 @@ function abShowCategoryPicker(defaultCategory, onConfirm) {
       </div>
       <div class="ab-cat-picker__grid" id="abCatPickerGrid">
         ${optionsHtml}
-        <button type="button" class="ab-cat-picker__opt ab-cat-picker__opt--new" data-cat="__new__">
-          ＋ New category
-        </button>
+        <button type="button" class="ab-cat-picker__opt ab-cat-picker__opt--new" data-cat="__new__">＋ New category</button>
       </div>
       <div class="ab-cat-picker__new-row hidden" id="abCatPickerNewRow">
         <input type="text" class="ab-cat-picker__new-input" id="abCatPickerNewInput"
@@ -67,6 +53,22 @@ function abShowCategoryPicker(defaultCategory, onConfirm) {
       </div>
     </div>
   `;
+}
+
+// ── Category Picker Modal ──────────────────────────────────────────────────
+function abShowCategoryPicker(defaultCategory, onConfirm) {
+  // Remove any existing picker
+  document.getElementById("abCatPickerModal")?.remove();
+
+  const categories = abGetAllCategories();
+  const preselect = defaultCategory && categories.includes(defaultCategory)
+    ? defaultCategory
+    : (categories[0] || "General");
+
+  const modal = document.createElement("div");
+  modal.id = "abCatPickerModal";
+  const m = { categories: categories.map(String), preselect: String(preselect) };
+  if (!(typeof window.TFDraw === "function" && window.TFDraw("abCatPicker", modal, m))) modal.innerHTML = abCatPickerHtml(m);
   document.body.appendChild(modal);
 
   let selected = preselect;
@@ -242,7 +244,7 @@ function openEnrichModal(section) {
   }
   document.getElementById("enrichModalSubtitle").textContent = `Improving: ${label}`;
   document.getElementById("enrichInstructions").value = "";
-  document.getElementById("enrichFileList").innerHTML = "";
+  drawEnrichFiles();
   document.getElementById("enrichFileInput").value = "";
   document.getElementById("enrichErrorMsg").style.display = "none";
   document.getElementById("enrichModalSubmit").disabled = false;
@@ -257,17 +259,23 @@ function closeEnrichModal() {
   if (modal) modal.style.display = "none";
 }
 
-function _handleEnrichFiles(fileList) {
+// The files added to the enrich dialog: { files: [name] }; frontend BidExtras.tsx draws the same
+function enrichFilesHtml(m) {
+  return m.files.map(n => `<li style="padding:3px 0; display:flex; align-items:center; gap:6px;"><span style="color:#6366f1;">📎</span> <span>${esc(n)}</span></li>`).join("");
+}
+function drawEnrichFiles() {
   const list = document.getElementById("enrichFileList");
+  if (!list) return;
+  const m = { files: _enrichFiles.map(f => String(f.filename ?? "")) };
+  if (!(typeof window.TFDraw === "function" && window.TFDraw("enrichFiles", list, m))) list.innerHTML = enrichFilesHtml(m);
+}
+function _handleEnrichFiles(fileList) {
   Array.from(fileList).forEach(file => {
     const reader = new FileReader();
     reader.onload = e => {
       const b64 = (e.target.result || "").split(",")[1] || "";
       _enrichFiles.push({ filename: file.name, content: b64 });
-      const li = document.createElement("li");
-      li.style.cssText = "padding:3px 0; display:flex; align-items:center; gap:6px;";
-      li.innerHTML = `<span style="color:#6366f1;">📎</span> <span>${esc(file.name)}</span>`;
-      list.appendChild(li);
+      drawEnrichFiles();
     };
     reader.readAsDataURL(file);
   });

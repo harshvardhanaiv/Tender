@@ -6,6 +6,7 @@ import { AnswerBankFileBadges, AnswerBankList, AnswerBankTabs } from "./AnswerBa
 import { Billing, type BillingHost } from "./Billing";
 import { Clarifications } from "./Clarifications";
 import { Deep, DeepPrompt } from "./Deep";
+import { AbCatPicker, BidClarAnswers, BidCompanyAsk, BidCompanyFiles, BidPreviewCallouts, BidPreviewPage, EnrichFiles, FinalExportBanner, GanttPanel, MethStudio, TasksList } from "./BidExtras";
 import { BidPlan, BidPlanItems, BidPlanTop, BptDelegate } from "./BidPlan";
 import { BidResult } from "./BidResult";
 import { BidFiles, BidUserDocs, BrandKitCard, PastPanel, Readiness, WillUse } from "./BidSetup";
@@ -228,6 +229,20 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   bptDelegate: (p) => <BptDelegate {...p} />,
   // the "Things to confirm" card's insides; no fresh key, so a box being typed in keeps its text (BidTodos.tsx)
   bidTodos: (p) => <BidTodos {...p} />,
+  // the rest of Bid response (BidExtras.tsx): the company question and the category picker are drawn once per opening and
+  // the old code adds listeners to their buttons; the preview page leaves a draft's body and its callouts box to the old
+  // code; the tasks list is keyed by task; the timeline and methodology panels' buttons are read by page-wide listeners
+  bidCompanyAsk: (p) => <BidCompanyAsk {...p} />,
+  bidClarAnswers: (p) => <BidClarAnswers {...p} />,
+  bidCompanyFiles: (p) => <BidCompanyFiles {...p} />,
+  finalExportBanner: (p) => <FinalExportBanner {...p} />,
+  bidPreviewPage: (p) => <BidPreviewPage {...p} />,
+  bidPreviewCallouts: (p) => <BidPreviewCallouts notes={p} />,
+  tasksList: (p) => <TasksList {...p} />,
+  abCatPicker: (p) => <AbCatPicker {...p} />,
+  enrichFiles: (p) => <EnrichFiles {...p} />,
+  ganttPanel: (p) => <GanttPanel {...p} />,
+  methStudio: (p) => <MethStudio {...p} />,
 };
 
 /** True if tooltips.js made this change (it moves a button's title into data-tip, names an icon-only button, and points

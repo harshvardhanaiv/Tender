@@ -1040,6 +1040,7 @@ function wireBidResultButtons() {
   // Opening a saved or finished proposal must not call the AI (History: "Open one to load its saved result"):
   // the timeline and the methodology diagram are built only from their own buttons, which show the cost.
   _methodologyData = null;
+  _methError = null;
 
 }
 
