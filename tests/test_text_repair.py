@@ -10,6 +10,13 @@ class RepairTextTest(unittest.TestCase):
         self.assertEqual(repair_text("YOUNG PEOPLEâ\x80\x99S SERVICE"), "YOUNG PEOPLE’S SERVICE")
         self.assertEqual(repair_text("ALTER TECHNOLOGY TÃ\x9cV NORD SAU"), "ALTER TECHNOLOGY TÜV NORD SAU")
 
+    def test_letter_i_acute_survives_its_soft_hyphen(self):
+        # "í" is C3 AD: read as cp1252 it is "Ã" + a soft hyphen, which must not be dropped before the repair
+        self.assertEqual(repair_text("CompaÃ±Ã­a EspaÃ±ola"), "Compañía Española")
+        self.assertEqual(repair_text("RuairÃ­"), "Ruairí")
+        self.assertEqual(repair_text("MarÃ­a BelÃ©n"), "María Belén")
+        self.assertEqual(repair_text("Soft­hyphen​"), "Softhyphen")
+
     def test_damaged_twice(self):
         self.assertEqual(repair_text("(the Ã\x82Â¿MobilesÃ\x82Â¿)"), "(the ¿Mobiles¿)")
 

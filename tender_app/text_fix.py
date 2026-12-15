@@ -28,6 +28,7 @@ def fix_mojibake(text):
 
 # Zero-width spaces/joiners, word joiner, byte-order mark and soft hyphen: invisible, but they stop names matching.
 _INVISIBLE = re.compile("[​‌‍⁠﻿­]")
+_INVISIBLE_OUTSIDE_CP1252 = re.compile("[​‌‍⁠﻿]")
 
 
 def repair_text(text):
@@ -36,8 +37,9 @@ def repair_text(text):
     if not isinstance(text, str):
         return text
     # First as well as last: fix_mojibake gives up on any character outside cp1252, such as a zero-width space.
+    # Not the soft hyphen yet: in damaged text it is half of a letter ("í" reads "Ã" + soft hyphen).
     original = text
-    text = _INVISIBLE.sub("", text)
+    text = _INVISIBLE_OUTSIDE_CP1252.sub("", text)
     for _ in range(3):
         fixed = fix_mojibake(text)
         if fixed == text:

@@ -50,11 +50,33 @@ def say(msg):
 def changes(conn, table, col):
     cur = conn.cursor()
     cur.execute(f"SELECT id, {col} FROM {table} WHERE {col} ~ %s", (CANDIDATE,))
-    return [(rid, old, new) for rid, old in cur.fetchall() if (new := repair_text(old)) != old]
+    # A value that would end up empty (a name made only of invisible characters) is left as it is.
+    return [(rid, old, new) for rid, old in cur.fetchall() if (new := repair_text(old)) != old and new.strip()]
+
+
+def redo_changes(conn, undo_file):
+    """Rows an earlier run repaired wrongly (it dropped the soft hyphen that is half of "í"): the earlier undo log holds the
+    original text, so repair that again and correct the row, but only while it still holds what the earlier run wrote."""
+    cur = conn.cursor()
+    todo = {}
+    with open(undo_file, encoding="utf-8") as fh:
+        for line in fh:
+            d = json.loads(line)
+            better = repair_text(d["old"])
+            if better != d["new"] and better.strip():
+                todo.setdefault((d["table"], d["column"]), []).append((d["id"], d["new"], better))
+    out = {}
+    for key, rows in todo.items():
+        table, col = key
+        cur.execute(f"SELECT id, {col} FROM {table} WHERE id = ANY(%s)", ([r[0] for r in rows],))
+        now = dict(cur.fetchall())
+        out[key] = [(rid, was, better) for rid, was, better in rows if now.get(rid) == was]
+    return out
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--redo-from", help="an earlier text_repair_undo_*.jsonl: correct the rows it repaired wrongly")
     ap.add_argument("--apply", action="store_true", help="write the repairs (default: dry run)")
     ap.add_argument("--live-host", help="repair the live database at this host instead of local")
     ap.add_argument("--live-port", type=int, default=5440)
@@ -86,8 +108,12 @@ def main():
         undo = open(undo_path, "w", encoding="utf-8")
 
     cur = conn.cursor()
+    redo = redo_changes(conn, args.redo_from) if args.redo_from else None
     for table, col in COLUMNS:
-        todo = changes(conn, table, col)
+        if redo is not None:
+            todo = redo.get((table, col), [])
+        else:
+            todo = changes(conn, table, col)
         say(f"{table}.{col}: {len(todo):,} rows to repair")
         for _, old, new in todo[:5]:
             say(f"    {old!r} -> {new!r}")
