@@ -95,15 +95,6 @@ function applyColorPreview(color) {
     el.style.color = "#fff";
   });
 
-  // ── Collapse Sidebar Button: dynamic background, border & glow ──
-  document.querySelectorAll(".filter-sidebar__collapse-btn").forEach(btn => {
-    btn.style.setProperty("background", cleanHex, "important");
-    btn.style.setProperty("border-color", hoverHex, "important");
-    if (rgb) {
-      btn.style.setProperty("box-shadow", `4px 0 14px rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.4)`, "important");
-    }
-  });
-
   // ── Tender Titles (Table & Cards): dynamic text color ──
   document.querySelectorAll(".td--title .link, .td--title a, .col-title .link, .result-card__title").forEach(el => {
     el.style.setProperty("color", cleanHex, "important");

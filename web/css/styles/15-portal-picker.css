@@ -179,13 +179,6 @@
   flex: 1;
 }
 
-.ppick-empty {
-  padding: 16px 12px;
-  font-size: 13px;
-  color: var(--muted);
-  text-align: center;
-}
-
 /* Dark-theme overrides */
 [data-theme="dark"] .portal-picker__search {
   background: var(--surface-3);
@@ -299,90 +292,6 @@
   gap: 8px;
 }
 
-/* Slider CSS */
-.fit-slider-input {
-  width: 100%;
-  margin: 0;
-  cursor: pointer;
-  -webkit-appearance: none;
-  background: transparent;
-}
-.fit-slider-input:focus {
-  outline: none;
-}
-.fit-slider-input::-webkit-slider-runnable-track {
-  height: 6px;
-  background: var(--border);
-  border-radius: 3px;
-}
-.fit-slider-input::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  height: 16px;
-  width: 16px;
-  border-radius: 50%;
-  background: #6366f1; /* Purple-blue */
-  margin-top: -5px;
-  transition: transform 0.1s;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
-}
-.fit-slider-input::-webkit-slider-thumb:hover {
-  transform: scale(1.2);
-}
-[data-theme="dark"] .fit-slider-input::-webkit-slider-runnable-track {
-  background: #334155;
-}
-
-/* Country and Portal Selection styles */
-.country-badges-wrap {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 12px;
-}
-.country-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 99px;
-  background: #eff6ff; /* light blue background */
-  color: #1e3a8a; /* dark blue text */
-  font-size: 11px;
-  font-weight: 600;
-  border: 1px solid #dbeafe;
-  transition: all 0.2s ease;
-}
-[data-theme="dark"] .country-badge {
-  background: rgba(30, 58, 138, 0.3);
-  color: #bfdbfe;
-  border-color: rgba(30, 58, 138, 0.6);
-}
-.country-badge__close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  font-size: 9px;
-  font-weight: 700;
-  cursor: pointer;
-  color: #1e3a8a;
-  background: transparent;
-  border: none;
-  padding: 0;
-  transition: background 0.2s ease;
-}
-[data-theme="dark"] .country-badge__close {
-  color: #bfdbfe;
-}
-.country-badge__close:hover {
-  background: rgba(30, 58, 138, 0.15);
-}
-[data-theme="dark"] .country-badge__close:hover {
-  background: rgba(191, 219, 254, 0.2);
-}
-
 .manage-country-row {
   display: flex;
   align-items: center;
@@ -450,40 +359,6 @@
   padding: 8px 4px 2px 4px;
   letter-spacing: 0.05em;
 }
-
-.portal-country-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.portal-country-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 2px;
-}
-.portal-country-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--text);
-}
-.portal-country-toggle-btn {
-  font-size: 11px;
-  color: var(--primary);
-  background: none;
-  border: none;
-  padding: 0;
-  cursor: pointer;
-  font-weight: 600;
-}
-.portal-country-toggle-btn:hover {
-  text-decoration: underline;
-}
 .portal-row {
   display: flex;
   align-items: center;
@@ -497,117 +372,8 @@
 .portal-row:hover {
   background: var(--surface-2);
 }
-.portal-row-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  flex-grow: 1;
-  user-select: none;
-}
-.portal-checkbox-input {
-  margin: 0;
-  cursor: pointer;
-}
-.portal-label-text {
-  font-weight: 500;
-}
-.portal-row-right {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-.portal-result-count {
-  font-size: 11px;
-  color: var(--muted);
-  font-weight: 600;
-  min-width: 20px;
-  text-align: right;
-}
-.portal-result-count--empty {
-  min-width: 20px;
-}
-
-/* Progress icons in portal list */
-.portal-progress-icon {
-  font-size: 11px;
-  line-height: 1;
-  width: 16px;
-  height: 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.portal-progress-icon--done {
-  color: #16a34a;
-  font-size: 12px;
-  font-weight: 700;
-}
-.portal-progress-icon--loading {
-  /* contains spin ring child */
-}
-.portal-progress-icon--stopped {
-  color: #64748b;
-  font-size: 11px;
-}
-.portal-progress-icon--pending {
-  color: var(--muted);
-  opacity: 0.55;
-  font-size: 11px;
-}
-.portal-progress-icon--error {
-  color: #d97706;
-  font-size: 11px;
-}
-
-/* Spinning ring for loading portals */
-.portal-spin-ring {
-  display: block;
-  width: 11px;
-  height: 11px;
-  border: 2px solid rgba(59, 130, 246, 0.25);
-  border-top-color: var(--primary);
-  border-radius: 50%;
-  animation: portal-spin 0.75s linear infinite;
-  flex-shrink: 0;
-}
 @keyframes portal-spin {
   to { transform: rotate(360deg); }
-}
-
-/* Pause / Resume buttons on portal rows */
-.portal-pause-btn,
-.portal-resume-btn {
-  background: none;
-  border: 1px solid transparent;
-  padding: 1px 4px;
-  cursor: pointer;
-  font-size: 11px;
-  line-height: 1;
-  border-radius: 4px;
-  transition: background 0.12s, border-color 0.12s, color 0.12s;
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 18px;
-  min-width: 18px;
-}
-.portal-pause-btn {
-  color: var(--primary);
-}
-.portal-pause-btn:hover {
-  background: var(--primary-bg);
-  border-color: var(--primary);
-}
-.portal-resume-btn {
-  color: #16a34a;
-}
-.portal-resume-btn:hover {
-  background: rgba(22, 163, 74, 0.1);
-  border-color: #16a34a;
 }
 
 
@@ -783,37 +549,6 @@
   background: var(--surface-3, #2a3454);
   color: var(--text);
   border-color: var(--border);
-}
-
-/* Custom enhancements for Lovable UI style */
-.sidebar-checkbox-group {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 6px;
-}
-.sidebar-checkbox-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13.5px;
-  color: #334155;
-  cursor: pointer;
-  user-select: none;
-}
-.sidebar-checkbox-label input[type="checkbox"] {
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  border: 1px solid #cbd5e1;
-  cursor: pointer;
-}
-.pill.pill--sm {
-  border-radius: 6px !important;
-  padding: 4px 10px !important;
-  font-size: 12px !important;
-  font-weight: 500 !important;
-  border-color: #cbd5e1 !important;
 }
 .col-source-container {
   display: inline-flex;

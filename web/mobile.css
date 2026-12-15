@@ -14,10 +14,8 @@
   .bid-user-doc-size { font-size: 12px; }
   .bid-user-doc-subrow { font-size: 12px; }
   .bid-user-doc-uploaded { font-size: 12px; }
-  .btn--reset-date { font-size: 12px; }
   .btn--xs.btn--manage-profiles { font-size: 12px; }
   .btn-alert-edit-dates { font-size: 12px; }
-  .btn-clear-link { font-size: 12px; }
   .btn-doc-action { font-size: 12px; }
   .btn-doc-edit-dates { font-size: 12px; }
   .btn-history-view { font-size: 12px; }
@@ -32,9 +30,6 @@
   .ch-item-address { font-size: 12px; }
   .ch-item-badge { font-size: 12px; }
   .chip-row__label { font-size: 12px; }
-  .country-badge { font-size: 12px; }
-  .country-badge--unselected { font-size: 12px; }
-  .country-badge__close { font-size: 12px; }
   .cp-badge { font-size: 12px; }
   .cp-char-counter { font-size: 12px; }
   .cp-chip { font-size: 12px; }
@@ -65,9 +60,6 @@
   .doc-upload-date-group label { font-size: 12px; }
   .doc-upload-date-input { font-size: 12px; }
   .file-chip { font-size: 12px; }
-  .filter-sidebar__focus-btn { font-size: 12px; }
-  .filter-sidebar__reset { font-size: 12px; }
-  .filter-sidebar__section-label { font-size: 12px; }
   .fit-badge { font-size: 12px; }
   .fit-badge-deep-pill { font-size: 12px; }
   .fit-badge__dot { font-size: 12px; }
@@ -97,7 +89,6 @@
   .match-group-count { font-size: 12px; }
   .match-group-header-card) { font-size: 12px; }
   .matched-field-badge { font-size: 12px; }
-  .pill--sm { font-size: 12px; }
   .placeholder-warning-list { font-size: 12px; }
   .plan-badge { font-size: 12px; }
   .plan-card__price-sub { font-size: 12px; }
@@ -114,17 +105,9 @@
   .planning-tag { font-size: 12px; }
   .portal-chip { font-size: 12px; }
   .portal-chip__note { font-size: 12px; }
-  .portal-country-toggle-btn { font-size: 12px; }
   .portal-error-badge { font-size: 12px; }
   .portal-error-banner__url-label { font-size: 12px; }
   .portal-error-banner__url-text { font-size: 12px; }
-  .portal-pause-btn { font-size: 12px; }
-  .portal-progress-icon { font-size: 12px; }
-  .portal-progress-icon--error { font-size: 12px; }
-  .portal-progress-icon--pending { font-size: 12px; }
-  .portal-progress-icon--stopped { font-size: 12px; }
-  .portal-result-count { font-size: 12px; }
-  .portal-resume-btn { font-size: 12px; }
   .ppick-country-count { font-size: 12px; }
   .prep-step__meta { font-size: 12px; }
   .prep-step__num { font-size: 12px; }
@@ -150,10 +133,8 @@
   .rm-multiselect-region-tag { font-size: 12px; }
   .rm-region-tab { font-size: 12px; }
   .rm-tick { font-size: 12px; }
-  .scope-hint-bar { font-size: 12px; }
   .search-chip__alert { font-size: 12px; }
   .search-scope-text { font-size: 12px; }
-  .sidebar-hint { font-size: 12px; }
   .slider-tooltip { font-size: 12px; }
   .source-badge { font-size: 12px; }
   .source-badge-icon { font-size: 12px; }
@@ -226,8 +207,6 @@
   .plan-card__badge { font-size: 12px !important; }
   .pricing-toggle__badge { font-size: 12px !important; }
   .risk-badge { font-size: 12px !important; }
-  .sidebar-sort-btn { font-size: 12px !important; }
-  .sidebar-top-search-btn { font-size: 12px !important; }
   body.tf-shell .modal-overlay table:not(.table) th { font-size: 12px !important; }
   body.tf-shell .supplier-kpi-card > div:nth-child(1) { font-size: 12px !important; }
   body.tf-shell .supplier-kpi-card > div:nth-child(3) { font-size: 12px !important; }

@@ -142,12 +142,12 @@ test("changing the search company updates the page and the shared store", async 
   const from = errors.length;
   await page.evaluate(() => document.getElementById("navSearch").click());
   const { ids, start } = await page.evaluate(() => ({
-    ids: [...document.querySelectorAll("#fitProfileSelect option")].map((o) => o.value).filter((v) => v && v !== "__add_new__"),
+    ids: [...document.querySelectorAll("#rmCompanyProfileSelect option")].map((o) => o.value).filter((v) => v && v !== "__add_new__"),
     start: String(window.tfCompany?.activeId ?? ""),
   }));
   if (ids.length < 2) return t.skip("the test user needs two company profiles");
   const other = ids.find((v) => v !== start);
-  const pick = (v) => page.evaluate((v) => { const s = document.getElementById("fitProfileSelect"); s.value = v; s.dispatchEvent(new Event("change")); }, v);
+  const pick = (v) => page.evaluate((v) => { const s = document.getElementById("rmCompanyProfileSelect"); s.value = v; s.dispatchEvent(new Event("change")); }, v);
   await pick(other);
   // the company pill redraws on its own timer (every 1.5 s)
   await page.waitForFunction((other) => {
@@ -171,7 +171,7 @@ test("changing the search company updates the page and the shared store", async 
   await page.waitForTimeout(1500);
   const reloaded = await page.evaluate(() => ({
     published: window.tfCompany && window.tfCompany.activeId,
-    picker: document.getElementById("fitProfileSelect")?.value,
+    picker: document.getElementById("rmCompanyProfileSelect")?.value,
   }));
   assert.equal(reloaded.published, other, "the picked company is still the active one after a reload");
   assert.equal(reloaded.picker, other, "and the company picker shows it");

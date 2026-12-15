@@ -11,10 +11,6 @@
   padding: 8px 14px 12px 14px;
   transition: padding-left 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
-.filter-sidebar.sidebar--collapsed ~ .main-content,
-.filter-sidebar.focus-mode-hidden ~ .main-content {
-  padding-left: 24px;
-}
 
 .main-topbar-right {
   display: flex;
@@ -276,34 +272,6 @@
   font-weight: 600;
 }
 .deadline-alert.hidden { display: none; }
-
-.source-errors {
-  margin-top: 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: #fff7ed;
-  border: 1px solid #fed7aa;
-  color: #9a3412;
-  font-size: 12px;
-  line-height: 1.45;
-}
-.source-errors strong { display: block; margin-bottom: 6px; }
-.source-errors ul { margin: 0; padding-left: 18px; }
-.source-errors.hidden { display: none; }
-
-/* Neutral info note: results the county filter removed (not a portal failure). */
-.county-filter-note {
-  margin: 0 0 8px 0;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.45;
-}
-.county-filter-note strong { color: var(--text); }
-.county-filter-note.hidden { display: none; }
 
 .table-wrap {
   flex: 1 1 0;

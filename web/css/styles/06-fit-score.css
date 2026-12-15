@@ -17,26 +17,12 @@
   80%  { box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.20), 0 0 10px 2px rgba(37, 99, 235, 0.12); border-color: #2563eb; }
   100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); border-color: initial; }
 }
-#fitProfileSelect.profile-select--highlight {
-  animation: profile-select-pulse 1.4s ease-out forwards;
-  outline: none;
-  border-radius: 6px;
-  border: 2px solid #2563eb !important;
-  background-color: rgba(37, 99, 235, 0.06) !important;
-}
 
 /* Unselected profile dropdown attention styling (created but not selected) */
 @keyframes profile-select-attention {
   0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.45); border-color: #2563eb; }
   50% { box-shadow: 0 0 0 5px rgba(37, 99, 235, 0.20); border-color: #3b82f6; }
   100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.45); border-color: #2563eb; }
-}
-#fitProfileSelect.profile-select--attention {
-  animation: profile-select-attention 2.2s infinite ease-in-out;
-  outline: none;
-  border-radius: 6px;
-  border: 1.5px solid #2563eb !important;
-  background-color: rgba(37, 99, 235, 0.04) !important;
 }
 #btnSortFit.active {
   background: var(--primary-bg);

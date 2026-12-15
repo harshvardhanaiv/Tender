@@ -63,9 +63,7 @@
 
 /* Uniform Buttons styling for Filters, Filter mode, and Reset all */
 .rm-quick-right .rm-quick-btn,
-.rm-quick-right .rm-btn-filters,
-.rm-quick-right .filter-sidebar__focus-btn,
-.rm-quick-right .filter-sidebar__reset {
+.rm-quick-right .rm-btn-filters {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -86,9 +84,7 @@
 }
 
 .rm-quick-right .rm-quick-btn:hover,
-.rm-quick-right .rm-btn-filters:hover,
-.rm-quick-right .filter-sidebar__focus-btn:hover,
-.rm-quick-right .filter-sidebar__reset:hover {
+.rm-quick-right .rm-btn-filters:hover {
   background: var(--surface-2, #f1f5f9);
   border-color: var(--primary, #2563eb);
   color: var(--primary, #2563eb);
@@ -96,9 +92,7 @@
 
 .rm-quick-right .rm-quick-btn.active,
 .rm-quick-right .rm-quick-btn[aria-pressed="true"],
-.rm-quick-right .rm-btn-filters.active,
-.rm-quick-right .filter-sidebar__focus-btn.active,
-.rm-quick-right .filter-sidebar__focus-btn[aria-pressed="true"] {
+.rm-quick-right .rm-btn-filters.active {
   border-color: var(--primary, #2563eb);
   color: var(--primary, #2563eb);
   background: rgba(37, 99, 235, 0.08);
@@ -115,18 +109,14 @@
 }
 
 [data-theme="dark"] .rm-quick-right .rm-quick-btn,
-[data-theme="dark"] .rm-quick-right .rm-btn-filters,
-[data-theme="dark"] .rm-quick-right .filter-sidebar__focus-btn,
-[data-theme="dark"] .rm-quick-right .filter-sidebar__reset {
+[data-theme="dark"] .rm-quick-right .rm-btn-filters {
   background: var(--surface-1, #1e293b);
   border-color: var(--border, #334155);
   color: var(--text, #f8fafc);
 }
 
 [data-theme="dark"] .rm-quick-right .rm-quick-btn:hover,
-[data-theme="dark"] .rm-quick-right .rm-btn-filters:hover,
-[data-theme="dark"] .rm-quick-right .filter-sidebar__focus-btn:hover,
-[data-theme="dark"] .rm-quick-right .filter-sidebar__reset:hover {
+[data-theme="dark"] .rm-quick-right .rm-btn-filters:hover {
   background: var(--surface-2, #334155);
   border-color: var(--primary, #3b82f6);
   color: var(--primary, #3b82f6);
@@ -134,9 +124,7 @@
 
 [data-theme="dark"] .rm-quick-right .rm-quick-btn.active,
 [data-theme="dark"] .rm-quick-right .rm-quick-btn[aria-pressed="true"],
-[data-theme="dark"] .rm-quick-right .rm-btn-filters.active,
-[data-theme="dark"] .rm-quick-right .filter-sidebar__focus-btn.active,
-[data-theme="dark"] .rm-quick-right .filter-sidebar__focus-btn[aria-pressed="true"] {
+[data-theme="dark"] .rm-quick-right .rm-btn-filters.active {
   background: rgba(59, 130, 246, 0.2);
   border-color: #3b82f6;
   color: #60a5fa;

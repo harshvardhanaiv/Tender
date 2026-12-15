@@ -548,10 +548,6 @@ body.tf-shell .tf-main { background: var(--pg-ground); }
 body.tf-shell .pg-pagehead .pg-title { font-size: 26px; }
 body.tf-shell .pg-pagehead .pg-lead { font-size: 13px; }
 body.tf-shell .tf-main > .app-layout { padding: 6px 28px 16px; gap: 16px; box-sizing: border-box; background: transparent; }
-body.tf-shell .app-layout > .filter-sidebar { border: 1px solid var(--pg-line) !important; border-radius: 14px !important; background: var(--pg-card) !important; }
-body.tf-shell .app-layout .filter-sidebar__header { background: transparent !important; border-bottom: 1px solid var(--pg-line) !important; }
-body.tf-shell .app-layout .filter-sidebar__section-label { font-size: 11px; font-weight: 800; letter-spacing: .1em; color: var(--pg-mute); }
-body.tf-shell .app-layout .filter-sidebar :is(select, .sidebar-select, .sidebar-value-select) { border-radius: 10px !important; background-color: var(--pg-field) !important; border: 1px solid var(--pg-line) !important; }
 body.tf-shell .app-layout .sidebar-search-wrap { border-radius: 10px !important; background: var(--pg-field) !important; border: 1px solid var(--pg-line) !important; }
 body.tf-shell .app-layout .pill { border-radius: 999px !important; }
 body.tf-shell .app-layout .pill.active { background: #0C1A33 !important; border-color: #0C1A33 !important; color: #fff !important; }

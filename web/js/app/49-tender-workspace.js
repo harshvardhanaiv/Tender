@@ -353,17 +353,9 @@ function wsExtraBlock(tag, cls, data, name, m, html) {
       // 2. Horizontal placement: centered relative to target element
       let left = targetRect.left + (targetRect.width - tooltipRect.width) / 2;
 
-      // 3. Boundary constraints: ensure tooltip doesn't clip or overflow outside sidebar visible bounds
-      // (only clamp to the legacy filter sidebar when the target actually lives inside it —
-      // falling back to the sidebar unconditionally pinned tooltips for chips/inputs elsewhere
-      // in the UI to that sidebar's collapsed position instead of the viewport)
-      const sidebar = targetEl.closest(".filter-sidebar");
-      const sidebarRect = sidebar ? sidebar.getBoundingClientRect() : null;
-
-      const minLeft = sidebarRect ? Math.max(8, sidebarRect.left + 8) : 8;
-      const maxLeft = sidebarRect
-        ? Math.min(window.innerWidth - tooltipRect.width - 8, sidebarRect.right - tooltipRect.width - 8)
-        : window.innerWidth - tooltipRect.width - 8;
+      // 3. Boundary constraints: keep the tooltip inside the window
+      const minLeft = 8;
+      const maxLeft = window.innerWidth - tooltipRect.width - 8;
 
       if (maxLeft >= minLeft) {
         left = Math.max(minLeft, Math.min(left, maxLeft));

@@ -583,49 +583,6 @@
   background: rgba(83, 74, 183, 0.1);
   border-color: rgba(175, 169, 236, 0.3);
 }
-.country-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 99px;
-  background: var(--user-accent-soft, #eff6ff);
-  color: var(--user-accent, #1e3a8a);
-  font-size: 11px;
-  font-weight: 600;
-  border: 1px solid var(--user-accent-glow, #dbeafe);
-  transition: all 0.2s ease;
-}
-[data-theme="dark"] .country-badge {
-  background: var(--user-accent-soft, rgba(30, 58, 138, 0.3));
-  color: var(--user-accent, #bfdbfe);
-  border-color: var(--user-accent-glow, rgba(30, 58, 138, 0.6));
-}
-.country-badge__close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  font-size: 9px;
-  font-weight: 700;
-  cursor: pointer;
-  color: var(--user-accent, #1e3a8a);
-  background: transparent;
-  border: none;
-  padding: 0;
-  transition: background 0.2s ease;
-}
-[data-theme="dark"] .country-badge__close {
-  color: var(--user-accent, #bfdbfe);
-}
-.country-badge__close:hover {
-  background: var(--user-accent-glow, rgba(30, 58, 138, 0.15));
-}
-[data-theme="dark"] .country-badge__close:hover {
-  background: var(--user-accent-glow, rgba(191, 219, 254, 0.2));
-}
 
 .manage-country-row {
   display: flex;
