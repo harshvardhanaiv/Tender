@@ -780,3 +780,9 @@
   width: 420px;
 }
 
+
+/* Timeline panel: the remove button of each phase (was inline hover handlers) */
+.gantt-del-btn { background: none; border: none; color: #cbd5e1; cursor: pointer; font-size: 15px; padding: 2px 4px; transition: color 0.15s; }
+.gantt-del-btn:hover, .gantt-del-btn:focus-visible { color: #ef4444; }
+/* Methodology studio: framework cards (was inline hover handlers) */
+.meth-fw-btn:not(.meth-selected):hover { border-color: #c7d2fe !important; }

@@ -51,13 +51,12 @@ const _METH_STYLES = [
 let _activeMethodologyStyle = null;
 let _activeVisualStyle = 'corporate';
 let _methodologyData = null; // { style, diagram_title, phases }
+let _methBusy = false;
+let _methError = null;       // { rateLimit, message } after a failed run
 
 async function _generateMethodologyDiagram() {
-  const btn = document.getElementById('btnMethGenerate');
-  if (btn) { btn.disabled = true; btn.textContent = '⏳ Generating…'; }
-  const outputDiv = document.getElementById('methDiagramOutput');
-  if (outputDiv) outputDiv.innerHTML = `<div style="padding:24px;text-align:center;color:#64748b;font-size:13px;"><div style="font-size:28px;margin-bottom:8px;">⏳</div>DeepSeek is building your diagram…</div>`;
-
+  _methBusy = true; _methError = null;
+  _renderMethodologyStudioPicker();
   const tender = _bidRow ? { source: _bidRow.source, resource_id: _bidRow.resource_id, title: _bidRow.title } : {};
   const company = (_lastProposal && _lastProposal.company) || (state && state.company) || '';
   const forcedStyle = _activeMethodologyStyle || null;
@@ -72,13 +71,11 @@ async function _generateMethodologyDiagram() {
     if (!res.ok || data.error) throw new Error(data.error || 'Failed');
     _methodologyData = data;
     if (!_activeMethodologyStyle) _activeMethodologyStyle = data.style; // lock to AI pick
-    _renderMethodologyStudioPicker();
   } catch (err) {
-    const isRateLimit = /rate.?limit|too many requests/i.test(err.message);
-    if (outputDiv) outputDiv.innerHTML = `<div style="padding:12px;background:${isRateLimit ? '#fffbeb' : '#fef2f2'};color:${isRateLimit ? '#92400e' : '#b91c1c'};border-radius:8px;font-size:12px;display:flex;align-items:center;gap:8px;">${isRateLimit ? '⏱️' : '❌'} ${esc(err.message)}</div>`;
+    _methError = { rateLimit: /rate.?limit|too many requests/i.test(err.message), message: String(err.message || '') };
   } finally {
-    const b = document.getElementById('btnMethGenerate');
-    if (b) { b.disabled = false; b.innerHTML = '✨ Generate diagram'; }
+    _methBusy = false;
+    _renderMethodologyStudioPicker();
   }
 }
 
@@ -87,51 +84,61 @@ function openMethodologyStudio(generateNow = false) {
   if (!panel) return;
 
   // Toggle
-  if (panel.style.display !== 'none' && panel.innerHTML.trim()) {
+  if (panel.style.display !== 'none' && panel.childElementCount) {
     panel.style.display = 'none';
     return;
   }
   panel.style.display = 'block';
-  _renderMethodologyStudioPicker(generateNow);
+  _renderMethodologyStudioPicker();
+  if (!_methodologyData && generateNow && !_methBusy) _generateMethodologyDiagram();
 }
 
-function _renderMethodologyStudioPicker(generateNow = false) {
-  const panel = document.getElementById('methodologyStudioPanel');
-  if (!panel) return;
-
-  // Determine which framework is "AI recommended"
+// The studio (Phase 3 step 9): a plain model; frontend BidExtras.tsx draws the same from it, and methStudioHtml is what
+// shows when React is off. The cards, pills and buttons are read by one page-wide listener. The diagram is an SVG built
+// by _buildMethodologySvg (the same string is downloaded).
+function methStudioModel() {
   const aiRec = _methodologyData?.style || null;
-
-  const frameworkCards = _METH_FRAMEWORKS.map(fw => {
-    const isSelected = (_activeMethodologyStyle || aiRec) === fw.id;
-    const isAiPick = aiRec === fw.id;
-    return `<button class="meth-fw-btn" data-fw="${fw.id}" style="
-      display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
-      padding:14px 6px 12px;border-radius:12px;cursor:pointer;font-family:inherit;
-      border:2px solid ${isSelected ? '#6366f1' : '#e2e8f0'};
-      background:${isSelected ? '#f5f3ff' : '#fff'};
-      flex:1;position:relative;transition:border-color 0.15s,background 0.15s;min-height:90px;
-    " onmouseover="if(!this.classList.contains('meth-selected'))this.style.borderColor='#c7d2fe'" onmouseout="if(!this.classList.contains('meth-selected'))this.style.borderColor='#e2e8f0'">
-      ${isAiPick ? `<span style="position:absolute;top:5px;right:5px;background:#6366f1;color:#fff;font-size:8px;font-weight:800;padding:2px 6px;border-radius:20px;letter-spacing:0.03em;">AI</span>` : ''}
-      ${fw.svg}
-      <span style="font-weight:700;color:${isSelected ? '#4f46e5' : '#1e293b'};font-size:11px;margin-top:2px;">${fw.label}</span>
-      <span style="color:#94a3b8;font-size:10px;text-align:center;line-height:1.3;">${fw.sub}</span>
-    </button>`;
-  }).join('');
-
-  const stylePills = _METH_STYLES.map(vs => `
-    <button class="meth-vs-btn" data-vs="${vs.id}" style="
-      padding:7px 16px;border-radius:20px;cursor:pointer;font-size:11px;font-weight:600;
-      border:1.5px solid ${_activeVisualStyle === vs.id ? '#6366f1' : '#e2e8f0'};
-      background:${_activeVisualStyle === vs.id ? '#f5f3ff' : '#fff'};
-      color:${_activeVisualStyle === vs.id ? '#6366f1' : '#374151'};
-      transition:all 0.15s;white-space:nowrap;
-    ">${vs.label}</button>
-  `).join('');
-
-  panel.innerHTML = `
+  const chosen = _activeMethodologyStyle || aiRec;
+  let output = null;
+  if (_methBusy) output = { kind: 'loading' };
+  else if (_methError) output = Object.assign({ kind: 'error' }, _methError);
+  else if (_methodologyData) {
+    const { style, diagram_title, phases } = _methodologyData;
+    output = { kind: 'diagram', title: String(diagram_title || 'Delivery Methodology'), svg: _buildMethodologySvg(style, diagram_title, phases || [], _activeVisualStyle) };
+  }
+  return {
+    busy: _methBusy,
+    frameworks: _METH_FRAMEWORKS.map(fw => ({ id: fw.id, label: fw.label, sub: fw.sub, svg: fw.svg, selected: chosen === fw.id, aiPick: aiRec === fw.id })),
+    styles: _METH_STYLES.map(vs => ({ id: vs.id, label: vs.label, active: _activeVisualStyle === vs.id })),
+    output,
+  };
+}
+function methOutputHtml(o) {
+  if (!o) return '';
+  if (o.kind === 'loading') return `<div style="padding:24px;text-align:center;color:#64748b;font-size:13px;"><div style="font-size:28px;margin-bottom:8px;">⏳</div>DeepSeek is building your diagram…</div>`;
+  if (o.kind === 'error') return `<div style="padding:12px;background:${o.rateLimit ? '#fffbeb' : '#fef2f2'};color:${o.rateLimit ? '#92400e' : '#b91c1c'};border-radius:8px;font-size:12px;display:flex;align-items:center;gap:8px;">${o.rateLimit ? '⏱️' : '❌'} ${esc(o.message)}</div>`;
+  return `
+    <div style="border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+      <div style="background:#f8fafc;padding:8px 14px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #e2e8f0;">
+        <span style="font-size:11px;font-weight:700;color:#374151;">🖼️ ${esc(o.title)}</span>
+        <div style="display:flex;gap:6px;">
+          <button type="button" id="methExportSvg" style="padding:4px 10px;border:1px solid #d1d5db;border-radius:6px;background:#fff;color:#374151;font-size:11px;font-weight:600;cursor:pointer;">⬇ SVG</button>
+          <button type="button" id="methExportPng" style="padding:4px 10px;border:none;border-radius:6px;background:#1e293b;color:#fff;font-size:11px;font-weight:600;cursor:pointer;">⬇ PNG</button>
+        </div>
+      </div>
+      <div id="methDiagramSvg" style="background:#fff;padding:16px;overflow-x:auto;text-align:center;">${o.svg}</div>
+    </div>`;
+}
+function methStudioHtml(m) {
+  const frameworkCards = m.frameworks.map(fw => `<button type="button" class="meth-fw-btn${fw.selected ? ' meth-selected' : ''}" data-fw="${fw.id}" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:14px 6px 12px;border-radius:12px;cursor:pointer;font-family:inherit;border:2px solid ${fw.selected ? '#6366f1' : '#e2e8f0'};background:${fw.selected ? '#f5f3ff' : '#fff'};flex:1;position:relative;transition:border-color 0.15s,background 0.15s;min-height:90px;">
+      ${fw.aiPick ? `<span style="position:absolute;top:5px;right:5px;background:#6366f1;color:#fff;font-size:8px;font-weight:800;padding:2px 6px;border-radius:20px;letter-spacing:0.03em;">AI</span>` : ''}
+      <span style="display:contents">${fw.svg}</span>
+      <span style="font-weight:700;color:${fw.selected ? '#4f46e5' : '#1e293b'};font-size:11px;margin-top:2px;">${esc(fw.label)}</span>
+      <span style="color:#94a3b8;font-size:10px;text-align:center;line-height:1.3;">${esc(fw.sub)}</span>
+    </button>`).join('');
+  const stylePills = m.styles.map(vs => `<button type="button" class="meth-vs-btn" data-vs="${vs.id}" style="padding:7px 16px;border-radius:20px;cursor:pointer;font-size:11px;font-weight:600;border:1.5px solid ${vs.active ? '#6366f1' : '#e2e8f0'};background:${vs.active ? '#f5f3ff' : '#fff'};color:${vs.active ? '#6366f1' : '#374151'};transition:all 0.15s;white-space:nowrap;">${esc(vs.label)}</button>`).join('');
+  return `
     <div style="background:#fff;border:1px solid #e5e7eb;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.07);margin-bottom:4px;">
-      <!-- Header -->
       <div style="padding:16px 20px 0;display:flex;align-items:center;gap:10px;">
         <span style="font-size:18px;">🧩</span>
         <h4 style="margin:0;font-size:15px;font-weight:800;color:#111827;">Methodology Diagram</h4>
@@ -139,96 +146,50 @@ function _renderMethodologyStudioPicker(generateNow = false) {
       </div>
       <div style="padding:10px 20px 20px;">
         <p style="margin:0 0 16px;font-size:12px;color:#6b7280;">Select a methodology type — DeepSeek will structure the phases and language to match.</p>
-
-        <!-- Framework grid: 4 per row × 2 rows -->
-        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:16px;">
-          ${frameworkCards}
-        </div>
-
-        <!-- Visual style -->
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:16px;">${frameworkCards}</div>
         <div style="margin-bottom:18px;">
           <div style="font-size:12px;font-weight:600;color:#6b7280;margin-bottom:10px;">Visual style</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">${stylePills}</div>
         </div>
-
-        <!-- Generate button -->
         <div style="display:flex;align-items:center;gap:14px;">
-          <button id="btnMethGenerate" style="
-            display:flex;align-items:center;gap:7px;padding:10px 22px;
-            border:1.5px solid #d1d5db;border-radius:10px;background:#fff;
-            font-size:13px;font-weight:700;color:#111827;cursor:pointer;
-            transition:background 0.15s,border-color 0.15s;
-          ">✨ Generate diagram</button>
+          <button type="button" id="btnMethGenerate"${m.busy ? ' disabled' : ''} style="display:flex;align-items:center;gap:7px;padding:10px 22px;border:1.5px solid #d1d5db;border-radius:10px;background:#fff;font-size:13px;font-weight:700;color:#111827;cursor:pointer;transition:background 0.15s,border-color 0.15s;">${m.busy ? '⏳ Generating…' : '✨ Generate diagram'}</button>
           <span style="font-size:11px;color:#9ca3af;">Regenerate keeps your methodology type locked, only refreshes content.</span>
         </div>
-
-        <!-- Diagram output -->
-        <div id="methDiagramOutput" style="margin-top:18px;"></div>
+        <div id="methDiagramOutput" style="margin-top:18px;">${methOutputHtml(m.output)}</div>
       </div>
     </div>`;
-
-  // Wire framework card clicks
-  panel.querySelectorAll('.meth-fw-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const selectedFw = btn.dataset.fw;
-      const currentSelected = _activeMethodologyStyle || aiRec;
-      if (currentSelected !== selectedFw) {
-        _activeMethodologyStyle = selectedFw;
-        _renderMethodologyStudioPicker(); // re-render with new selection
-        _generateMethodologyDiagram();
-      }
-    });
-  });
-
-  // Wire visual style pill clicks
-  panel.querySelectorAll('.meth-vs-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      _activeVisualStyle = btn.dataset.vs;
-      _renderMethodologyStudioPicker();
-    });
-  });
-
-  // Wire generate button
-  document.getElementById('btnMethGenerate')?.addEventListener('click', () => {
-    _generateMethodologyDiagram();
-  });
-
-  // If we already have data, show it
-  if (_methodologyData) {
-    _renderMethodologyDiagramOutput(_methodologyData);
-  } else if (generateNow) {
-    _generateMethodologyDiagram();
-  }
 }
-
-function _renderMethodologyDiagramOutput(data) {
-  const outputDiv = document.getElementById('methDiagramOutput');
-  if (!outputDiv) return;
-
-  const { style, diagram_title, phases } = data;
-  const svgStr = _buildMethodologySvg(style, diagram_title, phases, _activeVisualStyle);
-
-  outputDiv.innerHTML = `
-    <div style="border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
-      <div style="background:#f8fafc;padding:8px 14px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #e2e8f0;">
-        <span style="font-size:11px;font-weight:700;color:#374151;">🖼️ ${esc(diagram_title || 'Delivery Methodology')}</span>
-        <div style="display:flex;gap:6px;">
-          <button id="methExportSvg" style="padding:4px 10px;border:1px solid #d1d5db;border-radius:6px;background:#fff;color:#374151;font-size:11px;font-weight:600;cursor:pointer;">⬇ SVG</button>
-          <button id="methExportPng" style="padding:4px 10px;border:none;border-radius:6px;background:#1e293b;color:#fff;font-size:11px;font-weight:600;cursor:pointer;">⬇ PNG</button>
-        </div>
-      </div>
-      <div id="methDiagramSvg" style="background:#fff;padding:16px;overflow-x:auto;text-align:center;">${svgStr}</div>
-    </div>`;
-
-  document.getElementById('methExportSvg')?.addEventListener('click', () => {
-    const blob = new Blob([svgStr], { type: 'image/svg+xml' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = 'methodology_diagram.svg';
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
-    URL.revokeObjectURL(a.href);
-  });
-
-  document.getElementById('methExportPng')?.addEventListener('click', () => {
+function _renderMethodologyStudioPicker() {
+  const panel = document.getElementById('methodologyStudioPanel');
+  if (!panel) return;
+  const m = methStudioModel();
+  if (!(typeof window.TFDraw === "function" && window.TFDraw("methStudio", panel, m))) panel.innerHTML = methStudioHtml(m);
+}
+function _methDownload(href, name) {
+  const a = document.createElement('a');
+  a.href = href; a.download = name;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+}
+document.addEventListener('click', (e) => {
+  const t = e.target && e.target.closest ? e.target.closest('#methodologyStudioPanel button') : null;
+  if (!t) return;
+  if (t.dataset.fw) {
+    const current = _activeMethodologyStyle || _methodologyData?.style || null;
+    if (current !== t.dataset.fw && !_methBusy) {
+      _activeMethodologyStyle = t.dataset.fw;
+      _generateMethodologyDiagram();
+    }
+  } else if (t.dataset.vs) {
+    _activeVisualStyle = t.dataset.vs;
+    _renderMethodologyStudioPicker();
+  } else if (t.id === 'btnMethGenerate') {
+    if (!_methBusy) _generateMethodologyDiagram();
+  } else if (t.id === 'methExportSvg' && _methodologyData) {
+    const { style, diagram_title, phases } = _methodologyData;
+    const href = URL.createObjectURL(new Blob([_buildMethodologySvg(style, diagram_title, phases || [], _activeVisualStyle)], { type: 'image/svg+xml' }));
+    _methDownload(href, 'methodology_diagram.svg');
+    URL.revokeObjectURL(href);
+  } else if (t.id === 'methExportPng') {
     const svgEl = document.querySelector('#methDiagramSvg svg');
     if (!svgEl) return;
     const serialized = new XMLSerializer().serializeToString(svgEl);
@@ -240,16 +201,15 @@ function _renderMethodologyDiagramOutput(data) {
       const ctx2 = cv.getContext('2d');
       ctx2.fillStyle = '#ffffff'; ctx2.fillRect(0, 0, cv.width, cv.height);
       ctx2.drawImage(img, 0, 0);
-      const a = document.createElement('a'); a.download = 'methodology_diagram.png';
-      a.href = cv.toDataURL('image/png');
-      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      _methDownload(cv.toDataURL('image/png'), 'methodology_diagram.png');
     };
     img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(serialized)));
-  });
-}
+  }
+});
+function _renderMethodologyDiagramOutput() { _renderMethodologyStudioPicker(); }
 
 // Legacy alias
-function _renderMethodologyPanel(data) { _renderMethodologyDiagramOutput(data); }
+function _renderMethodologyPanel() { _renderMethodologyStudioPicker(); }
 
 function _buildMethodologySvg(style, title, phases, visualStyle) {
   const n = phases.length || 4;

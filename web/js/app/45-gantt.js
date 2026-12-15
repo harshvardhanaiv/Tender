@@ -26,14 +26,7 @@ async function openGanttPanel() {
     return;
   }
 
-  panel.innerHTML = `
-    <div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
-      <div style="background:linear-gradient(135deg,#0f766e,#10b981);padding:12px 16px;">
-        <h4 style="margin:0;color:#fff;font-size:13px;font-weight:800;">📊 Project Delivery Timeline</h4>
-      </div>
-      <div style="padding:24px;text-align:center;color:#64748b;font-size:13px;">
-        <div style="font-size:28px;margin-bottom:8px;">⏳</div>AI is building your Gantt chart…</div>
-    </div>`;
+  drawGanttPanel(panel, { kind: 'loading' });
 
   const tender = _bidRow ? { source: _bidRow.source, resource_id: _bidRow.resource_id, title: _bidRow.title } : {};
   const company = (_lastProposal && _lastProposal.company) || (state && state.company) || '';
@@ -62,23 +55,14 @@ async function openGanttPanel() {
     _ganttSvgStr = _buildGanttSvg(_ganttUnit, _ganttPhases, title);
     _renderGanttPanel(_ganttUnit, _ganttPhases, _ganttSvgStr);
   } catch (err) {
-    const isRateLimit = /rate.?limit|too many requests/i.test(err.message);
-    panel.innerHTML = `
-      <div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
-        <div style="background:linear-gradient(135deg,#0f766e,#10b981);padding:12px 16px;">
-          <h4 style="margin:0;color:#fff;font-size:13px;font-weight:800;">📊 Project Delivery Timeline</h4>
-        </div>
-        <div style="padding:14px;background:${isRateLimit ? '#fffbeb' : '#fef2f2'};color:${isRateLimit ? '#92400e' : '#b91c1c'};font-size:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <span>${isRateLimit ? '⏱️' : '❌'} ${esc(err.message)}</span>
-          <button onclick="_ganttSvgStr='';openGanttPanel()" style="padding:3px 10px;border:1px solid ${isRateLimit ? '#fcd34d' : '#fca5a5'};border-radius:6px;background:#fff;color:${isRateLimit ? '#92400e' : '#b91c1c'};font-size:11px;font-weight:700;cursor:pointer;">Retry</button>
-        </div>
-      </div>`;
+    drawGanttPanel(panel, { kind: 'error', rateLimit: /rate.?limit|too many requests/i.test(err.message), message: String(err.message || '') });
   }
 }
 
 function _renderGanttPanel(unit, phases, svgStr) {
   const panel = document.getElementById('ganttPanel');
   if (!panel) return;
+  _ganttSave = 'idle';
   panel.style.display = 'block';
 
   const ganttCache = _lastProposal?.gantt || {};
@@ -105,179 +89,188 @@ function _renderGanttTable(unit, phases, startDate, totalUnits, svgStr) {
 
   const timelineLabel = `${totalUnits} ${unit}`;
 
-  // Role-based owner badge colour palette (matches screenshot)
-  const _ownerPalette = {
-    pm: { bg: '#dbeafe', text: '#1d4ed8', border: '#93c5fd' },
-    team: { bg: '#dcfce7', text: '#15803d', border: '#86efac' },
-    analyst: { bg: '#ffedd5', text: '#c2410c', border: '#fdba74' },
-    qa: { bg: '#ede9fe', text: '#7c3aed', border: '#c4b5fd' },
-    lead: { bg: '#fce7f3', text: '#be185d', border: '#f9a8d4' },
-    dev: { bg: '#e0f2fe', text: '#0369a1', border: '#7dd3fc' },
-    manager: { bg: '#dbeafe', text: '#1d4ed8', border: '#93c5fd' },
-  };
-  function _ownerBadgeStyle(assignee) {
-    if (!assignee || assignee === '—') return { bg: '#f1f5f9', text: '#94a3b8', border: '#e2e8f0' };
-    const key = assignee.toLowerCase().replace(/[^a-z]/g, '');
-    for (const [k, v] of Object.entries(_ownerPalette)) {
-      if (key.includes(k)) return v;
-    }
-    // fallback: hash to a palette slot
-    const slots = Object.values(_ownerPalette);
-    let hash = 0; for (let i = 0; i < assignee.length; i++) hash = (hash * 31 + assignee.charCodeAt(i)) & 0xff;
-    return slots[hash % slots.length];
-  }
+  _ganttView = { startDate, totalUnits };
+  drawGanttPanel(panel, ganttTableModel(unit, phases, totalUnits, phDates, toInputDate));
+}
 
-  // Build phase rows HTML
-  const rowsHtml = phases.map((ph, idx) => {
-    const { start: phS, end: phE } = phDates(ph);
-    const barPct = ((ph.start - 1) / totalUnits * 100).toFixed(1);
-    const barW = (ph.duration / totalUnits * 100).toFixed(1);
-    const colour = ph.colour || '#3b82f6';
-    const durLbl = unit === 'months' ? `${ph.duration}mo` : `${ph.duration}wk`;
-    const ownerStyle = _ownerBadgeStyle(ph.assignee);
+// The timeline panel (Phase 3 step 9): a plain model, { kind: loading | error | table }; frontend BidExtras.tsx draws the
+// same from it, and ganttPanelHtml is what shows when React is off. Every button is read by one page-wide listener.
+let _ganttView = { startDate: null, totalUnits: 8 };
+let _ganttSave = 'idle'; // the Save changes button: idle, saving, saved
+const _GANTT_SAVE_LABEL = { idle: '💾 Save changes', saving: '⏳ Saving…', saved: '✅ Saved!' };
+const _GANTT_OWNER_PALETTE = {
+  pm: { bg: '#dbeafe', text: '#1d4ed8', border: '#93c5fd' },
+  team: { bg: '#dcfce7', text: '#15803d', border: '#86efac' },
+  analyst: { bg: '#ffedd5', text: '#c2410c', border: '#fdba74' },
+  qa: { bg: '#ede9fe', text: '#7c3aed', border: '#c4b5fd' },
+  lead: { bg: '#fce7f3', text: '#be185d', border: '#f9a8d4' },
+  dev: { bg: '#e0f2fe', text: '#0369a1', border: '#7dd3fc' },
+  manager: { bg: '#dbeafe', text: '#1d4ed8', border: '#93c5fd' },
+};
+function _ganttOwnerStyle(assignee) {
+  if (!assignee || assignee === '—') return { bg: '#f1f5f9', text: '#94a3b8', border: '#e2e8f0' };
+  const key = assignee.toLowerCase().replace(/[^a-z]/g, '');
+  for (const [k, v] of Object.entries(_GANTT_OWNER_PALETTE)) {
+    if (key.includes(k)) return v;
+  }
+  // fallback: hash to a palette slot
+  const slots = Object.values(_GANTT_OWNER_PALETTE);
+  let hash = 0; for (let i = 0; i < assignee.length; i++) hash = (hash * 31 + assignee.charCodeAt(i)) & 0xff;
+  return slots[hash % slots.length];
+}
+function ganttTableModel(unit, phases, totalUnits, phDates, toInputDate) {
+  return {
+    kind: 'table',
+    timeline: `${totalUnits} ${unit}`,
+    save: _ganttSave,
+    rows: phases.map((ph, idx) => {
+      const { start: phS, end: phE } = phDates(ph);
+      return {
+        idx, label: String(ph.label || 'Phase'),
+        range: `${_fmtShortDate(phS)} — ${_fmtShortDate(phE)}`,
+        startValue: toInputDate(phS), endValue: toInputDate(phE),
+        owner: String(ph.assignee || '—'), ownerStyle: _ganttOwnerStyle(ph.assignee),
+        barPct: ((ph.start - 1) / totalUnits * 100).toFixed(1),
+        barW: (ph.duration / totalUnits * 100).toFixed(1),
+        colour: String(ph.colour || '#3b82f6').replace(/[;"<>]/g, ''),
+        dur: unit === 'months' ? `${ph.duration}mo` : `${ph.duration}wk`,
+      };
+    }),
+  };
+}
+const _GANTT_HEAD_HTML = `
+      <div style="background:linear-gradient(135deg,#0f766e,#10b981);padding:12px 16px;">
+        <h4 style="margin:0;color:#fff;font-size:13px;font-weight:800;">📊 Project Delivery Timeline</h4>
+      </div>`;
+function ganttPanelHtml(m) {
+  if (m.kind === 'loading') return `
+    <div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">${_GANTT_HEAD_HTML}
+      <div style="padding:24px;text-align:center;color:#64748b;font-size:13px;">
+        <div style="font-size:28px;margin-bottom:8px;">⏳</div>AI is building your Gantt chart…</div>
+    </div>`;
+  if (m.kind === 'error') {
+    const r = m.rateLimit;
     return `
-      <tr data-idx="${idx}" style="border-bottom:1px solid #f1f5f9;">
+      <div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">${_GANTT_HEAD_HTML}
+        <div style="padding:14px;background:${r ? '#fffbeb' : '#fef2f2'};color:${r ? '#92400e' : '#b91c1c'};font-size:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span>${r ? '⏱️' : '❌'} ${esc(m.message)}</span>
+          <button type="button" data-gantt="retry" style="padding:3px 10px;border:1px solid ${r ? '#fcd34d' : '#fca5a5'};border-radius:6px;background:#fff;color:${r ? '#92400e' : '#b91c1c'};font-size:11px;font-weight:700;cursor:pointer;">Retry</button>
+        </div>
+      </div>`;
+  }
+  const th = (t) => `<th style="padding:10px 8px;text-align:left;font-size:11px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:0.04em;">${t}</th>`;
+  const tool = (id, t) => `<button type="button" id="${id}" style="padding:7px 14px;border:1.5px solid #d1d5db;border-radius:8px;background:#fff;font-size:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:5px;color:#374151;">${t}</button>`;
+  const rowsHtml = m.rows.map(r => `
+      <tr data-idx="${r.idx}" style="border-bottom:1px solid #f1f5f9;">
         <td style="padding:10px 6px;cursor:grab;color:#cbd5e1;font-size:15px;width:24px;user-select:none;">⠿</td>
         <td style="padding:10px 8px;min-width:160px;">
-          <div style="font-weight:600;font-size:12px;color:#1e293b;">${esc(ph.label || 'Phase')}</div>
-          <div style="font-size:10px;color:#94a3b8;margin-top:2px;">${_fmtShortDate(phS)} — ${_fmtShortDate(phE)}</div>
+          <div style="font-weight:600;font-size:12px;color:#1e293b;">${esc(r.label)}</div>
+          <div style="font-size:10px;color:#94a3b8;margin-top:2px;">${esc(r.range)}</div>
         </td>
         <td style="padding:10px 8px;">
-          <input type="date" class="gantt-start-input" data-idx="${idx}" value="${toInputDate(phS)}"
-            style="font-size:11px;border:1px solid #e2e8f0;border-radius:6px;padding:4px 8px;width:140px;color:#1e293b;background:#fff;cursor:pointer;">
+          <input type="date" class="gantt-start-input" data-idx="${r.idx}" value="${r.startValue}" style="font-size:11px;border:1px solid #e2e8f0;border-radius:6px;padding:4px 8px;width:140px;color:#1e293b;background:#fff;cursor:pointer;">
         </td>
         <td style="padding:10px 8px;">
-          <input type="date" class="gantt-end-input" data-idx="${idx}" value="${toInputDate(phE)}"
-            style="font-size:11px;border:1px solid #e2e8f0;border-radius:6px;padding:4px 8px;width:140px;color:#1e293b;background:#fff;cursor:pointer;">
+          <input type="date" class="gantt-end-input" data-idx="${r.idx}" value="${r.endValue}" style="font-size:11px;border:1px solid #e2e8f0;border-radius:6px;padding:4px 8px;width:140px;color:#1e293b;background:#fff;cursor:pointer;">
         </td>
         <td style="padding:10px 8px;">
-          <span style="display:inline-block;background:${ownerStyle.bg};color:${ownerStyle.text};font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;border:1px solid ${ownerStyle.border};white-space:nowrap;">${esc(ph.assignee || '—')}</span>
+          <span style="display:inline-block;background:${r.ownerStyle.bg};color:${r.ownerStyle.text};font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;border:1px solid ${r.ownerStyle.border};white-space:nowrap;">${esc(r.owner)}</span>
         </td>
         <td style="padding:10px 8px;min-width:200px;">
           <div style="position:relative;background:#f1f5f9;border-radius:6px;height:28px;overflow:hidden;">
-            <div style="position:absolute;left:${barPct}%;width:${barW}%;height:100%;background:${colour};border-radius:6px;display:flex;align-items:center;justify-content:center;min-width:32px;">
-              <span style="font-size:10px;font-weight:700;color:#fff;white-space:nowrap;padding:0 6px;">${durLbl}</span>
+            <div style="position:absolute;left:${r.barPct}%;width:${r.barW}%;height:100%;background:${r.colour};border-radius:6px;display:flex;align-items:center;justify-content:center;min-width:32px;">
+              <span style="font-size:10px;font-weight:700;color:#fff;white-space:nowrap;padding:0 6px;">${r.dur}</span>
             </div>
           </div>
         </td>
         <td style="padding:10px 6px;text-align:center;">
-          <button class="gantt-del-btn" data-idx="${idx}" style="background:none;border:none;color:#cbd5e1;cursor:pointer;font-size:15px;padding:2px 4px;transition:color 0.15s;" title="Remove phase" onmouseover="this.style.color='#ef4444'" onmouseout="this.style.color='#cbd5e1'">🗑</button>
+          <button type="button" class="gantt-del-btn" data-idx="${r.idx}" title="Remove phase">🗑</button>
         </td>
-      </tr>`;
-  }).join('');
-
-  panel.innerHTML = `
+      </tr>`).join('');
+  return `
     <div style="background:#fff;border:1px solid #e5e7eb;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.07);">
-      <!-- Header -->
       <div style="padding:16px 20px;border-bottom:1px solid #f3f4f6;display:flex;align-items:center;gap:10px;">
         <span style="font-size:18px;">📅</span>
         <h4 style="margin:0;font-size:15px;font-weight:800;color:#111827;">Project Delivery Timeline</h4>
         <span style="background:#dcfce7;color:#166534;font-size:10px;font-weight:700;padding:3px 9px;border-radius:20px;border:1px solid #bbf7d0;">Editable</span>
         <span style="margin-left:2px;font-size:11px;color:#9ca3af;">Edit individual phases without regenerating the full bid</span>
       </div>
-
-      <!-- Toolbar -->
       <div style="padding:12px 20px;border-bottom:1px solid #f3f4f6;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-        <button id="ganttAddPhase" style="padding:7px 14px;border:1.5px solid #d1d5db;border-radius:8px;background:#fff;font-size:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:5px;color:#374151;">+ Add phase</button>
-        <button id="ganttAiResuggest" style="padding:7px 14px;border:1.5px solid #d1d5db;border-radius:8px;background:#fff;font-size:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:5px;color:#374151;">↺ AI re-suggest</button>
-        <button id="ganttExportSvg" style="padding:7px 14px;border:1.5px solid #d1d5db;border-radius:8px;background:#fff;font-size:12px;font-weight:600;cursor:pointer;color:#374151;display:flex;align-items:center;gap:5px;">↓ SVG</button>
-        <button id="ganttExportPng" style="padding:7px 14px;border:1.5px solid #d1d5db;border-radius:8px;background:#fff;font-size:12px;font-weight:600;cursor:pointer;color:#374151;display:flex;align-items:center;gap:5px;">↓ PNG</button>
+        ${tool('ganttAddPhase', '+ Add phase')}${tool('ganttAiResuggest', '↺ AI re-suggest')}${tool('ganttExportSvg', '↓ SVG')}${tool('ganttExportPng', '↓ PNG')}
       </div>
-
-      <!-- Table -->
       <div style="overflow-x:auto;">
         <table style="width:100%;border-collapse:collapse;font-family:Inter,sans-serif;">
           <thead>
             <tr style="background:#f9fafb;border-bottom:1px solid #e5e7eb;">
-              <th style="width:28px;"></th>
-              <th style="padding:10px 8px;text-align:left;font-size:11px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:0.04em;">Phase</th>
-              <th style="padding:10px 8px;text-align:left;font-size:11px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:0.04em;">Start</th>
-              <th style="padding:10px 8px;text-align:left;font-size:11px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:0.04em;">End</th>
-              <th style="padding:10px 8px;text-align:left;font-size:11px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:0.04em;">Owner</th>
-              <th style="padding:10px 8px;text-align:left;font-size:11px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:0.04em;">Timeline (${esc(timelineLabel)})</th>
-              <th style="width:32px;"></th>
+              <th style="width:28px;"></th>${th('Phase')}${th('Start')}${th('End')}${th('Owner')}${th(`Timeline (${esc(m.timeline)})`)}<th style="width:32px;"></th>
             </tr>
           </thead>
           <tbody id="ganttTableBody">${rowsHtml}</tbody>
         </table>
       </div>
-
-      <!-- Save footer -->
       <div style="padding:14px 20px;border-top:1px solid #f3f4f6;display:flex;align-items:center;gap:14px;background:#f9fafb;">
-        <button id="ganttSaveChanges" style="padding:10px 22px;border:none;border-radius:9px;background:#111827;color:#fff;font-size:13px;font-weight:700;cursor:pointer;display:flex;align-items:center;gap:7px;letter-spacing:0.01em;">💾 Save changes</button>
+        <button type="button" id="ganttSaveChanges"${m.save === 'saving' ? ' disabled' : ''} style="padding:10px 22px;border:none;border-radius:9px;background:#111827;color:#fff;font-size:13px;font-weight:700;cursor:pointer;display:flex;align-items:center;gap:7px;letter-spacing:0.01em;">${_GANTT_SAVE_LABEL[m.save] || _GANTT_SAVE_LABEL.idle}</button>
         <span style="font-size:11px;color:#9ca3af;">Only this Gantt section is saved — rest of bid unchanged.</span>
       </div>
     </div>`;
-
-  // ── Wire buttons ────────────────────────────────────────────────────────────
-
-  // Add phase
-  document.getElementById('ganttAddPhase')?.addEventListener('click', () => {
+}
+function drawGanttPanel(panel, m) {
+  if (!(typeof window.TFDraw === "function" && window.TFDraw("ganttPanel", panel, m))) panel.innerHTML = ganttPanelHtml(m);
+}
+function _ganttRedraw(save = 'idle') {
+  _ganttSave = save;
+  const title = _bidRow ? (_bidRow.title || 'Project Delivery Timeline') : 'Project Delivery Timeline';
+  _ganttSvgStr = _buildGanttSvg(_ganttUnit, _ganttPhases, title);
+  _renderGanttTable(_ganttUnit, _ganttPhases, _ganttView.startDate, _ganttView.totalUnits, _ganttSvgStr);
+}
+function _ganttDownload(href, name) {
+  const a = document.createElement('a');
+  a.href = href; a.download = name;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+}
+document.addEventListener('click', async (e) => {
+  const t = e.target && e.target.closest ? e.target.closest('#ganttPanel button') : null;
+  if (!t) return;
+  if (t.dataset.gantt === 'retry') { _ganttSvgStr = ''; openGanttPanel(); return; }
+  if (t.classList.contains('gantt-del-btn')) {
+    const idx = parseInt(t.dataset.idx, 10);
+    if (!(idx >= 0) || idx >= _ganttPhases.length) return;
+    _ganttPhases.splice(idx, 1);
+    // Re-number sequentially
+    let pos = 1;
+    _ganttPhases.forEach(p => { p.start = pos; pos += p.duration; });
+    _ganttRedraw();
+    return;
+  }
+  if (t.id === 'ganttAddPhase') {
     const lastPh = _ganttPhases[_ganttPhases.length - 1] || { start: 1, duration: 2 };
-    const newStart = (lastPh.start || 1) + (lastPh.duration || 2);
     const palette = ['#2563eb', '#0f766e', '#7c3aed', '#d97706', '#dc2626', '#0891b2'];
     _ganttPhases.push({
-      id: _ganttPhases.length + 1,
-      label: 'New Phase',
-      start: newStart,
-      duration: 2,
-      assignee: '',
-      colour: palette[_ganttPhases.length % palette.length],
-      is_milestone: false,
+      id: _ganttPhases.length + 1, label: 'New Phase', start: (lastPh.start || 1) + (lastPh.duration || 2), duration: 2,
+      assignee: '', colour: palette[_ganttPhases.length % palette.length], is_milestone: false,
     });
-    const title = _bidRow ? (_bidRow.title || 'Project Delivery Timeline') : 'Project Delivery Timeline';
-    _ganttSvgStr = _buildGanttSvg(_ganttUnit, _ganttPhases, title);
-    _renderGanttTable(_ganttUnit, _ganttPhases, startDate, totalUnits, _ganttSvgStr);
-  });
-
-  // AI re-suggest
-  document.getElementById('ganttAiResuggest')?.addEventListener('click', async () => {
-    const btn = document.getElementById('ganttAiResuggest');
-    if (btn) { btn.disabled = true; btn.textContent = '⏳ Generating…'; }
+    _ganttRedraw();
+  } else if (t.id === 'ganttAiResuggest') {
+    t.disabled = true; t.textContent = '⏳ Generating…';
     _ganttSvgStr = ''; _ganttPhases = [];
     await openGanttPanel();
-  });
-
-  // Delete phase
-  panel.querySelectorAll('.gantt-del-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const idx = parseInt(btn.dataset.idx);
-      _ganttPhases.splice(idx, 1);
-      // Re-number sequentially
-      let pos = 1;
-      _ganttPhases.forEach(p => { p.start = pos; pos += p.duration; });
-      const title = _bidRow ? (_bidRow.title || 'Project Delivery Timeline') : 'Project Delivery Timeline';
-      _ganttSvgStr = _buildGanttSvg(_ganttUnit, _ganttPhases, title);
-      _renderGanttTable(_ganttUnit, _ganttPhases, startDate, totalUnits, _ganttSvgStr);
-    });
-  });
-
-  // Save changes
-  document.getElementById('ganttSaveChanges')?.addEventListener('click', async () => {
-    const btn = document.getElementById('ganttSaveChanges');
-    if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Saving…'; }
+  } else if (t.id === 'ganttSaveChanges') {
+    if (_ganttSave === 'saving') return;
+    _ganttRedraw('saving');
     _autoSaveGantt();
+    // each step shows only while nothing else has redrawn the table meanwhile
+    const step = (from, to) => { if (_ganttSave === from && document.getElementById('ganttSaveChanges')) _ganttRedraw(to); };
     setTimeout(() => {
-      if (btn) { btn.disabled = false; btn.innerHTML = '✅ Saved!'; }
-      setTimeout(() => { if (btn) btn.innerHTML = '💾 Save changes'; }, 2000);
+      step('saving', 'saved');
+      setTimeout(() => step('saved', 'idle'), 2000);
     }, 1000);
-  });
-
-  // Export SVG
-  document.getElementById('ganttExportSvg')?.addEventListener('click', () => {
-    const blob = new Blob([svgStr], { type: 'image/svg+xml' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = 'gantt_chart.svg';
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
-    URL.revokeObjectURL(a.href);
-  });
-
-  // Export PNG
-  document.getElementById('ganttExportPng')?.addEventListener('click', async () => {
+  } else if (t.id === 'ganttExportSvg') {
+    const href = URL.createObjectURL(new Blob([_ganttSvgStr], { type: 'image/svg+xml' }));
+    _ganttDownload(href, 'gantt_chart.svg');
+    URL.revokeObjectURL(href);
+  } else if (t.id === 'ganttExportPng') {
     // Render SVG to canvas for PNG export
-    const svgEl = document.createElement('div');
-    svgEl.innerHTML = svgStr;
-    const svgNode = svgEl.querySelector('svg');
+    const svgNode = new DOMParser().parseFromString(_ganttSvgStr || '', 'image/svg+xml').querySelector('svg');
     if (!svgNode) { await showAlert('Generate the chart first to export PNG'); return; }
     const serialized = new XMLSerializer().serializeToString(svgNode);
     const img = new Image();
@@ -288,13 +281,11 @@ function _renderGanttTable(unit, phases, startDate, totalUnits, svgStr) {
       const ctx2 = cv.getContext('2d');
       ctx2.fillStyle = '#ffffff'; ctx2.fillRect(0, 0, cv.width, cv.height);
       ctx2.drawImage(img, 0, 0);
-      const a = document.createElement('a'); a.download = 'gantt_chart.png';
-      a.href = cv.toDataURL('image/png');
-      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      _ganttDownload(cv.toDataURL('image/png'), 'gantt_chart.png');
     };
     img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(serialized)));
-  });
-}
+  }
+});
 
 function _buildGanttSvg(unit, phases, chartTitle) {
   // ── Layout constants ────────────────────────────────────────────────────────

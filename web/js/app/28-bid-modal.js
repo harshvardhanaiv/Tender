@@ -20,6 +20,7 @@ function openBidModal(row) {
   _willUseData = null;
   _lastBidPlanQuestions = [];
   _methodologyData = null;
+  _methError = null;
   _activeMethodologyStyle = null;
   _activeVisualStyle = 'corporate';
   _ganttPhases = [];
@@ -52,8 +53,7 @@ function openBidModal(row) {
 
   const companyFilesInput = $("bidCompanyFiles");
   if (companyFilesInput) companyFilesInput.value = "";
-  const companyFileList = $("bidCompanyFileList");
-  if (companyFileList) companyFileList.innerHTML = "";
+  if (typeof renderBidCompanyFiles === "function") renderBidCompanyFiles();
   // The buyer documents kept for this tender (8 Dec: opened from Pipeline after logging in again, Bid response showed none)
   if (typeof window.loadBidSupportingDocs === "function") window.loadBidSupportingDocs();
 
@@ -124,6 +124,36 @@ function uniqueCompanyProfiles(profiles, keepIds) {
   return (profiles || []).filter((p) => chosen.has(p));
 }
 
+// The "Which company is bidding?" question (Phase 3 step 9): a plain model; frontend BidExtras.tsx draws the same from it,
+// and bidCompanyAskHtml is what shows when React is off. The listeners below are on the box itself.
+function bidCompanyAskModel(row, profiles, current) {
+  return {
+    title: String((row && row.title) || "This tender"),
+    profiles: (profiles || []).map((p) => ({ id: String(p.id), name: String(p.name ?? ""), isDefault: Boolean(p.is_default), checked: String(p.id) === String(current) })),
+  };
+}
+function bidCompanyAskHtml(m) {
+  return `
+    <div class="bid-company-ask__card">
+      <h3 id="bidCompanyAskTitle">Which company is bidding for this tender?</h3>
+      <p class="bid-company-ask__tender">${esc(m.title)}</p>
+      <div class="bid-company-ask__list" role="radiogroup">
+        ${m.profiles.map((p) => `<label class="bid-company-ask__option"><input type="radio" name="bidCompanyAsk" value="${esc(p.id)}"${p.checked ? " checked" : ""}>
+          <span>${esc(p.name)}${p.isDefault ? ' <em>(default)</em>' : ""}</span></label>`).join("")}
+      </div>
+      <p class="bid-company-ask__note">The bid uses this company's profile, answers and documents. You can change it later under step 1, "Bidding as".</p>
+      <div class="bid-company-ask__actions"><button type="button" class="btn" data-ask-close>Not now</button> <button type="button" class="btn btn--primary" data-ask-ok>Bid as this company</button></div>
+    </div>`;
+}
+// The buyer's answers box over the bid page: { items: [{ question, answer, source }] }
+function bidClarAnswersModel(items) {
+  return { items: (items || []).map((x) => ({ question: String(x.question ?? ""), answer: String(x.answer ?? ""), source: x.source ? String(x.source) : "" })) };
+}
+function bidClarAnswersHtml(m) {
+  return `<summary>Buyer's answers this bid will use (${m.items.length})</summary><ul>${m.items.map((x) =>
+      `<li><strong>${esc(x.question)}</strong><br>${esc(x.answer)}${x.source ? ` <span class="muted">(${esc(x.source)})</span>` : ""}</li>`).join("")}</ul>`;
+}
+
 function askBiddingCompany(row) {
   const current = $("bidCompanyProfileSelect")?.value || state.activeProfileId || "";
   const profiles = uniqueCompanyProfiles(state.companyProfiles || [], [current]);
@@ -135,17 +165,8 @@ function askBiddingCompany(row) {
   box.setAttribute("role", "dialog");
   box.setAttribute("aria-modal", "true");
   box.setAttribute("aria-labelledby", "bidCompanyAskTitle");
-  box.innerHTML = `
-    <div class="bid-company-ask__card">
-      <h3 id="bidCompanyAskTitle">Which company is bidding for this tender?</h3>
-      <p class="bid-company-ask__tender">${esc(row.title || "This tender")}</p>
-      <div class="bid-company-ask__list" role="radiogroup">
-        ${profiles.map((p) => `<label class="bid-company-ask__option"><input type="radio" name="bidCompanyAsk" value="${esc(String(p.id))}"${String(p.id) === String(current) ? " checked" : ""}>
-          <span>${esc(p.name)}${p.is_default ? ' <em>(default)</em>' : ""}</span></label>`).join("")}
-      </div>
-      <p class="bid-company-ask__note">The bid uses this company's profile, answers and documents. You can change it later under step 1, "Bidding as".</p>
-      <div class="bid-company-ask__actions"><button type="button" class="btn" data-ask-close>Not now</button> <button type="button" class="btn btn--primary" data-ask-ok>Bid as this company</button></div>
-    </div>`;
+  const m = bidCompanyAskModel(row, profiles, current);
+  if (!(typeof window.TFDraw === "function" && window.TFDraw("bidCompanyAsk", box, m))) box.innerHTML = bidCompanyAskHtml(m);
   document.body.appendChild(box);
   const ok = box.querySelector("[data-ask-ok]");
   const choose = () => {
@@ -197,8 +218,8 @@ async function showBidClarificationAnswers(row) {
     if (!_bidRow || rowKey(_bidRow) !== key) return;
     const items = (d && d.answers) || [];
     if (!items.length) return;
-    box.innerHTML = `<summary>Buyer's answers this bid will use (${items.length})</summary><ul>${items.map((x) =>
-      `<li><strong>${esc(x.question)}</strong><br>${esc(x.answer)}${x.source ? ` <span class="muted">(${esc(x.source)})</span>` : ""}</li>`).join("")}</ul>`;
+    const m = bidClarAnswersModel(items);
+    if (!(typeof window.TFDraw === "function" && window.TFDraw("bidClarAnswers", box, m))) box.innerHTML = bidClarAnswersHtml(m);
     box.classList.remove("hidden");
   } catch (_) { /* the draft still reads them */ }
 }
@@ -325,6 +346,7 @@ function openCustomBidModal() {
   _bidRow = null;
   _lastProposal = null;
   _methodologyData = null;
+  _methError = null;
   _ganttPhases = [];
   _ganttUnit = 'weeks';
   _ganttSvgStr = '';
@@ -357,8 +379,7 @@ function openCustomBidModal() {
   const companyFilesInput = $("bidCompanyFiles");
   if (companyFilesInput) companyFilesInput.value = "";
 
-  const companyFileList = $("bidCompanyFileList");
-  if (companyFileList) companyFileList.innerHTML = "";
+  if (typeof renderBidCompanyFiles === "function") renderBidCompanyFiles();
 
   // Release 5: a new custom tender opens with the account's default company, not the one the last bid used.
   setBidProfile(state.defaultProfileId || state.activeProfileId);
@@ -390,6 +411,7 @@ function closeBidModal() {
   _bidRow = null;
   _lastProposal = null;
   _methodologyData = null;
+  _methError = null;
   _ganttPhases = [];
   _ganttUnit = 'weeks';
   _ganttSvgStr = '';
@@ -1287,6 +1309,22 @@ function renderBidPreview() {
     drawPreviewPanel(body, pastPanelModel(_lastStyleData, _previewTab === "learned" ? "learned" : "plan"));
     return;
   }
+  const m = bidPreviewPageModel();
+  // the draft text is formatted here and changed in place (reused paragraphs are boxed), so React draws the page and
+  // leaves its body to this code when a draft exists
+  if (!(typeof window.TFDraw === "function" && window.TFDraw("bidPreviewPage", body, m))) body.innerHTML = bidPreviewPageHtml(m);
+  const pb = body.querySelector(".bid-paper__body");
+  if (m.draft && pb) pb.innerHTML = m.draft.html;
+  const reused = m.draft && pb ? markReusedParagraphs(pb, _sourceForQuestion(m.draft.number)) : 0;
+  // the source line needs the answer plan; it is free to read and is re-read only when the past-bid choice changes
+  if (reused && pastOn && !_lastStyleData) loadStylePreview();
+  m.notes = bidPreviewNotes(m, pastOn, reused);
+  const cv = $("bidPreviewCallouts");
+  if (cv && !(typeof window.TFDraw === "function" && window.TFDraw("bidPreviewCallouts", cv, m.notes))) cv.innerHTML = bidPreviewCalloutsHtml(m.notes);
+}
+// The draft page in the preview (Phase 3 step 9): a plain model; frontend BidExtras.tsx draws the same from it, and the
+// HTML below is what shows when React is off. draft.html is the first answer, formatted by _previewMarkdown.
+function bidPreviewPageModel() {
   const r = _lastProposal && _lastProposal.bid_response;
   const first = r && ((r.itt_question_responses || []).find(q => q && String(q.response || "").trim())
     || (r.cover_letter && r.cover_letter.content ? { question_number: "", question_text: "Covering letter", response: r.cover_letter.content } : null));
@@ -1295,49 +1333,64 @@ function renderBidPreview() {
   const company = _bidCompanyName();
   const tender = String((_bidRow && (_bidRow.title || _bidRow.name)) || "Tender response").slice(0, 70);
   const ref = String((_bidRow && (_bidRow.reference || _bidRow.notice_id || _bidRow.ref)) || "").slice(0, 30);
-  const tenderLabel = esc(tender) + (ref ? " · " + esc(ref) : "");
-  const mark = kit.logo ? `<img src="${esc(kit.logo)}" alt="" />` : `<i>${esc(_initials(company))}</i>`;
-  const head = b.branded
-    ? `<div class="bid-paper__head"><span class="bid-paper__lg">${kit.has_logo || kit.logo ? mark : ""}${esc(company)}</span><span>${tenderLabel}</span></div>`
-    : `<div class="bid-paper__head"><span>${b.anon ? "Bidder reference: [assigned by portal]" : "Tender response"}</span><span>${tenderLabel}</span></div>`;
-  const foot = `<div class="bid-paper__foot"><span>${b.branded ? esc(kit.footer_text || company) : ""}</span><span>Page 1</span></div>`;
-  let inner;
+  const m = {
+    branded: b.branded, anon: b.anon, hasKit: Boolean(b.kit), company,
+    tenderLabel: tender + (ref ? " · " + ref : ""),
+    logo: kit.logo ? String(kit.logo) : "", initials: _initials(company), showMark: Boolean(kit.has_logo || kit.logo),
+    footer: b.branded ? String(kit.footer_text || company) : "",
+    font: String(b.branded && kit.font ? kit.font : "Calibri").replace(/['"\;<>]/g, ""),
+    brandColor: b.branded && kit.color ? "#" + String(kit.color).replace(/[^0-9A-Fa-f]/g, "").slice(0, 6) : "#1B1F24",
+    draft: null, ghost: null, notes: [],
+  };
   if (first) {
     const raw = typeof applyPlaceholders === "function" ? applyPlaceholders(String(first.response || "")) : String(first.response || "");
     // about one page: cut at a paragraph break near 420 words
     const paras = raw.split(/\n\s*\n/);
     let text = "", n = 0;
     for (const p of paras) { const w = p.split(/\s+/).length; if (n && n + w > 420) { text += "\n\n..."; break; } text += (text ? "\n\n" : "") + p; n += w; }
-    const title = (first.question_number ? esc(String(first.question_number)) + ". " : "") + esc(String(first.question_text || "").slice(0, 200));
-    inner = `<h3>${title}</h3>${_previewMarkdown(text)}`;
+    m.draft = {
+      number: first.question_number,
+      title: (first.question_number ? String(first.question_number) + ". " : "") + String(first.question_text || "").slice(0, 200),
+    };
+    m.draft.html = `<h3>${esc(m.draft.title)}</h3>${_previewMarkdown(text)}`;
   } else {
     const q = (_lastBidPlanQuestions || [])[0] || {};
     const qn = q.number || q.question_number || "1";
     const qt = q.question || q.question_text || q.text || "Your first answer";
-    inner = `<h3>${esc(String(qn))}. ${esc(String(qt).slice(0, 160))}</h3>
+    m.ghost = { title: `${String(qn)}. ${String(qt).slice(0, 160)}` };
+  }
+  return m;
+}
+function bidPreviewNotes(m, pastOn, reused) {
+  const notes = [];
+  if (m.branded) notes.push("Branding on: logo in the header, headings and table headers in your brand colour, company footer.");
+  else if (m.anon) notes.push("Anonymised: no name or logo in the answers, because the buyer asked for it. The cover page keeps them.");
+  else if (m.hasKit) notes.push("Branding off for this bid: plain styles, no logo. The profile's brand kit is unchanged.");
+  else notes.push("No brand kit yet: add your logo, colour and footer once in Company profiles → Brand kit.");
+  const prof = (_lastStyleData && _lastStyleData.profile) || (_willUseData && _willUseData.profile);
+  if (!pastOn) notes.push("Past bids off: TenderFlow's standard style.");
+  else if (prof && prof.learned) notes.push(`Answers follow the style learned from your past bids: about ${String(prof.words_per_sentence)} words per sentence and ${String(prof.subheadings)} sub-headings per answer.`);
+  else notes.push("No past bid with answer text chosen yet, so TenderFlow uses its standard style.");
+  if (reused) notes.push("Reused text is boxed, shows its source, and every fact from the old bid is a [CONFIRM] tag. Click a tag to confirm it.");
+  notes.push(m.draft ? "One page of the draft; the Word file has all of it. The preview uses no credits." : "Nothing is generated here and no credits are used.");
+  return notes;
+}
+function bidPreviewCalloutsHtml(notes) {
+  return notes.map((t, i) => `<div class="bid-callout"><b>${i + 1}</b><span>${esc(t)}</span></div>`).join("");
+}
+function bidPreviewPageHtml(m) {
+  const tenderLabel = esc(m.tenderLabel);
+  const mark = m.logo ? `<img src="${esc(m.logo)}" alt="" />` : `<i>${esc(m.initials)}</i>`;
+  const head = m.branded
+    ? `<div class="bid-paper__head"><span class="bid-paper__lg">${m.showMark ? mark : ""}${esc(m.company)}</span><span>${tenderLabel}</span></div>`
+    : `<div class="bid-paper__head"><span>${m.anon ? "Bidder reference: [assigned by portal]" : "Tender response"}</span><span>${tenderLabel}</span></div>`;
+  const foot = `<div class="bid-paper__foot"><span>${esc(m.footer)}</span><span>Page 1</span></div>`;
+  const inner = m.draft ? "" : `<h3>${esc(m.ghost.title)}</h3>
       <p class="bid-paper__ghost">Your answer appears here after you generate. Switch branding on or off to see how the Word file will look.</p>
       <div class="bid-paper__lines"><i></i><i></i><i style="width:72%"></i></div>
       <h4>How we will measure and report</h4>
       <table><thead><tr><th>Check</th><th>When</th><th>Reported to</th></tr></thead><tbody><tr><td><i></i></td><td><i></i></td><td><i></i></td></tr><tr><td><i></i></td><td><i></i></td><td><i></i></td></tr></tbody></table>`;
-  }
-  const font = b.branded && kit.font ? kit.font : "Calibri";
-  const brandColor = b.branded && kit.color ? "#" + String(kit.color).replace(/[^0-9A-Fa-f]/g, "").slice(0, 6) : "#1B1F24";
-  body.innerHTML = `<div class="bid-paperwrap"><article class="bid-paper${b.branded ? " branded" : ""}" style="--brand:${brandColor}; font-family:'${esc(String(font).replace(/['"\;<>]/g, ""))}', Calibri, Carlito, 'Segoe UI', sans-serif;">${head}<div class="bid-paper__body">${inner}</div>${foot}</article></div><div class="bid-callouts" id="bidPreviewCallouts"></div>`;
-  const reused = first ? markReusedParagraphs(body.querySelector(".bid-paper__body"), _sourceForQuestion(first.question_number)) : 0;
-  // the source line needs the answer plan; it is free to read and is re-read only when the past-bid choice changes
-  if (reused && pastOn && !_lastStyleData) loadStylePreview();
-  const notes = [];
-  if (b.branded) notes.push("Branding on: logo in the header, headings and table headers in your brand colour, company footer.");
-  else if (b.anon) notes.push("Anonymised: no name or logo in the answers, because the buyer asked for it. The cover page keeps them.");
-  else if (b.kit) notes.push("Branding off for this bid: plain styles, no logo. The profile's brand kit is unchanged.");
-  else notes.push("No brand kit yet: add your logo, colour and footer once in Company profiles → Brand kit.");
-  const prof = (_lastStyleData && _lastStyleData.profile) || (_willUseData && _willUseData.profile);
-  if (!pastOn) notes.push("Past bids off: TenderFlow's standard style.");
-  else if (prof && prof.learned) notes.push(`Answers follow the style learned from your past bids: about ${esc(String(prof.words_per_sentence))} words per sentence and ${esc(String(prof.subheadings))} sub-headings per answer.`);
-  else notes.push("No past bid with answer text chosen yet, so TenderFlow uses its standard style.");
-  if (reused) notes.push("Reused text is boxed, shows its source, and every fact from the old bid is a [CONFIRM] tag. Click a tag to confirm it.");
-  notes.push(first ? "One page of the draft; the Word file has all of it. The preview uses no credits." : "Nothing is generated here and no credits are used.");
-  $("bidPreviewCallouts").innerHTML = notes.map((t, i) => `<div class="bid-callout"><b>${i + 1}</b><span>${t}</span></div>`).join("");
+  return `<div class="bid-paperwrap"><article class="bid-paper${m.branded ? " branded" : ""}" style="--brand:${m.brandColor}; font-family:'${esc(m.font)}', Calibri, Carlito, 'Segoe UI', sans-serif;">${head}<div class="bid-paper__body">${inner}</div>${foot}</article></div><div class="bid-callouts" id="bidPreviewCallouts"></div>`;
 }
 document.querySelectorAll(".bid-preview__tab").forEach(b => b.addEventListener("click", () => {
   _previewTab = b.dataset.pv || "draft";
