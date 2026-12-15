@@ -123,7 +123,7 @@
     if (!el) return;
     const o = opts || {};
     el.className = "gs-toast is-on" + (o.error ? " is-error" : "");
-    el.innerHTML = `<span>${V.esc(message)}</span>` + (o.action ? `<button type="button" class="gs-link" data-toast-action>${V.esc(o.action.label)}</button>` : "");
+    V.drawToast(el, { message, button: o.action ? { kind: "link", label: o.action.label } : null });
     el.querySelector("[data-toast-action]")?.addEventListener("click", () => {
       el.classList.remove("is-on");
       o.action.run();
