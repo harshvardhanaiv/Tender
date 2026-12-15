@@ -17,14 +17,17 @@ assert.match(rud, /renderDocExpiryAlertsBanner\(docs, "userDocsAlertBanner"\)/);
 assert.ok(!/renderDocExpiryAlertsBanner\(state\.userDocuments/.test(rud));
 
 // The banner itself, run on stand-ins for the page
-const box = { innerHTML: "", className: "", classList: { add() {}, remove() {} }, querySelectorAll: () => [] };
+const box = { innerHTML: "", className: "", classList: { add() {}, remove() {} }, querySelector: () => null, querySelectorAll: () => [] };
 const document = { getElementById: () => box };
+const window = {};   // no React: the old HTML view draws the banner
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const duplicateDocIds = () => new Set();
 const docNeedsExpiryDate = () => true;
 const formatDocDate = (d) => d;
+const docAlertsModel = eval(`(${fn("docAlertsModel")})`);
+const docAlertsHtml = eval(`(${fn("docAlertsHtml")})`);
 const render = eval(`(${fn("renderDocExpiryAlertsBanner")})`);
-void document; void esc; void duplicateDocIds; void docNeedsExpiryDate; void formatDocDate;
+void document; void window; void esc; void duplicateDocIds; void docNeedsExpiryDate; void formatDocDate; void docAlertsModel; void docAlertsHtml;
 render([{ id: 1, filename: "NSI_Gold.pdf", type: "profile", profile_id: 7, company_name: "M A SECURITY <LTD>", expiry_date: "2020-01-01" }]);
 assert.match(box.innerHTML, /NSI_Gold\.pdf/);
 assert.match(box.innerHTML, /doc-alert-company">· M A SECURITY &lt;LTD&gt;</);

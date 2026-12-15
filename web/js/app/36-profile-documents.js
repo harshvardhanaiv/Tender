@@ -51,128 +51,128 @@ function duplicateDocIds(documents) {
   return dups;
 }
 
-function renderDocExpiryAlertsBanner(documents, containerId = "userDocsAlertBanner") {
-  const container = document.getElementById(containerId);
-  if (!container) return;
+// The expiry alerts above a documents list, as a plain model: null, or { level: "critical" | "urgent" | "warning",
+// items: [{ level, icon, parts: [{ text, strong }], company, id, type, profile }] }. docAlertsHtml() draws it, or React
+// (DocAlerts in frontend/src/screens/DocDates.tsx) in the built app.
+function docAlertsModel(documents, today) {
   const dups = duplicateDocIds(documents);
-  documents = (documents || []).filter((d) => !dups.has(String(d.id)));
-
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
+  const docs = (documents || []).filter((d) => !dups.has(String(d.id)));
+  const T = (t) => ({ text: String(t), strong: false });
+  const B = (t) => ({ text: String(t), strong: true });
   const alerts = [];
-
-  (documents || []).forEach(doc => {
+  docs.forEach(doc => {
+    const add = (level, icon, parts) => alerts.push({ level, icon, parts, company: doc.type === "profile" && doc.company_name ? String(doc.company_name) : "",
+      id: String(doc.id ?? ""), type: String(doc.type ?? ""), profile: String(doc.profile_id || "") });
+    const name = `"${doc.filename}"`;
     if (!doc.expiry_date) {
       // a certificate or policy with no expiry date cannot be warned about: say so (Re-test 3 DC2)
-      if (docNeedsExpiryDate(doc)) {
-        alerts.push({ level: "notice", icon: "📅", doc, message: `<strong>"${esc(doc.filename)}"</strong> has no expiry date. Click 📅 on its row to add one, so you are warned 60 days before it runs out.` });
-      }
+      if (docNeedsExpiryDate(doc)) add("notice", "📅", [B(name), T(" has no expiry date. Click 📅 on its row to add one, so you are warned 60 days before it runs out.")]);
       return;
     }
     try {
       const exp = new Date(doc.expiry_date + (doc.expiry_date.includes("T") ? "" : "T00:00:00"));
       if (isNaN(exp.getTime())) return;
-
       const diffDays = Math.ceil((exp - today) / (1000 * 60 * 60 * 24));
-      
-      if (diffDays < 0) {
-        const ago = Math.abs(diffDays);
-        alerts.push({
-          level: "critical",
-          icon: "🔴",
-          doc,
-          message: `Document <strong>"${esc(doc.filename)}"</strong> expired ${ago} day(s) ago (${formatDocDate(doc.expiry_date)}). Please update!`
-        });
-      } else if (diffDays === 0) {
-        alerts.push({
-          level: "critical",
-          icon: "🚨",
-          doc,
-          message: `Urgent Alert: <strong>"${esc(doc.filename)}"</strong> expires <strong>TODAY</strong> (${formatDocDate(doc.expiry_date)})!`
-        });
-      } else if (diffDays === 1) {
-        alerts.push({
-          level: "critical",
-          icon: "🚨",
-          doc,
-          message: `Urgent Alert: <strong>"${esc(doc.filename)}"</strong> expires <strong>tomorrow (1 day left)</strong> (${formatDocDate(doc.expiry_date)})!`
-        });
-      } else if (diffDays === 2 || diffDays === 3) {
-        alerts.push({
-          level: "critical",
-          icon: "🚨",
-          doc,
-          message: `Critical Warning: <strong>"${esc(doc.filename)}"</strong> expires in <strong>${diffDays} days</strong> (${formatDocDate(doc.expiry_date)})!`
-        });
-      } else if (diffDays <= 7) {
-        alerts.push({
-          level: "urgent",
-          icon: "⚠️",
-          doc,
-          message: `High Priority: <strong>"${esc(doc.filename)}"</strong> expires in <strong>${diffDays} days</strong> (${formatDocDate(doc.expiry_date)}).`
-        });
-      } else if (diffDays <= 15) {
-        alerts.push({
-          level: "warning",
-          icon: "⚠️",
-          doc,
-          message: `Warning: <strong>"${esc(doc.filename)}"</strong> expires in <strong>${diffDays} days</strong> (${formatDocDate(doc.expiry_date)}).`
-        });
-      } else if (diffDays <= 60) {   // two months' notice: renewing an ISO certificate or an insurance policy takes weeks
-        alerts.push({
-          level: "notice",
-          icon: "🟡",
-          doc,
-          message: `Notice: <strong>"${esc(doc.filename)}"</strong> expires in <strong>${diffDays} days</strong> (${formatDocDate(doc.expiry_date)}).`
-        });
-      }
+      const when = ` (${formatDocDate(doc.expiry_date)})`;
+      if (diffDays < 0) add("critical", "🔴", [T("Document "), B(name), T(` expired ${Math.abs(diffDays)} day(s) ago${when}. Please update!`)]);
+      else if (diffDays === 0) add("critical", "🚨", [T("Urgent Alert: "), B(name), T(" expires "), B("TODAY"), T(`${when}!`)]);
+      else if (diffDays === 1) add("critical", "🚨", [T("Urgent Alert: "), B(name), T(" expires "), B("tomorrow (1 day left)"), T(`${when}!`)]);
+      else if (diffDays === 2 || diffDays === 3) add("critical", "🚨", [T("Critical Warning: "), B(name), T(" expires in "), B(`${diffDays} days`), T(`${when}!`)]);
+      else if (diffDays <= 7) add("urgent", "⚠️", [T("High Priority: "), B(name), T(" expires in "), B(`${diffDays} days`), T(`${when}.`)]);
+      else if (diffDays <= 15) add("warning", "⚠️", [T("Warning: "), B(name), T(" expires in "), B(`${diffDays} days`), T(`${when}.`)]);
+      // two months' notice: renewing an ISO certificate or an insurance policy takes weeks
+      else if (diffDays <= 60) add("notice", "🟡", [T("Notice: "), B(name), T(" expires in "), B(`${diffDays} days`), T(`${when}.`)]);
     } catch (e) {}
   });
-
-  if (alerts.length === 0) {
-    container.innerHTML = "";
-    container.classList.add("hidden");
-    return;
-  }
-
+  if (!alerts.length) return null;
   const levelOrder = { critical: 1, urgent: 2, warning: 3, notice: 4 };
   alerts.sort((a, b) => levelOrder[a.level] - levelOrder[b.level]);
+  const level = alerts.some(a => a.level === "critical") ? "critical" : alerts.some(a => a.level === "urgent") ? "urgent" : "warning";
+  return { level, items: alerts };
+}
 
-  const hasCritical = alerts.some(a => a.level === "critical");
-  const hasUrgent = alerts.some(a => a.level === "urgent");
-  const bannerClass = hasCritical ? "doc-alert-banner--critical" : hasUrgent ? "doc-alert-banner--urgent" : "doc-alert-banner--warning";
-
-  container.className = `doc-alert-banner ${bannerClass}`;
-  container.innerHTML = `
+function docAlertsHtml(m) {
+  const parts = (ps) => ps.map(p => p.strong ? `<strong>${esc(p.text)}</strong>` : esc(p.text)).join("");
+  return `
     <div class="doc-alert-header">
-      <span class="doc-alert-title">🔔 Document Expiry Alerts (${alerts.length})</span>
-      <button type="button" class="doc-alert-dismiss" onclick="this.closest('.doc-alert-banner').classList.add('hidden')">×</button>
+      <span class="doc-alert-title">🔔 Document Expiry Alerts (${m.items.length})</span>
+      <button type="button" class="doc-alert-dismiss">×</button>
     </div>
     <div class="doc-alert-list">
-      ${alerts.map(a => `
-        <div class="doc-alert-item doc-alert-item--${a.level}">
-          <span class="doc-alert-icon">${a.icon}</span>
-          <span class="doc-alert-text">${a.message}${a.doc.type === "profile" && a.doc.company_name ? ` <span class="doc-alert-company">· ${esc(a.doc.company_name)}</span>` : ""}</span>
-          <button type="button" class="btn-alert-edit-dates" data-id="${a.doc.id}" data-type="${a.doc.type}" data-profile="${a.doc.profile_id || ''}">📅 Update Dates</button>
+      ${m.items.map(a => `
+        <div class="doc-alert-item doc-alert-item--${esc(a.level)}">
+          <span class="doc-alert-icon">${esc(a.icon)}</span>
+          <span class="doc-alert-text">${parts(a.parts)}${a.company ? ` <span class="doc-alert-company">· ${esc(a.company)}</span>` : ""}</span>
+          <button type="button" class="btn-alert-edit-dates" data-id="${esc(a.id)}" data-type="${esc(a.type)}" data-profile="${esc(a.profile)}">📅 Update Dates</button>
         </div>
       `).join("")}
     </div>
   `;
+}
+
+function renderDocExpiryAlertsBanner(documents, containerId = "userDocsAlertBanner") {
+  const container = document.getElementById(containerId);
+  if (!container) return;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const m = docAlertsModel(documents, today);
+  if (!m) {
+    if (!window.TFDraw || !window.TFDraw("docAlerts", container, null)) container.innerHTML = "";
+    container.classList.add("hidden");
+    return;
+  }
+  container.className = `doc-alert-banner doc-alert-banner--${m.level}`;
+  if (!window.TFDraw || !window.TFDraw("docAlerts", container, m)) container.innerHTML = docAlertsHtml(m);
   container.classList.remove("hidden");
 
-  // Attach button listeners
+  // Attach button listeners (the list is drawn afresh each time)
+  container.querySelector(".doc-alert-dismiss")?.addEventListener("click", () => container.classList.add("hidden"));
   container.querySelectorAll(".btn-alert-edit-dates").forEach(btn => {
     btn.addEventListener("click", () => {
       const docId = btn.getAttribute("data-id");
       const docType = btn.getAttribute("data-type");
       const pId = btn.getAttribute("data-profile");
-      const targetDoc = documents.find(d => String(d.id) === String(docId));
+      const targetDoc = (documents || []).find(d => String(d.id) === String(docId));
       if (targetDoc) {
         openDocDatesModal(targetDoc, docType, pId);
       }
     });
   });
+}
+
+// The "Document Dates & Metadata" window's card: { filename, issue, expiry }. React draws it in the built app (DocDates in
+// frontend/src/screens/DocDates.tsx); openDocDatesModal() reads and fills the two date boxes and handles the buttons.
+function docDatesHtml(v) {
+  return `
+    <div class="modal-card" style="max-width: 420px; padding: 22px; border-radius: 12px; background: var(--surface, #fff); border: 1px solid var(--border, #cbd5e1); box-shadow: 0 20px 25px -5px rgba(0,0,0,0.1), 0 10px 10px -5px rgba(0,0,0,0.04);">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <h3 style="margin:0; font-size:15px; font-weight:700; color:var(--text, #0f172a); display:flex; align-items:center; gap:6px;">
+          <span>📅</span> Document Dates & Metadata
+        </h3>
+        <button type="button" class="btn-close-modal" style="background:none; border:none; cursor:pointer; font-size:20px; color:var(--muted, #64748b); padding:0 4px;">×</button>
+      </div>
+      <div style="font-size:12px; color:var(--muted, #64748b); margin-bottom:16px; padding:8px 12px; background:var(--surface-2, #f8fafc); border-radius:6px; word-break:break-all; border:1px solid var(--border, #e2e8f0);">
+        📄 <strong>${esc(v.filename)}</strong>
+      </div>
+      <form id="docDatesForm">
+        <div style="margin-bottom: 14px;">
+          <label style="display:block; font-size:12px; font-weight:600; color:var(--text, #334155); margin-bottom:5px;">Issue Date</label>
+          <input type="date" id="docIssueDateInput" value="${esc(v.issue)}" style="width:100%; padding:8px 10px; border:1px solid var(--border, #cbd5e1); border-radius:6px; font-size:13px; box-sizing:border-box; background:var(--surface, #fff); color:var(--text, #0f172a);" />
+        </div>
+        <div style="margin-bottom: 18px;">
+          <label style="display:block; font-size:12px; font-weight:600; color:var(--text, #334155); margin-bottom:5px;">Expiry Date</label>
+          <input type="date" id="docExpiryDateInput" value="${esc(v.expiry)}" style="width:100%; padding:8px 10px; border:1px solid var(--border, #cbd5e1); border-radius:6px; font-size:13px; box-sizing:border-box; background:var(--surface, #fff); color:var(--text, #0f172a);" />
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <button type="button" class="btn-auto-detect" style="padding:6px 12px; border-radius:6px; border:1px solid #cbd5e1; background:#f8fafc; font-size:11.5px; font-weight:600; color:var(--primary, #2563eb); cursor:pointer;" title="Scan document text for issue & expiry dates">✨ Auto-Detect from File</button>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn-cancel" style="padding:7px 14px; border-radius:6px; border:1px solid var(--border, #cbd5e1); background:var(--surface-2, #f1f5f9); font-size:12.5px; font-weight:500; cursor:pointer;">Cancel</button>
+            <button type="submit" class="btn-save" style="padding:7px 16px; border-radius:6px; border:none; background:linear-gradient(135deg, #2563eb, #1d4ed8); color:#fff; font-size:12.5px; font-weight:600; cursor:pointer; box-shadow:0 2px 4px rgba(37,99,235,0.2);">Save Dates</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  `;
 }
 
 async function openDocDatesModal(doc, type = 'profile', profileId = null) {
@@ -186,36 +186,8 @@ async function openDocDatesModal(doc, type = 'profile', profileId = null) {
 
   const targetProfileId = profileId || doc.profile_id || (typeof cpState !== "undefined" ? cpState.editId : null);
 
-  modal.innerHTML = `
-    <div class="modal-card" style="max-width: 420px; padding: 22px; border-radius: 12px; background: var(--surface, #fff); border: 1px solid var(--border, #cbd5e1); box-shadow: 0 20px 25px -5px rgba(0,0,0,0.1), 0 10px 10px -5px rgba(0,0,0,0.04);">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-        <h3 style="margin:0; font-size:15px; font-weight:700; color:var(--text, #0f172a); display:flex; align-items:center; gap:6px;">
-          <span>📅</span> Document Dates & Metadata
-        </h3>
-        <button type="button" class="btn-close-modal" style="background:none; border:none; cursor:pointer; font-size:20px; color:var(--muted, #64748b); padding:0 4px;">×</button>
-      </div>
-      <div style="font-size:12px; color:var(--muted, #64748b); margin-bottom:16px; padding:8px 12px; background:var(--surface-2, #f8fafc); border-radius:6px; word-break:break-all; border:1px solid var(--border, #e2e8f0);">
-        📄 <strong>${esc(doc.filename)}</strong>
-      </div>
-      <form id="docDatesForm">
-        <div style="margin-bottom: 14px;">
-          <label style="display:block; font-size:12px; font-weight:600; color:var(--text, #334155); margin-bottom:5px;">Issue Date</label>
-          <input type="date" id="docIssueDateInput" value="${doc.issue_date || ''}" style="width:100%; padding:8px 10px; border:1px solid var(--border, #cbd5e1); border-radius:6px; font-size:13px; box-sizing:border-box; background:var(--surface, #fff); color:var(--text, #0f172a);" />
-        </div>
-        <div style="margin-bottom: 18px;">
-          <label style="display:block; font-size:12px; font-weight:600; color:var(--text, #334155); margin-bottom:5px;">Expiry Date</label>
-          <input type="date" id="docExpiryDateInput" value="${doc.expiry_date || ''}" style="width:100%; padding:8px 10px; border:1px solid var(--border, #cbd5e1); border-radius:6px; font-size:13px; box-sizing:border-box; background:var(--surface, #fff); color:var(--text, #0f172a);" />
-        </div>
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <button type="button" class="btn-auto-detect" style="padding:6px 12px; border-radius:6px; border:1px solid #cbd5e1; background:#f8fafc; font-size:11.5px; font-weight:600; color:var(--primary, #2563eb); cursor:pointer;" title="Scan document text for issue & expiry dates">✨ Auto-Detect from File</button>
-          <div style="display:flex; gap:8px;">
-            <button type="button" class="btn-cancel" style="padding:7px 14px; border-radius:6px; border:1px solid var(--border, #cbd5e1); background:var(--surface-2, #f1f5f9); font-size:12.5px; font-weight:500; cursor:pointer;">Cancel</button>
-            <button type="submit" class="btn-save" style="padding:7px 16px; border-radius:6px; border:none; background:linear-gradient(135deg, #2563eb, #1d4ed8); color:#fff; font-size:12.5px; font-weight:600; cursor:pointer; box-shadow:0 2px 4px rgba(37,99,235,0.2);">Save Dates</button>
-          </div>
-        </div>
-      </form>
-    </div>
-  `;
+  const v = { filename: String(doc.filename ?? ""), issue: String(doc.issue_date || ""), expiry: String(doc.expiry_date || "") };
+  if (!window.TFDraw || !window.TFDraw("docDates", modal, v)) modal.innerHTML = docDatesHtml(v);
 
   document.body.appendChild(modal);
 
