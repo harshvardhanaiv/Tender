@@ -1,4 +1,9 @@
 // ── Deep analysis: crawl every page / document / link of the tender ──
+// The crawl prompt and the result are drawn from a model (deepPromptModel, deepViewModel) by React (DeepPrompt, Deep in
+// frontend/src/screens/Deep.tsx) in the built app, or by deepPromptViewHtml / deepViewHtml here; both draw the same
+// markup, each inside its own .ws-deep-view box in #modalBody. The code here loads everything and handles every click and
+// change (delegated on the page); with React it keeps what changed in _deepUi and draws again (deepRedraw), otherwise it
+// writes the changed part as before. The loading lines and the error line are still written here.
 async function openDeepModal(row, refresh = false, confirmed = false) {
   window._deepPageRow = row;
   const source = row.source;
@@ -11,19 +16,14 @@ async function openDeepModal(row, refresh = false, confirmed = false) {
   $("analyseModal").classList.remove("hidden");
   if (!refresh && !confirmed) {
     // Opening the tab does not start anything: the crawl is slow and opens many pages, so it waits for a click (Re-test 8 T1).
-    const closedNote = (isClosedTender(row) || isAwardNotice(row));
-    $("modalBody").innerHTML = `
-      <div style="padding:6px 0">
-        <p style="margin:0 0 8px">Reads the notice, its linked pages and documents, and lists the deadlines, forms and requirements it finds. This can take a minute or more.</p>
-        <p style="margin:0 0 14px;font-size:13px;color:#64748b">The crawl itself uses no credits. The optional AI briefing afterwards shows its cost before it runs.</p>
-        ${closedNote ? `<p style="margin:0 0 14px;font-size:13px;color:#b45309">This notice is closed or awarded, so there is nothing left to bid on and deep analysis is switched off.</p>` : ""}
-        <button type="button" class="btn btn--summary" id="btnDeepConfirmRun" ${closedNote ? "disabled" : ""}>🔬 Run deep analysis</button>
-      </div>`;
-    $("btnDeepConfirmRun")?.addEventListener("click", () => openDeepModal(row, false, true));
+    const m = deepPromptModel(row);
+    const body = $("modalBody");
+    body.innerHTML = `<div class="ws-deep-view"></div>`;
+    const el = body.lastElementChild;
+    if (!window.TFDraw || !window.TFDraw("deepPrompt", el, m)) el.innerHTML = deepPromptViewHtml(m);
     // A deep analysis already run for this tender is in History: it is shown again instead of the Run button.
-    const shownFor = $("btnDeepConfirmRun");
     savedRecordFor(row, "deep").then((rec) => {
-      if (!rec || window._deepPageRow !== row || !shownFor || !shownFor.isConnected) return;
+      if (!rec || window._deepPageRow !== row || !el.isConnected || !$("btnDeepConfirmRun")) return;
       if (!/^Deep analysis/i.test($("modalTitle")?.textContent || "")) return;
       showDeepResult(rec.analysis_json || {}, row, false, rec.created_at);
     });
@@ -82,17 +82,33 @@ async function openDeepModal(row, refresh = false, confirmed = false) {
 
 let _deepData = null;
 let _deepRow = null;
+// What changed on the result on screen since it was drawn: { el, savedAt, tab, ai, progress, forms, acts, clarLoaded }
+let _deepUi = null;
 // A crawl result on the page: a live one, or the one kept in History (savedAt) when the tab is opened again.
 function showDeepResult(data, row, refresh, savedAt) {
   _deepData = data;
   _deepRow = row;
-  const when = savedAt ? (typeof serverDate === "function" ? serverDate(savedAt) : new Date(String(savedAt).replace(" ", "T"))) : null;
-  const savedNote = when && !isNaN(when.getTime())
-    ? `<div class="notice notice--info" style="margin:0 0 10px;padding:8px 12px;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px">Saved deep analysis from ${esc(when.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }))}, kept in History. Use Refresh to crawl the tender again.</div>`
-    : "";
-  $("modalBody").innerHTML = `<div id="deepAiBox"></div>` + savedNote + renderDeepAnalysis(data, row);
-  $("btnDeepRefresh")?.addEventListener("click", () => openDeepModal(row, true));
+  _deepDone = new Set();       // this tender's ticks arrive with initDeepAi()
+  _deepFormAnswers = {};
+  _deepBriefing = null;
+  _deepClar = [];
+  const body = $("modalBody");
+  body.innerHTML = `<div class="ws-deep-view"></div>`;
+  const el = body.lastElementChild;
+  _deepUi = { el, savedAt, tab: "overview", ai: null, progress: false, forms: {}, acts: {}, clarLoaded: false };
+  const m = deepViewModel();
+  if (!window.TFDraw || !window.TFDraw("deep", el, m)) el.innerHTML = deepViewHtml(m);
   initDeepAi(row, refresh);
+}
+
+// True when React draws the result on screen
+function deepIsReact() {
+  return Boolean(_deepUi && _deepUi.el && _deepUi.el.isConnected && _deepUi.el.dataset.react === "deep");
+}
+// Draws the result again from what is known now; false (nothing done) when React does not draw it
+function deepRedraw() {
+  if (!deepIsReact() || !window.TFDraw) return false;
+  return window.TFDraw("deep", _deepUi.el, deepViewModel());
 }
 
 // The newest History record of one kind ("analysis", "summary", "deep", "proposal") for this tender, or null.
@@ -143,6 +159,11 @@ function deepItemKey(label) {
 }
 
 function updateDeepProgress() {
+  if (deepIsReact()) {
+    _deepUi.progress = true;
+    deepRedraw();
+    return;
+  }
   const all = document.querySelectorAll("#modalBody .deep-check");
   const allDone = Array.from(all).filter(b => b.checked).length;
   const bar = document.getElementById("deepReadyBar");
@@ -162,16 +183,12 @@ function updateDeepProgress() {
   el.style.color = boxes.length && done === boxes.length ? "#166534" : "#b45309";
 }
 
-function deepCheckRow(label, html) {
-  const done = _deepDone.has(deepItemKey(label));
-  return `<li style="list-style:none;margin-left:-18px;margin-bottom:6px;display:flex;gap:8px;align-items:flex-start">
-    <input type="checkbox" class="deep-check" data-label="${esc(label)}" ${done ? "checked" : ""} style="margin-top:3px">
-    <div>${html}</div></li>`;
-}
-
 document.addEventListener("change", async (e) => {
   const cb = e.target.closest?.(".deep-check");
   if (!cb || !_deepRow) return;
+  const key = deepItemKey(cb.getAttribute("data-label"));
+  const keep = (on) => { if (on) _deepDone.add(key); else _deepDone.delete(key); };
+  keep(cb.checked);
   updateDeepProgress();
   try {
     const res = await fetch("/api/tender-deep-checklist", {
@@ -183,6 +200,7 @@ document.addEventListener("change", async (e) => {
     loadDeepAlerts();
   } catch (err) {
     cb.checked = !cb.checked;
+    keep(cb.checked);
     updateDeepProgress();
     cpShowToast("Could not save the tick. Try again.", "error");
   }
@@ -195,25 +213,38 @@ function deepForms() {
   return (_deepData?.action_items || []).filter(a => a.type === "form");
 }
 
+// The AI briefing box: null (nothing yet), the Run button, reading, an error, or the briefing
+function deepSetAi(ai) {
+  if (!_deepUi) return;
+  _deepUi.ai = ai;
+  if (deepRedraw()) return;
+  const box = $("deepAiBox");
+  if (box) box.innerHTML = deepAiViewHtml(deepAiModel({ ai, progress: false }));
+}
+
 function showDeepBriefing(analysis, coverage) {
   if (!$("deepAiBox")) return;
   _deepBriefing = { analysis: analysis || {}, coverage: coverage || [] };
-  $("deepAiBox").innerHTML = renderDeepAi(analysis || {}, coverage || []);
+  deepSetAi({ state: "done", analysis: _deepBriefing.analysis, coverage: _deepBriefing.coverage });
   updateDeepProgress();
 }
 
 async function initDeepAi(row, refresh) {
   const box = $("deepAiBox");
   if (!box) return;
+  const ui = _deepUi;
   _deepFormAnswers = {};
   let saved = null;
   try {
     saved = await (await fetch(`/api/tender-deep-saved?source=${encodeURIComponent(row.source)}&resource_id=${encodeURIComponent(row.resource_id)}`)).json();
   } catch (e) { /* saved drafts are optional */ }
+  let done = new Set();
   try {
     const cl = await (await fetch(`/api/tender-deep-checklist?source=${encodeURIComponent(row.source)}&resource_id=${encodeURIComponent(row.resource_id)}`)).json();
-    _deepDone = new Set(cl.done || []);
-  } catch (e) { _deepDone = new Set(); }
+    done = new Set(cl.done || []);
+  } catch (e) { done = new Set(); }
+  if (ui !== _deepUi) return;   // another result was opened meanwhile
+  _deepDone = done;
   _deepBriefing = null;
   document.querySelectorAll(".deep-check[data-form-tick]").forEach(cb => {
     cb.checked = _deepDone.has(deepItemKey(cb.getAttribute("data-label")));
@@ -228,18 +259,15 @@ async function initDeepAi(row, refresh) {
   if (saved?.briefing && !refresh) {
     showDeepBriefing(saved.briefing.analysis, saved.briefing.coverage);
   } else {
-    box.innerHTML = `<div style="border:1px solid #bae6fd;background:#f0f9ff;border-radius:10px;padding:12px 14px;margin-bottom:16px">
-      <button type="button" class="btn btn--summary" data-deep-run-ai="1">🧠 Run AI briefing (${_deepCosts.briefing} credits)</button>
-      <span style="font-size:12px;color:#475569;margin-left:8px">The crawl results below are free. The briefing lists every step, deadline and requirement.</span></div>`;
+    deepSetAi({ state: "run" });
   }
 }
 
 async function runDeepAi(row) {
-  const box = $("deepAiBox");
-  if (!box) return;
+  if (!$("deepAiBox")) return;
   if (!(await confirmFitBeforeSpend(row, "The AI briefing"))) return;
-  box.innerHTML = `<div style="border:1px solid #bae6fd;background:#f0f9ff;border-radius:10px;padding:12px 14px;margin-bottom:16px">
-    <span class="blink-cursor">🧠 AI is reading everything that was crawled…</span></div>`;
+  const ui = _deepUi;
+  deepSetAi({ state: "loading" });
   try {
     const res = await fetch("/api/tender-deep-ai", {
       method: "POST",
@@ -252,41 +280,12 @@ async function runDeepAi(row) {
     const data = await res.json();
     if (!res.ok || !data.ok) throw new Error(data.error || "AI analysis failed");
     refreshCredits();
+    if (ui !== _deepUi) return;
     showDeepBriefing(data.analysis, data.coverage);
   } catch (err) {
-    if ($("deepAiBox")) $("deepAiBox").innerHTML = `<p style="color:#b91c1c;font-size:13px;margin-bottom:12px">AI briefing unavailable: ${esc(String(err.message || err))}. The crawl results below are still complete.
-      <button type="button" class="btn" style="font-size:11px;padding:2px 8px" data-deep-run-ai="1">Try again</button></p>`;
+    if (ui !== _deepUi) return;
+    if ($("deepAiBox")) deepSetAi({ state: "error", error: String(err.message || err) });
   }
-}
-
-function renderDeepAi(a, coverage) {
-  const list = (arr, fn) => (arr && arr.length) ? `<ul style="margin:0;padding-left:18px">${arr.map(fn).join("")}</ul>` : `<span style="color:#64748b">Not stated</span>`;
-  const sec = (t, b) => `<div style="margin-bottom:12px"><div style="font-weight:700;font-size:13px;color:#1e293b;margin-bottom:4px">${t}</div>${b}</div>`;
-  const lnk = (u) => u ? ` <a href="${esc(u)}" target="_blank" rel="noopener noreferrer" style="word-break:break-all">${esc(u)}</a>` : "";
-  const src = (s) => s ? ` <span style="color:#94a3b8;font-size:11px">(${esc(s)})</span>` : "";
-  const com = a.commercial || {};
-  let h = `<div style="border:1px solid #bae6fd;background:#f0f9ff;border-radius:10px;padding:14px;margin-bottom:16px">
-    <div style="font-weight:700;color:#0369a1;margin-bottom:8px">🧠 AI briefing: nothing to miss</div>
-    <p style="margin:0 0 12px;line-height:1.5">${esc(a.headline || "")}</p>`;
-  h += sec(`✅ How to respond, in order <span id="deepChecklistCount" style="font-weight:600;font-size:12px;margin-left:6px"></span>`, list(a.how_to_respond, x =>
-    deepCheckRow(x.step, `<strong>${esc(x.step)}</strong>${x.deadline ? ` · <span style="color:#b45309">${esc(x.deadline)}</span>` : ""}<br>${esc(x.detail || "")}${lnk(x.url)}${src(x.source)}`)));
-  h += sec("⚠️ Must not miss", list(a.must_not_miss, x => `<li style="margin-bottom:3px"><strong>${esc(x.item)}</strong>: ${esc(x.why || "")}${src(x.source)}</li>`));
-  h += sec("⏰ Deadlines", list(a.deadlines, x => `<li><strong>${esc(x.when)}</strong> ${esc(x.what)}${src(x.source)}</li>`));
-  h += sec("🔒 Mandatory requirements", list(a.mandatory_requirements, x => `<li>${esc(x)}</li>`));
-  h += sec("📎 Documents to submit", list(a.documents_to_submit, x => deepCheckRow(x, esc(x))));
-  h += sec("🎯 Evaluation criteria", list(a.evaluation_criteria, x => `<li>${esc(x)}</li>`));
-  h += sec("📦 Scope", `<div>${esc(a.scope_summary || "Not stated")}</div>`);
-  h += sec("💷 Commercial", `<div>Value: ${esc(com.value || "Not stated")} · Duration: ${esc(com.duration || "Not stated")} · Payment: ${esc(com.payment || "Not stated")} · Extension: ${esc(com.extension || "Not stated")}</div>`);
-  if ((a.notice_changes || []).length) h += sec("🔄 Changes between notice versions", list(a.notice_changes, x => `<li>${esc(x)}</li>`));
-  if ((a.risks_or_ambiguities || []).length) h += sec("❓ Risks and ambiguities", list(a.risks_or_ambiguities, x => `<li>${esc(x)}</li>`));
-  if ((a.contacts || []).length) h += sec("☎️ Contacts", list(a.contacts, x => `<li>${esc(x.name_or_role || "")} ${esc(x.email_or_phone || "")}</li>`));
-  if (coverage.length) {
-    h += `<div style="border-top:1px dashed #94a3b8;padding-top:8px;margin-top:8px"><div style="font-weight:700;font-size:12px;color:#b45309">Not covered by this analysis</div>
-      <ul style="margin:4px 0 0;padding-left:18px;font-size:12px;color:#92400e">${coverage.map(c => `<li>${esc(c)}</li>`).join("")}</ul></div>`;
-  }
-  h += `<div style="font-size:11px;color:#64748b;margin-top:8px">AI summary of the crawled text. Check dates and instructions against the buyer's notice before relying on them. Saved for you.
-    <button type="button" class="btn" style="font-size:11px;padding:2px 8px;margin-left:6px" data-deep-run-ai="1">Re-run (${_deepCosts.briefing} credits)</button></div></div>`;
-  return h;
 }
 
 function saveFormAnswers(idx) {
@@ -299,20 +298,19 @@ function saveFormAnswers(idx) {
   }).catch(() => {});
 }
 
+// A form's drafted answers (or a line about them) under the form
 function drawFormOut(idx) {
+  if (!_deepFormAnswers[idx]) return;
+  deepSetFormOut(idx, { answers: true });
+}
+// st: { answers: true } | { msg, busy } | { msg } (an error)
+function deepSetFormOut(idx, st) {
+  if (!_deepUi) return;
+  _deepUi.forms[idx] = st;
+  Object.keys(_deepUi.acts).forEach(k => { if (k.startsWith(`${idx}:`)) delete _deepUi.acts[k]; });
+  if (deepRedraw()) return;
   const out = document.getElementById(`deepFormOut${idx}`);
-  const answers = _deepFormAnswers[idx];
-  if (!out || !answers) return;
-  const act = (name, i, label) => `<a href="#" data-deep-act="${name}" data-form="${idx}" data-i="${i}">${label}</a>`;
-  out.innerHTML = `<div style="font-size:12px;color:#92400e;margin-bottom:6px">Drafts only. Nothing was submitted. Edit any answer below (your edits are saved), fill the ones marked "needs your input", then paste into the form.</div>` +
-    answers.map((a, i) => `<div style="border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;margin-bottom:8px;background:${a.status === "needs_input" && !(a.answer || "").trim() ? "#fffbeb" : "#fff"}">
-      <div style="font-weight:600">${i + 1}. ${esc(a.question)}</div>
-      ${(a.options || []).length ? `<div style="font-size:11px;color:#64748b">Options: ${esc(a.options.join(" / "))}</div>` : ""}
-      ${a.status === "needs_input" && !(a.answer || "").trim() ? `<div style="color:#b45309;margin-top:3px">⚠️ Needs your input: ${esc(a.note || "")}</div>` : ""}
-      <textarea class="deep-ans" data-form="${idx}" data-i="${i}" rows="3" style="width:100%;margin-top:4px;font-size:13px">${esc(a.answer || "")}</textarea>
-      <div style="font-size:11px;color:#94a3b8;margin-top:2px">${a.source ? "Based on: " + esc(a.source) + " · " : ""}${act("copy", i, "Copy")} · ${act("redraft", i, `Re-draft (${_deepCosts.form_answers} credits)`)} · ${act("bank", i, "Save to Answer Bank")}</div>
-    </div>`).join("") +
-    `<button type="button" class="btn" data-deep-act="copyall" data-form="${idx}" data-i="0">Copy all answers</button>`;
+  if (out) out.innerHTML = deepFormOutViewHtml(deepFormOutModel(idx, _deepUi));
 }
 
 async function callFormAnswers(idx, questions, pasted) {
@@ -339,11 +337,12 @@ async function draftFormAnswers(idx, btn) {
   const readable = !!(item.form && item.form.readable);
   const pasted = (document.getElementById(`deepFormPaste${idx}`)?.value || "").trim();
   if (!readable && !pasted) {
-    out.innerHTML = `<span style="color:#b91c1c">Paste the form's questions (or upload the questionnaire) above first.</span>`;
+    deepSetFormOut(idx, { msg: "Paste the form's questions (or upload the questionnaire) above first." });
     return;
   }
-  btn.disabled = true;
-  out.innerHTML = `<span class="blink-cursor">✍️ Checking your Answer Bank, then drafting the rest…</span>`;
+  const react = deepIsReact();
+  if (!react) btn.disabled = true;
+  deepSetFormOut(idx, { msg: "✍️ Checking your Answer Bank, then drafting the rest…", busy: true });
   try {
     const questions = readable ? item.form.questions : [];
     let matches = {};
@@ -380,13 +379,15 @@ async function draftFormAnswers(idx, btn) {
     saveFormAnswers(idx);
     drawFormOut(idx);
   } catch (err) {
-    out.innerHTML = `<span style="color:#b91c1c">${esc(String(err.message || err))}</span>`;
+    deepSetFormOut(idx, { msg: String(err.message || err) });
   } finally {
-    btn.disabled = false;
+    if (!react) btn.disabled = false;
   }
 }
 
 document.addEventListener("click", async (e) => {
+  if (e.target.closest?.("#btnDeepConfirmRun") && window._deepPageRow) { openDeepModal(window._deepPageRow, false, true); return; }
+  if (e.target.closest?.("#btnDeepRefresh") && _deepRow) { openDeepModal(_deepRow, true); return; }
   const runAi = e.target.closest?.("[data-deep-run-ai]");
   if (runAi && _deepRow) { runDeepAi(_deepRow); return; }
   const draft = e.target.closest?.("[data-deep-draft]");
@@ -398,14 +399,18 @@ document.addEventListener("click", async (e) => {
   const i = Number(el.getAttribute("data-i"));
   const answers = _deepFormAnswers[idx] || [];
   const act = el.getAttribute("data-deep-act");
+  // the link says what happened: React draws the new words, otherwise they are written into the link
+  const say = (text) => {
+    if (deepIsReact()) { _deepUi.acts[`${idx}:${act}:${i}`] = text; deepRedraw(); } else el.textContent = text;
+  };
   if (act === "copy") {
     navigator.clipboard?.writeText(answers[i]?.answer || "");
-    el.textContent = "Copied";
+    say("Copied");
   } else if (act === "copyall") {
     const lines = [];
     answers.forEach((a, n) => { lines.push(`${n + 1}. ${a.question}`); lines.push(a.answer || ""); lines.push(""); });
     navigator.clipboard?.writeText(lines.join("\n"));
-    el.textContent = "Copied all";
+    say("Copied all");
   } else if (act === "bank") {
     const a = answers[i];
     if (!a || !(a.answer || "").trim()) { cpShowToast("Write an answer first.", "error"); return; }
@@ -417,21 +422,21 @@ document.addEventListener("click", async (e) => {
       });
       const data = await res.json();
       if (!data.ok) throw new Error(data.error || "Save failed");
-      el.textContent = "Saved to Answer Bank";
+      say("Saved to Answer Bank");
     } catch (err) {
       cpShowToast(String(err.message || err), "error");
     }
   } else if (act === "redraft") {
     const a = answers[i];
     if (!a) return;
-    el.textContent = "Re-drafting…";
+    say("Re-drafting…");
     try {
       const fresh = await callFormAnswers(idx, [{ title: a.question, type: a.type || "", options: a.options || [] }], "");
       if (fresh[0]) answers[i] = { ...answers[i], ...fresh[0], question: a.question };
       saveFormAnswers(idx);
       drawFormOut(idx);
     } catch (err) {
-      el.textContent = "Re-draft failed";
+      say("Re-draft failed");
       cpShowToast(String(err.message || err), "error");
     }
   }
@@ -475,137 +480,6 @@ document.addEventListener("change", (e) => {
   }
 });
 
-function renderDeepAnalysis(d, row) {
-  const link = (u, t) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" style="word-break:break-all">${esc(t || u)}</a>`;
-  const sec = (title, body) => `<div class="analysis-section ws-section"><h3>${title}</h3>${body}</div>`;
-  let html = "";
-  let overviewChips = [];
-
-  const forms = (d.action_items || []).filter(a => a.type === "form");
-  const portals = (d.action_items || []).filter(a => a.type === "portal");
-  {
-    const docsAll = (d.documents || []).length + (d.documents_unread || []).length;
-    const docsOk = (d.documents || []).filter(x => x.status === "read").length;
-    const pagesOk = (d.pages || []).filter(p => p.status === "read").length;
-    const formsOk = forms.filter(f => f.form && f.form.readable).length;
-    const total = docsAll + (d.pages || []).length + forms.length;
-    const ok = docsOk + pagesOk + formsOk;
-    const full = ok === total;
-    // 8 Dec UI refresh: the same overview card as Summary and Clarifications
-    overviewChips.push(`<span class="ws-stat ${full ? "ws-stat--ok" : "ws-stat--warn"}"><strong>${ok}/${total}</strong> items read</span>`,
-      `<span class="ws-stat">${(d.pages || []).length} pages</span>`, `<span class="ws-stat">${docsAll} documents</span>`);
-    if (!full) overviewChips.push(`<span class="ws-stat ws-stat--warn">${total - ok} not read: check them on the buyer's portal</span>`);
-  }
-  {
-    // red "must not miss" strip: everything that loses a bid if it is overlooked, in one place
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    const upcoming = (d.deadlines || []).filter(x => x.kind === "submission" && x.iso && new Date(x.iso) >= today)
-      .sort((a, b) => a.iso.localeCompare(b.iso))[0];
-    const unreadDocs = (d.documents || []).filter(x => x.status === "scanned_no_ocr").length + (d.documents_unread || []).length;
-    const strip = [];
-    if (forms.length) strip.push(`<span class="ws-stat ws-stat--critical"><strong>${forms.length}</strong> response form${forms.length === 1 ? "" : "s"} to submit</span>`);
-    if (upcoming) {
-      const days = Math.round((new Date(upcoming.iso) - today) / 864e5);
-      strip.push(`<span class="ws-stat ws-stat--high">Submit by <strong>${esc(upcoming.date)}</strong> (${days === 0 ? "today" : days + " day" + (days === 1 ? "" : "s")})</span>`);
-    }
-    if ((d.date_conflicts || []).length) strip.push(`<span class="ws-stat ws-stat--warn">Conflicting dates found</span>`);
-    if (unreadDocs) strip.push(`<span class="ws-stat ws-stat--warn">${unreadDocs} document${unreadDocs === 1 ? "" : "s"} not read</span>`);
-    html += `<div class="ws-overview"><div class="ws-overview__stats">${[...strip, ...overviewChips].join("")}</div>
-      ${strip.length ? `<p class="ws-overview__meta">Red and amber items lose a bid if they are missed.</p>` : ""}</div>`;
-    html += `<div class="deep-ready" id="deepReadyBar" hidden><div style="font-size:12px;font-weight:700;margin-bottom:4px">Ready to submit: <span id="deepReadyText"></span></div>
-      <div class="deep-ready__track"><div class="deep-ready__fill" id="deepReadyFill"></div></div></div>`;
-    (d.date_conflicts || []).forEach(c => {
-      html += `<div style="border:1px solid #fdba74;background:#fff7ed;border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:13px;color:#9a3412">
-        <strong>⚠ The ${c.kind === "clarification" ? "clarification" : "submission"} date is given as more than one value.</strong> Confirm the right one with the buyer:
-        <ul style="margin:4px 0 0;padding-left:18px">${c.dates.map(x => `<li>${esc(x.date)} ${x.source_url ? link(x.source_url, x.found_in) : `<span style="color:#94a3b8">(${esc(x.found_in)})</span>`}</li>`).join("")}</ul></div>`;
-    });
-  }
-  if (forms.length) {
-    html += `<div style="border:1px solid #fca5a5;background:#fef2f2;border-radius:10px;padding:12px 14px;margin-bottom:16px">
-      <div style="font-weight:700;color:#b91c1c;margin-bottom:6px">⚠️ Action required: ${forms.length === 1 ? "a response form must be submitted" : forms.length + " response forms found"}</div>
-      ${forms.map((f, fi) => `<div style="margin-bottom:10px">
-        <div>${link(f.url, f.label)}${f.reachable === false ? ' <span style="color:#b91c1c">(link did not open)</span>' : ""}</div>
-        <label style="font-size:12px;display:inline-flex;gap:6px;align-items:center;margin-top:3px"><input type="checkbox" class="deep-check" data-form-tick="1" data-label="${esc("Submit form: " + f.url)}"> I have submitted this form</label>
-        ${f.context ? `<div style="font-size:12px;color:#475569;margin-top:3px">…${esc(f.context)}…</div>` : ""}
-        <div style="font-size:11px;color:#64748b;margin-top:2px">Found in: ${esc((f.found_in || []).join(", "))}</div>
-        <div style="margin-top:8px">
-          ${f.form && f.form.readable
-            ? `<div style="font-size:12px;color:#166534">Read ${f.form.questions.length} questions from this form.</div>`
-            : `<div style="font-size:12px;color:#92400e">${esc((f.form && f.form.reason) || "Questions could not be read.")} Open the form, copy its questions and paste them here:</div>
-               <textarea id="deepFormPaste${fi}" rows="4" style="width:100%;margin-top:4px;font-size:12px" placeholder="Paste the form's questions here"></textarea>
-               <div style="font-size:12px;color:#475569;margin-top:2px">Or upload the questionnaire (Word, PDF, Excel or text): <input type="file" data-deep-file="${fi}" accept=".docx,.doc,.pdf,.txt,.xlsx"></div>`}
-          <button type="button" class="btn btn--summary" style="margin-top:6px" data-deep-draft="${fi}">✍️ Draft answers with AI (${_deepCosts.form_answers} credits)</button>
-          <div id="deepFormOut${fi}" style="margin-top:8px;font-size:13px"></div>
-        </div>
-      </div>`).join("")}
-    </div>`;
-  } else {
-    html += `<div style="border:1px solid #bbf7d0;background:#f0fdf4;border-radius:10px;padding:10px 14px;margin-bottom:16px;color:#166534">
-      No online response form was found in the notice, its linked pages or its documents. Check the buyer's portal before bidding.</div>`;
-  }
-
-  if (portals.length) {
-    html += sec("🔗 Portals and external systems", portals.map(p =>
-      `<div style="margin-bottom:6px">${link(p.url, p.label)}<div style="font-size:11px;color:#64748b">Found in: ${esc((p.found_in || []).join(", "))}</div></div>`).join(""));
-  }
-  html += "<!--TAB:dates-->";
-  if ((d.deadlines || []).some(x => x.iso)) {
-    html += `<div style="margin-bottom:10px"><button type="button" class="btn" data-deep-ics="1">📅 Add dates to my calendar (.ics)</button>
-      <span style="font-size:12px;color:#64748b;margin-left:6px">With reminders 3 days and 1 day before.</span></div>`;
-  }
-  const srcLink = (name, url) => url ? link(url, name) : esc(name);
-  if ((d.deadlines || []).length) {
-    html += sec("⏰ Dates and deadlines", `<ul style="margin:0;padding-left:18px">${d.deadlines.map(x =>
-      `<li style="margin-bottom:4px"><strong>${esc(x.date)}</strong>${x.kind && x.kind !== "other" ? ` <span style="font-size:11px;background:#e2e8f0;border-radius:4px;padding:0 5px">${x.kind === "submission" ? "submission" : "clarification"}</span>` : ""} <span style="color:#64748b;font-size:12px">…${esc(x.context)}…</span> <span style="font-size:11px">(${srcLink(x.found_in || "source", x.source_url)})</span></li>`).join("")}</ul>`);
-  }
-  if ((d.instructions || []).length) {
-    html += sec("📌 What the buyer asks bidders to do", `<ul style="margin:0;padding-left:18px">${d.instructions.map(x =>
-      `<li style="margin-bottom:4px">${esc(x.text)} <span style="color:#94a3b8;font-size:11px">(${srcLink(x.found_in, x.source_url)})</span></li>`).join("")}</ul>`);
-  }
-  if ((d.emails || []).length) {
-    html += sec("✉️ Contact emails", d.emails.map(e => `<a href="mailto:${esc(e)}">${esc(e)}</a>`).join(" · "));
-  }
-  html += "<!--TAB:docs-->";
-  if ((d.documents || []).length || (d.documents_unread || []).length) {
-    html += sec(`📎 Documents (${(d.documents || []).length} read)`, [
-      ...(d.documents || []).map(x => `<div style="margin-bottom:8px">
-        ${x.url ? link(x.url, x.title) : esc(x.title)}
-        <span style="font-size:11px;color:#64748b"> · ${esc(x.status)}${x.chars ? ` · ${x.chars.toLocaleString()} characters` : ""}</span>
-        ${x.excerpt ? `<div style="font-size:12px;color:#475569;margin-top:2px">${esc(x.excerpt.slice(0, 220))}…</div>` : ""}</div>`),
-      ...(d.documents_unread || []).map(x => `<div style="margin-bottom:6px">${link(x.url, x.title)} <span style="font-size:11px;color:#b45309">· not read</span></div>`),
-    ].join(""));
-  }
-  if ((d.pages || []).length) {
-    html += sec(`📄 Pages crawled (${d.pages.length})`, `<ul style="margin:0;padding-left:18px">${d.pages.map(p =>
-      `<li style="margin-bottom:3px">${link(p.url, p.title)} <span style="font-size:11px;color:#64748b">· ${esc(p.status)} · ${(p.chars || 0).toLocaleString()} characters</span></li>`).join("")}</ul>`);
-  }
-  if ((d.other_links || []).length) {
-    html += `<details class="ws-fold"><summary>Other links found (${d.other_links.length})</summary>
-      <ul class="ws-fold__body" style="margin:6px 0 0;padding-left:32px">${d.other_links.map(l => `<li>${link(l.url, l.label || l.url)}</li>`).join("")}</ul></details>`;
-  }
-  (d.notes || []).forEach(n => { html += `<p style="font-size:12px;color:#b45309">${esc(n)}</p>`; });
-  html += "<!--TAB:text-->";
-  if (d.full_text) {
-    html += `<div style="font-weight:600;font-size:13px;margin-bottom:6px">Everything that was read (${(d.text_chars || 0).toLocaleString()} characters)</div>
-      <pre style="white-space:pre-wrap;font-size:12px;max-height:60vh;overflow:auto;background:#f8fafc;padding:10px;border-radius:8px">${esc(d.full_text)}</pre>`;
-  } else {
-    html += `<p style="color:#64748b">No text was read.</p>`;
-  }
-
-  // tabs: the first chunk is the overview, each marker starts the next tab
-  const names = ["overview", "dates", "docs", "text", "clar"];
-  const labels = ["Overview", "Dates & asks", "Documents & pages", "Everything read", "Questions to buyer"];
-  const chunks = html.split(/<!--TAB:(?:dates|docs|text)-->/);
-  chunks.push(`<div id="deepClarBox"><span style="color:#64748b">Loading…</span></div>`);
-  const tabs = `<div class="deep-tabs" role="tablist">${names.map((n, i) =>
-    `<button type="button" role="tab" class="deep-tab${i === 0 ? " is-active" : ""}" data-deep-tab="${n}">${labels[i]}</button>`).join("")}</div>`;
-  const panels = chunks.map((c, i) => `<div class="deep-tabpanel" data-deeptab="${names[i]}"${i ? " hidden" : ""}>${c}</div>`).join("");
-  const footer = `<div style="font-size:11px;color:#64748b;margin-top:8px">Crawled in ${d.elapsed_s}s${d.cached ? " (saved result)" : ""} ·
-    <button type="button" id="btnDeepRefresh" class="btn" style="font-size:11px;padding:2px 8px">Re-scan</button>
-    <button type="button" class="btn" style="font-size:11px;padding:2px 8px" data-deep-export="word">Download Word</button>
-    <button type="button" class="btn" style="font-size:11px;padding:2px 8px" data-deep-export="pdf">Print / save as PDF</button></div>`;
-  return tabs + panels + footer;
-}
 
 let _deepBriefing = null;
 
@@ -660,6 +534,12 @@ document.addEventListener("click", (e) => {
   const tab = e.target.closest?.("[data-deep-tab]");
   if (tab) {
     const name = tab.getAttribute("data-deep-tab");
+    if (deepIsReact()) {
+      _deepUi.tab = name;
+      deepRedraw();
+      return;
+    }
+    if (_deepUi) _deepUi.tab = name;
     document.querySelectorAll(".deep-tab").forEach(t => t.classList.toggle("is-active", t === tab));
     document.querySelectorAll(".deep-tabpanel").forEach(p => { p.hidden = p.getAttribute("data-deeptab") !== name; });
     return;
@@ -712,29 +592,23 @@ let _deepClar = [];
 
 async function loadDeepClar() {
   if (!_deepRow || !$("deepClarBox")) return;
+  const ui = _deepUi;
+  let items = [];
   try {
     const res = await fetch(`/api/tender-clarifications?source=${encodeURIComponent(_deepRow.source)}&resource_id=${encodeURIComponent(_deepRow.resource_id)}`);
-    _deepClar = (await res.json()).items || [];
-  } catch { _deepClar = []; }
+    items = (await res.json()).items || [];
+  } catch { items = []; }
+  if (ui !== _deepUi) return;
+  _deepClar = items;
   drawDeepClar();
 }
 
 function drawDeepClar() {
+  if (_deepUi) _deepUi.clarLoaded = true;
+  if (deepRedraw()) return;
   const box = $("deepClarBox");
   if (!box) return;
-  const items = _deepClar.map(c => `<div style="border:1px solid ${c.changes_requirement && !c.acknowledged ? "#f59e0b" : "#e2e8f0"};border-radius:8px;padding:8px 10px;margin-bottom:8px;background:${c.changes_requirement && !c.acknowledged ? "#fffbeb" : "#fff"}">
-      <div style="display:flex;gap:8px;justify-content:space-between"><div><strong>Q:</strong> ${esc(c.question)} <span style="font-size:11px;color:#94a3b8">asked ${esc(c.asked_at)}</span></div>
-        <a href="#" data-clar-del="${c.id}" style="font-size:11px;color:#b91c1c">Delete</a></div>
-      <textarea data-clar-answer="${c.id}" rows="2" style="width:100%;margin-top:4px;font-size:13px" placeholder="Paste the buyer's answer when it arrives">${esc(c.answer)}</textarea>
-      <div style="font-size:12px;margin-top:3px;display:flex;gap:12px;flex-wrap:wrap;align-items:center">
-        <span style="color:${c.status === "answered" ? "#166534" : "#b45309"}">${c.status === "answered" ? "Answered " + esc(c.answered_at) : "Waiting for the buyer"}</span>
-        <label><input type="checkbox" data-clar-change="${c.id}" ${c.changes_requirement ? "checked" : ""}> This answer changes a requirement</label>
-        ${c.changes_requirement && !c.acknowledged ? `<a href="#" data-clar-ack="${c.id}">I have updated my bid</a>` : ""}</div>
-    </div>`).join("");
-  box.innerHTML = `<p style="font-size:12px;color:#64748b;margin:0 0 8px">Send your questions through the buyer's portal, then log them here. When an answer changes what the bid must contain, tick the box: it stays on your Pipeline until you confirm the bid is updated.</p>
-    ${items || `<p style="color:#64748b">No questions logged yet.</p>`}
-    <textarea id="deepClarNew" rows="2" style="width:100%;font-size:13px" placeholder="Question you sent (or will send) to the buyer"></textarea>
-    <button type="button" class="btn btn--summary" style="margin-top:4px" data-clar-add="1">Log question</button>`;
+  box.innerHTML = deepClarViewHtml(deepClarModel(_deepClar));
 }
 
 async function clarCall(method, url, body) {
@@ -751,9 +625,11 @@ document.addEventListener("click", async (e) => {
   e.preventDefault();
   try {
     if (add) {
-      const q = ($("deepClarNew")?.value || "").trim();
+      const box = $("deepClarNew");
+      const q = (box?.value || "").trim();
       if (!q) return;
       await clarCall("POST", "/api/tender-clarifications", { source: _deepRow.source, resource_id: _deepRow.resource_id, question: q });
+      if (box) box.value = "";
     } else if (del) {
       await clarCall("DELETE", `/api/tender-clarifications/${del.getAttribute("data-clar-del")}`);
     } else {
@@ -776,3 +652,393 @@ document.addEventListener("change", async (e) => {
   } catch (err) { cpShowToast(String(err.message || err), "error"); }
 });
 
+// ── The Deep analysis result: models ────────────────────────────────────────────────────────────────────────────────
+function deepPromptModel(row) {
+  return { closed: Boolean(isClosedTender(row) || isAwardNotice(row)) };
+}
+
+function deepViewModel(ui = _deepUi) {
+  ui = ui || {};
+  const when = ui.savedAt ? (typeof serverDate === "function" ? serverDate(ui.savedAt) : new Date(String(ui.savedAt).replace(" ", "T"))) : null;
+  return {
+    savedAt: when && !isNaN(when.getTime())
+      ? when.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "",
+    tab: ui.tab || "overview",
+    ai: deepAiModel(ui),
+    ready: ui.progress ? deepReadyModel(ui) : null,
+    result: deepResultModel(_deepData, ui),
+    clar: ui.clarLoaded ? deepClarModel(_deepClar) : null,
+  };
+}
+
+// The labels of the briefing's ticks: the steps, then the documents to submit
+function deepBriefingLabels(a) {
+  return [...((a && a.how_to_respond) || []).map(x => x.step), ...((a && a.documents_to_submit) || [])];
+}
+
+// The "Ready to submit" bar: every tick on the result (the forms' and the briefing's)
+function deepReadyModel(ui) {
+  const labels = deepForms().map(f => "Submit form: " + f.url);
+  if (ui.ai && ui.ai.state === "done") labels.push(...deepBriefingLabels(ui.ai.analysis));
+  const done = labels.filter(l => _deepDone.has(deepItemKey(l))).length;
+  const pct = labels.length ? Math.round((done / labels.length) * 100) : 0;
+  return { done, total: labels.length, pct, color: pct === 100 ? "#16a34a" : "#f59e0b" };
+}
+
+function deepAiModel(ui) {
+  const ai = (ui && ui.ai) || null;
+  if (!ai) return null;
+  if (ai.state === "run" || ai.state === "loading") return { state: ai.state, cost: _deepCosts.briefing };
+  if (ai.state === "error") return { state: "error", error: String(ai.error || "") };
+  return { state: "done", briefing: deepBriefingModel(ai.analysis, ai.coverage, Boolean(ui.progress)) };
+}
+
+function deepBriefingModel(a, coverage, withCount) {
+  a = a || {};
+  const s = (v) => (v == null ? "" : String(v));
+  const strs = (arr) => (arr || []).map(s);
+  const tick = (label) => ({ label: s(label), done: _deepDone.has(deepItemKey(label)) });
+  const steps = (a.how_to_respond || []).map(x => ({ ...tick(x.step), step: s(x.step), deadline: s(x.deadline), detail: s(x.detail), url: deepSafeUrl(x.url), source: s(x.source) }));
+  const docs = (a.documents_to_submit || []).map(tick);
+  const com = a.commercial || {};
+  const all = [...steps, ...docs];
+  const done = all.filter(x => x.done).length;
+  return {
+    headline: s(a.headline),
+    count: withCount ? { text: all.length ? `${done} of ${all.length} done` : "", color: all.length && done === all.length ? "#166534" : "#b45309" } : null,
+    steps,
+    mustNotMiss: (a.must_not_miss || []).map(x => ({ item: s(x.item), why: s(x.why), source: s(x.source) })),
+    deadlines: (a.deadlines || []).map(x => ({ when: s(x.when), what: s(x.what), source: s(x.source) })),
+    mandatory: strs(a.mandatory_requirements),
+    docs,
+    evaluation: strs(a.evaluation_criteria),
+    scope: s(a.scope_summary || "Not stated"),
+    commercial: ["value", "duration", "payment", "extension"].map(k => s(com[k] || "Not stated")),
+    changes: strs(a.notice_changes),
+    risks: strs(a.risks_or_ambiguities),
+    contacts: (a.contacts || []).map(x => ({ who: s(x.name_or_role), how: s(x.email_or_phone) })),
+    coverage: strs(coverage),
+    cost: _deepCosts.briefing,
+  };
+}
+
+function deepFormOutModel(idx, ui) {
+  const st = ui && ui.forms && ui.forms[idx];
+  if (!st) return null;
+  if (!st.answers) return { msg: String(st.msg || ""), busy: Boolean(st.busy) };
+  const answers = _deepFormAnswers[idx];
+  if (!answers) return null;
+  const s = (v) => (v == null ? "" : String(v));
+  const label = (act, i, text) => (ui.acts && ui.acts[`${idx}:${act}:${i}`]) || text;
+  return {
+    fi: idx,
+    answers: answers.map((a, i) => ({
+      question: s(a.question),
+      options: (a.options || []).length ? a.options.join(" / ") : "",
+      needs: a.status === "needs_input" && !(a.answer || "").trim(),
+      note: s(a.note),
+      answer: s(a.answer),
+      source: s(a.source),
+      copy: label("copy", i, "Copy"),
+      redraft: label("redraft", i, `Re-draft (${_deepCosts.form_answers} credits)`),
+      bank: label("bank", i, "Save to Answer Bank"),
+    })),
+    copyAll: label("copyall", 0, "Copy all answers"),
+  };
+}
+
+function deepClarModel(list) {
+  const s = (v) => (v == null ? "" : String(v));
+  return (list || []).map(c => ({
+    id: s(c.id), question: s(c.question), askedAt: s(c.asked_at), answer: s(c.answer),
+    answered: c.status === "answered", answeredAt: s(c.answered_at),
+    changes: Boolean(c.changes_requirement), flag: Boolean(c.changes_requirement && !c.acknowledged),
+  }));
+}
+
+// A link found on a crawled page opens only if it is a web or mail address (a "javascript:" link in a buyer's page is dropped)
+function deepSafeUrl(u) {
+  const t = u == null ? "" : String(u).trim();
+  return /^(https?:|mailto:)/i.test(t) ? t : "";
+}
+
+function deepResultModel(d, ui = null) {
+  d = d || {};
+  const s = (v) => (v == null ? "" : String(v));
+  const url = deepSafeUrl;
+  const items = d.action_items || [];
+  const forms = items.filter(a => a.type === "form");
+  const portals = items.filter(a => a.type === "portal");
+  const docs = d.documents || [];
+  const unread = d.documents_unread || [];
+  const pages = d.pages || [];
+  const deadlines = d.deadlines || [];
+  // 8 Dec UI refresh: the same overview card as Summary and Clarifications. pre and post are plain words and numbers;
+  // b is the strong part
+  const docsAll = docs.length + unread.length;
+  const ok = docs.filter(x => x.status === "read").length + pages.filter(p => p.status === "read").length
+    + forms.filter(f => f.form && f.form.readable).length;
+  const total = docsAll + pages.length + forms.length;
+  const full = ok === total;
+  const counts = [{ cls: `ws-stat ${full ? "ws-stat--ok" : "ws-stat--warn"}`, pre: "", b: `${ok}/${total}`, post: " items read" },
+    { cls: "ws-stat", pre: `${pages.length} pages` }, { cls: "ws-stat", pre: `${docsAll} documents` }];
+  if (!full) counts.push({ cls: "ws-stat ws-stat--warn", pre: `${total - ok} not read: check them on the buyer's portal` });
+  // red "must not miss" strip: everything that loses a bid if it is overlooked, in one place
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const upcoming = deadlines.filter(x => x.kind === "submission" && x.iso && new Date(x.iso) >= today)
+    .sort((a, b) => a.iso.localeCompare(b.iso))[0];
+  const unreadDocs = docs.filter(x => x.status === "scanned_no_ocr").length + unread.length;
+  const strip = [];
+  if (forms.length) strip.push({ cls: "ws-stat ws-stat--critical", pre: "", b: String(forms.length), post: ` response form${forms.length === 1 ? "" : "s"} to submit` });
+  if (upcoming) {
+    const days = Math.round((new Date(upcoming.iso) - today) / 864e5);
+    strip.push({ cls: "ws-stat ws-stat--high", pre: "Submit by ", b: s(upcoming.date), post: ` (${days === 0 ? "today" : days + " day" + (days === 1 ? "" : "s")})` });
+  }
+  if ((d.date_conflicts || []).length) strip.push({ cls: "ws-stat ws-stat--warn", pre: "Conflicting dates found" });
+  if (unreadDocs) strip.push({ cls: "ws-stat ws-stat--warn", pre: `${unreadDocs} document${unreadDocs === 1 ? "" : "s"} not read` });
+  const formTick = (f) => "Submit form: " + f.url;
+  const busy = (fi) => Boolean(ui && ui.forms && ui.forms[fi] && ui.forms[fi].busy);
+  return {
+    chips: [...strip, ...counts],
+    stripNote: strip.length > 0,
+    conflicts: (d.date_conflicts || []).map(c => ({
+      clar: c.kind === "clarification",
+      dates: (c.dates || []).map(x => ({ date: s(x.date), url: url(x.source_url), foundIn: s(x.found_in) })),
+    })),
+    forms: forms.map((f, fi) => ({
+      url: url(f.url), label: s(f.label), unreachable: f.reachable === false,
+      tick: formTick(f), done: _deepDone.has(deepItemKey(formTick(f))),
+      context: s(f.context), foundIn: (f.found_in || []).join(", "),
+      readable: Boolean(f.form && f.form.readable),
+      questions: f.form && f.form.readable ? f.form.questions.length : 0,
+      reason: s((f.form && f.form.reason) || "Questions could not be read."),
+      busy: busy(fi),
+      out: deepFormOutModel(fi, ui),
+    })),
+    formCost: _deepCosts.form_answers,
+    portals: portals.map(p => ({ url: url(p.url), label: s(p.label), foundIn: (p.found_in || []).join(", ") })),
+    ics: deadlines.some(x => x.iso),
+    deadlines: deadlines.map(x => ({
+      date: s(x.date), tag: x.kind && x.kind !== "other" ? (x.kind === "submission" ? "submission" : "clarification") : "",
+      context: s(x.context), foundIn: s(x.found_in || "source"), url: url(x.source_url),
+    })),
+    instructions: (d.instructions || []).map(x => ({ text: s(x.text), foundIn: s(x.found_in), url: url(x.source_url) })),
+    emails: (d.emails || []).map(s),
+    docsRead: docs.length,
+    docs: docs.map(x => ({ url: url(x.url), title: s(x.title), status: s(x.status), chars: x.chars ? x.chars.toLocaleString() : "",
+      excerpt: x.excerpt ? x.excerpt.slice(0, 220) : "" })),
+    unread: unread.map(x => ({ url: url(x.url), title: s(x.title) })),
+    pages: pages.map(p => ({ url: url(p.url), title: s(p.title), status: s(p.status), chars: (p.chars || 0).toLocaleString() })),
+    otherLinks: (d.other_links || []).map(l => ({ url: url(l.url), label: s(l.label || l.url) })),
+    notes: (d.notes || []).map(s),
+    fullText: s(d.full_text),
+    textChars: (d.text_chars || 0).toLocaleString(),
+    elapsed: `${d.elapsed_s}`,
+    cached: Boolean(d.cached),
+  };
+}
+
+// ── The Deep analysis result: views (React draws the same in Deep.tsx) ─────────────────────────────────────────────
+function deepPromptViewHtml(m) {
+  return `
+      <div style="padding:6px 0">
+        <p style="margin:0 0 8px">Reads the notice, its linked pages and documents, and lists the deadlines, forms and requirements it finds. This can take a minute or more.</p>
+        <p style="margin:0 0 14px;font-size:13px;color:#64748b">The crawl itself uses no credits. The optional AI briefing afterwards shows its cost before it runs.</p>
+        ${m.closed ? `<p style="margin:0 0 14px;font-size:13px;color:#b45309">This notice is closed or awarded, so there is nothing left to bid on and deep analysis is switched off.</p>` : ""}
+        <button type="button" class="btn btn--summary" id="btnDeepConfirmRun" ${m.closed ? "disabled" : ""}>🔬 Run deep analysis</button>
+      </div>`;
+}
+
+const DEEP_TABS = [["overview", "Overview"], ["dates", "Dates & asks"], ["docs", "Documents & pages"], ["text", "Everything read"], ["clar", "Questions to buyer"]];
+
+function deepViewHtml(m) {
+  const savedNote = m.savedAt
+    ? `<div class="notice notice--info" style="margin:0 0 10px;padding:8px 12px;border-radius:8px;background:#eff6ff;color:#1e3a8a;font-size:13px">Saved deep analysis from ${esc(m.savedAt)}, kept in History. Use Refresh to crawl the tender again.</div>`
+    : "";
+  return `<div id="deepAiBox">${deepAiViewHtml(m.ai)}</div>` + savedNote + deepResultViewHtml(m);
+}
+
+function deepLinkHtml(u, t) {
+  return `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" style="word-break:break-all">${esc(t || u)}</a>`;
+}
+
+function deepResultViewHtml(m) {
+  const r = m.result;
+  const link = deepLinkHtml;
+  const sec = (title, body) => `<div class="analysis-section ws-section"><h3>${title}</h3>${body}</div>`;
+  const srcLink = (name, url) => url ? link(url, name) : esc(name);
+  const rd = m.ready;
+  let overview = `<div class="ws-overview"><div class="ws-overview__stats">${r.chips.map(c =>
+    `<span class="${c.cls}">${c.pre}${c.b != null ? `<strong>${esc(c.b)}</strong>` : ""}${c.post || ""}</span>`).join("")}</div>
+      ${r.stripNote ? `<p class="ws-overview__meta">Red and amber items lose a bid if they are missed.</p>` : ""}</div>`;
+  overview += `<div class="deep-ready" id="deepReadyBar"${rd && rd.total ? "" : " hidden"}><div style="font-size:12px;font-weight:700;margin-bottom:4px">Ready to submit: <span id="deepReadyText">${rd ? `${rd.done} of ${rd.total} steps done` : ""}</span></div>
+      <div class="deep-ready__track"><div class="deep-ready__fill" id="deepReadyFill"${rd ? ` style="width:${rd.pct}%;background:${rd.color}"` : ""}></div></div></div>`;
+  r.conflicts.forEach(c => {
+    overview += `<div style="border:1px solid #fdba74;background:#fff7ed;border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:13px;color:#9a3412">
+        <strong>⚠ The ${c.clar ? "clarification" : "submission"} date is given as more than one value.</strong> Confirm the right one with the buyer:
+        <ul style="margin:4px 0 0;padding-left:18px">${c.dates.map(x => `<li>${esc(x.date)} ${x.url ? link(x.url, x.foundIn) : `<span style="color:#94a3b8">(${esc(x.foundIn)})</span>`}</li>`).join("")}</ul></div>`;
+  });
+  if (r.forms.length) {
+    overview += `<div style="border:1px solid #fca5a5;background:#fef2f2;border-radius:10px;padding:12px 14px;margin-bottom:16px">
+      <div style="font-weight:700;color:#b91c1c;margin-bottom:6px">⚠️ Action required: ${r.forms.length === 1 ? "a response form must be submitted" : r.forms.length + " response forms found"}</div>
+      ${r.forms.map((f, fi) => `<div style="margin-bottom:10px">
+        <div>${link(f.url, f.label)}${f.unreachable ? ' <span style="color:#b91c1c">(link did not open)</span>' : ""}</div>
+        <label style="font-size:12px;display:inline-flex;gap:6px;align-items:center;margin-top:3px"><input type="checkbox" class="deep-check" data-form-tick="1" data-label="${esc(f.tick)}"${f.done ? " checked" : ""}> I have submitted this form</label>
+        ${f.context ? `<div style="font-size:12px;color:#475569;margin-top:3px">…${esc(f.context)}…</div>` : ""}
+        <div style="font-size:11px;color:#64748b;margin-top:2px">Found in: ${esc(f.foundIn)}</div>
+        <div style="margin-top:8px">
+          ${f.readable
+            ? `<div style="font-size:12px;color:#166534">Read ${f.questions} questions from this form.</div>`
+            : `<div style="font-size:12px;color:#92400e">${esc(f.reason)} Open the form, copy its questions and paste them here:</div>
+               <textarea id="deepFormPaste${fi}" rows="4" style="width:100%;margin-top:4px;font-size:12px" placeholder="Paste the form's questions here"></textarea>
+               <div style="font-size:12px;color:#475569;margin-top:2px">Or upload the questionnaire (Word, PDF, Excel or text): <input type="file" data-deep-file="${fi}" accept=".docx,.doc,.pdf,.txt,.xlsx"></div>`}
+          <button type="button" class="btn btn--summary" style="margin-top:6px" data-deep-draft="${fi}"${f.busy ? " disabled" : ""}>✍️ Draft answers with AI (${r.formCost} credits)</button>
+          <div id="deepFormOut${fi}" style="margin-top:8px;font-size:13px">${deepFormOutViewHtml(f.out)}</div>
+        </div>
+      </div>`).join("")}
+    </div>`;
+  } else {
+    overview += `<div style="border:1px solid #bbf7d0;background:#f0fdf4;border-radius:10px;padding:10px 14px;margin-bottom:16px;color:#166534">
+      No online response form was found in the notice, its linked pages or its documents. Check the buyer's portal before bidding.</div>`;
+  }
+  if (r.portals.length) {
+    overview += sec("🔗 Portals and external systems", r.portals.map(p =>
+      `<div style="margin-bottom:6px">${link(p.url, p.label)}<div style="font-size:11px;color:#64748b">Found in: ${esc(p.foundIn)}</div></div>`).join(""));
+  }
+
+  let dates = "";
+  if (r.ics) {
+    dates += `<div style="margin-bottom:10px"><button type="button" class="btn" data-deep-ics="1">📅 Add dates to my calendar (.ics)</button>
+      <span style="font-size:12px;color:#64748b;margin-left:6px">With reminders 3 days and 1 day before.</span></div>`;
+  }
+  if (r.deadlines.length) {
+    dates += sec("⏰ Dates and deadlines", `<ul style="margin:0;padding-left:18px">${r.deadlines.map(x =>
+      `<li style="margin-bottom:4px"><strong>${esc(x.date)}</strong>${x.tag ? ` <span style="font-size:11px;background:#e2e8f0;border-radius:4px;padding:0 5px">${x.tag}</span>` : ""} <span style="color:#64748b;font-size:12px">…${esc(x.context)}…</span> <span style="font-size:11px">(${srcLink(x.foundIn, x.url)})</span></li>`).join("")}</ul>`);
+  }
+  if (r.instructions.length) {
+    dates += sec("📌 What the buyer asks bidders to do", `<ul style="margin:0;padding-left:18px">${r.instructions.map(x =>
+      `<li style="margin-bottom:4px">${esc(x.text)} <span style="color:#94a3b8;font-size:11px">(${srcLink(x.foundIn, x.url)})</span></li>`).join("")}</ul>`);
+  }
+  if (r.emails.length) {
+    dates += sec("✉️ Contact emails", r.emails.map(e => `<a href="mailto:${esc(e)}">${esc(e)}</a>`).join(" · "));
+  }
+
+  let docs = "";
+  if (r.docs.length || r.unread.length) {
+    docs += sec(`📎 Documents (${r.docsRead} read)`, [
+      ...r.docs.map(x => `<div style="margin-bottom:8px">
+        ${x.url ? link(x.url, x.title) : esc(x.title)}
+        <span style="font-size:11px;color:#64748b"> · ${esc(x.status)}${x.chars ? ` · ${x.chars} characters` : ""}</span>
+        ${x.excerpt ? `<div style="font-size:12px;color:#475569;margin-top:2px">${esc(x.excerpt)}…</div>` : ""}</div>`),
+      ...r.unread.map(x => `<div style="margin-bottom:6px">${link(x.url, x.title)} <span style="font-size:11px;color:#b45309">· not read</span></div>`),
+    ].join(""));
+  }
+  if (r.pages.length) {
+    docs += sec(`📄 Pages crawled (${r.pages.length})`, `<ul style="margin:0;padding-left:18px">${r.pages.map(p =>
+      `<li style="margin-bottom:3px">${link(p.url, p.title)} <span style="font-size:11px;color:#64748b">· ${esc(p.status)} · ${p.chars} characters</span></li>`).join("")}</ul>`);
+  }
+  if (r.otherLinks.length) {
+    docs += `<details class="ws-fold"><summary>Other links found (${r.otherLinks.length})</summary>
+      <ul class="ws-fold__body" style="margin:6px 0 0;padding-left:32px">${r.otherLinks.map(l => `<li>${link(l.url, l.label)}</li>`).join("")}</ul></details>`;
+  }
+  r.notes.forEach(n => { docs += `<p style="font-size:12px;color:#b45309">${esc(n)}</p>`; });
+
+  const text = r.fullText
+    ? `<div style="font-weight:600;font-size:13px;margin-bottom:6px">Everything that was read (${r.textChars} characters)</div>
+      <pre style="white-space:pre-wrap;font-size:12px;max-height:60vh;overflow:auto;background:#f8fafc;padding:10px;border-radius:8px">${esc(r.fullText)}</pre>`
+    : `<p style="color:#64748b">No text was read.</p>`;
+
+  const body = { overview, dates, docs, text, clar: `<div id="deepClarBox">${deepClarViewHtml(m.clar)}</div>` };
+  const tabs = `<div class="deep-tabs" role="tablist">${DEEP_TABS.map(([n, label]) =>
+    `<button type="button" role="tab" class="deep-tab${n === m.tab ? " is-active" : ""}" data-deep-tab="${n}">${label}</button>`).join("")}</div>`;
+  const panels = DEEP_TABS.map(([n]) => `<div class="deep-tabpanel" data-deeptab="${n}"${n !== m.tab ? " hidden" : ""}>${body[n]}</div>`).join("");
+  const footer = `<div style="font-size:11px;color:#64748b;margin-top:8px">Crawled in ${esc(r.elapsed)}s${r.cached ? " (saved result)" : ""} ·
+    <button type="button" id="btnDeepRefresh" class="btn" style="font-size:11px;padding:2px 8px">Re-scan</button>
+    <button type="button" class="btn" style="font-size:11px;padding:2px 8px" data-deep-export="word">Download Word</button>
+    <button type="button" class="btn" style="font-size:11px;padding:2px 8px" data-deep-export="pdf">Print / save as PDF</button></div>`;
+  return tabs + panels + footer;
+}
+
+function deepAiViewHtml(ai) {
+  if (!ai) return "";
+  if (ai.state === "run") {
+    return `<div style="border:1px solid #bae6fd;background:#f0f9ff;border-radius:10px;padding:12px 14px;margin-bottom:16px">
+      <button type="button" class="btn btn--summary" data-deep-run-ai="1">🧠 Run AI briefing (${ai.cost} credits)</button>
+      <span style="font-size:12px;color:#475569;margin-left:8px">The crawl results below are free. The briefing lists every step, deadline and requirement.</span></div>`;
+  }
+  if (ai.state === "loading") {
+    return `<div style="border:1px solid #bae6fd;background:#f0f9ff;border-radius:10px;padding:12px 14px;margin-bottom:16px">
+    <span class="blink-cursor">🧠 AI is reading everything that was crawled…</span></div>`;
+  }
+  if (ai.state === "error") {
+    return `<p style="color:#b91c1c;font-size:13px;margin-bottom:12px">AI briefing unavailable: ${esc(ai.error)}. The crawl results below are still complete.
+      <button type="button" class="btn" style="font-size:11px;padding:2px 8px" data-deep-run-ai="1">Try again</button></p>`;
+  }
+  return deepBriefingViewHtml(ai.briefing);
+}
+
+function deepBriefingViewHtml(b) {
+  const list = (arr, fn) => arr.length ? `<ul style="margin:0;padding-left:18px">${arr.map(fn).join("")}</ul>` : `<span style="color:#64748b">Not stated</span>`;
+  const sec = (t, body) => `<div style="margin-bottom:12px"><div style="font-weight:700;font-size:13px;color:#1e293b;margin-bottom:4px">${t}</div>${body}</div>`;
+  const lnk = (u) => u ? ` <a href="${esc(u)}" target="_blank" rel="noopener noreferrer" style="word-break:break-all">${esc(u)}</a>` : "";
+  const src = (s) => s ? ` <span style="color:#94a3b8;font-size:11px">(${esc(s)})</span>` : "";
+  const tick = (x, html) => `<li style="list-style:none;margin-left:-18px;margin-bottom:6px;display:flex;gap:8px;align-items:flex-start">
+    <input type="checkbox" class="deep-check" data-label="${esc(x.label)}" ${x.done ? "checked" : ""} style="margin-top:3px">
+    <div>${html}</div></li>`;
+  const count = b.count ? ` style="font-weight:600;font-size:12px;margin-left:6px;color:${b.count.color}">${b.count.text}` : ` style="font-weight:600;font-size:12px;margin-left:6px">`;
+  let h = `<div style="border:1px solid #bae6fd;background:#f0f9ff;border-radius:10px;padding:14px;margin-bottom:16px">
+    <div style="font-weight:700;color:#0369a1;margin-bottom:8px">🧠 AI briefing: nothing to miss</div>
+    <p style="margin:0 0 12px;line-height:1.5">${esc(b.headline)}</p>`;
+  h += sec(`✅ How to respond, in order <span id="deepChecklistCount"${count}</span>`, list(b.steps, x =>
+    tick(x, `<strong>${esc(x.step)}</strong>${x.deadline ? ` · <span style="color:#b45309">${esc(x.deadline)}</span>` : ""}<br>${esc(x.detail)}${lnk(x.url)}${src(x.source)}`)));
+  h += sec("⚠️ Must not miss", list(b.mustNotMiss, x => `<li style="margin-bottom:3px"><strong>${esc(x.item)}</strong>: ${esc(x.why)}${src(x.source)}</li>`));
+  h += sec("⏰ Deadlines", list(b.deadlines, x => `<li><strong>${esc(x.when)}</strong> ${esc(x.what)}${src(x.source)}</li>`));
+  h += sec("🔒 Mandatory requirements", list(b.mandatory, x => `<li>${esc(x)}</li>`));
+  h += sec("📎 Documents to submit", list(b.docs, x => tick(x, esc(x.label))));
+  h += sec("🎯 Evaluation criteria", list(b.evaluation, x => `<li>${esc(x)}</li>`));
+  h += sec("📦 Scope", `<div>${esc(b.scope)}</div>`);
+  const [value, duration, payment, extension] = b.commercial;
+  h += sec("💷 Commercial", `<div>Value: ${esc(value)} · Duration: ${esc(duration)} · Payment: ${esc(payment)} · Extension: ${esc(extension)}</div>`);
+  if (b.changes.length) h += sec("🔄 Changes between notice versions", list(b.changes, x => `<li>${esc(x)}</li>`));
+  if (b.risks.length) h += sec("❓ Risks and ambiguities", list(b.risks, x => `<li>${esc(x)}</li>`));
+  if (b.contacts.length) h += sec("☎️ Contacts", list(b.contacts, x => `<li>${esc(x.who)} ${esc(x.how)}</li>`));
+  if (b.coverage.length) {
+    h += `<div style="border-top:1px dashed #94a3b8;padding-top:8px;margin-top:8px"><div style="font-weight:700;font-size:12px;color:#b45309">Not covered by this analysis</div>
+      <ul style="margin:4px 0 0;padding-left:18px;font-size:12px;color:#92400e">${b.coverage.map(c => `<li>${esc(c)}</li>`).join("")}</ul></div>`;
+  }
+  h += `<div style="font-size:11px;color:#64748b;margin-top:8px">AI summary of the crawled text. Check dates and instructions against the buyer's notice before relying on them. Saved for you.
+    <button type="button" class="btn" style="font-size:11px;padding:2px 8px;margin-left:6px" data-deep-run-ai="1">Re-run (${b.cost} credits)</button></div></div>`;
+  return h;
+}
+
+function deepFormOutViewHtml(o) {
+  if (!o) return "";
+  if (!o.answers) return o.busy ? `<span class="blink-cursor">${esc(o.msg)}</span>` : `<span style="color:#b91c1c">${esc(o.msg)}</span>`;
+  const act = (name, i, label) => `<a href="#" data-deep-act="${name}" data-form="${o.fi}" data-i="${i}">${label}</a>`;
+  return `<div style="font-size:12px;color:#92400e;margin-bottom:6px">Drafts only. Nothing was submitted. Edit any answer below (your edits are saved), fill the ones marked "needs your input", then paste into the form.</div>` +
+    o.answers.map((a, i) => `<div style="border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;margin-bottom:8px;background:${a.needs ? "#fffbeb" : "#fff"}">
+      <div style="font-weight:600">${i + 1}. ${esc(a.question)}</div>
+      ${a.options ? `<div style="font-size:11px;color:#64748b">Options: ${esc(a.options)}</div>` : ""}
+      ${a.needs ? `<div style="color:#b45309;margin-top:3px">⚠️ Needs your input: ${esc(a.note)}</div>` : ""}
+      <textarea class="deep-ans" data-form="${o.fi}" data-i="${i}" rows="3" style="width:100%;margin-top:4px;font-size:13px">${esc(a.answer)}</textarea>
+      <div style="font-size:11px;color:#94a3b8;margin-top:2px">${a.source ? "Based on: " + esc(a.source) + " · " : ""}${act("copy", i, esc(a.copy))} · ${act("redraft", i, esc(a.redraft))} · ${act("bank", i, esc(a.bank))}</div>
+    </div>`).join("") +
+    `<button type="button" class="btn" data-deep-act="copyall" data-form="${o.fi}" data-i="0">${esc(o.copyAll)}</button>`;
+}
+
+function deepClarViewHtml(items) {
+  if (!items) return `<span style="color:#64748b">Loading…</span>`;
+  const list = items.map(c => `<div style="border:1px solid ${c.flag ? "#f59e0b" : "#e2e8f0"};border-radius:8px;padding:8px 10px;margin-bottom:8px;background:${c.flag ? "#fffbeb" : "#fff"}">
+      <div style="display:flex;gap:8px;justify-content:space-between"><div><strong>Q:</strong> ${esc(c.question)} <span style="font-size:11px;color:#94a3b8">asked ${esc(c.askedAt)}</span></div>
+        <a href="#" data-clar-del="${esc(c.id)}" style="font-size:11px;color:#b91c1c">Delete</a></div>
+      <textarea data-clar-answer="${esc(c.id)}" rows="2" style="width:100%;margin-top:4px;font-size:13px" placeholder="Paste the buyer's answer when it arrives">${esc(c.answer)}</textarea>
+      <div style="font-size:12px;margin-top:3px;display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+        <span style="color:${c.answered ? "#166534" : "#b45309"}">${c.answered ? "Answered " + esc(c.answeredAt) : "Waiting for the buyer"}</span>
+        <label><input type="checkbox" data-clar-change="${esc(c.id)}" ${c.changes ? "checked" : ""}> This answer changes a requirement</label>
+        ${c.flag ? `<a href="#" data-clar-ack="${esc(c.id)}">I have updated my bid</a>` : ""}</div>
+    </div>`).join("");
+  return `<p style="font-size:12px;color:#64748b;margin:0 0 8px">Send your questions through the buyer's portal, then log them here. When an answer changes what the bid must contain, tick the box: it stays on your Pipeline until you confirm the bid is updated.</p>
+    ${list || `<p style="color:#64748b">No questions logged yet.</p>`}
+    <textarea id="deepClarNew" rows="2" style="width:100%;font-size:13px" placeholder="Question you sent (or will send) to the buyer"></textarea>
+    <button type="button" class="btn btn--summary" style="margin-top:4px" data-clar-add="1">Log question</button>`;
+}
