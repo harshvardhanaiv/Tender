@@ -76,7 +76,6 @@ const fetch = (url, opts) => { log.fetches.push([url, opts && opts.method]); ret
 const openCpModal = () => { log.modalOpened += 1; };
 const cpShowToast = (message) => { log.toasts.push(message); };
 const fitActive = () => Boolean(state.activeProfileId);
-const updateFitControlsVisibility = () => {};
 const updateProfileSelectHighlight = () => {};
 const renderRows = () => {};
 const updateResultsTotal = () => {};
@@ -88,7 +87,7 @@ const makeSelect = () => ({
   set innerHTML(html) { this.options = []; },
   appendChild(option) { this.options.push(option); },
 });
-const selects = { fitProfileSelect: makeSelect(), rmCompanyProfileSelect: makeSelect() };
+const selects = { rmCompanyProfileSelect: makeSelect() };
 const $ = (id) => selects[id] || null;
 const document = { createElement: () => ({ value: "", textContent: "" }) };
 `;
@@ -227,14 +226,13 @@ const PROFILES = () => [
   { id: 2, name: "Other Ltd", is_default: false },
   { id: 3, name: "Third Co", is_default: false },
 ];
-const optionLabels = (page) => Array.from(page.select("fitProfileSelect").options).map((o) => o.textContent);
+const optionLabels = (page) => Array.from(page.select("rmCompanyProfileSelect").options).map((o) => o.textContent);
 
 test("a visit starts on the saved default profile, even when the remembered active one is another", () => {
   const page = newPage();
   page.setProfiles(PROFILES(), "2"); // "2" is a stale active_profile from some earlier visit
   page.run("populateFitProfileSelect()");
   assert.equal(page.activeProfile(), "1");
-  assert.equal(page.select("fitProfileSelect").value, "1");
   assert.equal(page.select("rmCompanyProfileSelect").value, "1");
   assert.ok(optionLabels(page).includes("Civenta (Default)"));
 });
@@ -272,7 +270,7 @@ test("the picker inside another screen changes the profile for this visit only",
   assert.deepEqual(page.log("visit"), [], "nor kept for a reload");
   assert.deepEqual(page.log("fetches"), [], "the account default is not touched on the server");
   assert.deepEqual(page.defaults(), ["1"], "Civenta is still the default");
-  assert.equal(page.select("fitProfileSelect").value, "2", "the filter-bar picker follows");
+  assert.equal(page.select("rmCompanyProfileSelect").value, "2", "the filter-bar picker follows");
   page.run("populateFitProfileSelect()"); // e.g. the profile list is refreshed after a save
   assert.equal(page.activeProfile(), "2", "the pick stands for the rest of the visit");
 });
@@ -302,7 +300,7 @@ test("choosing 'Add new profile' opens the form and leaves everything as it was"
   page.run('handleCompanyProfileSelectionChange("__add_new__")');
   assert.equal(page.log("modalOpened"), 1);
   assert.equal(page.activeProfile(), "1");
-  assert.equal(page.select("fitProfileSelect").value, "1");
+  assert.equal(page.select("rmCompanyProfileSelect").value, "1");
   assert.deepEqual(page.log("prefs"), []);
   assert.deepEqual(page.log("fetches"), []);
 });
@@ -330,7 +328,6 @@ test("every picker outside the filter bar asks for makeDefault: false", () => {
     keepsDefault.map((c) => c.line.replace(/\s+/g, " ")).sort(),
     [
       'handleCompanyProfileSelectionChange(idStr, { setAccountDefault: true });',
-      '$("fitProfileSelect")?.addEventListener("change", (e) => handleCompanyProfileSelectionChange(e.target.value));',
       // the search bar's picker asks before clearing the search (client report, 5 Dec), then calls the handler
       'handleCompanyProfileSelectionChange(val);',
       'handleCompanyProfileSelectionChange(next);',
@@ -339,7 +336,7 @@ test("every picker outside the filter bar asks for makeDefault: false", () => {
       // 14 Dec live test: after a reload, the search-bar company kept for this visit is applied again once loaded
       'handleCompanyProfileSelectionChange(kept, { quiet: true });',
     ].sort(),
-    "only the autoSelect helper, the two filter-bar pickers and Set as default may change the account default; got:\n" + keepsDefault.map((c) => `  line ${c.n}: ${c.line}`).join("\n"),
+    "only the autoSelect helper, the filter-bar picker and Set as default may change the account default; got:\n" + keepsDefault.map((c) => `  line ${c.n}: ${c.line}`).join("\n"),
   );
   // Release 5 (QA new defect 5): the bid picker is for THIS bid and no longer routes through the shared handler.
   // Release 7 re-test: a filter on History only filters History and no longer calls the shared handler.

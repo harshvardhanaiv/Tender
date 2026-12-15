@@ -57,9 +57,7 @@ function restoreSidebarSections() {
   const anchor = document.getElementById("sidebarSectionsAnchor") || sidebarBody.firstChild;
 
   const sectionsInOrder = [
-    "fitBar",
     "keywordsSection",
-    "fitControls",
     "countriesSection",
     "portalsSection",
     "ukCountyFilterSection",
@@ -690,11 +688,6 @@ function resetAllFilters() {
   // 3. Match / Fit. The company stays: clearing filters is not choosing "No profile" (re-test 4 Dec, C2).
   state.fitMin = null;
   updateRmFitSliderUI(0);
-  const slider = $("fitThresholdSlider");
-  if (slider) slider.value = 0;
-  const valLabel = $("fitThresholdVal");
-  if (valLabel) valLabel.textContent = "All";
-  updateFitControlsVisibility();
 
   // 4. Status Filter (Show)
   const chkOpp = $("chkOpportunities");

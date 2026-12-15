@@ -1,8 +1,6 @@
 // ── Fit Score controls (Phase 2) ──────────────────────────────────────────
 function populateFitProfileSelect() {
-  const sel = $("fitProfileSelect");
-  const rmSel = $("rmCompanyProfileSelect");
-  const selects = [sel, rmSel].filter(Boolean);
+  const selects = [$("rmCompanyProfileSelect")].filter(Boolean);
   if (selects.length === 0) return;
   const defaultProf = (state.companyProfiles || []).find(p => p.is_default) || (state.companyProfiles || [])[0];
   const defaultId = defaultProf ? String(defaultProf.id) : "";
@@ -42,18 +40,15 @@ function populateFitProfileSelect() {
     if (state.profilesLoaded) state.activeProfileId = "";
     selects.forEach(s => s.value = "");
   }
-  updateFitControlsVisibility();
   updateProfileSelectHighlight();
 }
 
-// Auto-select a profile in fitProfileSelect and flash a highlight ring
+// Auto-select a profile in the search bar's company picker and flash a highlight ring
 function autoSelectFitProfile(profileId) {
   if (!profileId) return;
   const idStr = String(profileId);
   handleCompanyProfileSelectionChange(idStr, { setAccountDefault: true });
-  const sel = $("fitProfileSelect");
-  const rmSel = $("rmCompanyProfileSelect");
-  [sel, rmSel].forEach(s => {
+  [$("rmCompanyProfileSelect")].forEach(s => {
     if (!s) return;
     s.classList.remove("profile-select--highlight");
     void s.offsetWidth;
@@ -63,11 +58,9 @@ function autoSelectFitProfile(profileId) {
 }
 
 function updateProfileSelectHighlight() {
-  const sel = $("fitProfileSelect");
-  const rmSel = $("rmCompanyProfileSelect");
   const hasProfiles = state.companyProfiles && state.companyProfiles.length > 0;
   const isSelected = Boolean(state.activeProfileId);
-  [sel, rmSel].forEach(s => {
+  [$("rmCompanyProfileSelect")].forEach(s => {
     if (!s) return;
     if (hasProfiles && !isSelected) {
       s.classList.add("profile-select--attention");
@@ -75,22 +68,6 @@ function updateProfileSelectHighlight() {
       s.classList.remove("profile-select--attention");
     }
   });
-}
-
-function updateFitControlsVisibility() {
-  const on = fitActive();
-  const controls = $("fitControls");
-  const hint = $("fitHint");
-  if (controls) controls.classList.toggle("hidden", !on);
-  if (hint) {
-    if (!state.companyProfiles || state.companyProfiles.length === 0) {
-      hint.innerHTML = `<span style="color: #ea580c; font-weight: 500;">⚠️ You haven't created a company profile yet. Select <strong>＋ Add new profile...</strong> in the dropdown above to get started!</span>`;
-    } else {
-      hint.textContent = on
-        ? "Quick fit shown on each tender · open a tender for an AI deep score (★)."
-        : "Pick a company profile to see how well each tender fits.";
-    }
-  }
 }
 
 // `makeDefault` (the default) saves the choice as the account's default company profile, remembered
@@ -102,7 +79,6 @@ function updateFitControlsVisibility() {
 function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccountDefault = false, serverDone = false, quiet = false } = {}) {
   if (val === "__add_new__") {
     const activeVal = state.activeProfileId || "";
-    if ($("fitProfileSelect")) $("fitProfileSelect").value = activeVal;
     if ($("rmCompanyProfileSelect")) $("rmCompanyProfileSelect").value = activeVal;
     openCpModal();
     return;
@@ -168,7 +144,6 @@ function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccou
     const tenderOwns = (sel) => (sel && sel.id === "bidCompanyProfileSelect" && _bidRow && rememberedBidProfile(rowKey(_bidRow)))
       || (sel && sel.id === "analyseCompanyProfileSelect" && _analyseRow && rememberedBidProfile(rowKey(_analyseRow)));
     const selects = [
-      $("fitProfileSelect"),
       $("rmCompanyProfileSelect"),
       $("bidCompanyProfileSelect"),
       $("analyseCompanyProfileSelect")
@@ -251,7 +226,6 @@ function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccou
         : `Scoring tenders against "${compName}". Your default profile is unchanged.`, "info");
     }
   } else {
-    if ($("fitProfileSelect")) $("fitProfileSelect").value = idStr;
     if ($("rmCompanyProfileSelect")) $("rmCompanyProfileSelect").value = idStr;
     // TF-R4 F4: a tender's own bidding company is kept; the search bar's company only fills a picker for a tender with none
     const pickFor = (row) => (row && typeof rememberedBidProfile === "function" ? rememberedBidProfile(rowKey(row)) : "");
@@ -272,7 +246,6 @@ function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccou
     state.fitMin = null;
     if (state.sort === "fit_deep_desc") state.sort = null;
   }
-  updateFitControlsVisibility();
   updateProfileSelectHighlight();
   renderRows();
   updateResultsTotal();
@@ -285,7 +258,6 @@ function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccou
   }
 }
 
-$("fitProfileSelect")?.addEventListener("change", (e) => handleCompanyProfileSelectionChange(e.target.value));
 $("rmCompanyProfileSelect")?.addEventListener("change", (e) => changeSearchCompany(e.target.value));
 
 function searchHasSomethingToClear() {
@@ -318,9 +290,6 @@ async function changeSearchCompany(val) {
   handleCompanyProfileSelectionChange(next);
   renderRightmoveFocusFilters();
 }
-
-const FIT_STEPS = [null, 40, 60, 80];
-const FIT_LABELS = ["All", "40+", "60+", "80+"];
 
 const RM_FIT_VALS = [0, 50, 60, 70, 80, 90];
 const RM_FIT_BADGES = ["All Scores", "50%+ Match", "60%+ Match", "70%+ Match", "80%+ Match", "90%+ Match"];
@@ -371,34 +340,6 @@ function initRmFitSlider() {
     });
   });
 }
-
-function initFitThresholdSlider() {
-  const slider = $("fitThresholdSlider");
-  const valLabel = $("fitThresholdVal");
-  if (!slider) return;
-
-  slider.addEventListener("input", (e) => {
-    const idx = parseInt(e.target.value, 10);
-    state.fitMin = FIT_STEPS[idx];
-    if (valLabel) {
-      valLabel.textContent = FIT_LABELS[idx];
-    }
-    // Sync with Filter mode slider if active
-    const fitVal = state.fitMin || 0;
-    let rmIdx = 0;
-    if (fitVal >= 90) rmIdx = 5;
-    else if (fitVal >= 80) rmIdx = 4;
-    else if (fitVal >= 70) rmIdx = 3;
-    else if (fitVal >= 60) rmIdx = 2;
-    else if (fitVal >= 50) rmIdx = 1;
-    updateRmFitSliderUI(rmIdx);
-
-    renderRows();
-    updateResultsTotal();
-    updateFiltersPanelSummary();
-  });
-}
-initFitThresholdSlider();
 
 $("btnSortFit")?.addEventListener("click", () => {
   if (!fitActive()) return;

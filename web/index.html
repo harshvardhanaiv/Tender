@@ -359,40 +359,12 @@
         <!-- Anchor used by JS restoreSidebarSections() to insertBefore - DO NOT REMOVE -->
         <span id="sidebarSectionsAnchor" aria-hidden="true" style="display:none;"></span>
 
-        <!-- MATCH PROFILE / FIT (SELECTED COMPANY PROFILE - MOVED TO TOP) -->
-        <div class="filter-sidebar__section" id="fitBar">
-          <div class="filter-sidebar__section-label">SELECTED COMPANY PROFILE</div>
-          <select id="fitProfileSelect" class="sidebar-select"
-            title="Score tenders against a company profile">
-            <option value="" data-i18n="option_none_select">None — select to score</option>
-          </select>
-          <div id="fitHint" class="muted filter-explanation sidebar-hint" data-i18n="fit_hint">Pick a company
-            profile to see how well each tender fits.</div>
-        </div>
-
         <!-- SEARCH KEYWORDS -->
         <div class="filter-sidebar__section" id="keywordsSection" style="position:relative;">
           <div class="filter-sidebar__section-label">SEARCH KEYWORDS</div>
           <div id="searchChips" class="search-chips hidden"></div>
 
           <div id="filterExplanation" class="muted filter-explanation sidebar-hint hidden" style="display:none !important;" data-i18n="filter_exp_all"></div>
-        </div>
-
-        <!-- FIT THRESHOLD SECTION (AFTER SEARCH KEYWORDS) -->
-        <div class="filter-sidebar__section hidden" id="fitControls">
-          <div class="fit-threshold-header">
-            <span class="filter-sidebar__section-label">FIT THRESHOLD</span>
-            <span id="fitThresholdVal" class="fit-threshold-value" style="color: var(--primary); font-weight: 700; font-size: 13px;">All</span>
-          </div>
-          <div class="fit-slider-container" style="padding: 4px 6px 14px 6px;">
-            <input type="range" id="fitThresholdSlider" min="0" max="3" value="0" class="fit-slider-input" style="width: 100%; cursor: pointer;" />
-            <div class="fit-slider-ticks" style="display: flex; justify-content: space-between; margin-top: 6px; font-size: 11px; color: var(--muted); font-weight: 500;">
-              <span>All</span>
-              <span>40+</span>
-              <span>60+</span>
-              <span>80+</span>
-            </div>
-          </div>
         </div>
 
         <!-- COUNTRIES SECTION -->
@@ -3742,7 +3714,7 @@
   <script src="/message-center.js?v=4"></script>
   <script src="/key-people.js?v=2"></script>
   <script src="/scoring-view.js?v=4"></script>
-  <script src="/app.js?v=470"></script>
+  <script src="/app.js?v=471"></script>
   <script src="/planning.js?v=30"></script>
   <script src="/funding.js?v=13"></script>
   <script src="/grants-board.js?v=2"></script>
