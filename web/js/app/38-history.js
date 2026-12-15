@@ -570,10 +570,8 @@ async function loadHistoryItem(id) {
         };
       }
       $("bidModal").classList.remove("hidden");
-      $("bidModalBody").innerHTML = renderProposal(d.analysis_json, _bidRow);
-      wireBidResultButtons();
+      showBidResult(d.analysis_json, _bidRow);
       try { loadBrandKit(); renderBidPreview(); } catch (e) { /* preview is optional */ }
-      wireTabNavigation();
     }
   } catch (err) {
     state._returnToHistory = false;

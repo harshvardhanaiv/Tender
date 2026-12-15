@@ -121,7 +121,8 @@ test("re-test 3 T1/T5: weaker portal matches are counted and can be shown, after
 test("re-test 3 HS1: opening a saved proposal makes no AI call by itself", () => {
   const src = require("../frontend/joined-files.cjs").readJoined("app.js");
   assert.ok(!src.includes("// Auto-generate the AI methodology diagram"), "the methodology diagram is generated on open again");
-  assert.ok(src.includes('addEventListener("click", () => openMethodologyStudio(true))'), "the methodology button must still generate");
+  // the result's buttons are one page-wide listener since Phase 3 step 9 (BID_CLICKS in 30-bid-proposal.js)
+  assert.ok(src.includes("btnMethodologyStudio: () => openMethodologyStudio(true)"), "the methodology button must still generate");
   assert.ok(!/else if \(_lastProposal\?\.bid_response\?\.technical_methodology\) \{\s*\/\/ Missing phases[\s\S]{0,120}openGanttPanel\(\)/.test(src), "the timeline is built on open again");
 });
 

@@ -523,9 +523,7 @@ function viewTask(taskId) {
           state.resolvedPlaceholders[ph.placeholder_text] = "";
         });
       }
-      $("bidModalBody").innerHTML = renderProposal(task.proposal, task.row);
-      wireBidResultButtons();
-      wireTabNavigation();
+      showBidResult(task.proposal, task.row);
     } else if (task.status === "failed") {
       showModalError(task.error);
     }
@@ -741,5 +739,7 @@ function updateResolvedPlaceholders() {
     const originalText = block.getAttribute("data-original-text");
     block.innerHTML = renderFormattedMarkdownHtml(applyPlaceholders(originalText));
   });
+  // the facts from a past bid stay marked and clickable (refilling the boxes dropped their marks)
+  markReusedParagraphs();
 }
 

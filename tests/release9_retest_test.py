@@ -234,6 +234,7 @@ _ob = app[app.index("function openBidModal(row)"):app.index("function openBidMod
 ok("_lastStyleData = null" in _ob and "_lastBidPlanQuestions = []" in _ob, "opening a tender clears the last tender's plan and questions")
 _rf = app[app.index("function renderFormattedMarkdownHtml("):app.index("function _inlineMarkdown(")]
 ok("return _previewMarkdown(text)" in _rf and "const inline = t => _inlineMarkdown(" in app, "draft boxes render tables and #### headings, not raw Markdown")
-ok('data-section-key="pricing_notes"' in app and "bidPricingDraft" in app, "the priced table is shown on the draft page, not only in the download")
+# the box's key comes from the model since Phase 3 step 9 (bidResultModel: box("pricing_notes", ...))
+ok('box("pricing_notes", r.pricing_notes.content)' in app and '"bidPricingDraft"' in app, "the priced table is shown on the draft page, not only in the download")
 
 print("release 9 re-test: %d checks passed" % n)

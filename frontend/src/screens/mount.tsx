@@ -6,6 +6,9 @@ import { AnswerBankFileBadges, AnswerBankList, AnswerBankTabs } from "./AnswerBa
 import { Billing, type BillingHost } from "./Billing";
 import { Clarifications } from "./Clarifications";
 import { Deep, DeepPrompt } from "./Deep";
+import { BidResult } from "./BidResult";
+import { BidFiles, BidUserDocs, BrandKitCard, PastPanel, Readiness, WillUse } from "./BidSetup";
+import { BidState } from "./BidState";
 import { CompanyLookupResults, CompanyProfiles } from "./CompanyProfiles";
 import { Connections } from "./Connections";
 import { CreditHistory } from "./CreditHistory";
@@ -188,6 +191,18 @@ const DRAW: Record<string, (props: any) => ReactElement> = {
   // a logged question) it is drawn again from what is known, and boxes being typed in keep their text and focus (Deep.tsx)
   deepPrompt: (p) => <DeepPrompt {...p} />,
   deep: (p) => <Deep {...p} />,
+  // Bid response: the generated draft (#bidModalBody, in its own .bid-result-view box), Phase 3 step 9. The old code
+  // handles every click and keeps the tab and the ticked checklist rows (_bidUi); the draft texts, the advice cards and
+  // the buttons whose words it changes are left to it (BidResult.tsx)
+  bidResult: (p) => <BidResult {...p} />,
+  bidState: (p) => <BidState {...p} />,
+  // the lists inside the Bid response setup steps (BidSetup.tsx)
+  bidFiles: (p) => <BidFiles {...p} />,
+  bidWillUse: (p) => <WillUse {...p} />,
+  bidBrandKit: (p) => <BrandKitCard {...p} />,
+  bidUserDocs: (p) => <BidUserDocs {...p} />,
+  bidReadiness: (p) => <Readiness {...p} />,
+  bidPastPanel: (p) => <PastPanel {...p} />,
 };
 
 /** True if tooltips.js made this change (it moves a button's title into data-tip, names an icon-only button, and points

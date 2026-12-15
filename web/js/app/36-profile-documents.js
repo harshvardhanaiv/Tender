@@ -1,37 +1,32 @@
-function getExpiryBadgeHtml(expiryDateStr) {
-  if (!expiryDateStr) return "";
+// How soon a document expires, as a plain badge ({cls, title, text}) or null; getExpiryBadgeHtml() draws it as HTML
+function expiryBadgeModel(expiryDateStr) {
+  if (!expiryDateStr) return null;
   try {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const exp = new Date(expiryDateStr + (expiryDateStr.includes("T") ? "" : "T00:00:00"));
-    if (isNaN(exp.getTime())) return "";
-
+    if (isNaN(exp.getTime())) return null;
+    const d = formatDocDate(expiryDateStr);
     const diffDays = Math.ceil((exp - today) / (1000 * 60 * 60 * 24));
-    
+    const b = (kind, title, text) => ({ cls: "doc-expiry-badge doc-expiry-badge--" + kind, title, text });
     if (diffDays < 0) {
       const ago = Math.abs(diffDays);
-      return `<span class="doc-expiry-badge doc-expiry-badge--expired" title="Expired ${ago} day(s) ago (${formatDocDate(expiryDateStr)})">🔴 Expired (${ago}d ago)</span>`;
-    } else if (diffDays === 0) {
-      return `<span class="doc-expiry-badge doc-expiry-badge--critical" title="Expires TODAY (${formatDocDate(expiryDateStr)})">🚨 Expires TODAY!</span>`;
-    } else if (diffDays === 1) {
-      return `<span class="doc-expiry-badge doc-expiry-badge--critical" title="Expires tomorrow (${formatDocDate(expiryDateStr)})">🚨 Expires Tomorrow (1d)</span>`;
-    } else if (diffDays === 2) {
-      return `<span class="doc-expiry-badge doc-expiry-badge--critical" title="Expires in 2 days (${formatDocDate(expiryDateStr)})">🚨 Expires in 2 days</span>`;
-    } else if (diffDays === 3) {
-      return `<span class="doc-expiry-badge doc-expiry-badge--critical" title="Expires in 3 days (${formatDocDate(expiryDateStr)})">🚨 Expires in 3 days</span>`;
-    } else if (diffDays <= 7) {
-      return `<span class="doc-expiry-badge doc-expiry-badge--urgent" title="Expires in ${diffDays} days (${formatDocDate(expiryDateStr)})">⚠️ Expires in ${diffDays}d</span>`;
-    } else if (diffDays <= 15) {
-      return `<span class="doc-expiry-badge doc-expiry-badge--warning" title="Expires in ${diffDays} days (${formatDocDate(expiryDateStr)})">⚠️ Expires in ${diffDays}d</span>`;
-    } else if (diffDays <= 30) {
-      return `<span class="doc-expiry-badge doc-expiry-badge--notice" title="Expires in ${diffDays} days (${formatDocDate(expiryDateStr)})">🟡 Expires in ${diffDays}d</span>`;
-    } else {
-      return `<span class="doc-expiry-badge doc-expiry-badge--valid" title="Document is valid (${formatDocDate(expiryDateStr)})">🟢 Valid</span>`;
+      return b("expired", `Expired ${ago} day(s) ago (${d})`, `🔴 Expired (${ago}d ago)`);
     }
+    if (diffDays === 0) return b("critical", `Expires TODAY (${d})`, "🚨 Expires TODAY!");
+    if (diffDays === 1) return b("critical", `Expires tomorrow (${d})`, "🚨 Expires Tomorrow (1d)");
+    if (diffDays === 2) return b("critical", `Expires in 2 days (${d})`, "🚨 Expires in 2 days");
+    if (diffDays === 3) return b("critical", `Expires in 3 days (${d})`, "🚨 Expires in 3 days");
+    if (diffDays <= 7) return b("urgent", `Expires in ${diffDays} days (${d})`, `⚠️ Expires in ${diffDays}d`);
+    if (diffDays <= 15) return b("warning", `Expires in ${diffDays} days (${d})`, `⚠️ Expires in ${diffDays}d`);
+    if (diffDays <= 30) return b("notice", `Expires in ${diffDays} days (${d})`, `🟡 Expires in ${diffDays}d`);
+    return b("valid", `Document is valid (${d})`, "🟢 Valid");
   } catch {
-    return "";
+    return null;
   }
 }
+function expiryBadgeHtml(m) { return m ? `<span class="${m.cls}" title="${m.title}">${m.text}</span>` : ""; }
+function getExpiryBadgeHtml(expiryDateStr) { return expiryBadgeHtml(expiryBadgeModel(expiryDateStr)); }
 
 // Certificates, policies and accreditations expire and tenders reject expired ones; other files do not need a date.
 const EXPIRING_DOC_RE = /iso[\s_-]?\d{4,5}|certificat|insurance|liability|indemnity|cyber[\s_-]?essentials|accredit|chas|safecontractor|constructionline|licen[cs]e/i;

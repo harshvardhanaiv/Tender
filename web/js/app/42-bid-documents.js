@@ -149,6 +149,72 @@ function bidDocsToTick(docs, rememberedIds, today) {
   }).map(d => String(d.id)));
 }
 
+// Step 2's "Select from My Documents" list as a plain model: each document with its tick, number, size, dates, expiry
+// badge and buttons; or a line when no company is chosen or it has no documents. React (BidSetup.tsx) or the HTML below
+// draws it. A new load is a new list (load), so a cleared selection is not kept from the boxes drawn before.
+function bidUserDocsModel(docs, checkedIds, profileId, load) {
+  return {
+    kind: "list", profileId: String(profileId), load: Number(load) || 0,
+    docs: docs.map((doc, idx) => ({
+      id: String(doc.id), filename: String(doc.filename ?? ""), num: idx + 1, size: String(cpFormatBytes(doc.file_size)),
+      checked: checkedIds.has(String(doc.id)),
+      meta: [doc.uploaded_at ? `Uploaded: ${formatDocDateTime(doc.uploaded_at)}` : "", doc.issue_date ? `📅 Issued: ${formatDocDate(doc.issue_date)}` : "",
+        doc.expiry_date ? `⏳ Expires: ${formatDocDate(doc.expiry_date)}` : ""].filter(Boolean),
+      badge: expiryBadgeModel(doc.expiry_date),
+    })),
+  };
+}
+function bidUserDocsHtml(m) {
+  if (m.kind === "noProfile") {
+    return `<div style="color:var(--muted); font-size:12.5px; padding:12px; text-align:center; border: 1px dashed var(--border); border-radius: 8px; background: var(--surface-2);">⚠️ Please select a Bidding Company Profile above to view, preview, or upload company-specific documents.</div>`;
+  }
+  if (m.kind === "empty") {
+    return `<div style="color:var(--muted); font-size:12px; padding:12px; text-align:center; border: 1px dashed var(--border); border-radius: 8px;">No documents found for this profile. Click "＋ Add Document" to upload files.</div>`;
+  }
+  return m.docs.map(d => `<div class="bid-user-doc-item"><div class="bid-user-doc-main"><div class="bid-user-doc-header">`
+    + `<input type="checkbox" id="user-doc-${esc(d.id)}" class="bid-user-doc-checkbox" data-id="${esc(d.id)}" data-filename="${esc(d.filename)}" ${d.checked ? "checked" : ""} />`
+    + `<label for="user-doc-${esc(d.id)}" class="bid-user-doc-title-group" title="${esc(d.filename)}"><span class="bid-user-doc-icon">📄</span>`
+    + `<span class="bid-user-doc-number">${d.num}.</span><span class="bid-user-doc-filename">${esc(d.filename)}</span><span class="bid-user-doc-size">(${esc(d.size)})</span></label>`
+    + `<div class="bid-user-doc-actions">`
+    + `<button type="button" class="btn-doc-action btn-doc-icon-btn btn-doc-dates" data-id="${esc(d.id)}" title="Set Issue &amp; Expiry Dates">📅</button>`
+    + `<button type="button" class="btn-doc-action btn-doc-icon-btn btn-doc-preview" data-id="${esc(d.id)}" title="Preview Document">👁️</button>`
+    + `<a href="/api/company-profiles/${esc(m.profileId)}/documents/${esc(d.id)}/download" target="_blank" class="btn-doc-action btn-doc-icon-btn btn-doc-download" title="Download Document">⬇️</a>`
+    + `<button type="button" class="btn-doc-action btn-doc-icon-btn btn-doc-delete" data-id="${esc(d.id)}" data-filename="${esc(d.filename)}" title="Delete Document">🗑️</button>`
+    + `</div></div><div class="bid-user-doc-subrow">`
+    + (d.meta.length ? `<span class="bid-user-doc-meta-text">${d.meta.map(esc).join('<span class="meta-dot"> • </span>')}</span>` : "")
+    + (d.badge ? `<span class="bid-user-doc-badge-wrap">${expiryBadgeHtml(d.badge)}</span>` : "")
+    + `</div></div></div>`).join("");
+}
+let _bidUserDocs = { profileId: "", byId: {} };   // the documents last drawn, for the Dates / Preview / Delete buttons
+function drawBidUserDocs(checklist, m, docs = []) {
+  bindBidUserDocs(checklist);
+  _bidUserDocs = { profileId: m.profileId || "", byId: Object.fromEntries(docs.map(d => [String(d.id), d])) };
+  bidDraw("bidUserDocs", checklist, m, bidUserDocsHtml);
+}
+// One listener for every row ever drawn here: the tick, and the Dates, Preview and Delete buttons
+function bindBidUserDocs(checklist) {
+  if (checklist.dataset.bound) return;
+  checklist.dataset.bound = "1";
+  checklist.addEventListener("change", (e) => {
+    if (!(e.target && e.target.closest && e.target.closest(".bid-user-doc-checkbox"))) return;
+    saveSelectedBidDocIds();
+    updateBidStepSummary(2);
+    saveBidStepCheckStates();
+  });
+  checklist.addEventListener("click", (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest(".btn-doc-dates, .btn-doc-preview, .btn-doc-delete") : null;
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const doc = _bidUserDocs.byId[btn.dataset.id];
+    const profileId = _bidUserDocs.profileId;
+    if (!doc) return;
+    if (btn.classList.contains("btn-doc-dates")) openDocDatesModal(doc, "profile", profileId);
+    else if (btn.classList.contains("btn-doc-preview")) previewUserDocument(doc.id, profileId, doc.filename);
+    else deleteBidUserDocument(doc.id, doc.filename, profileId);
+  });
+}
+
 async function loadBidUserDocsChecklist(checkDocId = null, clearSelections = false) {
   const reqId = ++_bidDocsChecklistReqId;
   if (typeof bptForgetCompanyDocs === "function" && _bptDocs.docs !== null) { bptForgetCompanyDocs(); if (typeof drawBidPlanTracker === "function") drawBidPlanTracker(); }
@@ -159,11 +225,7 @@ async function loadBidUserDocsChecklist(checkDocId = null, clearSelections = fal
   const profileId = $("bidCompanyProfileSelect")?.value || state.activeProfileId || (state.companyProfiles && state.companyProfiles[0] ? state.companyProfiles[0].id : null);
   if (!profileId) {
     container.classList.remove("hidden");
-    checklist.innerHTML = `
-      <div style="color:var(--muted); font-size:12.5px; padding:12px; text-align:center; border: 1px dashed var(--border); border-radius: 8px; background: var(--surface-2);">
-        ⚠️ Please select a Bidding Company Profile above to view, preview, or upload company-specific documents.
-      </div>
-    `;
+    drawBidUserDocs(checklist, { kind: "noProfile" });
     return;
   }
 
@@ -212,8 +274,6 @@ async function loadBidUserDocsChecklist(checkDocId = null, clearSelections = fal
     const data = await res.json();
     if (reqId !== _bidDocsChecklistReqId) return; // Superceded by a newer request
 
-    checklist.innerHTML = "";
-
     if (data.ok && data.documents && data.documents.length > 0) {
       container.classList.remove("hidden");
 
@@ -240,89 +300,13 @@ async function loadBidUserDocsChecklist(checkDocId = null, clearSelections = fal
         ticked.forEach(id => checkedIds.add(id));
       }
 
-      uniqueDocs.forEach((doc, idx) => {
-        const isChecked = checkedIds.has(String(doc.id)) ? "checked" : "";
-        const item = document.createElement("div");
-        item.className = "bid-user-doc-item";
-
-        const docNum = idx + 1;
-        const metaParts = [];
-        if (doc.uploaded_at) {
-          metaParts.push(`Uploaded: ${formatDocDateTime(doc.uploaded_at)}`);
-        }
-        if (doc.issue_date) {
-          metaParts.push(`📅 Issued: ${formatDocDate(doc.issue_date)}`);
-        }
-        if (doc.expiry_date) {
-          metaParts.push(`⏳ Expires: ${formatDocDate(doc.expiry_date)}`);
-        }
-
-        const metaTextHtml = metaParts.length > 0
-          ? `<span class="bid-user-doc-meta-text">${metaParts.join('<span class="meta-dot"> • </span>')}</span>`
-          : '';
-        const expiryBadge = getExpiryBadgeHtml(doc.expiry_date);
-
-        item.innerHTML = `
-          <div class="bid-user-doc-main">
-            <div class="bid-user-doc-header">
-              <input type="checkbox" id="user-doc-${doc.id}" class="bid-user-doc-checkbox" data-id="${doc.id}" data-filename="${esc(doc.filename)}" ${isChecked} />
-              <label for="user-doc-${doc.id}" class="bid-user-doc-title-group" title="${esc(doc.filename)}">
-                <span class="bid-user-doc-icon">📄</span>
-                <span class="bid-user-doc-number">${docNum}.</span>
-                <span class="bid-user-doc-filename">${esc(doc.filename)}</span>
-                <span class="bid-user-doc-size">(${cpFormatBytes(doc.file_size)})</span>
-              </label>
-              <div class="bid-user-doc-actions">
-                <button type="button" class="btn-doc-action btn-doc-icon-btn btn-doc-dates" data-id="${doc.id}" title="Set Issue & Expiry Dates">📅</button>
-                <button type="button" class="btn-doc-action btn-doc-icon-btn btn-doc-preview" data-id="${doc.id}" title="Preview Document">👁️</button>
-                <a href="/api/company-profiles/${profileId}/documents/${doc.id}/download" target="_blank" class="btn-doc-action btn-doc-icon-btn btn-doc-download" title="Download Document">⬇️</a>
-                <button type="button" class="btn-doc-action btn-doc-icon-btn btn-doc-delete" data-id="${doc.id}" data-filename="${esc(doc.filename)}" title="Delete Document">🗑️</button>
-              </div>
-            </div>
-
-            <div class="bid-user-doc-subrow">
-              ${metaTextHtml}
-              ${expiryBadge ? `<span class="bid-user-doc-badge-wrap">${expiryBadge}</span>` : ''}
-            </div>
-          </div>
-        `;
-
-        item.querySelector(".btn-doc-dates").addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          openDocDatesModal(doc, 'profile', profileId);
-        });
-
-        item.querySelector(".bid-user-doc-checkbox").addEventListener("change", () => {
-          saveSelectedBidDocIds();
-          updateBidStepSummary(2);
-          saveBidStepCheckStates();
-        });
-
-        item.querySelector(".btn-doc-preview").addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          previewUserDocument(doc.id, profileId, doc.filename);
-        });
-
-        item.querySelector(".btn-doc-delete").addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          deleteBidUserDocument(doc.id, doc.filename, profileId);
-        });
-
-        checklist.appendChild(item);
-      });
+      drawBidUserDocs(checklist, bidUserDocsModel(uniqueDocs, checkedIds, profileId, reqId), uniqueDocs);
       setBidCompanyDocsNote(uniqueDocs.length);
     } else {
       setBidCompanyDocsNote(0);
       // Show empty state for selected profile
       container.classList.remove("hidden");
-      checklist.innerHTML = `
-        <div style="color:var(--muted); font-size:12px; padding:12px; text-align:center; border: 1px dashed var(--border); border-radius: 8px;">
-          No documents found for this profile. Click "＋ Add Document" to upload files.
-        </div>
-      `;
+      drawBidUserDocs(checklist, { kind: "empty" });
     }
   } catch (err) {
     console.error("Error loading user documents checklist:", err);

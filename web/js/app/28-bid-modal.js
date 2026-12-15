@@ -74,7 +74,7 @@ function openBidModal(row) {
     loadBidWinningBids();
   });
 
-  $("bidModalBody").innerHTML = renderBidModalPlaceholder();
+  showBidState(bidPlaceholderModel());
   $("bidModal").classList.remove("hidden");
   try { loadBrandKit(); } catch (e) { /* optional */ }
 
@@ -218,16 +218,108 @@ async function saveProposalToServer(proposalData, tenderKey) {
   }
 }
 
-function renderBidModalPlaceholder() {
-  return `
-    <div class="bid-modal-placeholder-card" style="padding: 24px; text-align: center; background: var(--surface-2, #f8fafc); border: 1px dashed var(--border, #cbd5e1); border-radius: 12px; margin-top: 12px;">
-      <div style="font-size: 32px; margin-bottom: 8px;">📝</div>
-      <div style="font-size: 12.5px; color: var(--muted, #64748b); max-width: 480px; margin: 0 auto; line-height: 1.5;">
-        Click <strong>Generate Bid Response</strong> to compile the checklist and draft proposal covering letter.
-      </div>
-    </div>
-  `;
+// ── The panel under the setup steps (Phase 3 step 9): the card shown before a run, the progress stages while the
+// draft is written and the error line. A plain model; frontend BidState.tsx draws the same from it, and the HTML below
+// is what shows when React is off. Its buttons carry data-bid-task, read by one page-wide listener.
+const BID_STAGES = [
+  "Analysing tender documents...",
+  "Building submission checklist...",
+  "Drafting bid response... (takes 30-60 seconds)",
+  "Generating clarification questions...",
+  "Extracting Gantt project timeline..."
+];
+const BID_STAGE_LOOK = {
+  done: { item: "progress-stage-item stage--completed", icon: "progress-stage-icon icon--completed", mark: "✓" },
+  active: { item: "progress-stage-item stage--active", icon: "progress-stage-icon icon--active", mark: "" },
+  paused: { item: "progress-stage-item stage--paused", icon: "progress-stage-icon icon--paused", mark: "⏸" },
+  todo: { item: "progress-stage-item", icon: "progress-stage-icon icon--pending", mark: "⬜" },
+};
+function bidPlaceholderModel() { return { kind: "placeholder" }; }
+function bidProgressModel(task) {
+  const paused = Boolean(task.isPaused), stage = Number(task.stage) || 0;
+  return {
+    kind: "progress", taskId: String(task.id ?? ""), paused,
+    stages: BID_STAGES.map((label, i) => ({ label, look: BID_STAGE_LOOK[i + 1 < stage ? "done" : i + 1 === stage ? (paused ? "paused" : "active") : "todo"] })),
+    timer: `Time elapsed: ${(Number(task.elapsedSeconds) || 0).toFixed(1)}s${paused ? " (Paused)" : ""}`,
+    message: paused ? "Generation paused. Click Resume to continue." : String(task.message ?? ""),
+  };
 }
+function bidErrorModel(errorMsg) {
+  const rate = /rate.?limit|too many requests/i.test(errorMsg || "");
+  return { kind: "error", rate, title: rate ? "Rate limited by DeepSeek" : "Error", icon: rate ? "⏱️" : "❌", message: String(errorMsg ?? "") };
+}
+const BID_ERROR_LOOK = {
+  rate: { bg: "#fffbeb", border: "#fde68a", title: "#92400e", text: "#78350f" },
+  error: { bg: "#fef2f2", border: "#fecaca", title: "#b91c1c", text: "#b91c1c" },
+};
+const BID_PAUSE_HTML = (paused) => `<span class="pause-icon">${paused ? "▶" : "⏸"}</span> ${paused ? "Resume" : "Pause"}`;
+function bidStateViewHtml(m) {
+  if (m.kind === "progress") {
+    const stages = m.stages.map(s => `<div class="${s.look.item}"><span class="${s.look.icon}">${s.look.mark}</span><span>${esc(s.label)}</span></div>`).join("");
+    return `<div class="progress-stages-list"><h3 style="margin: 0 0 15px; font-size: 14px; font-weight: 700; color: #1e3a8a; display: flex; align-items: center; gap: 8px;">⚙️ Generating Bid Proposal</h3>${stages}`
+      + `<div id="bidLoadingTimer" style="font-size: 13px; font-weight: 600; color: var(--primary); text-align: center; margin-top: 15px; border-top: 1px dashed var(--border); padding-top: 12px; display: flex; flex-direction: column; align-items: center; gap: 8px;">`
+      + `<span id="bidLoadingTimerText">${esc(m.timer)}</span><div style="display: flex; gap: 8px; margin-top: 5px;">`
+      + `<button type="button" class="btn btn--small" data-bid-task="background">Run in Background</button>`
+      + `<button type="button" class="${m.paused ? "bid-btn-pause is-paused" : "bid-btn-pause"}" data-bid-task="pause" data-task-id="${esc(m.taskId)}">${BID_PAUSE_HTML(m.paused)}</button>`
+      + `<button type="button" class="bid-btn-stop" data-bid-task="stop" data-task-id="${esc(m.taskId)}"><span class="stop-sq">⏹</span> Stop Generation</button>`
+      + `</div></div></div><div class="shimmer-container" style="max-width: 480px;"><div class="shimmer-line"></div><div class="shimmer-line"></div><div class="shimmer-line"></div></div>`
+      + `<p id="bidLoadingMsg" class="muted blink-cursor" style="text-align: center; font-size: 12px; margin-top: 10px;">${esc(m.message)}</p>`;
+  }
+  if (m.kind === "error") {
+    const c = BID_ERROR_LOOK[m.rate ? "rate" : "error"];
+    return `<div style="margin:16px 0;padding:12px 16px;background:${c.bg};border:1px solid ${c.border};border-radius:10px;display:flex;align-items:flex-start;gap:10px;">`
+      + `<span style="font-size:20px;flex-shrink:0;">${m.icon}</span><div>`
+      + `<div style="font-weight:700;color:${c.title};font-size:13px;margin-bottom:2px;">${esc(m.title)}</div>`
+      + `<div style="color:${c.text};font-size:12px;">${esc(m.message)}</div></div></div>`;
+  }
+  return `<div class="bid-modal-placeholder-card" style="padding: 24px; text-align: center; background: var(--surface-2, #f8fafc); border: 1px dashed var(--border, #cbd5e1); border-radius: 12px; margin-top: 12px;">`
+    + `<div style="font-size: 32px; margin-bottom: 8px;">📝</div>`
+    + `<div style="font-size: 12.5px; color: var(--muted, #64748b); max-width: 480px; margin: 0 auto; line-height: 1.5;">Click <strong>Generate Bid Response</strong> to compile the checklist and draft proposal covering letter.</div></div>`;
+}
+// The old name, kept for anything still asking for the card's HTML
+function renderBidModalPlaceholder() { return bidStateViewHtml(bidPlaceholderModel()); }
+// Puts a state in #bidModalBody. A progress tick reuses the box: React draws it again; the plain HTML is changed in
+// place, so a button pressed between two ticks (every 100 ms) is not swapped out under the pointer.
+function showBidState(m) {
+  const body = $("bidModalBody");
+  if (!body) return;
+  let el = body.children.length === 1 ? body.querySelector(":scope > .bid-state-view") : null;
+  if (!el) {
+    body.innerHTML = "";
+    el = document.createElement("div");
+    el.className = "bid-state-view";
+    body.appendChild(el);
+  }
+  if (typeof window.TFDraw === "function" && window.TFDraw("bidState", el, m)) return;
+  if (m.kind === "progress" && el._bidKind === "progress" && bidPatchProgress(el, m)) return;
+  el.innerHTML = bidStateViewHtml(m);
+  el._bidKind = m.kind;
+}
+function bidPatchProgress(el, m) {
+  const timer = el.querySelector("#bidLoadingTimerText"), msg = el.querySelector("#bidLoadingMsg");
+  const items = el.querySelectorAll(".progress-stage-item"), pause = el.querySelector('[data-bid-task="pause"]');
+  if (!timer || !msg || !pause || items.length !== m.stages.length) return false;
+  timer.textContent = m.timer;
+  msg.textContent = m.message;
+  items.forEach((item, i) => {
+    const look = m.stages[i].look, icon = item.firstElementChild;
+    if (item.className !== look.item) item.className = look.item;
+    if (icon && icon.className !== look.icon) icon.className = look.icon;
+    if (icon && icon.textContent !== look.mark) icon.textContent = look.mark;
+  });
+  const cls = m.paused ? "bid-btn-pause is-paused" : "bid-btn-pause";
+  if (pause.className !== cls) { pause.className = cls; pause.innerHTML = BID_PAUSE_HTML(m.paused); }
+  pause.dataset.taskId = m.taskId;
+  return true;
+}
+document.addEventListener("click", (e) => {
+  const b = e.target && e.target.closest ? e.target.closest(".bid-state-view [data-bid-task]") : null;
+  if (!b) return;
+  const what = b.dataset.bidTask;
+  if (what === "background") closeBidModal();
+  else if (what === "pause") togglePauseTask(b.dataset.taskId);
+  else if (what === "stop") stopTask(b.dataset.taskId);
+});
 
 function openCustomBidModal() {
   _bidRow = null;
@@ -286,7 +378,7 @@ function openCustomBidModal() {
     }, 50);
   });
 
-  $("bidModalBody").innerHTML = renderBidModalPlaceholder();
+  showBidState(bidPlaceholderModel());
   $("bidModal").classList.remove("hidden");
 }
 
@@ -320,14 +412,6 @@ function closeBidModal() {
 let _activeModalTaskId = null;
 
 function updateActiveModalProgress(task) {
-  const stages = [
-    "Analysing tender documents...",
-    "Building submission checklist...",
-    "Drafting bid response... (takes 30-60 seconds)",
-    "Generating clarification questions...",
-    "Extracting Gantt project timeline..."
-  ];
-
   // Sync footer action buttons state
   const footerPauseBtn = $("btnPauseBidAssistant");
   if (footerPauseBtn) {
@@ -352,96 +436,7 @@ function updateActiveModalProgress(task) {
     btnReRun.textContent = task.isPaused ? "Paused" : "Generating...";
   }
 
-  const timerTextEl = document.getElementById("bidLoadingTimerText");
-  const msgEl = document.getElementById("bidLoadingMsg");
-
-  if (timerTextEl && msgEl) {
-    // In-place update existing DOM
-    timerTextEl.textContent = `Time elapsed: ${task.elapsedSeconds.toFixed(1)}s${task.isPaused ? ' (Paused)' : ''}`;
-    msgEl.textContent = task.isPaused ? 'Generation paused. Click Resume to continue.' : task.message;
-
-    const stageItems = document.querySelectorAll(".progress-stage-item");
-    stageItems.forEach((item, idx) => {
-      const stageNum = idx + 1;
-      const iconSpan = item.querySelector(".progress-stage-icon");
-      if (stageNum < task.stage) {
-        item.className = "progress-stage-item stage--completed";
-        if (iconSpan) {
-          iconSpan.className = "progress-stage-icon icon--completed";
-          iconSpan.textContent = "✓";
-        }
-      } else if (stageNum === task.stage) {
-        item.className = task.isPaused ? "progress-stage-item stage--paused" : "progress-stage-item stage--active";
-        if (iconSpan) {
-          iconSpan.className = task.isPaused ? "progress-stage-icon icon--paused" : "progress-stage-icon icon--active";
-          iconSpan.textContent = task.isPaused ? "⏸" : "";
-        }
-      } else {
-        item.className = "progress-stage-item";
-        if (iconSpan) {
-          iconSpan.className = "progress-stage-icon icon--pending";
-          iconSpan.textContent = "⬜";
-        }
-      }
-    });
-
-    const inlinePauseBtn = document.querySelector("#bidLoadingTimer .bid-btn-pause");
-    if (inlinePauseBtn) {
-      if (task.isPaused) {
-        inlinePauseBtn.classList.add("is-paused");
-        inlinePauseBtn.innerHTML = '<span class="pause-icon">▶</span> Resume';
-      } else {
-        inlinePauseBtn.classList.remove("is-paused");
-        inlinePauseBtn.innerHTML = '<span class="pause-icon">⏸</span> Pause';
-      }
-    }
-    return;
-  }
-
-  // First render: build full HTML structure
-  let stagesHtml = '<div class="progress-stages-list">';
-  stagesHtml += '<h3 style="margin: 0 0 15px; font-size: 14px; font-weight: 700; color: #1e3a8a; display: flex; align-items: center; gap: 8px;">⚙️ Generating Bid Proposal</h3>';
-  stages.forEach((label, idx) => {
-    const stageNum = idx + 1;
-    let iconClass = "icon--pending";
-    let itemClass = "";
-    let iconHtml = "⬜";
-
-    if (stageNum < task.stage) {
-      iconClass = "icon--completed";
-      itemClass = "stage--completed";
-      iconHtml = "✓";
-    } else if (stageNum === task.stage) {
-      iconClass = task.isPaused ? "icon--paused" : "icon--active";
-      itemClass = task.isPaused ? "stage--paused" : "stage--active";
-      iconHtml = task.isPaused ? "⏸" : "";
-    }
-
-    stagesHtml += `
-      <div class="progress-stage-item ${itemClass}">
-        <span class="progress-stage-icon ${iconClass}">${iconHtml}</span>
-        <span>${label}</span>
-      </div>
-    `;
-  });
-  stagesHtml += `
-      <div id="bidLoadingTimer" style="font-size: 13px; font-weight: 600; color: var(--primary); text-align: center; margin-top: 15px; border-top: 1px dashed var(--border); padding-top: 12px; display: flex; flex-direction: column; align-items: center; gap: 8px;">
-        <span id="bidLoadingTimerText">Time elapsed: ${task.elapsedSeconds.toFixed(1)}s ${task.isPaused ? '(Paused)' : ''}</span>
-        <div style="display: flex; gap: 8px; margin-top: 5px;">
-          <button type="button" class="btn btn--small" onclick="closeBidModal()">Run in Background</button>
-          <button type="button" class="bid-btn-pause ${task.isPaused ? 'is-paused' : ''}" onclick="togglePauseTask(${jsArg(task.id)})"><span class="pause-icon">${task.isPaused ? '▶' : '⏸'}</span> ${task.isPaused ? 'Resume' : 'Pause'}</button>
-          <button type="button" class="bid-btn-stop" onclick="stopTask(${jsArg(task.id)})"><span class="stop-sq">⏹</span> Stop Generation</button>
-        </div>
-      </div>
-    </div>
-    <div class="shimmer-container" style="max-width: 480px;">
-      <div class="shimmer-line"></div>
-      <div class="shimmer-line"></div>
-      <div class="shimmer-line"></div>
-    </div>
-    <p id="bidLoadingMsg" class="muted blink-cursor" style="text-align: center; font-size: 12px; margin-top: 10px;">${task.isPaused ? 'Generation paused. Click Resume to continue.' : esc(task.message)}</p>`;
-
-  $("bidModalBody").innerHTML = stagesHtml;
+  showBidState(bidProgressModel(task));
 }
 
 function togglePauseTask(taskId) {
@@ -516,18 +511,6 @@ function stopTask(taskId) {
 }
 window.stopTask = stopTask;
 
-// 8 Dec: a Windows Etc draft named a person from Solitaire Group. The server marks another company's people, emails and
-// phones as NEEDS INPUT and lists them; this says so above the draft, in red, before anything is copied or downloaded.
-function companyMixupHtml(p) {
-  const found = (p && Array.isArray(p.company_mixups)) ? p.company_mixups : [];
-  if (!found.length) return "";
-  const issue = ((p.qa_report || {}).issues || []).find(i => i && i.check === "company");
-  return `<div class="placeholder-warning-card" role="alert" style="border-color:#fecaca;background:#fef2f2">
-      <h4 class="placeholder-warning-title" style="color:#991b1b">⛔ Another company's details were found in this draft</h4>
-      <p style="font-size:12px;margin:0;color:#7f1d1d">${esc(issue ? issue.detail : "Check the parts marked NEEDS INPUT before you send it.")}</p>
-    </div>`;
-}
-
 function showProposalResultInModal(task) {
   _lastProposal = task.proposal;
   setTimeout(() => { try { renderBidPreview(); } catch (e) { /* preview is optional */ } }, 0);
@@ -539,9 +522,7 @@ function showProposalResultInModal(task) {
       state.resolvedPlaceholders[ph.placeholder_text] = "";
     });
   }
-  $("bidModalBody").innerHTML = renderProposal(task.proposal, task.row);
-  wireBidResultButtons();
-  wireTabNavigation();
+  showBidResult(task.proposal, task.row);
 
   const btnRun = $("btnRunBidAssistant");
   if (btnRun) {
@@ -567,15 +548,7 @@ function showProposalResultInModal(task) {
 }
 
 function showModalError(errorMsg) {
-  const isRateLimit = /rate.?limit|too many requests/i.test(errorMsg || '');
-  $("bidModalBody").innerHTML = `
-    <div style="margin:16px 0;padding:12px 16px;background:${isRateLimit ? '#fffbeb' : '#fef2f2'};border:1px solid ${isRateLimit ? '#fde68a' : '#fecaca'};border-radius:10px;display:flex;align-items:flex-start;gap:10px;">
-      <span style="font-size:20px;flex-shrink:0;">${isRateLimit ? '⏱️' : '❌'}</span>
-      <div>
-        <div style="font-weight:700;color:${isRateLimit ? '#92400e' : '#b91c1c'};font-size:13px;margin-bottom:2px;">${isRateLimit ? 'Rate limited by DeepSeek' : 'Error'}</div>
-        <div style="color:${isRateLimit ? '#78350f' : '#b91c1c'};font-size:12px;">${esc(errorMsg)}</div>
-      </div>
-    </div>`;
+  showBidState(bidErrorModel(errorMsg));
   const btnRun = $("btnRunBidAssistant");
   if (btnRun) {
     btnRun.disabled = false;
@@ -901,22 +874,34 @@ function rememberBrandPrefs() {
 $("bidBrandingOn")?.addEventListener("change", rememberBrandPrefs);
 $("bidAnonymiseAnswers")?.addEventListener("change", rememberBrandPrefs);
 
-function renderReadiness(d) {
-  const sev = { P0: "#b91c1c", P1: "#b45309", P2: "#64748b" };
-  const items = (d.items || []).map(i => `<li style="margin:3px 0;"><b style="color:${sev[i.severity] || "#64748b"};">${esc(i.severity)}</b> ${esc(i.text)}`
+// The readiness card's insides as a plain model: the score (or a short label when the draft cannot be scored), the to-do
+// list with its Go to / Regenerate buttons, and the sign-off ticks. React (BidSetup.tsx) or the HTML below draws it.
+const READINESS_SEV = { P0: "#b91c1c", P1: "#b45309", P2: "#64748b" };
+function readinessModel(d) {
+  return {
+    limited: Boolean(d.limited), label: String(d.label ?? ""), score: String(d.score ?? ""), ready: Boolean(d.ready),
+    items: (d.items || []).map(i => ({ sev: String(i.severity ?? ""), color: READINESS_SEV[i.severity] || "#64748b", text: String(i.text ?? ""),
+      goto: i.goto ? String(i.goto) : "", fix: i.fix ? JSON.stringify(i.fix) : "" })),
+    signoff: (d.signoff || []).map(x => ({ key: String(x.key ?? ""), text: String(x.text ?? ""), ticked: Boolean(x.ticked), by: String(x.by ?? ""), at: String(x.at ?? "") })),
+  };
+}
+function readinessHtml(m) {
+  if (m.note != null) return esc(m.note);
+  const items = m.items.map(i => `<li style="margin:3px 0;"><b style="color:${i.color};">${esc(i.sev)}</b> ${esc(i.text)}`
     + (i.goto ? ` <a href="#" class="rd-goto" data-goto="${esc(i.goto)}" style="font-size:12px;">Go to ${esc(i.goto)}</a>` : "")
-    + (i.fix ? ` <button type="button" class="btn btn--small rd-fix" data-fix="${esc(JSON.stringify(i.fix))}">Regenerate this</button>` : "")
+    + (i.fix ? ` <button type="button" class="btn btn--small rd-fix" data-fix="${esc(i.fix)}">Regenerate this</button>` : "")
     + `</li>`).join("");
-  const sign = (d.signoff || []).map(s => `<label style="display:block;margin:4px 0;"><input type="checkbox" data-signoff="${esc(s.key)}" ${s.ticked ? "checked" : ""}/> ${esc(s.text)}${s.ticked ? ` <span style="color:var(--text-muted);">(${esc(s.by)}, ${esc(s.at)})</span>` : ""}</label>`).join("");
-  const head = d.limited
-    ? `<div style="font-weight:600;">${esc(d.label)}</div>`
-    : `<div style="font-size:22px;font-weight:700;">${d.score}<span style="font-size:13px;font-weight:400;"> / 100 readiness</span></div>
+  const sign = m.signoff.map(s => `<label style="display:block;margin:4px 0;"><input type="checkbox" data-signoff="${esc(s.key)}" ${s.ticked ? "checked" : ""}/> ${esc(s.text)}${s.ticked ? ` <span style="color:var(--text-muted);">(${esc(s.by)}, ${esc(s.at)})</span>` : ""}</label>`).join("");
+  const head = m.limited
+    ? `<div style="font-weight:600;">${esc(m.label)}</div>`
+    : `<div style="font-size:22px;font-weight:700;">${esc(m.score)}<span style="font-size:13px;font-weight:400;"> / 100 readiness</span></div>
        <div style="color:var(--text-muted);margin-bottom:6px;">A readiness check, not a prediction of the evaluators' marks.</div>`;
   return `${head}
     <h4 style="margin:10px 0 4px;">To do, most marks first</h4>${items ? `<ul style="margin:0;padding-left:18px;">${items}</ul>` : "<div>Nothing open.</div>"}
     <h4 style="margin:10px 0 4px;">Sign-off before the final export</h4>${sign}
-    <div style="margin-top:6px;color:var(--text-muted);">${d.ready ? "Ready for the final export." : "The final export unlocks when nothing is open and every box above is ticked."}</div>`;
+    <div style="margin-top:6px;color:var(--text-muted);">${m.ready ? "Ready for the final export." : "The final export unlocks when nothing is open and every box above is ticked."}</div>`;
 }
+function renderReadiness(d) { return readinessHtml(readinessModel(d)); }
 // Release 10: scroll to the part of the draft a to-do item names ("Question 4", "Social value").
 function gotoBidSection(label) {
   const body = $("bidModalBody");
@@ -929,6 +914,8 @@ function gotoBidSection(label) {
     || heads.find(h => { const t = (h.textContent || "").trim().toLowerCase(); return t.length < 140 && wants.some(w => t.includes(w)); });
   if (!hit) { showToastError("Could not find that part on the page. Look for " + label + " in the draft."); return; }
   hit.scrollIntoView({ behavior: "smooth", block: "center" });
+  // React's headings are not marked (it would draw the result again); the draft texts are this code's own
+  if (bidIsReact() && !hit.closest(".draft-box, .bid-advice-slot")) return;
   const old = hit.style.background; hit.style.background = "#fef3c7";
   setTimeout(() => { hit.style.background = old; }, 2500);
 }
@@ -952,8 +939,7 @@ async function regenerateBidPart(btn, fix, gate) {
     } else if (fix.section) {
       r[fix.section] = { ...(r[fix.section] || {}), content: data.content };
     }
-    $("bidModalBody").innerHTML = renderProposal(_lastProposal, _bidRow);
-    wireBidResultButtons(); wireTabNavigation();
+    showBidResult(_lastProposal, _bidRow);
     await loadReadiness(gate);
   } catch (e) {
     showToastError(e.message || "It could not be written again.");
@@ -963,7 +949,7 @@ async function regenerateBidPart(btn, fix, gate) {
 async function loadReadiness(gate = false) {
   const out = $("bidReadinessOut");
   if (!out) return;
-  if (!_lastProposal?.bid_response) { out.textContent = "Generate the bid first. The score is worked out from the draft."; return; }
+  if (!_lastProposal?.bid_response) { bidDraw("bidReadiness", out, { note: "Generate the bid first. The score is worked out from the draft." }, readinessHtml); return; }
   try {
     const res = await fetch("/api/bid-readiness", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -972,59 +958,104 @@ async function loadReadiness(gate = false) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) throw new Error(data.error || "Could not work out the score.");
-    out.innerHTML = renderReadiness(data.readiness);
-    out.querySelectorAll("a.rd-goto").forEach(a => a.addEventListener("click", ev => { ev.preventDefault(); gotoBidSection(a.dataset.goto); }));
-    out.querySelectorAll("button.rd-fix").forEach(b => b.addEventListener("click", () => regenerateBidPart(b, JSON.parse(b.dataset.fix), gate)));
-    out.querySelectorAll("input[data-signoff]").forEach(cb => cb.addEventListener("change", async () => {
-      await fetch("/api/bid-signoff", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bid_key: rowKey(_bidRow), item_key: cb.dataset.signoff, ticked: cb.checked }) });
-      loadReadiness(gate);
-    }));
-  } catch (e) { out.textContent = e.message || "Could not work out the score."; }
+    _readinessGate = gate;
+    bidDraw("bidReadiness", out, readinessModel(data.readiness), readinessHtml);
+  } catch (e) { bidDraw("bidReadiness", out, { note: e.message || "Could not work out the score." }, readinessHtml); }
 }
+let _readinessGate = false;
+document.addEventListener("click", (e) => {
+  const t = e.target && e.target.closest ? e.target : null;
+  const go = t && t.closest("#bidReadinessOut a.rd-goto");
+  if (go) { e.preventDefault(); gotoBidSection(go.dataset.goto); return; }
+  const fix = t && t.closest("#bidReadinessOut button.rd-fix");
+  if (fix) regenerateBidPart(fix, JSON.parse(fix.dataset.fix), _readinessGate);
+});
+document.addEventListener("change", async (e) => {
+  const cb = e.target && e.target.closest ? e.target.closest("#bidReadinessOut input[data-signoff]") : null;
+  if (!cb) return;
+  await fetch("/api/bid-signoff", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ bid_key: rowKey(_bidRow), item_key: cb.dataset.signoff, ticked: cb.checked }) });
+  loadReadiness(_readinessGate);
+});
 $("bidReadinessCard")?.addEventListener("toggle", e => { if (e.target.open) loadReadiness(false); });
 $("btnRefreshReadiness")?.addEventListener("click", () => loadReadiness(false));
 
 // Release 8 (F2): "What TenderFlow learned" and the answer plan. Free; reads the user's own past bids.
 // Release 12: shown as two tabs of the preview beside the steps, laid out as in the per-bid branding prototype.
-function _outcomeBadge(o) {
+function outcomeBadgeModel(o) {
   const k = o === "won" ? "won" : o === "lost" ? "lost" : "pend";
-  return `<span class="bid-badge ${k}">${k === "won" ? "Won" : k === "lost" ? "Lost" : "Outcome pending"}</span>`;
+  return { k, label: k === "won" ? "Won" : k === "lost" ? "Lost" : "Outcome pending" };
 }
-function renderLearnedHtml(d) {
+function outcomeBadgeHtml(b) { return `<span class="bid-badge ${b.k}">${b.label}</span>`; }
+function _outcomeBadge(o) { return outcomeBadgeHtml(outcomeBadgeModel(o)); }
+// "What TenderFlow learned" and the answer plan as plain models; React (frontend BidSetup.tsx) or the HTML below draws
+// them, in the "What TenderFlow learned and the answer plan" card and in two tabs of the preview beside the steps.
+function learnedModel(d) {
   const p = (d && d.profile) || {};
-  if (!p.learned) {
-    return `<div class="bid-preview__empty">${d && d.mode === "off" ? "Learning from past bids is switched off for this bid."
+  if (!p.learned) return { learned: false, off: Boolean(d && d.mode === "off") };
+  const bids = d.bids || [];
+  return {
+    learned: true, count: bids.length, titles: bids.map(b => String(b.title ?? "")).join("; "), advice: d.advice ? String(d.advice) : "",
+    stats: [[p.words_per_sentence, "words per sentence on average"], [p.figures_per_100, "figures per 100 words"],
+      [p.tables + " of " + p.answers, "answers use a table"], [p.subheadings, "sub-headings per answer"],
+      [p.words_per_answer, "words per answer on average"], [p.opens_direct ? "Yes" : "No", "opens each answer with a direct summary"]]
+      .map(([v, l]) => ({ value: String(v), label: l })),
+    brief: String(d.style_brief || ""),
+  };
+}
+function learnedHtml(m) {
+  if (!m.learned) {
+    return `<div class="bid-preview__empty">${m.off ? "Learning from past bids is switched off for this bid."
       : "Choose or upload a past bid in step 5 to see what TenderFlow learns from it. A bid needs some answer text to learn from."}</div>`;
   }
-  const bids = d.bids || [];
-  const stat = (v, l) => `<div class="bid-stat"><strong>${esc(String(v))}</strong><span>${esc(l)}</span></div>`;
-  return `<p class="bid-pv-muted">Learned from ${bids.length} bid${bids.length === 1 ? "" : "s"}: ${bids.map(b => esc(b.title)).join("; ")}.</p>
-    ${d.advice ? `<p class="bid-pv-warn" role="note" style="margin:6px 0 10px;padding:8px 10px;border-radius:6px;background:#fef3c7;color:#78350f;font-size:12.5px;max-width:70ch;">${esc(d.advice)}</p>` : ""}
-    <div class="bid-stats">
-      ${stat(p.words_per_sentence, "words per sentence on average")}${stat(p.figures_per_100, "figures per 100 words")}
-      ${stat(p.tables + " of " + p.answers, "answers use a table")}${stat(p.subheadings, "sub-headings per answer")}
-      ${stat(p.words_per_answer, "words per answer on average")}${stat(p.opens_direct ? "Yes" : "No", "opens each answer with a direct summary")}
-    </div>
-    <h3 class="bid-pv-h">Style brief added to the drafting prompt</h3><p style="margin:0;max-width:70ch;">${esc(d.style_brief || "")}</p>
-    <h3 class="bid-pv-h">Fact guard</h3>
-    <p style="margin:0;max-width:70ch;">Money, percentages, dates, years, accreditations, counts and other organisations' names from old bids come back as <span class="bid-cf">[CONFIRM]</span>. The old buyer's name becomes "[the buyer]".</p>`;
+  return `<p class="bid-pv-muted">Learned from ${m.count} bid${m.count === 1 ? "" : "s"}: ${esc(m.titles)}.</p>`
+    + (m.advice ? `<p class="bid-pv-warn" role="note" style="margin:6px 0 10px;padding:8px 10px;border-radius:6px;background:#fef3c7;color:#78350f;font-size:12.5px;max-width:70ch;">${esc(m.advice)}</p>` : "")
+    + `<div class="bid-stats">${m.stats.map(x => `<div class="bid-stat"><strong>${esc(x.value)}</strong><span>${esc(x.label)}</span></div>`).join("")}</div>`
+    + `<h3 class="bid-pv-h">Style brief added to the drafting prompt</h3><p style="margin:0;max-width:70ch;">${esc(m.brief)}</p>`
+    + `<h3 class="bid-pv-h">Fact guard</h3>`
+    + `<p style="margin:0;max-width:70ch;">Money, percentages, dates, years, accreditations, counts and other organisations' names from old bids come back as <span class="bid-cf">[CONFIRM]</span>. The old buyer's name becomes "[the buyer]".</p>`;
 }
-function renderPlanHtml(d) {
+function planModel(d) {
   const plan = (d && d.plan) || [];
-  if (!plan.length) return `<div class="bid-preview__empty">Build the Bid plan first so TenderFlow has the buyer's questions, then open this tab again.</div>`;
-  const learned = Boolean(d.profile && d.profile.learned);
-  // Release 12: a notice with no questions shows the sections TenderFlow will write, and says so.
-  const bySections = d.plan_source === "sections";
-  const rows = plan.map(r => `<tr>
-      <td class="n">${esc(r.number)}</td><td>${esc(r.question)}</td><td class="n">${r.weight_pct == null ? "" : esc(String(r.weight_pct)) + "%"}</td>
-      <td class="n">${esc(String(r.words || ""))}${r.limit ? `<small style="display:block;color:var(--muted,#64748b)">limit ${esc(String(r.limit))}</small>` : ""}</td><td>${esc(r.subheadings)}</td>
-      <td>${r.reusable ? `<span class="bid-badge won">1 paragraph</span><small>From ${esc(r.reusable.source_bid)}, ${esc(r.reusable.source_question)}. ${esc(String(r.reusable.facts_to_confirm))} fact(s) to confirm.</small>` : `<span class="bid-pv-muted">-</span>`}</td></tr>`).join("");
-  const noQ = bySections ? `<div class="bid-pv-warn" role="alert"><b>We found no numbered questions - check the documents.</b> If the buyer's questionnaire is a separate file, upload it in step 6 before you spend credits.</div>` : "";
-  return `${noQ}<p class="bid-pv-muted">${bySections ? "The buyer's documents list no questions, so this is the plan for the sections TenderFlow will write. Upload the questionnaire in step 6 if there is one." :"The buyer's questions and order stay exactly as issued."} ${learned ? "Sub-headings follow the learned style." : "Standard sub-headings, because no past bid is in use."}</p>
-    <div class="bid-tblwrap"><table class="bid-plan"><thead><tr><th>${bySections ? "#" : "Q"}</th><th>${bySections ? "Section" : "Question"}</th><th>Weight</th><th>Words</th><th>Sub-headings</th><th>Reusable text</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  if (!plan.length) return { rows: [] };
+  return {
+    learned: Boolean(d.profile && d.profile.learned), bySections: d.plan_source === "sections",
+    rows: plan.map(r => ({
+      number: String(r.number ?? ""), question: String(r.question ?? ""), weight: r.weight_pct == null ? "" : String(r.weight_pct) + "%",
+      words: String(r.words || ""), limit: r.limit ? String(r.limit) : "", subheadings: String(r.subheadings ?? ""),
+      reuse: r.reusable ? `From ${r.reusable.source_bid}, ${r.reusable.source_question}. ${String(r.reusable.facts_to_confirm)} fact(s) to confirm.` : "",
+    })),
+  };
 }
-function renderStylePreview(d) { return renderLearnedHtml(d) + `<h4 style="margin:12px 0 4px;">Answer plan</h4>` + renderPlanHtml(d); }
+function planHtml(m) {
+  if (!m.rows.length) return `<div class="bid-preview__empty">Build the Bid plan first so TenderFlow has the buyer's questions, then open this tab again.</div>`;
+  const rows = m.rows.map(r => `<tr><td class="n">${esc(r.number)}</td><td>${esc(r.question)}</td><td class="n">${esc(r.weight)}</td>`
+    + `<td class="n">${esc(r.words)}${r.limit ? `<small style="display:block;color:var(--muted,#64748b)">limit ${esc(r.limit)}</small>` : ""}</td><td>${esc(r.subheadings)}</td>`
+    + `<td>${r.reuse ? `<span class="bid-badge won">1 paragraph</span><small>${esc(r.reuse)}</small>` : `<span class="bid-pv-muted">-</span>`}</td></tr>`).join("");
+  const noQ = m.bySections ? `<div class="bid-pv-warn" role="alert"><b>We found no numbered questions - check the documents.</b> If the buyer's questionnaire is a separate file, upload it in step 6 before you spend credits.</div>` : "";
+  return `${noQ}<p class="bid-pv-muted">${m.bySections ? "The buyer's documents list no questions, so this is the plan for the sections TenderFlow will write. Upload the questionnaire in step 6 if there is one." : "The buyer's questions and order stay exactly as issued."} ${m.learned ? "Sub-headings follow the learned style." : "Standard sub-headings, because no past bid is in use."}</p>`
+    + `<div class="bid-tblwrap"><table class="bid-plan"><thead><tr><th>${m.bySections ? "#" : "Q"}</th><th>${m.bySections ? "Section" : "Question"}</th><th>Weight</th><th>Words</th><th>Sub-headings</th><th>Reusable text</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+// One box's worth: the card shows both with a heading between; a preview tab shows one; or a line (an error, "Working it out...")
+function pastPanelModel(d, part) {
+  if (d && d.error) return { part: "note", note: String(d.error), plain: part === "both" };
+  return { part, learned: part === "plan" ? null : learnedModel(d), plan: part === "learned" ? null : planModel(d) };
+}
+function pastPanelHtml(m) {
+  if (m.part === "note") return m.plain ? esc(m.note) : `<div class="bid-preview__empty">${esc(m.note)}</div>`;
+  if (m.part === "learned") return learnedHtml(m.learned);
+  if (m.part === "plan") return planHtml(m.plan);
+  return learnedHtml(m.learned) + `<h4 style="margin:12px 0 4px;">Answer plan</h4>` + planHtml(m.plan);
+}
+function renderLearnedHtml(d) { return learnedHtml(learnedModel(d)); }
+function renderPlanHtml(d) { return planHtml(planModel(d)); }
+function renderStylePreview(d) { return pastPanelHtml(pastPanelModel(d, "both")); }
+// The preview body also holds the draft page (old code), so the tabs draw into a box of their own inside it
+function drawPreviewPanel(body, m) {
+  let box = body.children.length === 1 ? body.querySelector(":scope > .bid-pv-panel") : null;
+  if (!box) { body.innerHTML = ""; box = document.createElement("div"); box.className = "bid-pv-panel"; body.appendChild(box); }
+  bidDraw("bidPastPanel", box, m, pastPanelHtml);
+}
 let _lastStyleData = null;
 let _willUseData = null;   // the same endpoint without questions, read for the "Will use" list in step 5
 let _styleLoading = false;
@@ -1032,7 +1063,7 @@ async function loadStylePreview() {
   const out = $("bidStyleOut");
   if (!$("bidStepCheck5")?.checked) {
     _lastStyleData = { mode: "off", profile: {}, bids: [], plan: [] };
-    if (out) out.innerHTML = renderStylePreview(_lastStyleData);
+    bidDraw("bidPastPanel", out, pastPanelModel(_lastStyleData, "both"), pastPanelHtml);
     renderBidPreview();
     return;
   }
@@ -1055,7 +1086,7 @@ async function loadStylePreview() {
   } catch (e) {
     _lastStyleData = { error: e.message || "Could not read your past bids." };
   } finally { _styleLoading = false; }
-  if (out) out.innerHTML = _lastStyleData.error ? esc(_lastStyleData.error) : renderStylePreview(_lastStyleData);
+  bidDraw("bidPastPanel", out, pastPanelModel(_lastStyleData, "both"), pastPanelHtml);
   renderBidPreview();
 }
 $("bidStyleCard")?.addEventListener("toggle", e => { if (e.target.open) loadStylePreview(); });
@@ -1136,10 +1167,9 @@ function renderBidPreview() {
   });
   const pastOn = Boolean($("bidStepCheck5")?.checked);
   if (_previewTab !== "draft") {
-    if (!pastOn) { body.innerHTML = `<div class="bid-preview__empty">Learning from past bids is switched off for this bid. Switch on step 5 to use them.</div>`; return; }
-    if (!_lastStyleData) { body.innerHTML = `<div class="bid-preview__empty">Working it out...</div>`; loadStylePreview(); return; }
-    if (_lastStyleData.error) { body.innerHTML = `<div class="bid-preview__empty">${esc(_lastStyleData.error)}</div>`; return; }
-    body.innerHTML = _previewTab === "learned" ? renderLearnedHtml(_lastStyleData) : renderPlanHtml(_lastStyleData);
+    if (!pastOn) { drawPreviewPanel(body, { part: "note", note: "Learning from past bids is switched off for this bid. Switch on step 5 to use them." }); return; }
+    if (!_lastStyleData) { drawPreviewPanel(body, { part: "note", note: "Working it out..." }); loadStylePreview(); return; }
+    drawPreviewPanel(body, pastPanelModel(_lastStyleData, _previewTab === "learned" ? "learned" : "plan"));
     return;
   }
   const r = _lastProposal && _lastProposal.bid_response;
