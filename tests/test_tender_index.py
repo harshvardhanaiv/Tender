@@ -260,6 +260,23 @@ def test_a_passing_mention_is_not_what_a_notice_is_about():
     print("ok: a passing mention deep in a long description is not a match; titles, openings, repeats, CPV and places are")
 
 
+def test_a_word_in_another_sense_is_not_a_match():
+    """16 Dec, live retest 8.1: "cleaning" listed an energy project in Cambodia for its "clean energy"."""
+    deep = "x " * 1500
+    cambodia = {"title": "Energy System Readiness for Targeted Electric Mobility Pilots in Cambodia",
+                "description": "Support to expand clean energy access and electric mobility. " + deep + " clean energy."}
+    assert not ti.is_about(cambodia, ["cleaning"])
+    assert ti.is_about(cambodia, ["clean energy"]), "searched together, the phrase is what was asked for"
+    for row in ({"title": "Water mains", "description": "Clean water main laying. " + deep},
+                {"title": "Engine overhaul", "description": deep + " strip, clean, and fit new parts"},
+                {"title": "IT support", "description": "The service must integrate cleanly with NHS systems. " + deep}):
+        assert not ti.is_about(row, ["cleaning"]), row["title"]
+    for row in ({"title": "Clean and tidy: grounds", "description": deep},
+                {"title": "Hard FM", "description": "Daily cleaning of the offices and clean air monitoring. " + deep}):
+        assert ti.is_about(row, ["cleaning"]), row["title"]
+    print("ok: a word in another sense (clean energy, clean water) is not a match")
+
+
 def test_stored_search_leaves_out_a_passing_mention():
     conn = _conn()
     cur = conn.cursor()

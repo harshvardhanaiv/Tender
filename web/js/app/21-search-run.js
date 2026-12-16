@@ -666,7 +666,7 @@ function syncActiveSearchCache() {
   const q = (state.q || "").trim();
   if (!q) return;
   const scope = state.scope || "all";
-  const matchKey = (s) => s.q.toLowerCase() === q.toLowerCase() && (s.scope || "all").toLowerCase() === scope.toLowerCase();
+  const matchKey = (s) => s.q.toLowerCase() === q.toLowerCase() && canonicalScope(s.scope) === canonicalScope(scope);
 
   const recentMatch = (state.recentSearches || []).find(matchKey);
   if (recentMatch && recentMatch.id) {

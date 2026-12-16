@@ -13,7 +13,15 @@ function dedupeRecentSearches(list) {
   });
 }
 
+// The same portals in any order are one search (live retest 16 Dec, 3.4): written in order, as the server keeps them.
+function canonicalScope(scope) {
+  const text = String(scope || "").trim().toLowerCase();
+  if (!text.includes(",")) return text || "all";
+  return [...new Set(text.split(",").map((p) => p.trim()).filter(Boolean))].sort().join(",") || "all";
+}
+
 function pushRecentSearch(q, scope) {
+  scope = scope ? canonicalScope(scope) : scope;
   // "a, b" is two searches: remember each word on its own, never the combined text
   const parts = String(q || "").split(/[,;]+/).map((s) => s.trim()).filter(Boolean);
   if (parts.length > 1) {
@@ -43,9 +51,9 @@ function pushRecentSearch(q, scope) {
     body: JSON.stringify({ searches: [{ q: entry.q, scope: entry.scope }] }),
   }).then(r => r.json()).then(data => {
     if (Array.isArray(data.searches)) {
-      const byKey = new Map(data.searches.map(s => [`${s.q.toLowerCase()}::${(s.scope || "all").toLowerCase()}`, s]));
+      const byKey = new Map(data.searches.map(s => [`${s.q.toLowerCase()}::${canonicalScope(s.scope)}`, s]));
       state.recentSearches = state.recentSearches.map(r => {
-        const match = byKey.get(`${r.q.toLowerCase()}::${(r.scope || "all").toLowerCase()}`);
+        const match = byKey.get(`${r.q.toLowerCase()}::${canonicalScope(r.scope)}`);
         if (!match) return r;
         return { ...r, id: match.id, emailAlertsEnabled: !!match.emailAlertsEnabled, lastRefreshedAt: match.lastRefreshedAt || null };
       });

@@ -125,6 +125,51 @@ function wordMatchLevel(row, query, titleOnly) {
   return some ? "some" : "none";
 }
 
+// A searched word used in another sense (live retest 16 Dec: "cleaning" listed an energy project in Cambodia for its "clean
+// energy"). The word followed by one of these does not count, unless that next word was searched too. Kept the same as
+// OTHER_SENSE in tender_app/tender_index.py, which judges the stored notices the same way.
+const OTHER_SENSE = {
+  clean: ["energy", "air", "power", "growth", "heat", "heating", "hydrogen", "fuel", "fuels", "tech", "technology",
+          "technologies", "transport", "vehicle", "vehicles", "electricity", "cooking", "water", "economy",
+          "investment", "investments", "industry", "industries", "steel", "skies", "slate", "sheet", "break",
+          "bill", "audit", "data"],
+};
+const ABOUT_LEAD_CHARS = 1200; // the opening of a description, where its listed scope is ("Lot 4 - roofing works")
+
+function _wordRx(w, others) {
+  const esc = w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const body = w.length > 4 ? esc + "(?!ly(?![a-z]))[a-z]*" : esc + "(?:s|es|ed|ing|er|ers)?(?=$|[^a-z0-9])";
+  const not = others.length ? "(?!\\s+(?:" + others.join("|") + ")(?![a-z]))" : "";
+  return new RegExp("(^|[^a-z0-9])" + body + not, "g");
+}
+
+// Is the notice about the search, or does its description only mention it in passing? For one comma term, every word is
+// in the title, the buyer or the CPV text, or opens the description, or is in it twice or more. A row that shows no form
+// of a word at all is not judged here (the portal matched text the row does not carry). The same rule as is_about() on
+// the server, which already filters the stored notices; this one covers the rows the portals return live.
+function aboutSearch(row, query) {
+  const alts = queryAlternatives(query);
+  if (!alts.length) return true;
+  const head = joinAbbrev([row.title, row.tender_title, row.name, row.contracting_authority, row.authority_name, row.buyer,
+    row.cpv_description, row.cpv_codes_text].map((f) => extractTextFromField(f)).join(" ").toLowerCase());
+  const desc = joinAbbrev([row.description, row.abstract, row.procurement_description, row.summary, row.scope]
+    .map((f) => extractTextFromField(f)).join(" ").toLowerCase());
+  let judged = false;
+  for (const words of alts) {
+    const ok = words.every((w) => {
+      const others = (OTHER_SENSE[w] || []).filter((n) => !words.includes(n) && !words.includes(queryWordStem(n)));
+      // any mention, in another sense too ("clean energy", "cleanly"), shows the word is there, so the row is judged
+      if (new RegExp("[^a-z0-9]" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).test(" " + head + " " + desc)) judged = true;
+      const rx = _wordRx(w, others);
+      if (rx.test(head)) return true;
+      const found = [...desc.matchAll(_wordRx(w, others))];
+      return found.length >= 2 || (found.length === 1 && found[0].index < ABOUT_LEAD_CHARS);
+    });
+    if (ok) return true;
+  }
+  return !judged;
+}
+
 // Does this row belong to one term of a comma search? The server lists the terms it found in
 // `matched_terms`; otherwise the row's own text decides.
 function rowHasTerm(row, term) {
@@ -345,7 +390,14 @@ function _filteredAndSortedRows() {
       row._loose = false;
       row._partial = false;
       row._unchecked = false;
-      if (matchRowToKeyword(row, parsedKeyword.query, parsedKeyword.scope)) return true;
+      if (matchRowToKeyword(row, parsedKeyword.query, parsedKeyword.scope)) {
+        // found only in the description, and only in passing: listed with the loose matches (live retest 16 Dec, 8.1)
+        if (parsedKeyword.scope === "all" && row._match_reason === "scope text" && !aboutSearch(row, parsedKeyword.query)) {
+          if (!state.showLooseMatches) return false;
+          row._loose = true;
+        }
+        return true;
+      }
       // The portal returned this row for the search itself, so it is a hit even though the word is not in the fields shown
       // (all-fields searches only: a title / supplier / buyer search is exactly about those fields).
       // A single-word search keeps every portal hit; with several words a hit must contain at least one of
@@ -377,11 +429,17 @@ function _filteredAndSortedRows() {
             if (!state.showLooseMatches) return false;
             row._loose = true;   // its own description lacks the words: shown only when asked for, after the real matches
           }
-        } else if (relevant.every((t) => wordMatchLevel(row, t, false) === "none")
-                   && extractTextFromField(row.description || row.abstract || row.summary || row.scope).length <= 40) {
-          // a one-word search: a title-only row that shows no sign of the word is the portal's say-so, so it is listed last and counted as unconfirmed
-          row._partial = true;
-          row._unchecked = true;
+        } else if (relevant.every((t) => wordMatchLevel(row, t, false) === "none")) {
+          if (extractTextFromField(row.description || row.abstract || row.summary || row.scope).length <= 40) {
+            // a one-word search: a title-only row that shows no sign of the word is the portal's say-so, so it is listed last and counted as unconfirmed
+            row._partial = true;
+            row._unchecked = true;
+          } else {
+            // its own description lacks the word ("Installation of New Footpath" for "cleaning", live retest 16 Dec, 8.1):
+            // shown only with the loose matches, as a several-word search already does
+            if (!state.showLooseMatches) return false;
+            row._loose = true;
+          }
         }
         row._match_reason = "portal";
         return true;

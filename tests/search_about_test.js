@@ -1,0 +1,86 @@
+"use strict";
+/* Run: node tests/search_about_test.js
+   Live retest 16 Dec, 8.1: a "cleaning" search listed "Energy System Readiness for Targeted Electric Mobility Pilots in
+   Cambodia" for its "clean energy", and rows such as "Installation of New Footpath" whose descriptions never say cleaning.
+   The page now lists a row that only mentions the word in passing, or in another sense, with the loose matches. */
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+
+const appSrc = require("../frontend/joined-files.cjs").readJoined("app.js").replace(/\r\n/g, "\n");
+const lines = appSrc.split("\n");
+function cut(first, lastPattern) {
+  const start = lines.findIndex((l) => l.startsWith(first));
+  assert.ok(start >= 0, `app.js has no line starting ${first}`);
+  let end = start;
+  while (!lastPattern.test(lines[end])) end += 1;
+  return lines.slice(start, end + 1).join("\n");
+}
+const ctx = vm.createContext({});
+vm.runInContext([
+  cut("const QUERY_STOPWORDS", /\);$/),
+  cut("function queryWordStem(", /^}/),
+  cut("function splitQueryOperators(", /^}/),
+  cut("function joinAbbrev(", /^}/),
+  cut("var _MATCH_MEMO", /;$/),
+  cut("function _memo(", /^}/),
+  cut("function queryAlternatives(", /^}/),
+  cut("function _queryAlternatives(", /^}/),
+  cut("function extractTextFromField(", /^}/),
+  cut("const OTHER_SENSE = {", /^};/),
+  cut("const ABOUT_LEAD_CHARS", /;/),
+  cut("function _wordRx(", /^}/),
+  cut("function aboutSearch(", /^}/),
+  "this.aboutSearch = aboutSearch;",
+].join("\n"), ctx);
+
+const tests = [];
+const test = (n, f) => tests.push([n, f]);
+const filler = "The supplier will provide the services described in the specification to the required standard. ".repeat(20);
+
+test("a word used in another sense does not count", () => {
+  const row = { title: "Energy System Readiness for Targeted Electric Mobility Pilots in Cambodia",
+                description: "Support to expand access to clean energy and electric mobility. " + filler };
+  assert.equal(ctx.aboutSearch(row, "cleaning"), false);
+  assert.equal(ctx.aboutSearch(row, "clean energy"), true, "searched together, the phrase is what was asked for");
+  assert.equal(ctx.aboutSearch({ title: "IT support", description: "Must integrate cleanly with NHS systems. " + filler }, "cleaning"), false);
+  assert.equal(ctx.aboutSearch({ title: "Street cleansing", description: filler }, "cleaning"), true);
+});
+
+test("a notice about the work is kept", () => {
+  assert.equal(ctx.aboutSearch({ title: "Office cleaning services", description: filler }, "cleaning"), true);
+  assert.equal(ctx.aboutSearch({ title: "Facilities support", description: "Daily cleaning of the offices. " + filler }, "cleaning"), true);
+  assert.equal(ctx.aboutSearch({ title: "Housing repairs", description: filler + " Lot 4: window cleaning. " + filler + " cleaners on site." }, "cleaning"), true, "twice in the text");
+  assert.equal(ctx.aboutSearch({ title: "Housing repairs framework", description: "Lot 1 plumbing, lot 2 electrical, lot 4 roofing works. " + filler }, "roofing"), true);
+});
+
+test("one passing mention deep in a long description is not what the notice is about", () => {
+  const row = { title: "Site Clearance and Demolition", description: filler + " Leave the site clean and tidy on completion. " };
+  assert.equal(ctx.aboutSearch(row, "cleaning"), false);
+});
+
+test("a row that shows no form of the word is not judged here", () => {
+  assert.equal(ctx.aboutSearch({ title: "Installation of New Footpath", description: filler }, "cleaning"), true);
+});
+
+test("the page lists passing mentions and description rows without the word with the loose matches", () => {
+  const block = appSrc.slice(appSrc.indexOf("if (matchRowToKeyword(row, parsedKeyword.query, parsedKeyword.scope)) {"), appSrc.indexOf("} else {\n    for (const r of rows) {"));
+  assert.ok(block.includes('row._match_reason === "scope text" && !aboutSearch(row, parsedKeyword.query)'));
+  assert.ok(block.includes("its own description lacks the word"));
+  assert.equal((block.match(/row\._loose = true;/g) || []).length, 3);
+});
+
+test("the page and the server know the same other senses", () => {
+  const py = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "tender_app", "tender_index.py"), "utf8");
+  const pyList = py.slice(py.indexOf('"clean": ('), py.indexOf("),", py.indexOf('"clean": ('))).match(/"([a-z]+)"/g).slice(1).map((s) => s.slice(1, -1));
+  const jsList = vm.runInContext("OTHER_SENSE.clean", ctx);
+  assert.deepEqual([...jsList], pyList);
+});
+
+(() => {
+  let failed = 0;
+  for (const [name, fn] of tests) {
+    try { fn(); console.log(`ok    ${name}`); } catch (err) { failed += 1; console.log(`FAIL  ${name}`); console.log(err && err.stack ? err.stack : err); }
+  }
+  console.log(`\n${tests.length - failed} of ${tests.length} passed`);
+  process.exitCode = failed ? 1 : 0;
+})();

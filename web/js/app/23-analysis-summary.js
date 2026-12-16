@@ -164,11 +164,17 @@ function drawDocStatus(row, v) {
   if (!row) return;
   if (!window.TFDraw || !window.TFDraw("docStatus", row, v)) row.innerHTML = docStatusHtml(v);
 }
+// The files in the upload box, when they are this tender's: until its kept files have loaded the box can still hold the
+// tender opened before, so a 1-file tender read "11 documents" after a 10-file one (live retest 16 Dec)
+function uploadBoxFilesFor(row) {
+  return state._analyseFilesLoadedFor && state._analyseFilesLoadedFor === rowKey(row)
+    ? (state.uploadedFiles || []).map(f => f.filename) : [];
+}
 // The documents row follows the upload box when a file is added, loaded or removed
 function refreshCustomDocsRow() {
   const docRow = $("docStatusRow");
   if (!docRow || !_analyseRow || !isCustomTender(_analyseRow) || !state._customOwn || state._customOwn.key !== rowKey(_analyseRow)) return;
-  drawDocStatus(docRow, customDocsModel(state._customOwn.own, (state.uploadedFiles || []).map(f => f.filename)));
+  drawDocStatus(docRow, customDocsModel(state._customOwn.own, uploadBoxFilesFor(_analyseRow)));
 }
 
 // N1: the files and the pasted clarification log kept with this tender, shown in the Clarifications window so every run
@@ -226,7 +232,7 @@ function showAnalyseDocStatus(row) {
     hydrateCustomTender(row).then(own => {
       if (_analyseRow !== row) return;
       state._customOwn = { key: rowKey(row), own };
-      drawDocStatus(docRow, customDocsModel(own, (state.uploadedFiles || []).map(f => f.filename)));
+      drawDocStatus(docRow, customDocsModel(own, uploadBoxFilesFor(row)));
       if ($("modalTitle")) $("modalTitle").textContent = $("modalTitle").textContent; // redraws the header (deadline)
     });
   } else {

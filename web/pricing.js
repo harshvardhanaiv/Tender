@@ -478,12 +478,16 @@
           document.getElementById("btnPortal").style.display = "inline-flex";
           document.getElementById("switchHint").style.display = "block";
         }
-        if (me?.invoice_pdf) {
-          const btnInv = document.getElementById("btnDownloadInvoice");
-          if (btnInv) {
-            btnInv.href = me.invoice_pdf;
-            btnInv.style.display = "inline-flex";
-          }
+        // /api/me no longer asks Stripe for the latest invoice (16 Dec, PR #140: it made every page wait), so the
+        // Download Invoice button reads it from the billing status, after the page has drawn (live retest 16 Dec, 2.3)
+        if (hasStripeCustomer) {
+          api("/api/billing/status", { anonymousOk: true }).then(status => {
+            const btnInv = document.getElementById("btnDownloadInvoice");
+            if (btnInv && status?.invoice_pdf) {
+              btnInv.href = status.invoice_pdf;
+              btnInv.style.display = "inline-flex";
+            }
+          }).catch(() => {});
         }
         renderPlans();
       }

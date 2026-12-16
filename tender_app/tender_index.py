@@ -531,12 +531,30 @@ def is_about(row: dict[str, Any], terms: list[str]) -> bool:
         if prefixes and re.search(r"(^|[^0-9])(" + "|".join(prefixes) + ")", cpvs):
             return True
         for word in words:
-            pattern = re.compile(r"\b" + re.escape(_stem(word)))
+            stem = _stem(word)
+            pattern = re.compile(r"\b" + re.escape(stem) + r"(?!ly\b)[a-z]*" + _not_other_sense(stem, words))
             in_desc = len(pattern.findall(desc))
-            seen_any = seen_any or in_desc > 0 or bool(pattern.search(title))
+            # a mention in another sense still shows the word is there, so the row is judged, not kept unseen
+            seen_any = seen_any or bool(re.search(r"\b" + re.escape(stem), title + " " + desc))
             if pattern.search(title) or in_desc >= 2 or pattern.search(desc[:_LEAD_CHARS]):
                 return True
     return not seen_any
+
+
+# A searched word used in another sense (live retest 16 Dec: a "cleaning" search listed an energy project in Cambodia for
+# its "clean energy"). The word followed by one of these is not counted, unless that next word was searched too.
+OTHER_SENSE = {
+    "clean": ("energy", "air", "power", "growth", "heat", "heating", "hydrogen", "fuel", "fuels", "tech", "technology",
+              "technologies", "transport", "vehicle", "vehicles", "electricity", "cooking", "water", "economy",
+              "investment", "investments", "industry", "industries", "steel", "skies", "slate", "sheet", "break",
+              "bill", "audit", "data"),
+}
+
+
+def _not_other_sense(stem: str, words: list[str]) -> str:
+    """A regular expression tail ("cleanly" is already refused before it) that refuses the stem when it is followed by a word that gives it another sense."""
+    nexts = [n for n in OTHER_SENSE.get(stem, ()) if n not in words]
+    return r"(?!\s+(?:" + "|".join(nexts) + r")\b)" if nexts else ""
 
 
 def _tsquery_for(terms: list[str]) -> tuple[str, list[str]]:
