@@ -210,6 +210,10 @@ def test_a_picture_with_no_words_adds_no_text():
     assert not tp._reads_as_text("2s\nos\nc\n®\nQ\nor\n©\nne}\n®\nc\nCc\n@\n(3)\nno"), "symbol soup is not text"
     assert tp._reads_as_text("CLARIFICATION DEADLINE 2 DECEMBER"), "a typed scan is text"
     assert tp._reads_as_text("Site plan for Block A showing scaffold access and the loading bay")
+    # 16 Dec: noise that a vowel count let through (recognition invents look-alike words)
+    assert not tp._reads_as_text("Scanned appendix\nacer\ncape\nje\naig ae Le\nesti as", "Scanned appendix")
+    assert not tp._reads_as_text("Sees .it + 1 ce F ue =a: ras oe r sine Ay Bowe in pec et PAL accretive eer ora Rabe Peg ae orale oe")
+    assert tp._reads_as_text("SCHEDULE OF RATES Scaffold hire weekly 120.00 Adaption 45.00"), "a scanned table heading is text"
     if not tp._ocr_available():
         print("ok: symbol soup is told apart from text (OCR NOT TESTED in this image)")
         return
@@ -234,6 +238,48 @@ def test_a_file_named_like_a_clarification_log_needs_questions_in_it():
     assert tp.is_qa_log(doc("Tender queries.pdf", "Does the price include VAT?  The price excludes VAT."))
     assert tp.is_qa_log({"name": "Clarification log.pdf", "chunks": []}), "with no text to check, the name decides"
     print("ok: a file named like a clarification log counts as one only when it holds questions")
+
+
+def test_repeated_text_is_read_once():
+    """16 Dec (test pack v3, item 7): ten files repeating the same paragraphs filled the budget with copies."""
+    same = ["The Authority reserves the right not to award this contract.",
+            "Minimum insurance: Employer's Liability GBP 10m, Public Liability GBP 5m.",
+            "Bids must be submitted via the portal by 12:00 noon on 30 January 2027."]
+    docs = []
+    for n in range(1, 4):
+        pages = ["\n".join(f"{n}.{i}.{j} {s}" for j, s in enumerate(same[i:] + same[:i], 1)) for i in range(3)]
+        if n == 2:
+            pages.append("2.9.1 Prices are fixed for 24 months, then indexed by BCIS each April.")
+        docs += tp.read_file(f"Doc{n}.pdf", _pdf(pages))
+    before = tp.render([dict(d) for d in docs], budget=10**9)
+    kept = tp.drop_repeats(docs)
+    text = tp.render(kept, budget=10**9)
+    assert len(text) < len(before) / 2, (len(text), len(before))
+    for s in same:  # every fact is still there, once
+        assert text.count(s) == 1, (s, text)
+    assert "Prices are fixed for 24 months" in text  # what only one document says is kept
+    assert [d["name"] for d in kept] == ["Doc1.pdf", "Doc2.pdf", "Doc3.pdf"]  # every document is still listed
+    assert "[9 passages of this document repeat text given earlier (Doc1.pdf) and are left out here]" in text
+    assert "repeated passages left out" in kept[2]["note"]
+    assert all("repeated" not in (d.get("note") or "") for d in docs)  # the read pack itself is not changed (cache)
+    assert sum(len(d["chunks"]) for d in docs) > sum(len(d["chunks"]) for d in kept)
+    print("ok: repeated text is read once; every document is still listed and says what was left out")
+
+
+def test_repeats_never_trim_logs_sheets_or_short_lines():
+    log = tp._doc("Clarification log.pdf", chunks=[(1, "", "Q1: Does the price include VAT? The Authority reserves the right not to award.")],
+                  kind="qa_log")
+    first = tp._doc("ITT.pdf", chunks=[(1, "", "Q1: Does the price include VAT? The Authority reserves the right not to award."),
+                                       (1, "", "Yes"), (2, "", "Yes"), (2, "", "Not applicable")])
+    sheet = tp._doc("Pricing.xlsx", unit="sheets", chunks=[(1, "", "Supply and erect tube and fitting scaffold | m2 | 12.50"),
+                                                          (1, "", "Supply and erect tube and fitting scaffold | m2 | 12.50")])
+    notice = tp.notice_doc("Notice", "Q1: Does the price include VAT? The Authority reserves the right not to award.")
+    again = tp._doc("Spec.pdf", chunks=[(3, "4.1", "4.1 Q1: Does the price include VAT? The Authority reserves the right not to award.")])
+    out = tp.drop_repeats([notice, log, first, sheet, again])
+    assert out[0] is notice and out[1] is log and out[3] is sheet  # never trimmed, and never the source of a cut
+    assert out[2] is first  # short lines ('Yes', 'Not applicable') are not compared
+    assert [c[2] for c in out[4]["chunks"]][1:] == [] and "(ITT.pdf)" in out[4]["chunks"][0][2]  # numbered copy of ITT
+    print("ok: the notice, a clarification log, spreadsheets and short lines are never trimmed")
 
 
 if __name__ == "__main__":
