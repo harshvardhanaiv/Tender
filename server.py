@@ -5794,6 +5794,8 @@ def create_app() -> Flask:
             if db_rows:
                 db_rows = translate_row_list(db_rows)
                 db_rows = [r for r in db_rows if not _is_invalid_tender_row(r, q)]
+                from tender_app.tender_index import is_about as _is_about
+                db_rows = [r for r in db_rows if _is_about(r, split_terms(q))]  # not a passing mention (16 Dec)
             # The scheduled index of the slow scraped portals (Public Contracts Scotland): its stored notices are in the first page of results,
             # and the live search tops them up (docs/PORTAL_INDEX_DESIGN.md step 3). SEARCH_USE_INDEX=0 returns to live-only.
             index_rows = []
