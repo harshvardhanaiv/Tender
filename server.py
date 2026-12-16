@@ -4270,10 +4270,12 @@ def create_app() -> Flask:
         # Report-only: the browser logs what a real CSP would block (see the console) but blocks nothing.
         # Tighten it and switch to Content-Security-Policy once the console is clean.
         if response.mimetype == "text/html":
+            from tender_app.config import SUPPORT_WIDGET_HOST
             response.headers.setdefault(
                 "Content-Security-Policy-Report-Only",
                 "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com "
-                "https://cdn.jsdelivr.net https://js.stripe.com https://www.gstatic.com https://apis.google.com; "
+                "https://cdn.jsdelivr.net https://js.stripe.com https://www.gstatic.com https://apis.google.com"
+                + (" " + SUPPORT_WIDGET_HOST if SUPPORT_WIDGET_HOST else "") + "; "
                 "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; "
                 "img-src 'self' data: https:; connect-src 'self' https:; frame-src 'self' https:; "
                 "object-src 'none'; base-uri 'self'; frame-ancestors 'self'",

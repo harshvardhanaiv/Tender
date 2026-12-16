@@ -202,6 +202,42 @@ def api_me():
     })
 
 
+@auth_bp.get("/api/support/context")
+def api_support_context():
+    """Who is signed in, for the AIV support widget (web/support-widget.js): email, name, company and tenant."""
+    if not session.get("logged_in"):
+        return jsonify({"error": "Unauthorized"}), 401
+    from tender_app.config import SUPPORT_WIDGET_HOST, SUPPORT_WIDGET_TENANT
+    if not SUPPORT_WIDGET_HOST:
+        return jsonify({"ok": True, "enabled": False})
+    username = session.get("username", "")
+    email = session.get("email") or username
+    name = company = ""
+    conn = _get_db()
+    try:
+        cur = conn.cursor()
+        try:
+            cur.execute("SELECT display_name FROM users WHERE username = %s", (username,))
+            row = cur.fetchone()
+            name = (row[0] or "").strip() if row else ""
+        except Exception:  # noqa: BLE001 - an older users table has no display_name
+            conn.rollback()
+        try:
+            cur.execute("SELECT name FROM company_profiles WHERE username = %s "
+                        "ORDER BY COALESCE(is_default, FALSE) DESC, id ASC LIMIT 1", (username,))
+            row = cur.fetchone()
+            company = (row[0] or "").strip() if row else ""
+        except Exception:  # noqa: BLE001
+            conn.rollback()
+        cur.close()
+    finally:
+        conn.close()
+    if not name:
+        name = (email.split("@", 1)[0] if "@" in email else email).replace(".", " ").replace("_", " ").title()
+    return jsonify({"ok": True, "enabled": True, "host": SUPPORT_WIDGET_HOST, "email": email, "name": name,
+                    "company": company, "tenant": SUPPORT_WIDGET_TENANT})
+
+
 _STATS_CACHE: dict = {"at": 0.0, "n": None, "extra": {}}
 
 

@@ -162,6 +162,10 @@ ENABLE_GROWTH_STUDIO = os.environ.get("ENABLE_GROWTH_STUDIO", "1") == "1"
 OUTREACH_API_KEY = os.environ.get("OUTREACH_API_KEY", "")
 OUTREACH_API_BASE = os.environ.get("OUTREACH_API_BASE", "https://outreach.aivhub.com")
 OUTREACH_ALLOW_LIVE = os.environ.get("OUTREACH_ALLOW_LIVE", "0") == "1"
+
+# AIV support widget (the help button on signed-in pages). Set SUPPORT_WIDGET_HOST to "" to turn it off.
+SUPPORT_WIDGET_HOST = os.environ.get("SUPPORT_WIDGET_HOST", "https://support.aivhub.com").strip().rstrip("/")
+SUPPORT_WIDGET_TENANT = os.environ.get("SUPPORT_WIDGET_TENANT", "default").strip() or "default"
 OUTREACH_TIMEOUT_SECONDS = float(os.environ.get("OUTREACH_TIMEOUT_SECONDS", "15"))
 # Outreach partner programme: TenderFlow signs each user in to (or creates) their own Outreach account from the
 # Connections window, with no redirect. CLIENT_ID is from Outreach's Developer API -> Partner programme tab; CONSENT_VERSION
