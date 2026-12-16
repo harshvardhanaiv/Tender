@@ -9,7 +9,8 @@
 
   var host = "";
   var ready = false;
-  var OPENERS = ["open", "show", "toggle", "openWidget", "openTicket"];
+  // toggle first: a second click on the top-bar button closes the drawer again
+  var OPENERS = ["toggle", "open", "show"];
 
   function loadScript(src) {
     return new Promise(function (resolve, reject) {
@@ -70,6 +71,8 @@
             name: ctx.name || "",
             company: ctx.company || "",
             tenant: ctx.tenant || "default",
+            // pages with the top-bar Support button don't need the widget's own floating button as well
+            button: !document.getElementById("btnSupport"),
           });
           ready = true;
         });
