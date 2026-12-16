@@ -297,7 +297,9 @@ test("on a phone every top-bar button is on screen and Logout can be reached", a
       await page.waitForTimeout(300);
       const off = await page.evaluate(() => {
         const vw = document.documentElement.clientWidth;
+        // Support shows only when the support widget is on (SUPPORT_WIDGET_HOST)
         return ["btnUploadCustomTender", "btnMessageCenter", "btnCredits", "btnLangDropdown", "btnProfileDropdown"]
+          .concat(document.getElementById("btnSupport")?.hidden === false ? ["btnSupport"] : [])
           .filter((id) => { const r = document.getElementById(id)?.getBoundingClientRect(); return !r || r.left < 0 || r.right > vw || r.width === 0; });
       });
       assert.deepEqual(off, [], `at ${width}px these top-bar buttons are off screen`);

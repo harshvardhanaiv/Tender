@@ -69,6 +69,13 @@ def test_turned_off_when_host_is_empty():
         config.SUPPORT_WIDGET_HOST = old
 
 
+def test_top_bar_has_a_support_button():
+    html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    assert 'id="btnSupport"' in html
+    # hidden until /api/support/context says support is on
+    assert 'aria-label="Support" hidden' in html
+
+
 def test_signed_in_pages_load_the_widget():
     for page in ("index.html", "buyer-workspace.html", "pricing.html", "plan.html"):
         assert "/support-widget.js" in (ROOT / "web" / page).read_text(encoding="utf-8"), page
