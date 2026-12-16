@@ -142,6 +142,21 @@ def _is_picture_page(page, typed: str) -> bool:
     return covered / area >= 0.6
 
 
+_WORD = re.compile(r"[A-Za-z]{3,}")
+
+
+def _reads_as_text(text: str, typed: str = "") -> bool:
+    """Text recognition found words, not symbol soup: at least three words of three or more letters with a vowel, making
+    up at least a third of what it found. Words the page already has as typed text (a header over a picture) do not count:
+    recognition reads them again."""
+    known = {w.lower() for w in _WORD.findall(typed or "")}
+    tokens = [t for t in str(text or "").split() if not (_WORD.fullmatch(t.strip(".,;:()")) and t.strip(".,;:()").lower() in known)]
+    if not tokens:
+        return False
+    words = [t for t in tokens if _WORD.search(t) and re.search(r"[aeiouyAEIOUY]", t)]
+    return len(words) >= 3 and len(words) * 3 >= len(tokens)
+
+
 def _ocr_pages(pdf, numbers: list[int]) -> dict[int, str]:
     """Text of the scanned pages, a few at a time, until the time limit. Pages are drawn here: PyMuPDF is not
     thread-safe, while each recognition is its own process."""
@@ -158,9 +173,10 @@ def _ocr_pages(pdf, numbers: list[int]) -> dict[int, str]:
                      for n in numbers[start:start + _OCR_WORKERS]}
             for number, future in batch.items():
                 try:
-                    out[number] = future.result()
+                    text = future.result()
                 except Exception:  # noqa: BLE001 - the page is counted as not read
-                    pass
+                    continue
+                out[number] = text
             budget["left"] -= time.monotonic() - started
     return out
 
@@ -178,6 +194,10 @@ def _read_pdf(name: str, data: bytes) -> dict[str, Any]:
         recognised = _ocr_pages(pdf, scanned[:OCR_MAX_PAGES]) if scanned and _ocr_available() else {}
     for number, text in texts.items():
         found = recognised.get(number, "")
+        if found and not _reads_as_text(found, text):
+            # a photo, drawing or noise gives symbol soup ("2s os c ® Q or © ne}"): kept out of the text the model reads,
+            # and the page is noted as a picture with no readable text (developer test pack, 15 Dec)
+            recognised[number] = found = ""
         new, section = _split_sections(number, found if len(found.strip()) > len(text.strip()) else text, section)
         chunks.extend(new)
     unread = len(scanned) - len(recognised)
@@ -189,7 +209,11 @@ def _read_pdf(name: str, data: bytes) -> dict[str, Any]:
     if unread:
         status, note = "partly_read", f"{unread} scanned page{'s' if unread != 1 else ''} not read"
     elif scanned:
-        note = f"{len(recognised)} scanned page{'s' if len(recognised) != 1 else ''} read by text recognition"
+        read = sum(1 for t in recognised.values() if t)
+        blank = len(recognised) - read
+        parts = ([f"{read} scanned page{'s' if read != 1 else ''} read by text recognition"] if read else []) + (
+            [f"{blank} picture page{'s' if blank != 1 else ''} with no readable text"] if blank else [])
+        note = "; ".join(parts)
     return _doc(name, status, pages=total, chunks=chunks, note=note)
 
 
@@ -527,16 +551,32 @@ _QA_NAME = re.compile(r"clarification|q\s*&\s*a\b|q and a|questions? and answers
 _QA_TEXT = re.compile(r"(?:^|\n)\s*(?:Q(?:uestion)?\s*\d+\s*[.:)\-]|Query\s*\d+\s*[.:)\-]|Clarification\s*(?:No\.?\s*)?\d+\s*[.:)\-])", re.I)
 
 
+_Q_LINE = re.compile(r"(?:^|\n)\s*(?:Q(?:uestion)?|Query|Clarification(?:\s+(?:request|question))?)\s*(?:No\.?\s*)?\d*\s*[.:)\-]", re.I)
+_A_LINE = re.compile(r"(?:^|\n)\s*(?:A(?:nswer)?\s*\d*\s*[.:)\-]|(?:Buyer'?s?\s+|Authority'?s?\s+)?(?:Response|Reply)\b)", re.I)
+_QA_HEADER = re.compile(r"^[^\n]*\b(?:question|query|clarification)s?\b[^\n]*\b(?:answer|response|reply)s?\b[^\n]*$", re.I | re.M)
+
+
+def _has_qa(text: str) -> bool:
+    """The text reads as questions and answers: a "Q1." / "Question:" line and an "A1." / "Response" line, or a table
+    whose header row names both (Question | Buyer response), or at least a question asked ("Does the price include VAT?
+    The price excludes VAT.")."""
+    return (bool(_Q_LINE.search(text) and _A_LINE.search(text)) or bool(_QA_HEADER.search(text))
+            or bool(re.search(r"[A-Za-z)]\s*\?(?:\s|$)", text)))
+
+
 def is_qa_log(doc: dict[str, Any]) -> bool:
     """A published clarification log: questions other bidders asked and the buyer's answers. By its Find a Tender
     document type, its name, or (for a text with no telling name) at least three numbered "Q1." / "Query 2:" items."""
     if doc.get("doc_type") in QA_DOC_TYPES or doc.get("kind") == "qa_log":
         return True
     name = str(doc.get("name") or "")
-    if _QA_NAME.search(name) and not re.search(r"\b(itt|instructions|specification|pricing|contract)\b", name, re.I):
-        return True
     text = "\n".join(t for _, _, t in (doc.get("chunks") or [])[:40])
-    return len(_QA_TEXT.findall(text)) >= 3 and bool(re.search(r"(?:^|\n)\s*(?:A(?:nswer)?\s*\d*\s*[.:)\-]|Response\b)", text, re.I))
+    if _QA_NAME.search(name) and not re.search(r"\b(itt|instructions|specification|pricing|contract)\b", name, re.I):
+        # The name alone is not enough: a file called "Clarification Log and QA" whose text has no question and answer
+        # in it (the developer test pack, 15 Dec) was given to the model as the buyer's published answers, "not to be
+        # asked again". A file with no text to check still goes by its name.
+        return not text.strip() or _has_qa(text)
+    return len(_QA_TEXT.findall(text)) >= 3 and bool(_A_LINE.search(text))
 
 
 def enquiries_doc(release: dict[str, Any]) -> dict[str, Any] | None:
