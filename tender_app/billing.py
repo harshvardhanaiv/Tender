@@ -13,6 +13,23 @@ from tender_app.credits import CREDIT_EXPIRY_DAYS, grant_credits, get_balance, g
 logger = logging.getLogger(__name__)
 
 _stripe = None
+STRIPE_TIMEOUT_S = 20
+
+# /api/me is asked on every page and after every paid run. It used to ask Stripe for the subscription and the latest
+# invoice each time: two calls of 0.5-3 s that held a server thread (the 5 s /api/me seen on live, 16 Dec). The
+# subscription details it shows (plan interval, legacy price, a scheduled downgrade) change only through Stripe, which
+# tells us by webhook, so they are kept for a few minutes per customer. A webhook, a cancel, a confirmed checkout or
+# the Billing page (which always reads Stripe) refreshes or drops the copy.
+SUB_CACHE_TTL_S = 300.0
+_sub_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+def forget_subscription_cache(customer_id: str | None = None) -> None:
+    """Drop the kept subscription details: one customer's, or everyone's."""
+    if customer_id:
+        _sub_cache.pop(customer_id, None)
+    else:
+        _sub_cache.clear()
 
 
 def _env(key: str) -> str:
@@ -85,6 +102,11 @@ def _stripe_client():
     import stripe
 
     stripe.api_key = secret
+    # The library waits up to 80 s for an answer by default, holding one of the server's threads the whole time.
+    try:
+        stripe.default_http_client = stripe.new_default_http_client(timeout=STRIPE_TIMEOUT_S)
+    except Exception:  # noqa: BLE001 - keep the library's own client
+        logger.warning("billing: could not set the Stripe timeout", exc_info=True)
     _stripe = stripe
     return stripe
 
@@ -262,6 +284,18 @@ def _active_subscription(stripe, customer_id: str) -> dict[str, Any]:
         return empty
 
 
+def _subscription_for(stripe, customer_id: str, fresh: bool) -> dict[str, Any]:
+    """_active_subscription, answered from the kept copy when one is recent and fresh is False."""
+    now = time.monotonic()
+    if not fresh:
+        hit = _sub_cache.get(customer_id)
+        if hit and now - hit[0] < SUB_CACHE_TTL_S:
+            return dict(hit[1])
+    info = _active_subscription(stripe, customer_id)
+    _sub_cache[customer_id] = (now, dict(info))
+    return info
+
+
 def cancel_active_subscription(conn, username: str) -> dict[str, Any]:
     """Cancel the customer's active Stripe subscription immediately."""
     stripe = _stripe_client()
@@ -283,6 +317,7 @@ def cancel_active_subscription(conn, username: str) -> dict[str, Any]:
         cursor.close()
         return {"ok": False, "error": "No active subscription to cancel"}
     stripe.Subscription.cancel(sub_info["sub_id"])
+    forget_subscription_cache(customer_id)
     cursor.execute(
         f"""UPDATE subscriptions SET
             stripe_subscription_id = NULL,
@@ -415,6 +450,7 @@ def create_checkout_session(
                     metadata={"username": username, "plan": item["plan"], "pending_downgrade": "",
                               "from_plan": "", "downgrade_at": ""},
                 )
+                forget_subscription_cache(customer_id)
                 return f"{base_url}/?billing_kept=1&plan={item['plan']}"
 
             if sub_info.get("price_id") == price_id:
@@ -447,6 +483,7 @@ def create_checkout_session(
                 # Send the user back into the app they were actually using, not the
                 # standalone pricing page — app.js picks this param up on load, confirms
                 # it, shows a toast, and strips it from the URL.
+                forget_subscription_cache(customer_id)
                 return f"{base_url}/?billing_downgraded=1&plan={item['plan']}"
 
     # UPGRADE or NEW SUBSCRIPTION LOGIC: Immediate redirect to Stripe Checkout
@@ -547,6 +584,7 @@ def confirm_checkout_session(
         return {"ok": False, "error": "This payment belongs to another account"}
 
     _handle_checkout_completed(conn, _stripe_dict(checkout))
+    forget_subscription_cache()
     invoice_pdf = None
     invoice_id = _stripe_get(checkout, "invoice")
     if invoice_id:
@@ -587,7 +625,11 @@ def create_portal_session(conn, username: str, email: str) -> str:
         return session.url
 
 
-def get_billing_status(conn, username: str) -> dict:
+def get_billing_status(conn, username: str, *, fresh: bool = True, with_invoice: bool = True,
+                       balance: int | None = None) -> dict:
+    """The account's plan, credits and Stripe details. The Billing page wants everything read now (the defaults);
+    /api/me passes fresh=False and with_invoice=False so it never waits on Stripe for details it does not show, and
+    the balance it has just read."""
     ph = "%s"
     cursor = conn.cursor()
     cursor.execute(
@@ -598,21 +640,22 @@ def get_billing_status(conn, username: str) -> dict:
     )
     sub = cursor.fetchone()
     cursor.close()
-    bal = (get_balance(conn, username),)
+    bal = (balance if balance is not None else get_balance(conn, username),)
     expiring = get_expiring_lots(conn, username)
     customer_id = sub[4] if sub else None
     sub_info: dict[str, Any] = {"legacy": False, "interval": None, "price_id": None}
     invoice_pdf = None
     stripe = _stripe_client()
     if stripe and customer_id:
-        sub_info = _active_subscription(stripe, customer_id)
-        try:
-            invoices = stripe.Invoice.list(customer=customer_id, limit=1)
-            if invoices and invoices.data:
-                inv = invoices.data[0]
-                invoice_pdf = inv.invoice_pdf or inv.hosted_invoice_url
-        except Exception:
-            logger.warning("billing: latest invoice lookup failed", exc_info=True)
+        sub_info = _subscription_for(stripe, customer_id, fresh)
+        if with_invoice:
+            try:
+                invoices = stripe.Invoice.list(customer=customer_id, limit=1)
+                if invoices and invoices.data:
+                    inv = invoices.data[0]
+                    invoice_pdf = inv.invoice_pdf or inv.hosted_invoice_url
+            except Exception:
+                logger.warning("billing: latest invoice lookup failed", exc_info=True)
     pending_change = None
     pending = sub_info.get("pending")
     if pending and PLAN_WEIGHTS.get(sub[0] if sub else "free", 0) > PLAN_WEIGHTS.get(pending["plan"], 0):
@@ -690,6 +733,7 @@ def handle_webhook(
             _handle_subscription_change(conn, data, etype)
 
         _mark_event(conn, event_id)
+        forget_subscription_cache()  # plan, interval or a scheduled change may have moved: /api/me reads Stripe again
         return {"ok": True, "type": etype}
     finally:
         conn.close()

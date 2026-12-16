@@ -4928,6 +4928,27 @@ def create_app() -> Flask:
             conn.close()
         return redirect("/")
 
+    # How long the app itself spent on each API call, as a Server-Timing header (DevTools > Network > Timing shows it
+    # next to the total), and a log line for any call over SLOW_REQUEST_MS. A call that takes 5 s in the browser but
+    # a few ms here waited for a free server thread; one that takes 5 s here is slow in its own code (16 Dec, live).
+    _slow_ms = float(os.environ.get("SLOW_REQUEST_MS", "1500") or 1500)
+
+    @app.before_request
+    def start_request_timer():
+        request.environ["tf.t0"] = time.perf_counter()
+
+    @app.after_request
+    def add_server_timing(response):
+        t0 = request.environ.get("tf.t0")
+        if t0 is None or not request.path.startswith("/api/"):
+            return response
+        ms = (time.perf_counter() - t0) * 1000.0
+        response.headers["Server-Timing"] = f"app;dur={ms:.1f}"
+        if ms >= _slow_ms:
+            logging.getLogger("tender.slow").warning("slow request %s %s -> %s in %.0f ms",
+                                                      request.method, request.path, response.status_code, ms)
+        return response
+
     @app.before_request
     def reject_nul_characters():
         # A NUL byte in a search term makes Postgres raise ("A string literal cannot contain NUL"), which

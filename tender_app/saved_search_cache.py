@@ -145,27 +145,50 @@ def _diff_and_upsert_rows(cur, cache_tbl: str, fk_col: str, parent_tbl: str, s_i
     seen_ids = set()
     new_count = 0
     updated_count = 0
-
+    batch = []
     for r in fresh_rows:
         tid = _generate_tender_id(r)
         if not tid or tid in seen_ids:
             continue
         seen_ids.add(tid)
-        r_json = json.dumps(r, default=str)
-
+        batch.append((s_id, tid, now_ts, now_ts, json.dumps(r, default=str)))
         if tid in existing_cache:
-            cur.execute(
-                f"UPDATE {cache_tbl} SET last_confirmed_at = %s, status = 'active', tender_data = %s WHERE {fk_col} = %s AND tender_id = %s",
-                (now_ts, r_json, s_id, tid),
-            )
             updated_count += 1
         else:
-            cur.execute(
-                f"""INSERT INTO {cache_tbl} ({fk_col}, tender_id, first_seen_at, last_confirmed_at, status, tender_data)
-                    VALUES (%s, %s, %s, %s, 'active', %s)""",
-                (s_id, tid, now_ts, now_ts, r_json),
-            )
             new_count += 1
+
+    # One statement per 200 rows, not one per row: a search the browser just showed can be 500+ rows, and the
+    # database is on another server, so row-by-row writing took seconds and held a server thread (16 Dec, live).
+    # An existing row keeps its first_seen_at; the rest is written as before.
+    if batch:
+        from psycopg2.extras import execute_values
+        cur.execute("SAVEPOINT cache_batch")
+        try:
+            execute_values(
+                cur,
+                f"""INSERT INTO {cache_tbl} ({fk_col}, tender_id, first_seen_at, last_confirmed_at, status, tender_data)
+                    VALUES %s
+                    ON CONFLICT ({fk_col}, tender_id) DO UPDATE SET
+                        last_confirmed_at = EXCLUDED.last_confirmed_at, status = 'active', tender_data = EXCLUDED.tender_data""",
+                batch,
+                template="(%s, %s, %s, %s, 'active', %s)",
+                page_size=200,
+            )
+            cur.execute("RELEASE SAVEPOINT cache_batch")
+        except Exception:  # noqa: BLE001 - a table made without its unique key: write row by row as before
+            cur.execute("ROLLBACK TO SAVEPOINT cache_batch")
+            for sid, tid, first, last, data in batch:
+                if tid in existing_cache:
+                    cur.execute(
+                        f"UPDATE {cache_tbl} SET last_confirmed_at = %s, status = 'active', tender_data = %s WHERE {fk_col} = %s AND tender_id = %s",
+                        (last, data, sid, tid),
+                    )
+                else:
+                    cur.execute(
+                        f"""INSERT INTO {cache_tbl} ({fk_col}, tender_id, first_seen_at, last_confirmed_at, status, tender_data)
+                            VALUES (%s, %s, %s, %s, 'active', %s)""",
+                        (sid, tid, first, last, data),
+                    )
 
     # Do NOT mark vanished tenders as 'removed' (tenders accumulate additively on refresh/sync).
 
