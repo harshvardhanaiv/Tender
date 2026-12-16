@@ -179,6 +179,62 @@ def test_stored_pcs_notices_are_marked_saved_with_their_time():
     assert rows[0]["indexed_at"] == seen.isoformat()
 
 
+ENGLAND = ["UKC", "UKD", "UKE", "UKF", "UKG", "UKH", "UKI", "UKJ", "UKK"]
+
+
+def roade_release(ocid="ocds-zz-roade-1"):
+    """Find a Tender 116852-2026 as its API gives it (16 Dec): delivery in every English region, buyer in Northampton."""
+    return {
+        "ocid": ocid, "id": "116852-2026", "date": "2026-12-10T08:11:00Z", "tag": ["tender"],
+        "buyer": {"name": "Roade Parish Council"},
+        "parties": [{"name": "Roade Parish Council", "roles": ["buyer"],
+                     "address": {"streetAddress": "Roade Parish Council, PO Box 847", "locality": "Northampton",
+                                 "postalCode": "NN7 9AB", "country": "GB", "region": "UKF24"}}],
+        "tender": {"title": "Grass Cutting and Grounds Maintenance Tender - Roade Village zzroadetest", "status": "active",
+                   "tenderPeriod": {"endDate": "2027-01-15T12:00:00Z"},
+                   "items": [{"deliveryAddresses": [{"region": r, "country": "GB"} for r in ENGLAND]}]},
+    }
+
+
+def test_every_delivery_region_is_kept_not_only_the_first():
+    """16 Dec, live: Roade (Northamptonshire) showed as North East England, the first of its nine delivery regions."""
+    n = ti.normalise_release(roade_release(), "find_tender", "Find a Tender", now=NOW)
+    assert n["location_text"] == "; ".join(ENGLAND), n["location_text"]
+    assert n["region"] == "", "nine regions are not one region"
+    from tender_app.county_match import is_nationwide
+    assert is_nationwide(n["location_text"])
+    assert ti.buyer_place_fields(roade_release()["parties"][0]["address"], n["location_text"]) == {
+        "buyer_locality": "Northampton", "buyer_postcode": "NN7 9AB", "buyer_region_code": "UKF24"}
+    one = ti.normalise_release(release(), "zz_test", "Test", now=NOW)
+    assert one["location_text"] == "Leeds, UKE4, LS1 1UR" and one["region"] == "Yorkshire and The Humber"
+    assert ti.buyer_place_fields({"locality": "Leeds"}, one["location_text"]) == {}, "a notice with its own place keeps it"
+
+
+def test_a_notice_stored_with_only_its_first_region_reads_back_with_all_of_them():
+    conn = _conn()
+    cur = conn.cursor()
+    try:
+        ti.ensure_tables(cur)
+        cur.execute("DELETE FROM tender_notices WHERE resource_id LIKE 'ocds-zz-roade-%'")
+        n = ti.normalise_release(roade_release(), "find_tender", "Find a Tender", now=NOW)
+        ti.upsert_notices(cur, [n])
+        old = ti.normalise_release(roade_release("ocds-zz-roade-2"), "find_tender", "Find a Tender", now=NOW)
+        ti.upsert_notices(cur, [old])
+        cur.execute("UPDATE tender_notices SET location_text = 'UKC' WHERE resource_id = 'ocds-zz-roade-2'")  # as stored before the fix
+        rows = {r["resource_id"]: r for r in ti.stored_rows(cur, ["zzroadetest"], ["find_tender"])}
+        assert set(rows) == {"ocds-zz-roade-1", "ocds-zz-roade-2"}, set(rows)
+        for r in rows.values():
+            assert r["location"] == "; ".join(ENGLAND), r["location"]
+            assert (r["buyer_locality"], r["buyer_postcode"], r["buyer_region_code"]) == ("Northampton", "NN7 9AB", "UKF24")
+        cpv = ti._stored_where(cur, "resource_id LIKE %s", ["ocds-zz-roade-%"], ["find_tender"], 10)
+        assert {r["location"] for r in cpv} == {"; ".join(ENGLAND)}
+    finally:
+        conn.rollback()
+        cur.execute("DELETE FROM tender_notices WHERE resource_id LIKE 'ocds-zz-roade-%'")
+        conn.commit()
+        conn.close()
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):

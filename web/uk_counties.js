@@ -466,7 +466,9 @@
       .map((p) => named(p).replace(/\s*\(England\)\s*$/i, "").trim())
       .filter((p) => p && !/^(location )?not (stated|specified|available)$/i.test(p));
     const parts = [...new Set(raw)];
-    const codes = new Set(String(row.location || "").toUpperCase().match(/\bUK[C-N](?=\s*-)/g) || []);
+    // "UKC - North East (England); ..." from the search page, or bare codes "UKC; UKD; ..." from a notice's own data (16 Dec:
+    // Roade Parish Council's notice lists all of England and showed as North East England)
+    const codes = new Set(String(row.location || "").toUpperCase().match(/\bUK-?[C-N](?=\s*(?:-|;|,|$))/g)?.map((c) => c.replace("-", "")) || []);
     const nationwide = parts.some((p) => /^united kingdom$/i.test(p)) || codes.size >= 6;
     const postcode = String(row.buyer_postcode || "").trim().toUpperCase().replace(/\s*\d[A-Z]{2}$/, "");
     const buyer = [row.buyer_locality, postcode].map((v) => String(v || "").trim()).filter(Boolean).join(" ");
