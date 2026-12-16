@@ -5,7 +5,7 @@ FROM node:22-slim AS frontend
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY frontend/build.mjs frontend/tsconfig.json ./
+COPY frontend/build.mjs frontend/joined-files.cjs frontend/tsconfig.json ./
 COPY frontend/src ./src
 COPY web /build/web
 RUN npm run build
