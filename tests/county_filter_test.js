@@ -72,6 +72,16 @@ test("the row shows the place in a few words (client feedback R1.5)", () => {
   assert.equal(placeLabel({}), "");
 });
 
+test("a notice listing every English region by bare code is UK-wide, not its first region (16 Dec, Roade)", () => {
+  const { placeLabel } = ctx.window;
+  const england = "UKC; UKD; UKE; UKF; UKG; UKH; UKI; UKJ; UKK";
+  assert.equal(placeLabel({ location: england, buyer_locality: "Northampton", buyer_postcode: "NN7 9AB" }), "UK-wide · buyer in Northampton NN7");
+  assert.equal(placeLabel({ location: england }), "UK-wide");
+  assert.notEqual(placeLabel({ location: "UKC; UKD" }), "UK-wide", "two regions are still named, not UK-wide");
+  assert.notEqual(placeLabel({ location: "Basildon, UKH37; Leeds, UKE42; UKF; UKG; UKH; UKI" }).slice(0, 7), "UK-wide",
+    "codes inside a place are not counted as whole regions");
+});
+
 test("only the location and region fields place a notice by nation", () => {
   assert.equal(matchRowToCounties(row({ title: "North West framework for England" }), england), true, "a notice with no location stated is kept in Location not stated group");
   assert.equal(matchRowToCounties(row({ description: "delivered across London", location: "Fife" }), england.filter((n) => n !== "Greater London")), false);

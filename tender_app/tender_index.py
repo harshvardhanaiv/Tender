@@ -117,22 +117,65 @@ def classify(tags: list[str], tender_status: str, title: str, deadline_at: datet
     return "tender", "closed"
 
 
-def _first_address(release: dict[str, Any]) -> dict[str, Any]:
+def _delivery_addresses(release: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every place the work is delivered, from the items and then the lots."""
     tender = release.get("tender") or {}
+    out: list[dict[str, Any]] = []
     for item in tender.get("items") or []:
-        for addr in item.get("deliveryAddresses") or []:
-            if addr:
-                return addr
+        out.extend(a for a in item.get("deliveryAddresses") or [] if a)
         if item.get("deliveryAddress"):
-            return item["deliveryAddress"]
-    for lot in tender.get("lots") or []:
-        for addr in lot.get("deliveryAddresses") or []:
-            if addr:
-                return addr
+            out.append(item["deliveryAddress"])
+    if not out:
+        for lot in tender.get("lots") or []:
+            out.extend(a for a in lot.get("deliveryAddresses") or [] if a)
+    return out
+
+
+def _buyer_address(release: dict[str, Any]) -> dict[str, Any]:
     for party in release.get("parties") or []:
         if "buyer" in (party.get("roles") or []) and party.get("address"):
             return party["address"]
     return (release.get("buyer") or {}).get("address") or {}
+
+
+def _first_address(release: dict[str, Any]) -> dict[str, Any]:
+    found = _delivery_addresses(release)
+    return found[0] if found else _buyer_address(release)
+
+
+def _address_text(addr: dict[str, Any]) -> str:
+    return ", ".join(str(p) for p in (addr.get("streetAddress"), addr.get("locality"), addr.get("region"), addr.get("postalCode")) if p)
+
+
+def notice_place(delivery: list[dict[str, Any]], buyer: dict[str, Any]) -> tuple[str, str]:
+    """(location text, ITL1 region) from every delivery address, or the buyer's address when the notice gives none.
+
+    Only the first delivery address was kept, so a notice for "all of England" (UKC, UKD ... UKK: Roade Parish Council's
+    grass cutting, buyer in Northampton) was stored as "UKC" and shown as North East England (16 Dec, live). Several places
+    are kept as "a; b; c", which the page and the county match already read as a list; the region is set only when every
+    place is in the same one."""
+    addrs = [a for a in delivery if isinstance(a, dict)] or ([buyer] if isinstance(buyer, dict) and buyer else [])
+    texts: list[str] = []
+    regions: set[str] = set()
+    for a in addrs:
+        text = _address_text(a)
+        if not text or text in texts:
+            continue
+        texts.append(text)
+        regions.add(itl1_region(a.get("region"), text))
+    region = next(iter(regions)) if len(regions) == 1 else ""
+    return "; ".join(texts), ("" if region == "UK" else region)
+
+
+def buyer_place_fields(buyer: dict[str, Any] | None, location: str) -> dict[str, str]:
+    """The buyer's town, postcode and region code, for a notice whose own place is the whole country or nothing, as the live
+    Find a Tender rows carry them (find_tender.attach_buyer_places): the row then reads "UK-wide · buyer in Northampton NN7"."""
+    from .county_match import is_nationwide, place_unstated
+
+    if not isinstance(buyer, dict) or not (is_nationwide(location) or place_unstated(location)):
+        return {}
+    fields = {"buyer_locality": buyer.get("locality"), "buyer_postcode": buyer.get("postalCode"), "buyer_region_code": buyer.get("region")}
+    return {k: str(v).strip() for k, v in fields.items() if v and str(v).strip()}
 
 
 def normalise_release(release: dict[str, Any], source: str, label: str, detail_url: Callable[[dict[str, Any]], str] | None = None,
@@ -153,15 +196,11 @@ def normalise_release(release: dict[str, Any], source: str, label: str, detail_u
         if cls.get("id"):
             cpvs.append(f"{cls['id']} - {cls['description']}" if cls.get("description") else str(cls["id"]))
     addr = _first_address(release)
-    parts = [addr.get("streetAddress"), addr.get("locality"), addr.get("region"), addr.get("postalCode")]
-    location_text = ", ".join(p for p in parts if p)
+    location_text, region = notice_place(_delivery_addresses(release), _buyer_address(release))
     postcode = (addr.get("postalCode") or "").strip().upper()
     if not postcode:
         m = _POSTCODE.search(location_text)
         postcode = f"{m.group(1)} {m.group(2)}".upper() if m else ""
-    region = itl1_region(addr.get("region"), location_text) if location_text else ""
-    if region == "UK":
-        region = ""   # "UK" is what the helper says when it cannot tell: the index keeps that as unknown, not as a place
 
     value = (tender.get("value") or {}).get("amount")
     rel_id = release.get("id") or ""
@@ -518,18 +557,37 @@ def cpv_prefixes_for(terms: list[str]) -> list[str]:
     return out
 
 
+# The places of a stored notice, read from its saved release: notices stored before 16 Dec kept only their first delivery
+# address, so they are shown from the release itself rather than from location_text (no re-indexing needed).
+_PLACE_COLS = ("jsonb_path_query_array(raw, '$.tender.items[*].deliveryAddresses[*]'), "
+               "jsonb_path_query_array(raw, '$.tender.items[*].deliveryAddress'), "
+               "jsonb_path_query_array(raw, '$.tender.lots[*].deliveryAddresses[*]'), "
+               "COALESCE(jsonb_path_query_first(raw, '$.parties[*] ? (@.roles[*] == \"buyer\").address'), raw->'buyer'->'address')")
+
+
+def _stored_place(location: str, items: Any, item_one: Any, lots: Any, buyer: Any) -> dict[str, str]:
+    """{"location": ..., and the buyer's place when the notice covers the whole country} for a row read from the index."""
+    delivery = [a for a in (items or []) + (item_one or []) if isinstance(a, dict) and a] or [a for a in (lots or []) if isinstance(a, dict) and a]
+    buyer = buyer if isinstance(buyer, dict) else None
+    loc = location or ""
+    if delivery or buyer:
+        loc = notice_place(delivery, buyer or {})[0] or loc
+    return {"location": loc, **buyer_place_fields(buyer, loc)}
+
+
 def _stored_where(cursor, where: str, params: list, wanted: list[str], limit: int) -> list[dict[str, Any]]:
     cursor.execute(
         f"SELECT source, resource_id, title, description, contracting_authority, notice_type, status, published_at, deadline_at, value, currency, "
-        f"cpv_codes, location_text, detail_url, last_seen_at FROM tender_notices WHERE source = ANY(%s) AND ({where}) "
+        f"cpv_codes, location_text, detail_url, last_seen_at, {_PLACE_COLS} FROM tender_notices WHERE source = ANY(%s) AND ({where}) "
         f"ORDER BY published_at DESC NULLS LAST, last_seen_at DESC LIMIT %s",
         [wanted, *params, int(limit)])
     labels = {"find_tender": "Find a Tender", "contracts_finder": "Contracts Finder", "pcs": "Public Contracts Scotland"}
     out = []
-    for (src, rid, title, desc, authority, ntype, status, published, deadline, value, currency, cpvs, location, url, seen) in cursor.fetchall():
+    for (src, rid, title, desc, authority, ntype, status, published, deadline, value, currency, cpvs, location, url, seen,
+         *place) in cursor.fetchall():
         out.append({
             "source": src, "source_label": labels.get(src, src), "resource_id": rid, "title": title, "description": desc or "",
-            "contracting_authority": authority or "", "notice_type": ntype or "", "cpv_codes": cpvs or "", "location": location or "",
+            "contracting_authority": authority or "", "notice_type": ntype or "", "cpv_codes": cpvs or "", **_stored_place(location, *place),
             "status": "Active" if status == "open" else ("Closed" if status in ("closed", "expired") else (status or "Active").title()),
             "date_published": published.strftime("%d/%m/%Y %H:%M:%S") if published else "",
             "submission_deadline": deadline.strftime("%d/%m/%Y %H:%M:%S") if deadline else "",
@@ -565,18 +623,18 @@ def stored_rows(cursor, terms: list[str], sources: list[str], limit: int = 300) 
     where, params = _tsquery_for(terms)
     cursor.execute(
         f"SELECT source, resource_id, title, description, contracting_authority, notice_type, status, published_at, deadline_at, value, currency, "
-        f"cpv_codes, location_text, detail_url, last_seen_at, raw->>'id' FROM tender_notices WHERE source = ANY(%s) AND ({where}) "
+        f"cpv_codes, location_text, detail_url, last_seen_at, raw->>'id', {_PLACE_COLS} FROM tender_notices WHERE source = ANY(%s) AND ({where}) "
         f"ORDER BY published_at DESC NULLS LAST, last_seen_at DESC LIMIT %s",
         [wanted, *params, int(limit)])
     labels = {"find_tender": "Find a Tender (UK)", "contracts_finder": "Contracts Finder (UK)"}
     out = []
     for (src, rid, title, desc, authority, ntype, status, published, deadline, value, currency, cpvs, location, url, seen,
-         release_id) in cursor.fetchall():
+         release_id, *place) in cursor.fetchall():
         if src == "find_tender" and re.fullmatch(r"\d{6}-\d{4}", release_id or ""):
             url = fat_notice_url(release_id, rid)  # saved addresses made before 5 Dec 2026 lost the year
         out.append({
             "source": src, "source_label": labels[src], "resource_id": rid, "title": title, "description": desc or "",
-            "contracting_authority": authority or "", "notice_type": ntype or "", "cpv_codes": cpvs or "", "location": location or "",
+            "contracting_authority": authority or "", "notice_type": ntype or "", "cpv_codes": cpvs or "", **_stored_place(location, *place),
             "status": "Active" if status == "open" else ("Closed" if status in ("closed", "expired") else (status or "Active").title()),
             "date_published": published.strftime("%d/%m/%Y %H:%M:%S") if published else "",
             "submission_deadline": deadline.strftime("%d/%m/%Y %H:%M:%S") if deadline else "",
