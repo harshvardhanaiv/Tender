@@ -59,6 +59,30 @@ window.saveBidSupportingDocs = function() {
 function _bidUploadsKey() { try { return _bidRow ? String(rowKey(_bidRow)) : ""; } catch (e) { return ""; } }
 function _bidUploadsSig(files) { return (files || []).map(f => `${f.filename}:${String(f.content || "").length}`).join("|"); }
 let _bidUploadsTimer = null;
+// Live retest 16 Dec: every change sent the whole set in one request (10 files, 23 MB) and it came back 502. Now each new
+// or changed file goes on its own (POST /api/bid-uploads/file), then only the names to keep (PUT with keep), so no
+// request is bigger than one file. `stored` is what the server already has for this tender, filename -> content length.
+async function pushBidUploads(key, files, stored) {
+  const have = stored instanceof Map ? stored : new Map();
+  for (const f of files) {
+    if (have.get(f.filename) === String(f.content).length) continue;
+    const res = await fetch("/api/bid-uploads/file", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tender_key: key, filename: f.filename, content: f.content }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) return { ok: false, error: (data && data.error) || `${f.filename} could not be kept (server error ${res.status})` };
+    have.set(f.filename, String(f.content).length);
+  }
+  const names = new Set(files.map(f => f.filename));
+  if ([...have.keys()].some(n => !names.has(n))) {
+    const res = await fetch("/api/bid-uploads", { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tender_key: key, keep: [...names] }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) return { ok: false, error: (data && data.error) || `server error ${res.status}` };
+    [...have.keys()].forEach(n => { if (!names.has(n)) have.delete(n); });
+  }
+  return { ok: true, stored: have };
+}
+function _bidUploadsStoredMap(files) { return new Map((files || []).filter(f => f && f.filename).map(f => [f.filename, String(f.content || "").length])); }
 function syncBidUploadsToServer() {
   const key = _bidUploadsKey();
   if (!key || state._bidUploadsLoadedFor !== key) return;
@@ -69,11 +93,12 @@ function syncBidUploadsToServer() {
     if (_bidUploadsKey() !== key) return;
     const files = (state.bidUploadedFiles || []).filter(f => f && f.filename && f.content).map(f => ({ filename: f.filename, content: f.content }));
     try {
-      const res = await fetch("/api/bid-uploads", { method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tender_key: key, files }) });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.ok) state._bidUploadsSyncedSig = sig;
-      else if (data && data.error) showToastError("Your files are attached but could not be kept for next time: " + data.error);
+      const stored = state._bidUploadsStored && state._bidUploadsStored.key === key ? state._bidUploadsStored.map : null;
+      const out = await pushBidUploads(key, files, stored ? new Map(stored) : null);
+      if (out.ok) {
+        state._bidUploadsSyncedSig = sig;
+        state._bidUploadsStored = { key, map: out.stored };
+      } else showToastError("Your files are attached but could not be kept for next time: " + out.error);
     } catch (e) { /* kept in this browser; tried again on the next change */ }
   }, 800);
 }
@@ -91,6 +116,7 @@ async function loadBidUploadsFromServer() {
       (state.bidUploadedFiles || []).forEach(f => { if (f && f.filename && !byName.has(f.filename)) byName.set(f.filename, f); });
       state.bidUploadedFiles = [...byName.values()];
       state._bidUploadsSyncedSig = _bidUploadsSig(stored);
+      state._bidUploadsStored = { key, map: _bidUploadsStoredMap(stored) };
     }
     state._bidUploadsLoadedFor = key;
     renderBidUploadedFiles();
@@ -778,6 +804,12 @@ window.bidProfileChoices = function () {
 
 // Hand-over from the "Bid on custom tender" page (pages.js): opens the bid assistant with those details and files already in place.
 window.startCustomBid = function (d) {
+  // Live retest 16 Dec, 7.5: a tender opened before (its Clarifications, Summary or Deep analysis window) stayed open next
+  // to the new tender's bid page, both with a Summary tab, so the first Summary shown was the earlier tender's ("10
+  // documents" for a 1-file tender). The earlier tender's window is closed; a run going on there carries on as a task.
+  if (typeof closeAnalyseModal === "function" && $("analyseModal") && !$("analyseModal").classList.contains("hidden")) closeAnalyseModal();
+  state.uploadedFiles = [];
+  state._analyseFilesLoadedFor = null;
   openCustomBidModal();
   const row = {
     title: d.title,
@@ -812,12 +844,14 @@ window.startCustomBid = function (d) {
   state._bidUploadsLoadedFor = key;
   state._bidUploadsSyncedSig = "";
   const files = state.bidUploadedFiles.filter(f => f && f.filename && f.content).map(f => ({ filename: f.filename, content: f.content }));
+  state._bidUploadsStored = { key, map: new Map() };
   if (files.length) {
-    fetch("/api/bid-uploads", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tender_key: key, files }) })
-      .then(r => r.json().then(data => ({ r, data })))
-      .then(({ r, data }) => {
-        if (r.ok && data.ok) state._bidUploadsSyncedSig = _bidUploadsSig(files);
-        else showToastError("Your files are attached but could not be kept for next time: " + ((data && data.error) || "server error"));
+    pushBidUploads(key, files, new Map())
+      .then((out) => {
+        if (out.ok) {
+          state._bidUploadsSyncedSig = _bidUploadsSig(files);
+          state._bidUploadsStored = { key, map: out.stored };
+        } else showToastError("Your files are attached but could not be kept for next time: " + out.error);
       })
       .catch(() => showToastError("Your files are attached but could not be kept for next time. Check your connection and re-attach them."));
   }
