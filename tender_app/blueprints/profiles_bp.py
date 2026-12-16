@@ -253,11 +253,9 @@ def api_saved_searches():
         # Carry over discovery cache from a matching recent search, if any, so
         # [NEW] badges and instant results survive the switch to a saved preset.
         try:
-            cur.execute(
-                "SELECT id FROM recent_searches WHERE username = %s AND LOWER(query) = LOWER(%s) AND LOWER(scope) = LOWER(%s) ORDER BY searched_at DESC, id DESC LIMIT 1",
-                (username, query, scope),
-            )
-            r_row = cur.fetchone()
+            from tender_app.saved_search_cache import recent_search_ids
+            found = recent_search_ids(cur, username, query, scope)
+            r_row = found[0] if found else None
             if r_row and new_id:
                 from tender_app.saved_search_cache import copy_recent_cache_to_saved
                 copy_recent_cache_to_saved(_get_db, r_row[0], new_id)
@@ -408,14 +406,13 @@ def api_recent_searches():
                     "SELECT id FROM recent_searches WHERE username = %s AND LOWER(query) = LOWER(%s)",
                     (username, q),
                 )
-            elif q:
-                cur.execute(
-                    "SELECT id FROM recent_searches WHERE username = %s AND LOWER(query) = LOWER(%s) AND LOWER(scope) = LOWER(%s)",
-                    (username, q, scope or "all"),
-                )
+                del_ids = [dr[0] for dr in cur.fetchall()]
+            elif q:   # this portal list, in any order
+                from tender_app.saved_search_cache import recent_search_ids
+                del_ids = [i for i, _ in recent_search_ids(cur, username, q, scope or "all")]
             else:
                 cur.execute("SELECT id FROM recent_searches WHERE username = %s", (username,))
-            del_ids = [dr[0] for dr in cur.fetchall()]
+                del_ids = [dr[0] for dr in cur.fetchall()]
             if del_ids:
                 from tender_app.saved_search_cache import invalidate_recent_search_cache
                 for did in del_ids:
@@ -430,10 +427,8 @@ def api_recent_searches():
                     (username, q),
                 )
             elif q:
-                cur.execute(
-                    "DELETE FROM recent_searches WHERE username = %s AND LOWER(query) = LOWER(%s) AND LOWER(scope) = LOWER(%s)",
-                    (username, q, scope or "all"),
-                )
+                if del_ids:
+                    cur.execute("DELETE FROM recent_searches WHERE username = %s AND id = ANY(%s)", (username, del_ids))
             else:
                 cur.execute("DELETE FROM recent_searches WHERE username = %s", (username,))
             conn.commit()
@@ -482,9 +477,10 @@ def api_recent_searches():
     try:
         incoming = []
         seen_keys = set()
+        from tender_app.saved_search_cache import canonical_scope, recent_search_ids
         for item in searches[:50]:
             q = (item.get("q") or "").strip()
-            scope = (item.get("scope") or "all").strip()
+            scope = canonical_scope(item.get("scope"))
             if not q:
                 continue
             key = (q.lower(), scope.lower())
@@ -494,15 +490,19 @@ def api_recent_searches():
             incoming.append((q, scope))
 
         for (q, scope) in incoming:
-            cur.execute(
-                "SELECT id FROM recent_searches WHERE username = %s AND LOWER(query) = LOWER(%s) AND LOWER(scope) = LOWER(%s)",
-                (username, q, scope),
-            )
-            existing = cur.fetchone()
-            if existing:
+            # the same portals in another order are this search: one row is kept (the one with alerts on, else the
+            # newest), written with the portals in order, and any copies are removed (live retest 16 Dec, 3.4)
+            found = recent_search_ids(cur, username, q, scope)
+            if found:
+                keep = next((i for i, alerts in found if alerts), found[0][0])
+                extra = [i for i, _ in found if i != keep]
+                if extra:
+                    # in this transaction: a second connection would wait on the rows this one has locked
+                    cur.execute("DELETE FROM recent_search_cache WHERE recent_search_id = ANY(%s)", (extra,))
+                    cur.execute("DELETE FROM recent_searches WHERE id = ANY(%s)", (extra,))
                 cur.execute(
-                    "UPDATE recent_searches SET searched_at = CURRENT_TIMESTAMP WHERE id = %s",
-                    (existing[0],),
+                    "UPDATE recent_searches SET searched_at = CURRENT_TIMESTAMP, scope = %s WHERE id = %s",
+                    (scope, keep),
                 )
             else:
                 cur.execute(

@@ -12,6 +12,27 @@ from typing import Any, Dict, List, Optional, Tuple
 RECENT_SEARCHES_CAP = 50
 
 
+def canonical_scope(scope: Any) -> str:
+    """A search's portal list written one way: the same portals in any order are one search (live retest 16 Dec, 3.4:
+    "cleaning" was kept twice because the page listed the portals in a different order)."""
+    text = str(scope or "").strip().lower()
+    if "," not in text:
+        return text or "all"
+    return ",".join(sorted({p.strip() for p in text.split(",") if p.strip()})) or "all"
+
+
+def recent_search_ids(cur, username: str, query: str, scope: Any) -> List[Tuple[int, bool]]:
+    """(id, email alerts on) of the user's recent searches for these words and this portal list in any order,
+    newest first."""
+    cur.execute(
+        "SELECT id, scope, email_alerts_enabled FROM recent_searches WHERE username = %s AND LOWER(query) = LOWER(%s) "
+        "ORDER BY searched_at DESC, id DESC",
+        (username, str(query or "").strip()),
+    )
+    want = canonical_scope(scope)
+    return [(r[0], bool(r[2])) for r in cur.fetchall() if canonical_scope(r[1]) == want]
+
+
 def _is_invalid_row(r: dict) -> bool:
     if not isinstance(r, dict):
         return True
@@ -423,11 +444,11 @@ def copy_recent_cache_to_saved(get_db_conn_fn, recent_id_or_query, saved_id_or_s
             scope = saved_id_or_scope
             target_saved_id = saved_search_id
             # Find matching recent search
-            cur.execute(
-                "SELECT id, last_refreshed_at FROM recent_searches WHERE username = %s AND LOWER(query) = LOWER(%s) AND LOWER(scope) = LOWER(%s) ORDER BY searched_at DESC, id DESC LIMIT 1",
-                (username, query.strip(), (scope or "all").strip()),
-            )
-            r_row = cur.fetchone()
+            found = recent_search_ids(cur, username, query, scope)
+            r_row = None
+            if found:
+                cur.execute("SELECT id, last_refreshed_at FROM recent_searches WHERE id = %s", (found[0][0],))
+                r_row = cur.fetchone()
             if not r_row:
                 cur.close()
                 conn.close()
