@@ -19,9 +19,10 @@ export function CreditHistory({ fetchRows = fetchCreditHistory }: { fetchRows?: 
     return () => { live = false; };
   }, [fetchRows]);
 
-  if (load.kind === "loading") return <p className="bl-sub">Loading…</p>;
-  if (load.kind === "error") return <p className="bl-sub">Credit history could not be loaded.</p>;
-  if (!load.rows.length) return <p className="bl-sub">No charges or top-ups yet.</p>;
+  // every state carries data-react, so a new account with no history is still known to be drawn by React
+  if (load.kind === "loading") return <p className="bl-sub" data-react="credit-history">Loading…</p>;
+  if (load.kind === "error") return <p className="bl-sub" data-react="credit-history">Credit history could not be loaded.</p>;
+  if (!load.rows.length) return <p className="bl-sub" data-react="credit-history">No charges or top-ups yet.</p>;
   return (
     <div style={{ maxHeight: 320, overflow: "auto", border: line, borderRadius: 8 }} data-react="credit-history">
       <table className="bl-history__t" style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
