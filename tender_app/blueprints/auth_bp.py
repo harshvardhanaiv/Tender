@@ -161,7 +161,8 @@ def api_me():
     conn = _get_db()
     try:
         balance = get_balance(conn, username)
-        billing = get_billing_status(conn, username)
+        # the kept Stripe details and no invoice lookup: this is asked on every page (16 Dec, 5 s on live)
+        billing = get_billing_status(conn, username, fresh=False, with_invoice=False, balance=balance)
         # Retrieve user role from database
         cursor = conn.cursor()
         ph = "%s"
