@@ -134,7 +134,12 @@ const OTHER_SENSE = {
           "investment", "investments", "industry", "industries", "steel", "skies", "slate", "sheet", "break",
           "bill", "audit", "data"],
 };
-const ABOUT_LEAD_CHARS = 1200; // the opening of a description, where its listed scope is ("Lot 4 - roofing works")
+// The opening of a description, where it says what the work is. Live retest 17 Dec, 7.2: at 1,200 characters a short
+// description counted whole, so "carrying out routine day to day cleaning" (Bristol Tennis Court Operator) and "leaving the
+// site clean" (Installation of New Footpath) listed both under "cleaning". Deeper down one mention counts in a listed
+// lot ("Lot 4: window cleaning").
+const ABOUT_LEAD_CHARS = 200;
+const ABOUT_LOT_RX = /\blots?\s*\d+[a-z]?\b[^.\n]{0,60}$/;
 
 function _wordRx(w, others) {
   const esc = w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -163,7 +168,8 @@ function aboutSearch(row, query) {
       const rx = _wordRx(w, others);
       if (rx.test(head)) return true;
       const found = [...desc.matchAll(_wordRx(w, others))];
-      return found.length >= 2 || (found.length === 1 && found[0].index < ABOUT_LEAD_CHARS);
+      return found.length >= 2 || (found.length === 1 && (found[0].index < ABOUT_LEAD_CHARS
+        || ABOUT_LOT_RX.test(desc.slice(Math.max(0, found[0].index - 80), found[0].index))));
     });
     if (ok) return true;
   }

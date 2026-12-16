@@ -33,6 +33,31 @@ def recent_search_ids(cur, username: str, query: str, scope: Any) -> List[Tuple[
     return [(r[0], bool(r[2])) for r in cur.fetchall() if canonical_scope(r[1]) == want]
 
 
+def merge_recent_copies(cur, username: str, query: Any = None) -> Dict[str, int]:
+    """Keep one recent search per word (live retest 17 Dec, 6.2/6.4: "cleaning" and "doors" were each kept twice, once
+    per portal list, while the page shows and treats them as one). Of each word's copies the one with email alerts on is
+    kept, else the newest; the others and their cached results are removed. With `query`, only that word.
+    Returns {lowercased word: id kept} for the words that had copies."""
+    sql = ("SELECT id, LOWER(query), email_alerts_enabled FROM recent_searches WHERE username = %s"
+           + (" AND LOWER(query) = LOWER(%s)" if query is not None else "") + " ORDER BY searched_at DESC, id DESC")
+    cur.execute(sql, (username, str(query).strip()) if query is not None else (username,))
+    groups: Dict[str, List[Tuple[int, bool]]] = {}
+    for rid, word, alerts in cur.fetchall():
+        groups.setdefault(word or "", []).append((rid, bool(alerts)))
+    kept: Dict[str, int] = {}
+    extra: List[int] = []
+    for word, rows in groups.items():
+        if len(rows) < 2:
+            continue
+        keep = next((i for i, alerts in rows if alerts), rows[0][0])
+        kept[word] = keep
+        extra += [i for i, _ in rows if i != keep]
+    if extra:
+        cur.execute("DELETE FROM recent_search_cache WHERE recent_search_id = ANY(%s)", (extra,))
+        cur.execute("DELETE FROM recent_searches WHERE id = ANY(%s)", (extra,))
+    return kept
+
+
 def _is_invalid_row(r: dict) -> bool:
     if not isinstance(r, dict):
         return True

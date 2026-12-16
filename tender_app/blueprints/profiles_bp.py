@@ -443,6 +443,10 @@ def api_recent_searches():
 
     if request.method == "GET":
         try:
+            # copies of one word kept before 17 Dec (one per portal list) are merged the first time the list is read
+            from tender_app.saved_search_cache import merge_recent_copies
+            if merge_recent_copies(cur, username):
+                conn.commit()
             cur.execute(
                 "SELECT id, query, scope, searched_at, email_alerts_enabled, last_refreshed_at "
                 "FROM recent_searches WHERE username=%s ORDER BY searched_at DESC, id DESC LIMIT 50",
@@ -477,32 +481,35 @@ def api_recent_searches():
     try:
         incoming = []
         seen_keys = set()
-        from tender_app.saved_search_cache import canonical_scope, recent_search_ids
+        from tender_app.saved_search_cache import canonical_scope, merge_recent_copies
         for item in searches[:50]:
             q = (item.get("q") or "").strip()
             scope = canonical_scope(item.get("scope"))
             if not q:
                 continue
-            key = (q.lower(), scope.lower())
+            key = q.lower()   # one search per word, as the page shows them (live retest 17 Dec, 6.2/6.4)
             if key in seen_keys:
                 continue
             seen_keys.add(key)
             incoming.append((q, scope))
 
         for (q, scope) in incoming:
-            # the same portals in another order are this search: one row is kept (the one with alerts on, else the
-            # newest), written with the portals in order, and any copies are removed (live retest 16 Dec, 3.4)
-            found = recent_search_ids(cur, username, q, scope)
-            if found:
-                keep = next((i for i, alerts in found if alerts), found[0][0])
-                extra = [i for i, _ in found if i != keep]
-                if extra:
+            # One row per word, whatever the portals (live retest 17 Dec, 6.2/6.4: "cleaning" was kept twice, once
+            # for each portal list, and "doors" searched again did not merge its two). The copy with email alerts on
+            # is kept, else the newest; it takes the portal list searched now, and its cached results go when that
+            # list changes (they were for the other portals).
+            merge_recent_copies(cur, username, q)
+            cur.execute("SELECT id, scope FROM recent_searches WHERE username = %s AND LOWER(query) = LOWER(%s) LIMIT 1",
+                        (username, q))
+            have = cur.fetchone()
+            if have:
+                if canonical_scope(have[1]) != scope:
                     # in this transaction: a second connection would wait on the rows this one has locked
-                    cur.execute("DELETE FROM recent_search_cache WHERE recent_search_id = ANY(%s)", (extra,))
-                    cur.execute("DELETE FROM recent_searches WHERE id = ANY(%s)", (extra,))
+                    cur.execute("DELETE FROM recent_search_cache WHERE recent_search_id = %s", (have[0],))
+                    cur.execute("UPDATE recent_searches SET last_refreshed_at = NULL WHERE id = %s", (have[0],))
                 cur.execute(
                     "UPDATE recent_searches SET searched_at = CURRENT_TIMESTAMP, scope = %s WHERE id = %s",
-                    (scope, keep),
+                    (scope, have[0]),
                 )
             else:
                 cur.execute(

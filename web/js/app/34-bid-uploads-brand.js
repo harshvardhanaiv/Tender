@@ -63,7 +63,7 @@ let _bidUploadsTimer = null;
 // or changed file goes on its own (POST /api/bid-uploads/file), then only the names to keep (PUT with keep), so no
 // request is bigger than one file. `stored` is what the server already has for this tender, filename -> content length.
 async function pushBidUploads(key, files, stored) {
-  const have = stored instanceof Map ? stored : new Map();
+  const have = stored && typeof stored.get === "function" ? stored : new Map();
   for (const f of files) {
     if (have.get(f.filename) === String(f.content).length) continue;
     const res = await fetch("/api/bid-uploads/file", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -82,6 +82,18 @@ async function pushBidUploads(key, files, stored) {
   }
   return { ok: true, stored: have };
 }
+// Live retest 17 Dec, 4.1: a new custom tender sent each file twice (20 uploads for 10 files): startCustomBid's push and
+// the sync that saveBidSupportingDocs starts both ran against an empty stored list. Every push now waits for the one
+// before it and works from the same stored list, which each upload updates as it lands, so a file is sent once.
+let _bidUploadsChain = Promise.resolve();
+function queueBidUploads(key, files) {
+  const run = _bidUploadsChain.then(() => {
+    if (!state._bidUploadsStored || state._bidUploadsStored.key !== key) state._bidUploadsStored = { key, map: new Map() };
+    return pushBidUploads(key, files, state._bidUploadsStored.map);
+  });
+  _bidUploadsChain = run.catch(() => {});
+  return run;
+}
 function _bidUploadsStoredMap(files) { return new Map((files || []).filter(f => f && f.filename).map(f => [f.filename, String(f.content || "").length])); }
 function syncBidUploadsToServer() {
   const key = _bidUploadsKey();
@@ -93,12 +105,9 @@ function syncBidUploadsToServer() {
     if (_bidUploadsKey() !== key) return;
     const files = (state.bidUploadedFiles || []).filter(f => f && f.filename && f.content).map(f => ({ filename: f.filename, content: f.content }));
     try {
-      const stored = state._bidUploadsStored && state._bidUploadsStored.key === key ? state._bidUploadsStored.map : null;
-      const out = await pushBidUploads(key, files, stored ? new Map(stored) : null);
-      if (out.ok) {
-        state._bidUploadsSyncedSig = sig;
-        state._bidUploadsStored = { key, map: out.stored };
-      } else showToastError("Your files are attached but could not be kept for next time: " + out.error);
+      const out = await queueBidUploads(key, files);
+      if (out.ok) state._bidUploadsSyncedSig = sig;
+      else showToastError("Your files are attached but could not be kept for next time: " + out.error);
     } catch (e) { /* kept in this browser; tried again on the next change */ }
   }, 800);
 }
@@ -810,6 +819,7 @@ window.startCustomBid = function (d) {
   if (typeof closeAnalyseModal === "function" && $("analyseModal") && !$("analyseModal").classList.contains("hidden")) closeAnalyseModal();
   state.uploadedFiles = [];
   state._analyseFilesLoadedFor = null;
+  if (typeof renderUploadedFiles === "function") renderUploadedFiles(); // the box is empty on screen too, not only here
   openCustomBidModal();
   const row = {
     title: d.title,
@@ -842,18 +852,22 @@ window.startCustomBid = function (d) {
   // has nothing stored, so its files are sent to the server straight away.
   const key = rowKey(row);
   state._bidUploadsLoadedFor = key;
-  state._bidUploadsSyncedSig = "";
   const files = state.bidUploadedFiles.filter(f => f && f.filename && f.content).map(f => ({ filename: f.filename, content: f.content }));
   state._bidUploadsStored = { key, map: new Map() };
+  // Marked as sent now, so the sync saveBidSupportingDocs starts below has nothing left to send (4.1)
+  state._bidUploadsSyncedSig = _bidUploadsSig(state.bidUploadedFiles);
   if (files.length) {
-    pushBidUploads(key, files, new Map())
+    queueBidUploads(key, files)
       .then((out) => {
-        if (out.ok) {
-          state._bidUploadsSyncedSig = _bidUploadsSig(files);
-          state._bidUploadsStored = { key, map: out.stored };
-        } else showToastError("Your files are attached but could not be kept for next time: " + out.error);
+        if (!out.ok) {
+          state._bidUploadsSyncedSig = "";
+          showToastError("Your files are attached but could not be kept for next time: " + out.error);
+        }
       })
-      .catch(() => showToastError("Your files are attached but could not be kept for next time. Check your connection and re-attach them."));
+      .catch(() => {
+        state._bidUploadsSyncedSig = "";
+        showToastError("Your files are attached but could not be kept for next time. Check your connection and re-attach them.");
+      });
   }
   try { if (typeof window.saveBidSupportingDocs === "function") window.saveBidSupportingDocs(); } catch (e) { /* browser copy only */ }
   // Tracked for the company chosen on the form (the Pipeline company filter otherwise hid it under the search-bar company)

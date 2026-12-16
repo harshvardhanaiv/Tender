@@ -202,6 +202,25 @@ function loadAnalyseKept(row) {
     state._analyseQaLoadedFor = key;
   }).catch(() => {});
 }
+// Live retest 17 Dec, 4.2/4.3: a file removed with × here stayed on the server until the next run, so it came back after
+// a reload. Once the kept files have loaded, the removal is sent straight away: the server keeps only the files still
+// listed. Before they load the run decides (it then only adds files, see analyseKeptPayload).
+function forgetKeptFile(filename) {
+  if (!_analyseRow) return;
+  const key = rowKey(_analyseRow);
+  if (!key || state._analyseFilesLoadedFor !== key) return;
+  if (state._bidUploadsStored && state._bidUploadsStored.key === key) state._bidUploadsStored.map.delete(filename);
+  if (state._bidUploadsLoadedFor === key && Array.isArray(state.bidUploadedFiles)) {
+    state.bidUploadedFiles = state.bidUploadedFiles.filter(f => !f || f.filename !== filename);
+    if (typeof renderBidUploadedFiles === "function") renderBidUploadedFiles();
+  }
+  const keep = (state.uploadedFiles || []).map(f => f && f.filename).filter(Boolean);
+  fetch("/api/bid-uploads", { method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tender_key: key, keep }) })
+    .then(r => r.json().catch(() => ({})).then(d => { if (!r.ok || !d.ok) throw new Error(d.error || r.status); }))
+    .catch(() => showToastError(`${filename} was removed here but is still kept for this tender. Try removing it again.`));
+}
+
 // What a run sends about the kept files and log, for the tender on screen
 function analyseKeptPayload(row) {
   const key = rowKey(row);
@@ -371,6 +390,14 @@ async function openSummaryModal(row, isRefresh = false, opts = {}) {
   $("btnReRunSummary")?.classList.add("hidden");
   $("btnReRunAnalysis")?.classList.add("hidden");
   $("analyseModal").classList.remove("hidden");
+  // Live retest 17 Dec, 5.x: the upload box on this page still listed the tender opened before (10 files on a new
+  // one-file tender) until the Clarifications tab redrew it. It now shows this tender's own kept files.
+  const sumKey = rowKey(row);
+  if (!sumKey || state._analyseFilesLoadedFor !== sumKey) {
+    state.uploadedFiles = [];
+    if (sumKey) loadAnalyseKept(row);
+  }
+  renderUploadedFiles();
   // Unlike openAnalyseModal/openBidModal, this modal previously never
   // resynced the shared "Bidding Company Profile" dropdown, so it kept
   // showing whichever company was last rendered into it instead of the
@@ -932,8 +959,9 @@ function renderUploadedFiles() {
   container.querySelectorAll(".remove-file").forEach(btn => {
     btn.addEventListener("click", (e) => {
       const index = parseInt(e.target.dataset.index);
-      state.uploadedFiles.splice(index, 1);
+      const gone = state.uploadedFiles.splice(index, 1)[0];
       renderUploadedFiles();
+      if (gone && gone.filename) forgetKeptFile(gone.filename);
     });
   });
   refreshCustomDocsRow();

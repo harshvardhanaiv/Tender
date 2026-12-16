@@ -73,9 +73,11 @@ def test_same_portals_in_another_order_are_one_search():
         assert got[0][2] == "contracts_finder,find_tender,pcs", got
         listed = [s for s in r.get_json()["searches"] if s["q"] == "cleaning"]
         assert len(listed) == 1, listed
-        # another portal list is another search
+        # 17 Dec, live retest 6.2/6.4: another portal list is the same search too (the page shows one per word); the
+        # row takes the portals searched now
         c.post("/api/recent-searches", json={"searches": [{"q": "cleaning", "scope": "find_tender"}]})
-        assert len(rows()) == 2, rows()
+        got = rows()
+        assert len(got) == 1 and got[0][2] == "find_tender", got
     finally:
         clean()
     print("ok: the same portals in another order are kept once")
@@ -102,6 +104,35 @@ def test_copies_made_before_the_fix_are_folded_into_one():
     finally:
         clean()
     print("ok: copies made before the fix are folded into one, keeping the alert")
+
+
+def test_one_word_under_two_portal_lists_is_one_search():
+    """17 Dec, live retest 6.2/6.4: "cleaning" stayed as 1131 (alerts off) and 1102 (alerts on), "doors" as 1133 and
+    1113, each under a different portal list. Reading the list merges them, keeping the one with alerts on."""
+    clean()
+    try:
+        sql("INSERT INTO recent_searches (username, query, scope, searched_at, email_alerts_enabled) "
+            "VALUES (%s, 'cleaning', 'all', CURRENT_TIMESTAMP - INTERVAL '1 hour', TRUE)", (U,))
+        sql("INSERT INTO recent_searches (username, query, scope, searched_at, email_alerts_enabled) "
+            "VALUES (%s, 'cleaning', %s, CURRENT_TIMESTAMP, FALSE)", (U, A))
+        sql("INSERT INTO recent_searches (username, query, scope, searched_at) VALUES (%s, 'doors', 'find_tender', CURRENT_TIMESTAMP - INTERVAL '2 hour')", (U,))
+        sql("INSERT INTO recent_searches (username, query, scope, searched_at) VALUES (%s, 'Doors', 'all', CURRENT_TIMESTAMP - INTERVAL '1 minute')", (U,))
+        alerted = [r[0] for r in rows() if r[1] == "cleaning" and r[3]][0]
+        newest_doors = [r[0] for r in rows() if r[1] == "Doors"][0]
+        c = client()
+        r = c.get("/api/recent-searches")
+        assert r.status_code == 200, r.get_data(as_text=True)
+        got = rows()
+        assert sorted(x[0] for x in got) == sorted([alerted, newest_doors]), got
+        assert [s["q"].lower() for s in r.get_json()["searches"]].count("cleaning") == 1
+        # searching "doors" again with yet another list keeps it once
+        r = c.post("/api/recent-searches", json={"searches": [{"q": "doors", "scope": B}]})
+        assert r.status_code == 200, r.get_data(as_text=True)
+        doors = [x for x in rows() if x[1].lower() == "doors"]
+        assert len(doors) == 1 and doors[0][0] == newest_doors and doors[0][2] == canonical_scope(B), doors
+    finally:
+        clean()
+    print("ok: one word under two portal lists is kept once, with its alert")
 
 
 if __name__ == "__main__":
