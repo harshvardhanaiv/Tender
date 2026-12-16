@@ -260,6 +260,33 @@ def test_a_passing_mention_is_not_what_a_notice_is_about():
     print("ok: a passing mention deep in a long description is not a match; titles, openings, repeats, CPV and places are")
 
 
+TENNIS_TEXT = ("To tender for a new concessions contract to be the operator for the Bristol Parks Tennis Contract. The operator "
+               "will be responsible for the day to day running of the courts, including managing memberships, bookings and "
+               "carrying out routine day to day cleaning. This contract will cover Canford Park, Dingle Close, Eastville "
+               "Park, Redcatch Park and St George Park tennis courts.")
+FOOTPATH_TEXT = ("Sleaford Town Council is seeking suitably experienced and qualified contractors to undertake the installation "
+                 "of a new footpath at George Street Recreation Ground, Sleaford.\nThe works will provide a connection between "
+                 "the existing footpath within the recreation ground and the Stamford Close entrance.\nThe contract will include "
+                 "the provision of all necessary labour, plant, materials and associated works required to complete the "
+                 "installation, including:\nSite preparation and setting out of the proposed footpath.\nReinstatement of areas "
+                 "disturbed by the works.\nRemoval of surplus materials and waste and leaving the site clean, tidy and safe for "
+                 "public use.\nThe contractor will also be responsible for appropriate site management and public safety.")
+
+
+def test_one_mention_in_a_short_description_is_not_what_it_is_about():
+    """17 Dec, live retest 7.2: "cleaning" still listed the Bristol tennis court operator and a footpath in Sleaford:
+    their descriptions are short, so one mention anywhere in them counted as the opening."""
+    assert not ti.is_about({"title": "Bristol Tennis Court Operator", "description": TENNIS_TEXT}, ["cleaning"])
+    assert not ti.is_about({"title": "Installation of New Footpath at George Street Recreation Ground, Sleaford",
+                            "description": FOOTPATH_TEXT}, ["cleaning"])
+    assert ti.is_about({"title": "Bristol Tennis Court Operator", "description": TENNIS_TEXT}, ["tennis"])
+    filler = "The supplier will provide the services described in the specification to the required standard. " * 4
+    assert ti.is_about({"title": "Housing services", "description": filler + "Lot 4: window cleaning of the blocks."}, ["cleaning"]), \
+        "a listed lot deeper down still counts"
+    assert ti.is_about({"title": "Facilities support", "description": "Daily cleaning of the offices. " + filler}, ["cleaning"])
+    print("ok: one mention in a short description no longer counts; openings and listed lots do")
+
+
 def test_a_word_in_another_sense_is_not_a_match():
     """16 Dec, live retest 8.1: "cleaning" listed an energy project in Cambodia for its "clean energy"."""
     deep = "x " * 1500

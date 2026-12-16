@@ -502,7 +502,11 @@ def ingest_pcs(get_conn: Callable[[], Any], max_pages: int = 8, stop_at_known: b
 # The stored text search covers a notice's whole description, with word stems ("cleaning" finds "clean"). One passing
 # mention deep in a long description is not what a notice is about (16 Dec, live: "cleaning" listed "Grass Cutting and
 # Grounds Maintenance - Roade Village", whose 8,000-character description says once "ensure the area is clean").
-_LEAD_CHARS = 1200  # most descriptions are shorter: their listed scope ("Lot 4 - roofing works") counts
+# The opening of a description, where it says what the work is. Live retest 17 Dec, 7.2: at 1,200 characters a short
+# description counted whole ("carrying out routine day to day cleaning" in a tennis court contract, "leaving the site
+# clean" after a footpath). Deeper down one mention counts in a listed lot ("Lot 4: window cleaning").
+_LEAD_CHARS = 200
+_LOT_RX = re.compile(r"\blots?\s*\d+[a-z]?\b[^.\n]{0,60}$")
 _SUFFIXES = ("ations", "ation", "ings", "ing", "ers", "er", "ies", "es", "ed", "s")
 
 
@@ -537,6 +541,9 @@ def is_about(row: dict[str, Any], terms: list[str]) -> bool:
             # a mention in another sense still shows the word is there, so the row is judged, not kept unseen
             seen_any = seen_any or bool(re.search(r"\b" + re.escape(stem), title + " " + desc))
             if pattern.search(title) or in_desc >= 2 or pattern.search(desc[:_LEAD_CHARS]):
+                return True
+            one = pattern.search(desc)
+            if one and _LOT_RX.search(desc[max(0, one.start() - 80):one.start()]):
                 return True
     return not seen_any
 

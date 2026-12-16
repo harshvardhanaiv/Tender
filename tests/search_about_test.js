@@ -28,6 +28,7 @@ vm.runInContext([
   cut("function extractTextFromField(", /^}/),
   cut("const OTHER_SENSE = {", /^};/),
   cut("const ABOUT_LEAD_CHARS", /;/),
+  cut("const ABOUT_LOT_RX", /;$/),
   cut("function _wordRx(", /^}/),
   cut("function aboutSearch(", /^}/),
   "this.aboutSearch = aboutSearch;",
@@ -56,6 +57,15 @@ test("a notice about the work is kept", () => {
 test("one passing mention deep in a long description is not what the notice is about", () => {
   const row = { title: "Site Clearance and Demolition", description: filler + " Leave the site clean and tidy on completion. " };
   assert.equal(ctx.aboutSearch(row, "cleaning"), false);
+});
+
+test("one mention in a short description is not what it is about (live retest 17 Dec, 7.2)", () => {
+  const tennis = { title: "Bristol Tennis Court Operator", description: "To tender for a new concessions contract to be the operator for the Bristol Parks Tennis Contract. The operator will be responsible for the day to day running of the courts, including managing memberships, bookings and carrying out routine day to day cleaning. This contract will cover Canford Park, Dingle Close, Eastville Park, Redcatch Park and St George Park tennis courts." };
+  const footpath = { title: "Installation of New Footpath at George Street Recreation Ground, Sleaford", description: "Sleaford Town Council is seeking suitably experienced and qualified contractors to undertake the installation of a new footpath at George Street Recreation Ground, Sleaford.\nThe works will provide a connection between the existing footpath and the Stamford Close entrance.\nReinstatement of areas disturbed by the works.\nRemoval of surplus materials and waste and leaving the site clean, tidy and safe for public use." };
+  assert.equal(ctx.aboutSearch(tennis, "cleaning"), false);
+  assert.equal(ctx.aboutSearch(footpath, "cleaning"), false);
+  assert.equal(ctx.aboutSearch(tennis, "tennis"), true);
+  assert.equal(ctx.aboutSearch({ title: "Housing services", description: filler.slice(0, 400) + " Lot 4: window cleaning of the blocks." }, "cleaning"), true, "a listed lot still counts");
 });
 
 test("a row that shows no form of the word is not judged here", () => {
