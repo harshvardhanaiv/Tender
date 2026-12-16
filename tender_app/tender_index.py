@@ -499,6 +499,46 @@ def ingest_pcs(get_conn: Callable[[], Any], max_pages: int = 8, stop_at_known: b
     return _ingest(get_conn, "pcs", batches, lambda row: normalise_scraped_row(row, "pcs", cfg["label"]), scan_is_full=False)
 
 
+# The stored text search covers a notice's whole description, with word stems ("cleaning" finds "clean"). One passing
+# mention deep in a long description is not what a notice is about (16 Dec, live: "cleaning" listed "Grass Cutting and
+# Grounds Maintenance - Roade Village", whose 8,000-character description says once "ensure the area is clean").
+_LEAD_CHARS = 1200  # most descriptions are shorter: their listed scope ("Lot 4 - roofing works") counts
+_SUFFIXES = ("ations", "ation", "ings", "ing", "ers", "er", "ies", "es", "ed", "s")
+
+
+def _stem(word: str) -> str:
+    for suffix in _SUFFIXES:
+        if word.endswith(suffix) and len(word) - len(suffix) >= 4:
+            return word[: -len(suffix)]
+    return word
+
+
+def is_about(row: dict[str, Any], terms: list[str]) -> bool:
+    """True when a stored notice is about what was searched, not only mentioning it: for one of the comma terms, a word
+    of it (or a form of it: "cleaners", "clean") is in the title, the buyer's name or the place, opens the description, appears in
+    the description twice or more, or the notice is filed under that trade's CPV codes. A row that does not show the
+    word at all is kept: the search matched text the row does not carry, so there is nothing to judge it by."""
+    from etenders_scraper.sources.progressive_search import query_terms
+    title = " ".join(str(row.get(k) or "") for k in ("title", "contracting_authority", "location", "location_text")).lower()
+    desc = str(row.get("description") or "").lower()
+    cpvs = str(row.get("cpv_codes") or row.get("cpv") or "")
+    seen_any = False
+    for term in terms or []:
+        words = query_terms(term)
+        if not words:
+            return True
+        prefixes = cpv_prefixes_for([term])
+        if prefixes and re.search(r"(^|[^0-9])(" + "|".join(prefixes) + ")", cpvs):
+            return True
+        for word in words:
+            pattern = re.compile(r"\b" + re.escape(_stem(word)))
+            in_desc = len(pattern.findall(desc))
+            seen_any = seen_any or in_desc > 0 or bool(pattern.search(title))
+            if pattern.search(title) or in_desc >= 2 or pattern.search(desc[:_LEAD_CHARS]):
+                return True
+    return not seen_any
+
+
 def _tsquery_for(terms: list[str]) -> tuple[str, list[str]]:
     """OR across the comma terms, AND across the words of one term."""
     return " OR ".join(["search_tsv @@ plainto_tsquery('english', %s)"] * len(terms)), list(terms)
@@ -523,7 +563,8 @@ def search_notices(cursor, terms: list[str], sources: list[str] | None = None, l
         row = raw if isinstance(raw, dict) else json.loads(raw)
         row["indexed_at"] = seen_at.isoformat() if seen_at else None
         row["from_saved"] = True  # read from the stored list, not live: the portal chip says from when (client feedback R1.2)
-        out.append(row)
+        if is_about(row, terms):
+            out.append(row)
     return out
 
 
@@ -644,7 +685,7 @@ def stored_rows(cursor, terms: list[str], sources: list[str], limit: int = 300) 
             "detail_url": url or "", "procedure": "", "procurement_type": "",
             "indexed_at": seen.isoformat() if seen else None, "from_saved": True,
         })
-    return out
+    return [r for r in out if is_about(r, terms)]
 
 
 def freshness(cursor) -> dict[str, dict[str, Any]]:

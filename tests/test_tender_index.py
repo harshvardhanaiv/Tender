@@ -235,6 +235,54 @@ def test_a_notice_stored_with_only_its_first_region_reads_back_with_all_of_them(
         conn.close()
 
 
+ROADE_TEXT = ("Roade Parish Council invites quotations from suitably qualified and experienced contractors for grass cutting and "
+              "associated grounds maintenance within Roade. " + "Cut verges to 50mm and remove arisings. " * 90 +
+              "Blow leaves on the morning of Remembrance Sunday to ensure the area is clean and presentable. " +
+              "Strim around the war memorial, trees and benches. " * 60)
+
+
+def test_a_passing_mention_is_not_what_a_notice_is_about():
+    """16 Dec, live: "cleaning" listed Roade's grass cutting, whose long description says once "the area is clean"."""
+    roade = {"title": "Grass Cutting and Grounds Maintenance Tender - Roade Village", "description": ROADE_TEXT,
+             "contracting_authority": "Roade Parish Council", "cpv_codes": "77314000"}
+    assert not ti.is_about(roade, ["cleaning"])
+    for term in ("grass cutting", "grounds maintenance", "Roade", "verges"):
+        assert ti.is_about(roade, [term]), term
+    assert ti.is_about(roade, ["cleaning", "grass"]), "comma terms are alternatives"
+    deep = "x " * 1500
+    for row in ({"title": "Provision of Office Cleaners", "description": deep},  # a form of the word in the title
+                {"title": "Facilities services", "description": "Lot 1 covers window cleaning at all sites. " + deep},  # opens it
+                {"title": "FM contract", "description": deep + " cleaning " + deep + " cleaning of gutters"},  # twice
+                {"title": "FM contract", "description": deep + " cleaning", "cpv_codes": "79993000,90910000"},  # cleaning CPV
+                {"title": "Hard FM", "description": deep + " cleaning", "location": "Cleaning Way, Leeds"},  # the place
+                {"title": "Hard FM", "description": "The building is in Leeds."}):  # no sign of the word: matched elsewhere
+        assert ti.is_about(row, ["cleaning"]), row["title"]
+    print("ok: a passing mention deep in a long description is not a match; titles, openings, repeats, CPV and places are")
+
+
+def test_stored_search_leaves_out_a_passing_mention():
+    conn = _conn()
+    cur = conn.cursor()
+    try:
+        ti.ensure_tables(cur)
+        cur.execute("DELETE FROM tender_notices WHERE resource_id LIKE 'ocds-zz-clean-%'")
+        grass = roade_release("ocds-zz-clean-1")
+        grass["tender"]["description"] = ROADE_TEXT
+        office = roade_release("ocds-zz-clean-2")
+        office["tender"].update(title="Office Cleaning Services - zzroadetest", description="Daily cleaning of council offices.")
+        ti.upsert_notices(cur, [ti.normalise_release(r, "find_tender", "Find a Tender", now=NOW) for r in (grass, office)])
+        found = {r["resource_id"] for r in ti.stored_rows(cur, ["cleaning"], ["find_tender"], limit=5000)}
+        assert "ocds-zz-clean-2" in found and "ocds-zz-clean-1" not in found, found
+        found = {r["resource_id"] for r in ti.stored_rows(cur, ["grass cutting"], ["find_tender"], limit=5000)}
+        assert "ocds-zz-clean-1" in found, found
+    finally:
+        conn.rollback()
+        cur.execute("DELETE FROM tender_notices WHERE resource_id LIKE 'ocds-zz-clean-%'")
+        conn.commit()
+        conn.close()
+    print("ok: the saved-notice search leaves out a notice that only mentions the word in passing")
+
+
 if __name__ == "__main__":
     failures = 0
     for name, fn in sorted(globals().items()):
