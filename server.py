@@ -1903,13 +1903,25 @@ def _custom_deep_scrape(username: str, resource_id: str, progress=None):
     row = _ct.load(get_db_connection, username, resource_id).get("row") or {}
     docs: list[dict] = []
     read: list[dict] = []
+    files: list[tuple[str, bytes]] = []
     for f in _tf.load_files(get_db_connection, username, f"custom:{resource_id}"):
-        if progress:
-            progress(f"Reading {f['filename']}")
         try:
-            read += [dict(d, _file=f["filename"]) for d in _tp.read_file(f["filename"], _b64.b64decode(f["content"]))]
+            files.append((f["filename"], _b64.b64decode(f["content"])))
         except Exception as exc:  # noqa: BLE001
             print(f"[deep] custom file not read {f['filename']}: {exc}")
+    # one time limit for the pack, its scanned pages recognised together (live retest 16 Dec: 201 s, one file after
+    # another, each with its own limit); a page recognised for Summary earlier is not recognised again
+    with _tp.ocr_budget():
+        if progress and files:
+            progress(f"Reading {len(files)} file{'s' if len(files) != 1 else ''}")
+        _tp.recognise_files(files)
+        for name, data in files:
+            if progress:
+                progress(f"Reading {name}")
+            try:
+                read += [dict(d, _file=name) for d in _tp.read_file(name, data)]
+            except Exception as exc:  # noqa: BLE001
+                print(f"[deep] custom file not read {name}: {exc}")
     for d in _tp.drop_repeats(_tp.mark_qa(read)):  # a passage given earlier in the pack is not read again
         text = "\n\n".join(c[2] for c in (d.get("chunks") or []) if len(c) > 2 and c[2])
         docs.append({"title": d.get("name") or d["_file"], "filename": d.get("name") or d["_file"], "url": "",
@@ -2364,8 +2376,8 @@ def fetch_tender_documents_and_extract(source: str, resource_id: str, detail_url
     cfg = SOURCES.get(source) if source else None
     uploaded: list[dict] = []
     with tender_pack.ocr_budget():  # one time limit for the uploads and the portal's documents together
-        for name, data in uploads or []:
-            uploaded.extend(tender_pack.read_file(name, data))
+        # the scanned pages of all the uploads are recognised together, not one file after another
+        uploaded.extend(tender_pack.read_files(list(uploads or [])))
         tender_pack.mark_qa(uploaded)  # the buyer's clarification log, downloaded from the portal by the user
         uploaded = tender_pack.pasted_documents(pasted_text) + uploaded
         gathered = None if source == "custom" else gather_tender_pack(source, resource_id, detail_url)
@@ -10994,6 +11006,24 @@ Return ONLY valid JSON with no markdown fences:
         files = [f for f in (body.get("files") or []) if isinstance(f, dict) and str(f.get("filename") or "").strip()]
         if not username or not key:
             return jsonify({"ok": False, "error": "A tender is required."}), 400
+        if "keep" in body and "files" not in body:
+            # Live retest 16 Dec: the whole set (23 MB for 10 files) went in one request on every change and came back
+            # 502. The page now sends each new file on its own (POST /api/bid-uploads/file) and here only the names to
+            # keep: the stored files not named are removed, nothing is re-sent.
+            keep = [str(n)[:300] for n in (body.get("keep") or []) if str(n or "").strip()]
+            conn = get_db_connection()
+            try:
+                cur = conn.cursor()
+                cur.execute("DELETE FROM bid_uploads WHERE username = %s AND tender_key = %s AND NOT (filename = ANY(%s))",
+                            (username, key, keep))
+                removed = cur.rowcount
+                cur.execute("SELECT COUNT(*) FROM bid_uploads WHERE username = %s AND tender_key = %s", (username, key))
+                kept = int(cur.fetchone()[0])
+                conn.commit()
+                cur.close()
+            finally:
+                conn.close()
+            return jsonify({"ok": True, "kept": kept, "removed": removed})
         if len(files) > _BID_UPLOAD_MAX_FILES:
             return jsonify({"ok": False, "error": f"At most {_BID_UPLOAD_MAX_FILES} files per tender."}), 400
         total = 0
@@ -11019,6 +11049,40 @@ Return ONLY valid JSON with no markdown fences:
         finally:
             conn.close()
         return jsonify({"ok": True, "kept": len([c for c in clean.values() if c])})
+
+    @app.post("/api/bid-uploads/file")
+    def api_bid_uploads_file():
+        """Keep one file of a tender's documents (added, or replaced under the same name). One file per request, so a
+        large pack is never one huge request (live retest 16 Dec: 10 files, 23 MB, 502)."""
+        username = session.get("username") or ""
+        body = request.get_json(silent=True) or {}
+        key = str(body.get("tender_key") or "")[:300]
+        name = str(body.get("filename") or "").strip()[:300]
+        content = str(body.get("content") or "")
+        if not username or not key or not name or not content:
+            return jsonify({"ok": False, "error": "A tender and a file are required."}), 400
+        if len(content) > _BID_UPLOAD_MAX_CHARS:
+            return jsonify({"ok": False, "error": f"{name} is too large to keep (over about 20 MB)."}), 400
+        conn = get_db_connection()
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT COUNT(*), COALESCE(SUM(LENGTH(content)), 0) FROM bid_uploads "
+                        "WHERE username = %s AND tender_key = %s AND filename <> %s", (username, key, name))
+            others, other_chars = cur.fetchone()
+            if int(others) + 1 > _BID_UPLOAD_MAX_FILES:
+                cur.close()
+                return jsonify({"ok": False, "error": f"At most {_BID_UPLOAD_MAX_FILES} files per tender."}), 400
+            if int(other_chars) + len(content) > _BID_UPLOAD_MAX_TOTAL:
+                cur.close()
+                return jsonify({"ok": False, "error": "These files are too large to keep together (over about 60 MB)."}), 400
+            cur.execute("DELETE FROM bid_uploads WHERE username = %s AND tender_key = %s AND filename = %s", (username, key, name))
+            cur.execute("INSERT INTO bid_uploads (username, tender_key, filename, content, size_bytes) VALUES (%s,%s,%s,%s,%s)",
+                        (username, key, name, content, len(content) * 3 // 4))
+            conn.commit()
+            cur.close()
+        finally:
+            conn.close()
+        return jsonify({"ok": True, "kept": int(others) + 1})
 
     @app.get("/api/tender-qa-log")
     def api_tender_qa_log_get():

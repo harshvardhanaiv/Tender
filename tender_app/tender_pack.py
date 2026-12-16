@@ -6,6 +6,7 @@ A document that cannot be read is listed with the reason; it is never silently d
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import contextvars
 import io
 import os
@@ -15,6 +16,7 @@ import time
 import urllib.parse
 import zipfile
 import xml.etree.ElementTree as ET
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -168,27 +170,103 @@ def _reads_as_text(text: str, typed: str = "") -> bool:
     return (common >= 2 and len(words) * 3 >= len(tokens)) or (len(long_words) >= 2 and len(long_words) * 2 >= len(tokens))
 
 
-def _ocr_pages(pdf, numbers: list[int]) -> dict[int, str]:
-    """Text of the scanned pages, a few at a time, until the time limit. Pages are drawn here: PyMuPDF is not
-    thread-safe, while each recognition is its own process."""
-    out: dict[int, str] = {}
+# What text recognition found on a page, by (the PDF's SHA-1, page number): a page is recognised once, not again on
+# every Summary, Clarifications or Deep analysis run of the same files (live retest 16 Dec: 201 s for a 10-file pack).
+_OCR_CACHE: "OrderedDict[tuple[str, int], str]" = OrderedDict()
+_OCR_CACHE_MAX = 4000
+_OCR_CACHE_LOCK = threading.Lock()
+
+
+def _cached(key: tuple[str, int]) -> str | None:
+    with _OCR_CACHE_LOCK:
+        text = _OCR_CACHE.get(key)
+        if text is not None:
+            _OCR_CACHE.move_to_end(key)
+        return text
+
+
+def _remember(key: tuple[str, int], text: str) -> None:
+    with _OCR_CACHE_LOCK:
+        _OCR_CACHE[key] = text
+        _OCR_CACHE.move_to_end(key)
+        while len(_OCR_CACHE) > _OCR_CACHE_MAX:
+            _OCR_CACHE.popitem(last=False)
+
+
+def _recognise(jobs: list[tuple[tuple[str, int], Any]]) -> None:
+    """Recognise pages, a few at a time, until the time limit, and remember what each says. A job is (key, page):
+    pages are drawn here, on this thread, because PyMuPDF is not thread-safe; each recognition is its own process."""
+    jobs = [(key, page) for key, page in jobs if _cached(key) is None]
+    if not jobs:
+        return
     with ocr_budget(), ThreadPoolExecutor(max_workers=_OCR_WORKERS) as pool:
-        for start in range(0, len(numbers), _OCR_WORKERS):
+        for start in range(0, len(jobs), _OCR_WORKERS):
             budget = _OCR_DEADLINE.get()
             left = budget["left"]
             if left <= 0:
                 break
             started = time.monotonic()
             # a page already started may run a little past the limit rather than be thrown away
-            batch = {n: pool.submit(_ocr_image, pdf[n - 1].get_pixmap(dpi=200).tobytes("png"), left + 15)
-                     for n in numbers[start:start + _OCR_WORKERS]}
-            for number, future in batch.items():
+            batch = {key: pool.submit(_ocr_image, page.get_pixmap(dpi=200).tobytes("png"), left + 15)
+                     for key, page in jobs[start:start + _OCR_WORKERS]}
+            for key, future in batch.items():
                 try:
-                    text = future.result()
+                    _remember(key, future.result())
                 except Exception:  # noqa: BLE001 - the page is counted as not read
                     continue
-                out[number] = text
             budget["left"] -= time.monotonic() - started
+
+
+def _ocr_pages(pdf, numbers: list[int], digest: str = "") -> dict[int, str]:
+    """Text of the scanned pages: remembered ones at once, the rest recognised until the time limit."""
+    digest = digest or hashlib.sha1(pdf.tobytes()).hexdigest()
+    _recognise([((digest, n), pdf[n - 1]) for n in numbers])
+    out: dict[int, str] = {}
+    for n in numbers:
+        text = _cached((digest, n))
+        if text is not None:
+            out[n] = text
+    return out
+
+
+def _is_pdf(name: str, data: bytes) -> bool:
+    return name.lower().endswith(".pdf") or data[:5] == b"%PDF-"
+
+
+def recognise_files(files: list[tuple[str, bytes]]) -> None:
+    """Recognise the scanned pages of all these PDFs together, before they are read one by one: 4 pages at a time
+    across the whole pack, and the first page of every file before the second page of any. One file after another,
+    the 60-second limit ran out part-way and the later files were noted "scanned page not read" (live retest 16 Dec,
+    files 6-10 of a 10-file pack). The reading that follows takes the results from memory."""
+    if not files or not _ocr_available():
+        return
+    import fitz  # PyMuPDF
+    with contextlib.ExitStack() as stack:
+        per_file: list[list[tuple[tuple[str, int], Any]]] = []
+        for name, data in files:
+            if not data or not _is_pdf(name, data):
+                continue
+            try:
+                pdf = stack.enter_context(fitz.open(stream=data, filetype="pdf"))
+                if pdf.needs_pass:
+                    continue
+                digest = hashlib.sha1(data).hexdigest()
+                scanned = [n for n, page in enumerate(pdf, 1) if _is_picture_page(page, page.get_text("text").strip())]
+                per_file.append([((digest, n), pdf[n - 1]) for n in scanned[:OCR_MAX_PAGES]])
+            except Exception:  # noqa: BLE001 - the file is read (and noted) on its own later
+                continue
+        # round robin: page 1 of every file, then page 2 of every file, ...
+        jobs = [jobs[i] for i in range(max((len(j) for j in per_file), default=0)) for jobs in per_file if i < len(jobs)]
+        _recognise(jobs)
+
+
+def read_files(files: list[tuple[str, bytes]]) -> list[dict[str, Any]]:
+    """read_file for each of several files, with the scanned pages of all of them recognised together first."""
+    out: list[dict[str, Any]] = []
+    with ocr_budget():
+        recognise_files(files)
+        for name, data in files:
+            out.extend(read_file(name, data))
     return out
 
 
@@ -202,7 +280,8 @@ def _read_pdf(name: str, data: bytes) -> dict[str, Any]:
         total = pdf.page_count
         texts = {number: page.get_text("text") for number, page in enumerate(pdf, 1)}
         scanned = [n for n, text in texts.items() if _is_picture_page(pdf[n - 1], text.strip())]
-        recognised = _ocr_pages(pdf, scanned[:OCR_MAX_PAGES]) if scanned and _ocr_available() else {}
+        recognised = (_ocr_pages(pdf, scanned[:OCR_MAX_PAGES], hashlib.sha1(data).hexdigest())
+                      if scanned and _ocr_available() else {})
     for number, text in texts.items():
         found = recognised.get(number, "")
         if found and not _reads_as_text(found, text):
