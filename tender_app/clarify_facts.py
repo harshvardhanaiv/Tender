@@ -154,6 +154,12 @@ def _day(value: Any) -> str:
 
 def _norm(key: str, value: str) -> str:
     if key in DATE_FIELDS:
+        # 16 Dec local re-test: '2027-01-16T00:00' (the AI's way of writing a date with no time) and '16 January 2027'
+        # are one deadline, read as the end of that day; keyed apart they showed "The sources give different deadlines".
+        if date_only(value):
+            day = _day(value)
+            if day:
+                return f"{day} 23:59"
         d = parse_when(value)
         return d.strftime("%Y-%m-%d %H:%M") if d else value.lower()
     if key == "clarification_channel":

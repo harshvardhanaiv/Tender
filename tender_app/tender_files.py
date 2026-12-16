@@ -83,7 +83,11 @@ def keep_files(connect: Callable, username: str, key: str, files: list[dict], re
             if not replace:
                 cur.execute("DELETE FROM bid_uploads WHERE username = %s AND tender_key = %s AND filename = %s",
                             (username, key, name))
-            cur.execute("INSERT INTO bid_uploads (username, tender_key, filename, content, size_bytes) VALUES (%s,%s,%s,%s,%s)",
+            # 16 Dec local re-test: two saves of the same list can run at once (the page's debounced sync and its
+            # load-from-server sync); both delete, then both insert, and the second failed on bid_uploads_pkey with a 500.
+            cur.execute("INSERT INTO bid_uploads (username, tender_key, filename, content, size_bytes) VALUES (%s,%s,%s,%s,%s) "
+                        "ON CONFLICT (username, tender_key, filename) DO UPDATE SET content = EXCLUDED.content, "
+                        "size_bytes = EXCLUDED.size_bytes, uploaded_at = CURRENT_TIMESTAMP",
                         (username, key, name, content, len(content) * 3 // 4))
         conn.commit()
         cur.close()
