@@ -1902,18 +1902,18 @@ def _custom_deep_scrape(username: str, resource_id: str, progress=None):
         return None
     row = _ct.load(get_db_connection, username, resource_id).get("row") or {}
     docs: list[dict] = []
+    read: list[dict] = []
     for f in _tf.load_files(get_db_connection, username, f"custom:{resource_id}"):
         if progress:
             progress(f"Reading {f['filename']}")
         try:
-            read = _tp.read_file(f["filename"], _b64.b64decode(f["content"]))
+            read += [dict(d, _file=f["filename"]) for d in _tp.read_file(f["filename"], _b64.b64decode(f["content"]))]
         except Exception as exc:  # noqa: BLE001
             print(f"[deep] custom file not read {f['filename']}: {exc}")
-            read = []
-        for d in read:
-            text = "\n\n".join(c[2] for c in (d.get("chunks") or []) if len(c) > 2 and c[2])
-            docs.append({"title": d.get("name") or f["filename"], "filename": d.get("name") or f["filename"], "url": "",
-                         "status": "read" if text.strip() else "no_text", "text": text[:60000]})
+    for d in _tp.drop_repeats(_tp.mark_qa(read)):  # a passage given earlier in the pack is not read again
+        text = "\n\n".join(c[2] for c in (d.get("chunks") or []) if len(c) > 2 and c[2])
+        docs.append({"title": d.get("name") or d["_file"], "filename": d.get("name") or d["_file"], "url": "",
+                     "status": "read" if text.strip() else "no_text", "text": text[:60000]})
     pasted = _ct.load(get_db_connection, username, resource_id).get("text") or ""
     if pasted.strip():
         docs.append({"title": "Tender text you pasted", "filename": "Tender text you pasted.txt", "url": "",
@@ -2370,6 +2370,7 @@ def fetch_tender_documents_and_extract(source: str, resource_id: str, detail_url
         uploaded = tender_pack.pasted_documents(pasted_text) + uploaded
         gathered = None if source == "custom" else gather_tender_pack(source, resource_id, detail_url)
     if source == "custom":
+        uploaded = tender_pack.drop_repeats(uploaded)  # a passage given earlier in the pack is not read again
         # A custom tender (pasted or uploaded): its own documents, said as such (spec N4), checked like a pack (C2)
         if report is not None:
             report.update(tender_pack.own_view(uploaded))
@@ -2379,7 +2380,7 @@ def fetch_tender_documents_and_extract(source: str, resource_id: str, detail_url
     if gathered:
         documents, pack = gathered
         tender_pack.mark_qa(documents)  # a clarification log among the portal's own files (Contracts Finder too)
-        documents += uploaded
+        documents = tender_pack.drop_repeats(documents + uploaded)  # copies: the downloaded pack may be cached
         has_pack = tender_pack.view(documents, pack)["status"] == "documents"
         crawl_block, crawl_label = deep_crawl_context(source, resource_id, max_chars=8000 if has_pack else 60000)
         if has_pack:  # the crawler cannot fetch Find a Tender attachments; they were read above
@@ -2397,6 +2398,7 @@ def fetch_tender_documents_and_extract(source: str, resource_id: str, detail_url
             report["_crawl"] = crawl_block  # the notice's linked pages: read with the first slice of the pack
         return f"{crawl_block}\n\n{body}".strip(), names, []
 
+    uploaded = tender_pack.drop_repeats(uploaded)
     uploaded_text = tender_pack.render(uploaded, budget=150_000)
     uploaded_names = [d["name"] for d in uploaded if d["status"] != "not_read"]
     if report is not None and uploaded:

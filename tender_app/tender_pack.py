@@ -145,16 +145,27 @@ def _is_picture_page(page, typed: str) -> bool:
 _WORD = re.compile(r"[A-Za-z]{3,}")
 
 
+# Common words of real English prose. Text recognition of noise invents short look-alike words ("acer", "cape", "sine",
+# even "accretive"; 16 Dec: about 1 page in 15 got through a vowel-count check), but almost never two of these.
+_COMMON = frozenset("the and for are was not all any can may will with this that from have has shall must each which been "
+                    "its per our you your their such other than into under upon should would could also only where when "
+                    "what there these those within".split())
+
+
 def _reads_as_text(text: str, typed: str = "") -> bool:
-    """Text recognition found words, not symbol soup: at least three words of three or more letters with a vowel, making
-    up at least a third of what it found. Words the page already has as typed text (a header over a picture) do not count:
+    """Text recognition found words, not symbol soup: prose (two or more common English words, with words a third of
+    what it found) or a heading or table (two or more words of five letters or more, half of what it found; numbers
+    and marks are not counted). Words the page already has as typed text (a header over a picture) do not count:
     recognition reads them again."""
     known = {w.lower() for w in _WORD.findall(typed or "")}
-    tokens = [t for t in str(text or "").split() if not (_WORD.fullmatch(t.strip(".,;:()")) and t.strip(".,;:()").lower() in known)]
+    tokens = [t.strip(".,;:()'\"‘’") for t in str(text or "").split()]
+    tokens = [t for t in tokens if re.search(r"[A-Za-z]", t) and not (_WORD.fullmatch(t) and t.lower() in known)]
     if not tokens:
         return False
-    words = [t for t in tokens if _WORD.search(t) and re.search(r"[aeiouyAEIOUY]", t)]
-    return len(words) >= 3 and len(words) * 3 >= len(tokens)
+    words = [t for t in tokens if _WORD.fullmatch(t) and re.search(r"[aeiouy]", t, re.I)]
+    common = sum(1 for t in tokens if t.lower() in _COMMON)
+    long_words = [t for t in words if len(t) >= 5]
+    return (common >= 2 and len(words) * 3 >= len(tokens)) or (len(long_words) >= 2 and len(long_words) * 2 >= len(tokens))
 
 
 def _ocr_pages(pdf, numbers: list[int]) -> dict[int, str]:
@@ -453,6 +464,54 @@ def core_text(documents: list[dict[str, Any]], budget: int = SLICE_CHARS) -> str
     if rest and left > 5_000:
         text += "\n\n" + render(rest, budget=left - 200, mark=False)
     return text[:budget]
+
+
+# Repeated text (16 Dec, test pack v3): ten files that repeat the same paragraphs filled the reading budget with copies,
+# so Summary read about 8 % of each file and Deep analysis needed 33 calls. A passage already given earlier in the pack
+# is left out (the first copy is kept, with its tag), and the document says so.
+_REPEAT_MIN_CHARS = 40
+_LEAD_NUMBER = re.compile(r"^\s*(?:\d{1,2}(?:\.\d{1,2}){0,3}\.?|[•\-*–]|\(?[a-z0-9]{1,3}\))\s+", re.I)
+
+
+def _repeat_key(text: str) -> str:
+    """A passage as compared for repeats: without its own section number or bullet, case and spacing."""
+    lines = [_LEAD_NUMBER.sub("", line) for line in str(text or "").split("\n")]
+    key = re.sub(r"\s+", " ", " ".join(lines)).strip().lower()
+    return key if len(key) >= _REPEAT_MIN_CHARS and len(_WORD.findall(key)) >= 4 else ""
+
+
+def drop_repeats(documents: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The documents with each passage that repeats one given earlier in the pack left out. Returns copies (a pack can
+    be cached between runs). The notice, a published clarification log and spreadsheets are kept whole: in a price
+    sheet two identical rows are two items."""
+    seen: dict[str, str] = {}
+    out: list[dict[str, Any]] = []
+    for doc in documents:
+        if doc.get("kind") in ("notice", "qa_log") or doc.get("unit") == "sheets" or not doc.get("chunks"):
+            out.append(doc)
+            continue
+        kept, dropped, sources = [], 0, []
+        for chunk in doc["chunks"]:
+            key = _repeat_key(chunk[2])
+            if key and key in seen:
+                dropped += 1
+                if seen[key] not in sources:
+                    sources.append(seen[key])
+                continue
+            if key:
+                seen[key] = doc["name"]
+            kept.append(chunk)
+        if not dropped:
+            out.append(doc)
+            continue
+        where = ", ".join(("this document" if s == doc["name"] else s) for s in sources[:3]) + (" and others" if len(sources) > 3 else "")
+        marker = (None, "", f"[{dropped} passage{'s' if dropped != 1 else ''} of this document repeat text given earlier "
+                            f"({where}) and {'are' if dropped != 1 else 'is'} left out here]")
+        copy = dict(doc, chunks=[marker] + kept, repeats_left_out=dropped)
+        note = f"{dropped} repeated passage{'s' if dropped != 1 else ''} left out"
+        copy["note"] = f"{doc['note']}; {note}" if doc.get("note") else note
+        out.append(copy)
+    return out
 
 
 def summary(documents: list[dict[str, Any]]) -> list[dict[str, Any]]:
