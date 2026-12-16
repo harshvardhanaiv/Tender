@@ -565,8 +565,9 @@ _PLACE_COLS = ("jsonb_path_query_array(raw, '$.tender.items[*].deliveryAddresses
                "COALESCE(jsonb_path_query_first(raw, '$.parties[*] ? (@.roles[*] == \"buyer\").address'), raw->'buyer'->'address')")
 
 
-def _stored_place(location: str, items: Any, item_one: Any, lots: Any, buyer: Any) -> dict[str, str]:
-    """{"location": ..., and the buyer's place when the notice covers the whole country} for a row read from the index."""
+def _stored_place(location: str, items: Any = None, item_one: Any = None, lots: Any = None, buyer: Any = None) -> dict[str, str]:
+    """{"location": ..., and the buyer's place when the notice covers the whole country} for a row read from the index.
+    A row without the place columns (an older caller's query) keeps its stored location."""
     delivery = [a for a in (items or []) + (item_one or []) if isinstance(a, dict) and a] or [a for a in (lots or []) if isinstance(a, dict) and a]
     buyer = buyer if isinstance(buyer, dict) else None
     loc = location or ""

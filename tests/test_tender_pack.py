@@ -190,6 +190,52 @@ def test_slow_download_is_cut_off():
     print("ok: a download that trickles is cut off")
 
 
+def _noise_pdf(header="Scanned appendix"):
+    """A page that is one big picture of random pixels, with a one-line typed header: the developer test pack's
+    "scanned appendix" (15 Dec 2026)."""
+    import os as _os
+    import fitz
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 40), header)
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 300, 400), False)
+    pix.set_rect(pix.irect, (128, 128, 128))
+    raw = bytearray(_os.urandom(300 * 400 * 3))
+    pix = fitz.Pixmap(fitz.csRGB, 300, 400, bytes(raw), False)
+    page.insert_image(fitz.Rect(36, 60, 560, 800), pixmap=pix)
+    return doc.tobytes()
+
+
+def test_a_picture_with_no_words_adds_no_text():
+    assert not tp._reads_as_text("2s\nos\nc\n®\nQ\nor\n©\nne}\n®\nc\nCc\n@\n(3)\nno"), "symbol soup is not text"
+    assert tp._reads_as_text("CLARIFICATION DEADLINE 2 DECEMBER"), "a typed scan is text"
+    assert tp._reads_as_text("Site plan for Block A showing scaffold access and the loading bay")
+    if not tp._ocr_available():
+        print("ok: symbol soup is told apart from text (OCR NOT TESTED in this image)")
+        return
+    doc = tp.read_file("appendix.pdf", _noise_pdf())[0]
+    text = " ".join(t for _, _, t in doc["chunks"])
+    assert text.strip() == "Scanned appendix", text
+    assert doc["status"] == "read" and "picture page with no readable text" in doc["note"], doc
+    print("ok: a noise picture adds no rubbish to the text, and is noted as a picture with no readable text")
+
+
+def test_a_file_named_like_a_clarification_log_needs_questions_in_it():
+    """Developer test pack, 15 Dec: "Clarification_Log_and_QA.pdf" held only tender terms and was given to the model as
+    the buyer's published answers, not to be asked again."""
+    def doc(name, text):
+        d = tp.read_file("x.txt", text.encode())[0]
+        d["name"] = name
+        return d
+    terms = "1.1.1 Clarification questions must be raised no later than 16 January 2027.\n1.1.2 Out-of-hours callout response: 2 hours."
+    assert not tp.is_qa_log(doc("DEMO_T3_10_Clarification_Log_and_QA.pdf", terms))
+    assert tp.is_qa_log(doc("Clarification log.pdf", "Q1. Is there a site visit?\nA1. Yes, on 5 January."))
+    assert tp.is_qa_log(doc("Clarification responses.xlsx", "Ref | Question | Buyer response\n1 | Site visit | Yes"))
+    assert tp.is_qa_log(doc("Tender queries.pdf", "Does the price include VAT?  The price excludes VAT."))
+    assert tp.is_qa_log({"name": "Clarification log.pdf", "chunks": []}), "with no text to check, the name decides"
+    print("ok: a file named like a clarification log counts as one only when it holds questions")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
