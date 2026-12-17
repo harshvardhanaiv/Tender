@@ -728,9 +728,110 @@ function wsBarHtml(m) {
       if (hit && !hit.closest(".tf-rail__collapse-btn")) leaveTenderPage();
     }, true);
     window.addEventListener("popstate", leaveTenderPage);
+    startLayerHistory();
     sync();
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 })();
 
 
+// ── Browser Back steps out one layer at a time (live retest 7.5) ─────────────────────────────────────────────────────
+// The tender details panel and a tender's Summary / Bid response page are layers over a page with no address of their own,
+// so Back closed them all at once and left the page. Each open layer now has a history entry (same address,
+// state.tfLayers = how many layers are open), and Back closes the top one only. A layer closed another way (its x, Escape,
+// "Back to results", a sidebar page) takes its entry off again quietly, so the next Back is not spent on nothing.
+const TF_WS_LAYERS = ["analyseModal", "bidModal"];
+
+// Which open layers to close so that at most `keep` stay: the Summary / Bid page first, then the details panel under it
+function tfLayersToClose(open, keep) {
+  let depth = (open.details ? 1 : 0) + (open.ws.length ? 1 : 0);
+  const out = [];
+  if (open.ws.length && depth > keep) { out.push(...open.ws); depth--; }
+  if (open.details && depth > keep) out.push("expandModal");
+  return out;
+}
+
+function startLayerHistory() {
+  if (typeof history === "undefined" || typeof history.pushState !== "function") return;
+  const shownId = (id) => { const el = $(id); return Boolean(el) && !el.classList.contains("hidden"); };
+  const openNow = () => ({ details: shownId("expandModal"), ws: TF_WS_LAYERS.filter(shownId) });
+  const depthOf = (o) => (o.details ? 1 : 0) + (o.ws.length ? 1 : 0);
+  const ours = (s) => Boolean(s && typeof s === "object" && typeof s.tfLayers === "number");
+  const plain = (s) => { const c = { ...s }; delete c.tfLayers; delete c.tfAddr; return Object.keys(c).length ? c : null; };
+  // hrefAtOpen: the address when a layer opened. Opening the details panel from Pipeline closes Pipeline, and the page then
+  // takes a new address (/pipeline -> /) about 0.1 s later; that new entry is the panel's own, so Back from it reopens
+  // Pipeline through the page's routing, as before.
+  let silent = 0, timer = 0, layerHref = "", hrefAtOpen = "", lastDepth = 0;
+
+  // After a reload no layer is open, so the entry must not claim one
+  if (ours(history.state)) history.replaceState(plain(history.state), "");
+  // A page that sets its address in place (same address) keeps the entry's layer count; a new address is a new page
+  const prevReplace = history.replaceState;
+  history.replaceState = function (st, title, url) {
+    const cur = history.state;
+    let same = url == null;
+    if (!same) { try { same = new URL(url, location.href).href === location.href; } catch (_) { same = false; } }
+    if (same && ours(cur) && !ours(st) && (st == null || typeof st === "object")) {
+      st = { ...(st || {}), tfLayers: cur.tfLayers };
+      if (cur.tfAddr) st.tfAddr = true;
+    }
+    return prevReplace.call(history, st, title, url);
+  };
+
+  function reconcile() {
+    timer = 0;
+    if (silent) return;   // our own step back has not landed yet
+    const want = depthOf(openNow());
+    const st = history.state;
+    let have = ours(st) ? st.tfLayers : 0;
+    const moved = hrefAtOpen && location.href !== hrefAtOpen;
+    hrefAtOpen = "";
+    if (want > have) {
+      if (!have) layerHref = location.href;
+      if (moved && !ours(st)) {   // the layer came with its own new address: that entry stands for it
+        prevReplace.call(history, { ...(st && typeof st === "object" ? st : {}), tfLayers: have + 1, tfAddr: true }, "");
+        have++;
+      }
+      for (let n = have + 1; n <= want; n++) history.pushState({ tfLayers: n }, "");
+    } else if (want < have) {
+      if (st.tfAddr) {   // a page address, not an entry of ours: keep it, it just no longer stands for a layer
+        prevReplace.call(history, want ? { ...st, tfLayers: want } : plain(st), "");
+        return;
+      }
+      silent++;
+      history.back();
+    }
+  }
+  // 0.4 s lets a page's own address change land first (see hrefAtOpen)
+  const schedule = () => { if (!timer) timer = setTimeout(reconcile, 400); };
+  const onLayerChange = () => {
+    const d = depthOf(openNow());
+    if (d > lastDepth && !hrefAtOpen) hrefAtOpen = location.href;
+    lastDepth = d;
+    schedule();
+  };
+  ["expandModal", ...TF_WS_LAYERS].forEach((id) => {
+    const el = $(id);
+    if (el) new MutationObserver(onLayerChange).observe(el, { attributes: true, attributeFilter: ["class"] });
+  });
+
+  // Runs from the listener added while app.js loads (below), before the shell's and the tender page's own handlers
+  _tfLayerPop = (e) => {
+    if (silent) { silent--; e.stopImmediatePropagation(); schedule(); return; }
+    const keep = ours(e.state) ? e.state.tfLayers : 0;
+    const close = tfLayersToClose(openNow(), keep);
+    schedule();   // a stale entry (its layer was closed by a sidebar page) is stepped over
+    if (!close.length) return;   // nothing of ours to close: the page's own routing runs
+    close.forEach((id) => {
+      if (id === "expandModal") closeExpandModal();
+      else if (id === "bidModal") closeBidModal();
+      else closeAnalyseModal();
+    });
+    if (ours(e.state) || location.href === layerHref) e.stopImmediatePropagation();
+  };
+}
+// Listeners on window run in the order they were added, capture or not (checked in Chrome 156), so this one is added
+// while app.js loads: shell.js loads after it and adds its routing at DOMContentLoaded, the tender page at start(). The
+// two added earlier (the supplier page's returnToBuyer, the search box's popover) ignore these entries.
+let _tfLayerPop = null;
+window.addEventListener("popstate", (e) => { if (_tfLayerPop) _tfLayerPop(e); });

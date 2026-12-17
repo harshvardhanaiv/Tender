@@ -68,6 +68,31 @@ test("7.5: Escape closes the details panel only when nothing covers it", () => {
   assert.match(app, /if \(e\.key === "Escape" && expandModalOnTop\(\)\) closeExpandModal\(\);/);
 });
 
+test("7.5 Back: the top layer closes first, then the details panel", () => {
+  const f = new Function(cut("tfLayersToClose") + "return tfLayersToClose;")();
+  assert.deepEqual(f({ details: true, ws: ["bidModal"] }, 1), ["bidModal"]);
+  assert.deepEqual(f({ details: true, ws: ["bidModal"] }, 0), ["bidModal", "expandModal"]);
+  assert.deepEqual(f({ details: true, ws: [] }, 0), ["expandModal"]);
+  assert.deepEqual(f({ details: false, ws: ["analyseModal"] }, 0), ["analyseModal"]);
+  assert.deepEqual(f({ details: true, ws: ["bidModal"] }, 2), []);   // a forward or stale entry closes nothing
+  assert.deepEqual(f({ details: false, ws: [] }, 0), []);
+});
+
+test("7.5 Back: each layer has a history entry, handled before the page's own routing", () => {
+  const s = cut("startLayerHistory");
+  assert.match(s, /history\.pushState\(\{ tfLayers: n \}, ""\)/);
+  assert.match(s, /silent\+\+;\s*history\.back\(\);/);
+  assert.match(s, /_tfLayerPop = \(e\) => \{[\s\S]*e\.stopImmediatePropagation\(\);/);
+  // a page address the panel came with is kept, not stepped back over, when the panel closes another way
+  assert.match(s, /if \(st\.tfAddr\) \{/);
+  assert.match(app, /startLayerHistory\(\);\n\s*sync\(\);/);
+  // added while app.js loads, so before shell.js adds its routing (listeners on window run in the order added)
+  assert.match(app, /\nwindow\.addEventListener\("popstate", \(e\) => \{ if \(_tfLayerPop\) _tfLayerPop\(e\); \}\);/);
+  const fs = require("node:fs"), path = require("node:path");
+  const html = fs.readFileSync(path.join(__dirname, "..", "web", "index.html"), "utf8");
+  assert.ok(html.indexOf('src="/app.js') < html.indexOf('src="/shell.js'), "app.js loads before shell.js");
+});
+
 let failed = 0;
 for (const [n, f] of tests) {
   try { f(); console.log("ok   " + n); } catch (e) { failed++; console.log("FAIL " + n + "\n     " + e.message); }
