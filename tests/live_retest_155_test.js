@@ -221,6 +221,87 @@ test("Bid busy counter: back to Starting… with the seconds now, not the ones f
   assert.doesNotMatch(app, /b\.disabled = _busyDisabled\[i\]; b\.textContent = _busyText\[i\]; \}\);/);
 });
 
+test("7.5 phone width: Escape closes the full-screen details when the side details panel lies over it", () => {
+  const src = cut("expandModalOnTop");
+  const mk = (kids = []) => ({ kids, contains(x) { return x === this || this.kids.some((k) => k === x || (k.contains && k.contains(x))); } });
+  const hitIn = (hit, extra) => {
+    const inner = mk(); const modal = mk([inner]);
+    Object.assign(modal, { classList: { contains: () => false }, querySelector: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) }) });
+    const side = mk([extra || {}]);
+    const $ = (id) => (id === "expandModal" ? modal : id === "detailsPanel" ? side : null);
+    const document = { elementFromPoint: () => (hit === "inner" ? inner : hit === "side" ? side.kids[0] : hit) };
+    return new Function("$", "document", src + "return expandModalOnTop();")($, document);
+  };
+  assert.equal(hitIn("inner"), true);
+  assert.equal(hitIn("side"), true);          // 390 px: the side panel (z-index 1200) over it
+  assert.equal(hitIn({ id: "bidModal" }), false);   // Bid response on top: Escape leaves both
+});
+
+test("7.5 Back: a page address that lands after the 0.4 s wait takes over the layer entry", () => {
+  assert.match(app, /const prevPush = history\.pushState;\s*history\.pushState = function \(st, title, url\) \{/);
+  assert.match(app, /if \(other && ours\(cur\) && !ours\(st\) && \(st == null \|\| typeof st === "object"\) && depthOf\(openNow\(\)\) >= cur\.tfLayers\) \{\s*prevReplace\.call\(history, plain\(cur\), ""\);\s*st = \{ \.\.\.\(st \|\| \{\}\), tfLayers: cur\.tfLayers, tfAddr: true \};/);
+  // installed in start(), before shell.js binds history.pushState at its own start
+  const s = app.indexOf("function startLayerHistory()");
+  assert.ok(app.indexOf("const prevPush = history.pushState;", s) > s);
+});
+
+test("Scoring note: only a Summary without scoring_criteria (made before 10 Dec) is told it is old", () => {
+  const f = new Function(cut("summaryScoringEmptyNote") + "return summaryScoringEmptyNote;")();
+  assert.match(f({ scoring_criteria: [] }), /^The documents read give no scoring weights\./);
+  assert.doesNotMatch(f({ scoring_criteria: [] }), /before 10 Dec/);
+  assert.match(f({ overview: "old" }), /Summaries made before 10 Dec/);
+  assert.match(f(null), /Summaries made before 10 Dec/);
+  assert.match(cut("summaryScoringModel"), /emptyNote: summaryScoringEmptyNote\(s\),/);
+});
+
+test("Bid finished: Re-run replaces Generate without a reload", () => {
+  const f = cut("showProposalResultInModal");
+  assert.match(f, /if \(task\.proposal\) btnRun\.classList\.add\("hidden"\);/);
+  assert.match(f, /btnReRun\.classList\.remove\("hidden"\);\s*btnReRun\.onclick = \(\) => runBidAssistant\(true\);/);
+});
+
+test("Address: a kept tender link is put back only while that tender is open", () => {
+  const m = app.match(/\n  function tenderFreeAddress\(addr\) \{[\s\S]*?\n  \}\n/);
+  assert.ok(m, "tenderFreeAddress exists");
+  const run = (addr, row, shown, activeKey) => {
+    const window = { _detailRow: row };
+    const panel = { classList: { contains: (c) => c === "hidden" && !shown }, getBoundingClientRect: () => ({ width: shown ? 400 : 0 }) };
+    const document = { getElementById: (id) => (id === "detailsPanel" ? panel : null) };
+    const location = { origin: "http://x" };
+    const state = { activeKey: activeKey === undefined && row ? `${row.source}:${row.resource_id}` : activeKey || null };
+    return new Function("window", "document", "location", "state", m[0] + "return tenderFreeAddress(" + JSON.stringify(addr) + ");")(window, document, location, state);
+  };
+  const link = "/?source=procontract&id=DN238524";
+  // Pipeline closes while the old tender is still drawn and the new one is loading
+  assert.equal(run(link, { source: "procontract", resource_id: "DN238524" }, true, "etenders_ie:9585449"), "/");
+  // opened from Pipeline: another tender is open
+  assert.equal(run(link, { source: "etenders_ie", resource_id: "9585449" }, true), "/");
+  // nothing open
+  assert.equal(run(link, { source: "procontract", resource_id: "DN238524" }, false), "/");
+  // the same tender still open: kept
+  assert.equal(run(link, { source: "procontract", resource_id: "DN238524" }, true), link);
+  // the search part stays
+  assert.equal(run("/?q=cleaning&source=procontract&id=DN238524&title=Window#x", null, false), "/?q=cleaning#x");
+  assert.equal(run("/?q=cleaning", null, false), "/?q=cleaning");
+  assert.match(app, /const homeAddress = \(\) => tenderFreeAddress\(searchAddress \|\| "\/"\);/);
+});
+
+test("Address: opening another tender on the search page drops the old tender link", () => {
+  const f = cut("dropOtherTenderAddress");
+  const run = (path, search, source, rid) => {
+    let wrote = null;
+    const location = { pathname: path, search, hash: "" };
+    const history = { state: { tfLayers: 1 }, replaceState: (st, t, u) => { wrote = [st, u]; } };
+    new Function("location", "history", f + "dropOtherTenderAddress(" + JSON.stringify(source) + "," + JSON.stringify(rid) + ");")(location, history);
+    return wrote;
+  };
+  assert.deepEqual(run("/", "?q=clean&source=procontract&id=DN238524", "etenders_ie", "9585449"), [{ tfLayers: 1 }, "/?q=clean"]);
+  assert.equal(run("/", "?source=procontract&id=DN238524", "procontract", "DN238524"), null);
+  assert.equal(run("/pipeline", "", "etenders_ie", "9585449"), null);
+  assert.equal(run("/", "?q=clean", "etenders_ie", "9585449"), null);
+  assert.match(cut("loadDetails"), /state\.activeKey = key;\s*dropOtherTenderAddress\(source, rid\);/);
+});
+
 (async () => {
   let failed = 0;
   for (const [n, f] of tests) {

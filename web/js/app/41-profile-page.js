@@ -664,7 +664,28 @@ const KNOWN_APP_PATHS = /^\/(funding|planning|buyers|suppliers|growth|answers|do
   const keepSearchAddress = () => {
     if (location.pathname === "/") searchAddress = location.search || location.hash ? location.pathname + location.search + location.hash : "";
   };
-  const homeAddress = () => searchAddress || "/";
+  const homeAddress = () => tenderFreeAddress(searchAddress || "/");
+  // A kept tender link ("/?source=procontract&id=DN238524") is put back only while that tender is still the one open: opening
+  // another tender from Pipeline showed the old one's address, so a reload or a copied link opened the wrong tender (local
+  // re-test 17 Dec). Otherwise its tender part is dropped and the rest of the search address stays.
+  function tenderFreeAddress(addr) {
+    let u;
+    try { u = new URL(addr, location.origin); } catch (_) { return addr; }
+    const p = u.searchParams;
+    const src = p.get("source"), id = p.get("id") || p.get("tender_id");
+    if (!src || !id) return addr;
+    const row = window._detailRow;
+    const panel = document.getElementById("detailsPanel");
+    const shown = panel && !panel.classList.contains("hidden") && panel.getBoundingClientRect().width > 0;
+    // the tender being opened (state.activeKey, set at once) counts, not the one still drawn while its notice loads
+    const active = typeof state !== "undefined" && state ? String(state.activeKey || "") : "";
+    if (shown && row && String(row.source || "") === src && String(row.resource_id || "") === id
+        && (!active || active === `${src}:${id}`)) return addr;
+    ["source", "id", "tender_id", "title", "tender_title"].forEach((k) => p.delete(k));
+    const q = p.toString();
+    return u.pathname + (q ? "?" + q : "") + u.hash;
+  }
+  window.tenderFreeAddress = tenderFreeAddress;
   const start = () => {
     // A panel built on first open (Connected apps) is not in the page yet: it is wired when it appears (UI test 9 Dec:
     // Connected apps kept the "Tender search" title).

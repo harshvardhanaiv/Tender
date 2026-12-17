@@ -777,6 +777,21 @@ function startLayerHistory() {
     }
     return prevReplace.call(history, st, title, url);
   };
+  // The page's new address can land after the 0.4 s wait (local re-test 17 Dec: Pipeline -> a tender, 1 run in 3): the
+  // layer's entry was already pushed on /pipeline, and the page's push came on top of it, so Back closed the details on
+  // Tender search and only a third Back reached Pipeline. The new entry now stands for the layers, and the one under it is
+  // a plain page entry again, as when the address lands in time. shell.js binds this push at its start, after this one.
+  const prevPush = history.pushState;
+  history.pushState = function (st, title, url) {
+    const cur = history.state;
+    let other = url != null;
+    if (other) { try { other = new URL(url, location.href).href !== location.href; } catch (_) { other = false; } }
+    if (other && ours(cur) && !ours(st) && (st == null || typeof st === "object") && depthOf(openNow()) >= cur.tfLayers) {
+      prevReplace.call(history, plain(cur), "");
+      st = { ...(st || {}), tfLayers: cur.tfLayers, tfAddr: true };
+    }
+    return prevPush.call(history, st, title, url);
+  };
 
   function reconcile() {
     timer = 0;

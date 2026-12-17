@@ -8442,6 +8442,10 @@ Extract and return this JSON:
             row = None
         if row:
             _saved = json.loads(row[0])
+            if isinstance(_saved, dict) and _saved.get("estimated_value"):
+                # Summaries saved before 17 Dec can say "EUR 2,158,665" for a UK tender
+                from tender_app.value_currency import fix_currency as _fix_cur
+                _saved["estimated_value"] = _fix_cur(_saved["estimated_value"], source)
             try:
                 from tender_app import tender_deadline as _tdl
                 _saved = _tdl.current_for_saved(get_db_connection, username, source, resource_id, _saved)
@@ -8476,6 +8480,9 @@ Extract and return this JSON:
         source     = tender.get("source", "")
         resource_id= tender.get("resource_id", "")
         detail_url = tender.get("detail_url", "")
+        # a bare number ("2158665" from Contracts Finder) gets the portal's currency, so the AI does not guess EUR (local re-test 17 Dec)
+        from tender_app.value_currency import value_with_currency as _value_cur, fix_currency as _fix_cur
+        value = _value_cur(value, source)
 
         username = session.get("username", "admin")
         lang = (body.get("lang") or request.args.get("lang", "en")).strip().lower()
@@ -8694,7 +8701,7 @@ Return ONLY valid JSON with no markdown fences:
                     "clarification": clarif_end or "Not specified",
                     "duration": duration or "Not specified"
                 },
-                "estimated_value": comm_part.get("estimated_value") or value or "Not specified",
+                "estimated_value": _fix_cur(comm_part.get("estimated_value") or value or "Not specified", source),
                 "scoring_split": str(score_part.get("scoring_split") or "").strip()[:200],
                 "scoring_criteria": _clean_scoring_criteria(score_part.get("scoring_criteria")),
             }

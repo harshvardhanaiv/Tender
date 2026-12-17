@@ -520,6 +520,19 @@ function retryDetails() {
   loadDetails(row);
 }
 
+// The address names a tender ("/?source=procontract&id=DN238524") and another one opens: that part of the address goes, or a
+// reload or a copied link opens the wrong tender (local re-test 17 Dec: Climate Action opened from Pipeline kept DN238524's)
+function dropOtherTenderAddress(source, rid) {
+  try {
+    if (location.pathname !== "/") return;
+    const p = new URLSearchParams(location.search);
+    const src = p.get("source"), id = p.get("id") || p.get("tender_id");
+    if (!src || !id || (src === String(source) && id === String(rid))) return;
+    ["source", "id", "tender_id", "title", "tender_title"].forEach((k) => p.delete(k));
+    const q = p.toString();
+    history.replaceState(history.state, "", "/" + (q ? "?" + q : "") + location.hash);
+  } catch (_) { /* no history */ }
+}
 async function loadDetails(row) {
   if (row && !row.resource_id && row.tender_key && row.tender_key.includes(":")) {
     const colonIdx = row.tender_key.indexOf(":");
@@ -530,6 +543,7 @@ async function loadDetails(row) {
   const rid = String(row.resource_id || "");
   const key = rowKey(row);
   state.activeKey = key;
+  dropOtherTenderAddress(source, rid);
   if (window.RecentViews && key && row.title) window.RecentViews.record("tender", key, row.title, row.contracting_authority || "", window.RecentViews.slimRow(row));
   renderRows();
 

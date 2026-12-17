@@ -560,15 +560,21 @@ function showProposalResultInModal(task) {
   }
   showBidResult(task.proposal, task.row);
 
+  // a draft is now on screen: Re-run, as when a saved draft is opened (local re-test 17 Dec: "Generate" until a reload)
   const btnRun = $("btnRunBidAssistant");
   if (btnRun) {
     btnRun.disabled = false;
     btnRun.textContent = "📝 Generate Bid Response";
+    if (task.proposal) btnRun.classList.add("hidden");
   }
   const btnReRun = $("btnReRunBidAssistant");
   if (btnReRun) {
     btnReRun.disabled = false;
     btnReRun.textContent = "🔄 Re-run Bid Response";
+    if (task.proposal) {
+      btnReRun.classList.remove("hidden");
+      btnReRun.onclick = () => runBidAssistant(true);
+    }
   }
   const btnPause = $("btnPauseBidAssistant");
   if (btnPause) {

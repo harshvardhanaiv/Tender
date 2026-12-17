@@ -88,7 +88,9 @@ function expandModalOnTop() {
   const r = card.getBoundingClientRect();
   if (!(r.width > 0 && r.height > 0) || typeof document.elementFromPoint !== "function") return true;
   const hit = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 40));
-  return !hit || m.contains(hit);
+  // at phone width the search page's own details panel (z-index 1200) lies over it: the same tender, not a layer on top,
+  // and Escape did nothing at all there (local re-test 17 Dec, 390 px)
+  return !hit || m.contains(hit) || Boolean($("detailsPanel")?.contains(hit));
 }
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && expandModalOnTop()) closeExpandModal();

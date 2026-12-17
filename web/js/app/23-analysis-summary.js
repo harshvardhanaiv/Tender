@@ -708,9 +708,16 @@ function summaryScoringModel(s, row, decision) {
     decision: dec, criteria: crit, split: (s && s.scoring_split) || "",
     title: "How bids are scored" + (dec && company ? ` · ${company}` : ""),
     unratedNote: "Weights as the buyer's documents give them.",
-    emptyNote: "No scoring weights were found in this Summary. Summaries made before 10 Dec do not list them: Re-run to add them, or run the free check below, which reads them from the notice.",
+    emptyNote: summaryScoringEmptyNote(s),
     action,
   });
+}
+// Summaries made since 10 Dec always carry scoring_criteria (an empty list when the documents give no weights); only older
+// ones lack the key, so only they are told to Re-run (local re-test 17 Dec: a Summary made that day was told it was old)
+function summaryScoringEmptyNote(s) {
+  return s && Array.isArray(s.scoring_criteria)
+    ? "The documents read give no scoring weights. Run the free check below, which reads them from the notice."
+    : "No scoring weights were found in this Summary. Summaries made before 10 Dec do not list them: Re-run to add them, or run the free check below, which reads them from the notice.";
 }
 // The scoring card's insides, or null without ScoringView
 function summaryScoringInner(s, row, decision) {
