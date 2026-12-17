@@ -123,7 +123,12 @@ async function _runBidAssistantInner(isRefresh = false) {
     } finally {
       clearInterval(_busyTimer);
       // back to how they were: still "Starting…" and not clickable while the run starts (local re-test 10.x)
-      _busyBtns.forEach((b, i) => { b.disabled = _busyDisabled[i]; b.textContent = _busyText[i]; });
+      // with the seconds now, not the ones from when the check began: it read "Starting… 1 s" at 6.5 s (PR #155 retest)
+      _busyBtns.forEach((b, i) => {
+        b.disabled = _busyDisabled[i];
+        b.textContent = _busyText[i].startsWith("⏳ Starting…")
+          ? `⏳ Starting… ${Math.floor((Date.now() - _busyStart) / 1000)} s` : _busyText[i];
+      });
     }
     const roles = docFacts.roles;
     _bidFitDecision = (fitCheck && typeof fitCheck === "object" && fitCheck.fit_score != null) ? fitCheck : null;

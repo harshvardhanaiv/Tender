@@ -180,6 +180,47 @@ test("Pipeline ✕ asks before removing a tender, and says what stays", async ()
   assert.doesNotMatch(app, /btn\.addEventListener\("click", \(\) => untrackTender\(btn\.dataset\.key\)\)/);
 });
 
+test("Grants ✕ asks before it stops tracking a grant", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const src = fs.readFileSync(path.join(__dirname, "..", "web", "grants-board.js"), "utf8");
+  delete global.window.TFGrantsBoard;
+  new Function("window", src)(global.window);
+  const gb = global.window.TFGrantsBoard;
+  assert.equal(gb.removeMessage({ name: "Innovate Pilot Fund" }),
+    "Stop tracking “Innovate Pilot Fund”? Its stage and notes here are removed. You can save it again from Funding.");
+  assert.match(gb.removeMessage(null), /^Stop tracking this grant\?/);
+  assert.match(src, /if \(!\(await confirmRemove\(find\(label\)\)\)\) return;\s*try \{\s*const resp = await fetch\("\/api\/funding\/save"/);
+  assert.match(src, /"Stop tracking grant", \{ okText: "Stop tracking", cancelText: "Keep it", danger: true \}/);
+});
+
+test("Find a Tender 6.1–6.3/6.5: still-reading and 429 messages, and Retry tooltips that agree with them", () => {
+  const S = require("../web/search-status.js");
+  const L = "Find a Tender";
+  const reading = " It is still reading and adds what it finds here in the next 3 minutes; no need to press Retry";
+  const tip = (r) => {
+    const html = S.portalSummaryHtml(S.portalSummaryModel(S.portalList({ portal_results: { find_tender: { label: L, ...r } } }), { open: true }));
+    const b = (html.match(/<button[^>]*data-portal-action="retry"[^>]*>/) || [""])[0];
+    return { tip: (b.match(/title="([^"]*)"/) || [])[1], html };
+  };
+  const READ = `${L} is still reading and adds what it finds here by itself. Press Retry only if nothing arrives in a few minutes.`;
+  const WAIT = `${L} is limiting requests (HTTP 429). Wait a minute before you press Retry, or it refuses again.`;
+  let r = tip({ status: "timeout", message: `${L} did not respond in time (waited 30 s).${reading}` });
+  assert.equal(r.tip, READ);
+  assert.match(r.html, /still reading and adds what it finds here in the next 3 minutes; no need to press Retry/);
+  r = tip({ status: "ok", count: 40, partial: true, message: `${L} results are from 14:05 (${L} did not respond in time just now).${reading}` });
+  assert.equal(r.tip, READ);
+  assert.doesNotMatch(r.html, /Retry this portal to refresh them/);
+  assert.equal(tip({ status: "error", message: `${L} is rate-limiting requests (HTTP 429). Try again in a minute.` }).tip, WAIT);
+  // a 429 that ran out the time says "no need to press Retry": the tooltip no longer tells them to press it
+  assert.equal(tip({ status: "timeout", message: `${L} is limiting requests from this server (HTTP 429), so it could not answer in time (waited 30 s).${reading}` }).tip, READ);
+});
+
+test("Bid busy counter: back to Starting… with the seconds now, not the ones from when the fit check began", () => {
+  assert.match(app, /b\.textContent = _busyText\[i\]\.startsWith\("⏳ Starting…"\)\s*\? `⏳ Starting… \$\{Math\.floor\(\(Date\.now\(\) - _busyStart\) \/ 1000\)\} s` : _busyText\[i\];/);
+  assert.doesNotMatch(app, /b\.disabled = _busyDisabled\[i\]; b\.textContent = _busyText\[i\]; \}\);/);
+});
+
 (async () => {
   let failed = 0;
   for (const [n, f] of tests) {

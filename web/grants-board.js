@@ -184,6 +184,8 @@
       if (el.dataset.gbOpen != null) return openGrant(el.dataset.gbOpen);
       if (el.dataset.gbFunding != null) return openGrant("");
       const label = el.dataset.gbRemove;
+      // the ✕ deleted the saved grant (its stage and notes) on one click, with no Undo (PR #155 retest)
+      if (!(await confirmRemove(find(label)))) return;
       try {
         const resp = await fetch("/api/funding/save", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label, saved: false }) });
         if (!resp.ok) throw new Error("status " + resp.status);
@@ -191,6 +193,20 @@
         if (typeof window.renderPipelineBoard === "function") window.renderPipelineBoard();
       } catch (err) { /* the card stays */ }
     });
+  }
+
+  function removeMessage(g) {
+    let name = g && g.name ? String(g.name).trim() : "";
+    if (name.length > 90) name = name.slice(0, 87).trimEnd() + "…";
+    return "Stop tracking " + (name ? "“" + name + "”" : "this grant") +
+      "? Its stage and notes here are removed. You can save it again from Funding.";
+  }
+  async function confirmRemove(g) {
+    const msg = removeMessage(g);
+    if (typeof window.showConfirm === "function") {
+      return window.showConfirm(msg, "Stop tracking grant", { okText: "Stop tracking", cancelText: "Keep it", danger: true });
+    }
+    return window.confirm(msg);
   }
 
   // Opens the Funding page on the grant (its address is /funding/<grant>); the Funding page reads the address when it opens.
@@ -210,7 +226,7 @@
     if (m.kind === "loading") load();
   }
 
-  const api = { cardHtml, closesHtml, awardText, boardHtml, boardModel, boardViewHtml, cardModel, cardViewHtml, render, load, count: () => (state.items ? state.items.length : 0), ensure: () => { if (state.items === null && !state.loading) load(); }, reset: () => { state.items = null; } };
+  const api = { cardHtml, removeMessage, closesHtml, awardText, boardHtml, boardModel, boardViewHtml, cardModel, cardViewHtml, render, load, count: () => (state.items ? state.items.length : 0), ensure: () => { if (state.items === null && !state.loading) load(); }, reset: () => { state.items = null; } };
   state.api = api;
   api._state = state;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
