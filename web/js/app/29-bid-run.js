@@ -35,7 +35,8 @@ async function _runBidAssistantInner(isRefresh = false) {
     try {
       const source = _bidRow.source;
       const rid = _bidRow.resource_id;
-      if (source && rid) {
+      // a custom tender has no portal notice to read again: GET /api/tender/custom/... was a 404 on every re-run
+      if (source && rid && source !== "custom") {
         const langParam = state.lang ? `?lang=${state.lang}` : "";
         const refreshUrl = `/api/tender/${encodeURIComponent(source)}/${encodeURIComponent(rid)}${langParam}${langParam ? '&' : '?'}refresh=1`;
         const detailsRes = await fetch(refreshUrl);
@@ -260,7 +261,11 @@ async function executeProposalTask(task) {
     btnStop.onclick = () => stopTask(task.id);
   }
 
+  // Live retest 17 Dec: the draft came back ("Done in 30s") but the page stayed on stage 5/5 with "Generating..." for
+  // minutes. This timer ran until the response closed, which can be long after the "complete" line (the connection is
+  // held open on the way), and every 100 ms it drew the progress view over the finished draft. It now stops at the end.
   const timerInterval = setInterval(() => {
+    if (task.status !== "running") { clearInterval(timerInterval); return; }
     if (!task.isPaused) {
       task.elapsedSeconds = (Date.now() - task.startTime) / 1000;
     }
@@ -348,6 +353,7 @@ async function executeProposalTask(task) {
 
           task.elapsedSeconds = (Date.now() - task.startTime) / 1000;
           task.status = "completed";
+          clearInterval(timerInterval);   // the stream may stay open a while longer; nothing more to tick
           updateTasksUI();
 
           saveProposalToServer(event.proposal, rowKey(task.row));

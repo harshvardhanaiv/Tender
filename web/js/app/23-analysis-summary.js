@@ -477,7 +477,7 @@ async function openSummaryModal(row, isRefresh = false, opts = {}) {
       try {
         const source = row.source;
         const rid = row.resource_id;
-        if (source && rid) {
+        if (source && rid && source !== "custom") {   // a custom tender has no portal notice (404)
           const langParam = state.lang ? `?lang=${state.lang}` : "";
           const refreshUrl = `/api/tender/${encodeURIComponent(source)}/${encodeURIComponent(rid)}${langParam}${langParam ? '&' : '?'}refresh=1`;
           const detailsRes = await fetch(refreshUrl);

@@ -397,8 +397,14 @@ function wireDashboardActions(body) {
       }
     });
   });
-  body.querySelectorAll(".dash-card__remove").forEach(btn => {
-    btn.addEventListener("click", () => untrackTender(btn.dataset.key));
+  // A tender card's ✕ asks first (live retest 8: one click deleted it). A watched buyer's or supplier's ✕ has its own
+  // handler above; it no longer also calls untrackTender with the watchlist key.
+  body.querySelectorAll(".dash-card__remove:not([data-unwatch])").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const key = btn.dataset.key;
+      if (!(await confirmPipelineRemove(key))) return;
+      untrackTender(key);
+    });
   });
   body.querySelectorAll(".dash-card__company-select").forEach((sel) => {
     sel.addEventListener("click", (e) => e.stopPropagation());
@@ -521,3 +527,18 @@ $("dashboardModal")?.addEventListener("click", (e) => {
 window.addEventListener("tf:react-screens", () => {
   if ($("dashboardModal") && !$("dashboardModal").classList.contains("hidden")) renderPipelineBoard();
 });
+
+// The question before a tender leaves the Pipeline: what goes (its stage, notes and company here) and what stays (its
+// Summaries and bid drafts in History). The server deletes only the Pipeline entry.
+function pipelineRemoveMessage(item) {
+  const title = String((item && item.title) || "").trim();
+  const name = title ? `“${title.length > 90 ? title.slice(0, 87) + "…" : title}”` : "this tender";
+  return `Remove ${name} from your pipeline? Its stage, notes and company here are removed. `
+    + "Its Summaries and bid drafts stay in History.";
+}
+async function confirmPipelineRemove(key) {
+  const msg = pipelineRemoveMessage(state.pipeline && state.pipeline[key]);
+  return typeof window.showConfirm === "function"
+    ? window.showConfirm(msg, "Remove from pipeline", { okText: "Remove", cancelText: "Keep it", danger: true })
+    : window.confirm(msg);
+}

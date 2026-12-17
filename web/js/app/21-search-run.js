@@ -229,8 +229,10 @@ async function resumeSearch() {
 }
 
 // Pause one portal of the running search; the others carry on. Resume on its chip searches it again.
+// Each portal button shows its effect on the chip at once (markPortalChip); the server's answer then takes over.
 async function pausePortalSearch(sourceId) {
   if (!state.jobId) return;
+  const undo = markPortalChip(sourceId, "stopped", "Paused");
   try {
     const res = await fetch("/api/search/stop", {
       method: "POST",
@@ -238,13 +240,16 @@ async function pausePortalSearch(sourceId) {
       body: JSON.stringify({ jobId: state.jobId, sourceId: sourceId })
     });
     if (res.ok) await loadPage(false, true);
+    else undo();
   } catch (err) {
+    undo();
     console.error(`Failed to pause search for source ${sourceId}:`, err);
   }
 }
 
 async function resumePortalSearch(sourceId) {
   if (!state.jobId) return;
+  const undo = markPortalChip(sourceId, "running", "Searching again…");
   try {
     const res = await fetch("/api/search/resume", {
       method: "POST",
@@ -255,8 +260,9 @@ async function resumePortalSearch(sourceId) {
       state.searchPhase = "loading";
       updateStopButton();
       await loadPage(false, true);
-    }
+    } else undo();
   } catch (err) {
+    undo();
     console.error(`Failed to resume search for source ${sourceId}:`, err);
   }
 }
@@ -265,6 +271,7 @@ async function resumePortalSearch(sourceId) {
 // portals' results stay; polling picks the retry up like any other portal still loading.
 async function retryPortalSearch(sourceId) {
   if (!state.jobId) return;
+  const undo = markPortalChip(sourceId, "running", "Searching again…");
   try {
     const res = await fetch("/api/search/retry", {
       method: "POST",
@@ -273,10 +280,12 @@ async function retryPortalSearch(sourceId) {
     });
     if (res.status === 404) {
       // the server no longer has this search (restarted, or too old): run the whole search again
+      undo();
       await loadPage(true);
       return;
     }
     if (!res.ok) {
+      undo();
       _showToast(`Could not retry ${SOURCES_LABEL[sourceId] || sourceId}. Please search again.`, "error");
       return;
     }
@@ -285,6 +294,7 @@ async function retryPortalSearch(sourceId) {
     updateStopButton();
     await loadPage(false, true);
   } catch (err) {
+    undo();
     console.error(`Failed to retry search for source ${sourceId}:`, err);
     _showToast(`Could not retry ${SOURCES_LABEL[sourceId] || sourceId}. Check your connection and try again.`, "error");
   }

@@ -329,7 +329,8 @@ function initAll() {
         ? `/api/tender/${encodeURIComponent(idVal)}${langParam}`
         : `/api/tender/${encodeURIComponent(sourceVal)}/${encodeURIComponent(idVal)}${langParam}`;
 
-      fetch(fetchUrl)
+      // a custom tender has no portal notice (the server answers 404); loadDetails shows its kept details
+      if (sourceVal !== "custom") fetch(fetchUrl)
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
           if (data && state.rows.length > 0 && rowKey(state.rows[0]) === `${sourceVal}:${idVal}`) {

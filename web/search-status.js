@@ -431,7 +431,27 @@
     };
   }
 
-  const api = { portalSummaryModel, portalSummaryHtml, portalList, progress, waitingNote, failedPortals, headerSub, resultsHeadline, reconciliationText, supplyChainLabel, shortReason, chipText, summaryHtml, liveHtml, startingList, timesHtml, savedLabel, countyNoteHtml, emptyState, fmtInt, plural };
+  /* A chip's Retry / Pause / Resume shows its effect at once (live retest 6.4: nothing changed for 13-35 s, until the next
+     poll). `overrides` is { id: { status, message, from, at } } kept by the page from the click; each one is dropped once
+     the server says that status, says anything other than what it said at the click, or after 30 s. Returns the list to
+     show and the ids whose override is used up. */
+  const OVERRIDE_MS = 30000;
+  function withPortalOverrides(list, overrides, now) {
+    const done = [];
+    if (!overrides || !Object.keys(overrides).length) return { list, done };
+    const out = list.map((p) => {
+      const o = overrides[p.id];
+      if (!o) return p;
+      // a finished portal that answered again (a retry that failed again at once) has a new duration
+      const again = !WAITING.has(o.from) && o.fromMs !== undefined && p.durationMs !== o.fromMs;
+      if (p.status === o.status || p.status !== o.from || again || now - o.at > OVERRIDE_MS) { done.push(p.id); return p; }
+      return { ...p, status: o.status, message: o.message || null, partial: false, late: false, durationMs: null };
+    });
+    Object.keys(overrides).forEach((id) => { if (!list.some((p) => p.id === id)) done.push(id); });
+    return { list: out, done };
+  }
+
+  const api = { withPortalOverrides, portalSummaryModel, portalSummaryHtml, portalList, progress, waitingNote, failedPortals, headerSub, resultsHeadline, reconciliationText, supplyChainLabel, shortReason, chipText, summaryHtml, liveHtml, startingList, timesHtml, savedLabel, countyNoteHtml, emptyState, fmtInt, plural };
   root.SearchStatus = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

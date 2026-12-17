@@ -20,7 +20,32 @@ function currentPortalList() {
       }
     }
   } catch (e) { /* the raw counts stay */ }
+  // a Retry / Pause / Resume just pressed shows at once, before the server's next answer (live retest 6.4)
+  if (state._portalOverrides && typeof SearchStatus.withPortalOverrides === "function") {
+    // a new search starts clean
+    Object.keys(state._portalOverrides).forEach((id) => { if (state._portalOverrides[id].job !== state.jobId) delete state._portalOverrides[id]; });
+    const { list: shown, done } = SearchStatus.withPortalOverrides(list, state._portalOverrides, Date.now());
+    done.forEach((id) => delete state._portalOverrides[id]);
+    return shown;
+  }
   return list;
+}
+
+// Show a portal's new state on its chip now; `undo` takes it back when the request fails
+function markPortalChip(sourceId, status, message) {
+  const was = (typeof SearchStatus !== "undefined" ? SearchStatus.portalList(state.meta, (id) => SOURCES_LABEL[id] || id) : [])
+    .find((p) => p.id === sourceId);
+  if (!was) return () => {};
+  state._portalOverrides = state._portalOverrides || {};
+  const mark = { status, message, from: was.status, fromMs: was.durationMs, at: Date.now(), job: state.jobId };
+  state._portalOverrides[sourceId] = mark;
+  renderPortalSummary();
+  // the override lapses after 30 s even if no new answer comes to redraw the chips
+  setTimeout(() => { if (state._portalOverrides && state._portalOverrides[sourceId] === mark) renderPortalSummary(); }, 30500);
+  return () => {
+    if (state._portalOverrides && state._portalOverrides[sourceId] === mark) delete state._portalOverrides[sourceId];
+    renderPortalSummary();
+  };
 }
 
 function renderPortalSummary() {

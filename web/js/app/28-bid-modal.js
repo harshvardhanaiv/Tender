@@ -446,6 +446,8 @@ function closeBidModal() {
 let _activeModalTaskId = null;
 
 function updateActiveModalProgress(task) {
+  // a finished run's progress view must never be drawn over its draft (stuck on stage 5/5, live retest 17 Dec)
+  if (!task || task.status === "completed" || task.status === "failed") return;
   // Sync footer action buttons state
   const footerPauseBtn = $("btnPauseBidAssistant");
   if (footerPauseBtn) {

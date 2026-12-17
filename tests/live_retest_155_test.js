@@ -93,9 +93,98 @@ test("7.5 Back: each layer has a history entry, handled before the page's own ro
   assert.ok(html.indexOf('src="/app.js') < html.indexOf('src="/shell.js'), "app.js loads before shell.js");
 });
 
-let failed = 0;
-for (const [n, f] of tests) {
-  try { f(); console.log("ok   " + n); } catch (e) { failed++; console.log("FAIL " + n + "\n     " + e.message); }
-}
-console.log(`${tests.length - failed}/${tests.length} passed`);
-process.exit(failed ? 1 : 0);
+test("6.4: a pressed Retry / Pause shows at once and gives way to the server's answer", () => {
+  const S = require("../web/search-status.js");
+  const at = 1000;
+  const err = { id: "fts", label: "Find a Tender", status: "error", message: "429", durationMs: 4000 };
+  const run = { id: "cf", label: "Contracts Finder", status: "running", durationMs: 2000 };
+  const ov = { fts: { status: "running", message: "Searching again…", from: "error", fromMs: 4000, at },
+    cf: { status: "stopped", message: "Paused", from: "running", fromMs: 2000, at } };
+  let r = S.withPortalOverrides([err, run], ov, at + 100);
+  assert.deepEqual(r.list.map((p) => p.status), ["running", "stopped"]);
+  assert.equal(r.list[0].message, "Searching again…");
+  assert.deepEqual(r.done, []);
+  // still running on the server with a longer time: the Pause stays shown
+  r = S.withPortalOverrides([err, { ...run, durationMs: 9000 }], ov, at + 5000);
+  assert.equal(r.list[1].status, "stopped");
+  // the server caught up
+  r = S.withPortalOverrides([{ ...err, status: "running" }, { ...run, status: "stopped" }], ov, at + 5000);
+  assert.deepEqual(r.done.sort(), ["cf", "fts"]);
+  // the retry failed again at once: same status, new duration, so the server's answer shows
+  r = S.withPortalOverrides([{ ...err, durationMs: 300 }], { fts: ov.fts }, at + 2000);
+  assert.equal(r.list[0].status, "error");
+  assert.deepEqual(r.done, ["fts"]);
+  // after 30 s the server's status shows whatever it is
+  r = S.withPortalOverrides([err], { fts: ov.fts }, at + 30001);
+  assert.equal(r.list[0].status, "error");
+  // no overrides: the same list
+  const list = [err];
+  assert.equal(S.withPortalOverrides(list, {}, at).list, list);
+  // the chip draws its new button: Pause while searching again, Resume when paused
+  const m = S.portalSummaryModel(S.withPortalOverrides([err, run], ov, at).list, { live: true });
+  assert.deepEqual(m.chips.map ? m.chips.map((c) => c.action).sort() : [], ["pause", "resume"]);
+});
+
+test("6.4: the three buttons mark the chip before the request and undo it when it fails", () => {
+  for (const name of ["pausePortalSearch", "resumePortalSearch", "retryPortalSearch"]) {
+    const f = cut(name);
+    assert.ok(f.indexOf("markPortalChip(") < f.indexOf("await fetch("), name + " marks first");
+    assert.match(f, /undo\(\);/, name + " undoes");
+  }
+  assert.match(cut("currentPortalList"), /SearchStatus\.withPortalOverrides\(list, state\._portalOverrides, Date\.now\(\)\)/);
+  assert.match(cut("markPortalChip"), /job: state\.jobId/);
+});
+
+test("Bid stuck on 5/5: the finished draft is never drawn over by the progress view", () => {
+  // the progress view refuses a finished task
+  const drawn = [];
+  const upd = new Function("$", "drawBidLabel", "showBidState", "bidProgressModel",
+    cut("updateActiveModalProgress") + "return updateActiveModalProgress;")(() => null, () => {}, (m) => drawn.push(m), (t) => t.stage);
+  upd({ status: "completed", stage: 5 });
+  upd({ status: "failed", stage: 5 });
+  assert.deepEqual(drawn, []);
+  upd({ status: "running", stage: 3 });
+  assert.deepEqual(drawn, [3]);
+  // the timer stops itself, and is cleared as the draft arrives, not when the connection closes
+  const run = cut("executeProposalTask");
+  assert.match(run, /if \(task\.status !== "running"\) \{ clearInterval\(timerInterval\); return; \}/);
+  const done = run.slice(run.indexOf('event.status === "complete"'));
+  assert.ok(done.indexOf("clearInterval(timerInterval)") < done.indexOf("showProposalResultInModal(task)"));
+});
+
+test("Custom tender: no GET /api/tender/custom/... (a 404 in the Console on every re-run)", () => {
+  // every request for a portal notice built from a row skips custom tenders
+  const urls = app.match(/`\/api\/tender\/\$\{encodeURIComponent\(source\)\}[^`]*refresh=1`/g) || [];
+  assert.equal(urls.length, 3, "the three re-reads of a notice");
+  assert.equal((app.match(/if \(source && rid && source !== "custom"\)/g) || []).length, 3, "bid re-run, Summary re-run, analysis");
+  assert.match(app, /GET \/api\/tender\/custom\/\.\.\. was a 404 on every re-run\n\s*if \(source && rid && source !== "custom"\)/);
+  assert.match(cut("openSummaryModal"), /if \(source && rid && source !== "custom"\)/);
+  assert.match(app, /if \(sourceVal !== "custom"\) fetch\(fetchUrl\)/);
+});
+
+test("Pipeline ✕ asks before removing a tender, and says what stays", async () => {
+  const msgOf = new Function(cut("pipelineRemoveMessage") + "return pipelineRemoveMessage;")();
+  assert.equal(msgOf({ title: "Fire Alarm Servicing" }),
+    "Remove “Fire Alarm Servicing” from your pipeline? Its stage, notes and company here are removed. Its Summaries and bid drafts stay in History.");
+  assert.match(msgOf({ title: "x".repeat(200) }), /^Remove “x{87}…” from/);
+  assert.match(msgOf(null), /^Remove this tender from your pipeline\?/);
+  // the answer decides
+  const asked = [];
+  const window = { showConfirm: async (m, t, o) => { asked.push([t, o.okText, o.cancelText]); return false; } };
+  const confirmRemove = new Function("window", "state", cut("pipelineRemoveMessage") + cut("confirmPipelineRemove") + "return confirmPipelineRemove;")(
+    window, { pipeline: { k: { title: "T" } } });
+  assert.equal(await confirmRemove("k"), false);
+  assert.deepEqual(asked, [["Remove from pipeline", "Remove", "Keep it"]]);
+  // wired on tender cards only, and the removal waits for the answer
+  assert.match(app, /querySelectorAll\("\.dash-card__remove:not\(\[data-unwatch\]\)"\)[\s\S]{0,200}if \(!\(await confirmPipelineRemove\(key\)\)\) return;\s*untrackTender\(key\);/);
+  assert.doesNotMatch(app, /btn\.addEventListener\("click", \(\) => untrackTender\(btn\.dataset\.key\)\)/);
+});
+
+(async () => {
+  let failed = 0;
+  for (const [n, f] of tests) {
+    try { await f(); console.log("ok   " + n); } catch (e) { failed++; console.log("FAIL " + n + "\n     " + e.message); }
+  }
+  console.log(`${tests.length - failed}/${tests.length} passed`);
+  process.exit(failed ? 1 : 0);
+})();
