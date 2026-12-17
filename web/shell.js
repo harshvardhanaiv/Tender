@@ -42,8 +42,18 @@
     byId("buyerProfileDrawerModal")?.classList.add("hidden");
   }
 
+  // The tender details panel (opened from Pipeline or a result) sits above every page: it stayed over Team after a sidebar
+  // click, and its buttons acted on the tender left behind (live re-test 14a)
+  function closeTenderDetails() {
+    const el = byId("expandModal");
+    if (!isOpen(el)) return;
+    if (typeof window.closeExpandModal === "function") window.closeExpandModal();
+    else el.classList.add("hidden");
+  }
+
   function closeAllExcept(keepId) {
     closeBuyerDrawer();
+    closeTenderDetails();
     SECTIONS.forEach(([, sectionId]) => {
       if (sectionId !== keepId) closeSection(sectionId);
     });

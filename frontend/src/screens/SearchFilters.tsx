@@ -33,13 +33,13 @@ type Summary = { open: boolean; count: string; names: string; chips: PortalChip[
 type PortalLine = { live: boolean; chips: PortalChip[]; summary: Summary | null; times: string[]; empty: boolean };
 
 function ChipAction({ c }: { c: PortalChip }) {
-  if (c.action === "retry") return <button type="button" className="portal-summary__action" data-portal-action="retry" data-portal={s(c.id)} title={c.retryTip ? s(c.retryTip) : undefined}>Retry</button>;
+  if (c.action === "retry") return <button key="retry" type="button" className="portal-summary__action" data-portal-action="retry" data-portal={s(c.id)} title={c.retryTip ? s(c.retryTip) : undefined}>Retry</button>;
   if (c.action === "resume") {
-    return <button type="button" className="portal-summary__action" data-portal-action="resume" data-portal={s(c.id)} title={`Search ${s(c.label)} again`}>Resume</button>;
+    return <button key="resume" type="button" className="portal-summary__action" data-portal-action="resume" data-portal={s(c.id)} title={`Search ${s(c.label)} again`}>Resume</button>;
   }
   if (c.action === "pause") {
     return (
-      <button type="button" className="portal-summary__action portal-summary__action--pause" data-portal-action="pause" data-portal={s(c.id)}
+      <button key="pause" type="button" className="portal-summary__action portal-summary__action--pause" data-portal-action="pause" data-portal={s(c.id)}
         title={`Pause ${s(c.label)}; the other portals carry on`}>Pause</button>
     );
   }

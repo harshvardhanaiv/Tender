@@ -29,6 +29,11 @@ function tenderCompanyId(row) {
   if (draftCo) return draftCo;
   const saved = rememberedBidProfile(key);
   if (saved) return saved;
+  // the company kept on its Pipeline card: a new custom tender for TVD opened from Pipeline said "Bidding as" the default
+  // company until Bid response was opened (live re-test 14)
+  const pipeCo = String((state.pipeline && state.pipeline[key] && state.pipeline[key].company) || "").trim().toLowerCase();
+  const byName = pipeCo ? (state.companyProfiles || []).find((p) => String(p.name || "").trim().toLowerCase() === pipeCo) : null;
+  if (byName) return String(byName.id);
   const okVal = (v) => (v && v !== "__add_new__" ? String(v) : "");
   if (_bidRow && rowKey(_bidRow) === key && okVal($("bidCompanyProfileSelect")?.value)) return okVal($("bidCompanyProfileSelect").value);
   if (_analyseRow && rowKey(_analyseRow) === key && okVal($("analyseCompanyProfileSelect")?.value)) return okVal($("analyseCompanyProfileSelect").value);

@@ -244,6 +244,25 @@ function forgetKeptFile(filename) {
     .catch(() => showToastError(`${filename} was removed here but is still kept for this tender. Try removing it again.`));
 }
 
+// Live re-test 13.5: a file added here was only put in this window's list, so it was gone once Bid response had been
+// opened. It is kept for the tender straight away, like a file added in Bid response, once the kept files have loaded
+// (before that the run keeps it). The Bid response list gets it too.
+function keepAnalyseFile(f) {
+  const key = _analyseRow ? rowKey(_analyseRow) : "";
+  if (!key || state._analyseFilesLoadedFor !== key || typeof queueBidUploads !== "function") return;
+  if (state._bidUploadsLoadedFor === key && Array.isArray(state.bidUploadedFiles) && !state.bidUploadedFiles.some(x => x && x.filename === f.filename)) {
+    state.bidUploadedFiles.push({ filename: f.filename, content: f.content });
+    if (typeof renderBidUploadedFiles === "function") renderBidUploadedFiles();
+  }
+  // what the server already has: the files that came from it, so they are not sent again
+  if (!state._bidUploadsStored || state._bidUploadsStored.key !== key)
+    state._bidUploadsStored = { key, map: _bidUploadsStoredMap((state.uploadedFiles || []).filter(x => x && x._kept)) };
+  const files = (state.uploadedFiles || []).filter(x => x && x.filename && x.content).map(x => ({ filename: x.filename, content: x.content }));
+  queueBidUploads(key, files)
+    .then(out => { if (out.ok) f._kept = true; else throw new Error(out.error); })
+    .catch(() => showToastError(`${f.filename} is attached here but could not be kept for next time. Run the analysis to keep it.`));
+}
+
 // What a run sends about the kept files and log, for the tender on screen
 function analyseKeptPayload(row) {
   const key = rowKey(row);
@@ -1004,11 +1023,10 @@ async function handleFileSelect(e) {
       const base64 = btoa(binary);
       if (!state.uploadedFiles.some(f => f.filename === file.name)) {
         if (_analyseRow && typeof setRemovedBidFile === "function") setRemovedBidFile(rowKey(_analyseRow), file.name, false);
-        state.uploadedFiles.push({
-          filename: file.name,
-          content: base64
-        });
+        const added = { filename: file.name, content: base64 };
+        state.uploadedFiles.push(added);
         renderUploadedFiles();
+        keepAnalyseFile(added);
       }
     };
     reader.readAsArrayBuffer(file);

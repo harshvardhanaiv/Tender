@@ -344,7 +344,9 @@ async function loadBidUserDocsChecklist(checkDocId = null, clearSelections = fal
   } finally {
     if (reqId === _bidDocsChecklistReqId) {
       state.bidUserDocsLoaded = true;
-      saveSelectedBidDocIds();
+      // not saved here: a list drawn with an expired document left out saved an empty tick list, so the company's last bid
+      // was forgotten and a document added since came ticked (live re-test 8.4). The ticks are saved when they are changed
+      // and when the bid is generated.
       updateBidStepSummary(2);
     }
   }
