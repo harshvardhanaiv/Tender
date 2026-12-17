@@ -27,13 +27,13 @@ function FlagImg({ f }: { f: Flag }) {
 }
 
 // ── the portal line ──────────────────────────────────────────────────────────────────────────────────────────────
-type PortalChip = { id: string; status: string; label: string; title: string; icon: string; text: string; action: string; site: string };
+type PortalChip = { id: string; status: string; label: string; title: string; icon: string; text: string; action: string; site: string; retryTip?: string };
 type Reason = { name: string; sep: string; rest: string };
 type Summary = { open: boolean; count: string; names: string; chips: PortalChip[]; reasons: Reason[] };
 type PortalLine = { live: boolean; chips: PortalChip[]; summary: Summary | null; times: string[]; empty: boolean };
 
 function ChipAction({ c }: { c: PortalChip }) {
-  if (c.action === "retry") return <button type="button" className="portal-summary__action" data-portal-action="retry" data-portal={s(c.id)}>Retry</button>;
+  if (c.action === "retry") return <button type="button" className="portal-summary__action" data-portal-action="retry" data-portal={s(c.id)} title={c.retryTip ? s(c.retryTip) : undefined}>Retry</button>;
   if (c.action === "resume") {
     return <button type="button" className="portal-summary__action" data-portal-action="resume" data-portal={s(c.id)} title={`Search ${s(c.label)} again`}>Resume</button>;
   }

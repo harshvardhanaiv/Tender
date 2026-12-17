@@ -159,7 +159,8 @@
       prevTitle = null;
     }
   }
-  function onKey(e) { if (e.key === "Escape") close(); }
+  // A Team or Integrations page stays open on Escape (v5 D6); only the old floating panel closes on it
+  function onKey(e) { if (e.key === "Escape" && !(ov && ov.classList.contains("tm-page"))) close(); }
   function open(title, sub) {
     addStyle(); close();
     prevTitle = document.title;

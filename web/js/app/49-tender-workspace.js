@@ -569,7 +569,8 @@ function wsBarHtml(m) {
       deadline: notice ? { kind: "notice" }
         : when ? { kind: "when", text: String(typeof noticeDate === "function" ? noticeDate(when) : when), title: whenTitle,
           // v5 D3: the documents' date replaced the one entered: said beside it, with a button to keep the entered one
-          entered: row && row.form_deadline && row.deadline_source === "documents" && isCustomTender(row) ? String(enteredDate(row.form_deadline)) : "" }
+          entered: row && row.form_deadline && row.deadline_source === "documents" && isCustomTender(row)
+            && deadlineOtherDay(row.form_deadline, row.submission_deadline) ? String(enteredDate(row.form_deadline)) : "" }
           : { kind: "none" },
       tabs: VIEWS.map(v => ({ view: v[0], label: v[1], selected: v[0] === view, title: wsTabHow(v[0]) })),
     };

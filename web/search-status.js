@@ -281,11 +281,14 @@
         : WAITING.has(p.status) ? "pause" : "";
     // A portal that refuses automated searches can still be searched by hand: link to its own search page.
     const site = FAILED.has(p.status) && OWN_SITE[p.id] ? OWN_SITE[p.id] : "";
-    return { id: p.id, status: p.status, label: p.label, title: chipTitle(p), icon: ICON[p.status] || "○", text: chipText(p), action, site };
+    // a portal limiting requests (HTTP 429) refuses a Retry pressed straight away: the button says to wait (local re-test 11)
+    const retryTip = action === "retry" && /429|rate.?limit|limiting requests/i.test(String(p.message || ""))
+      ? `${p.label} is limiting requests (HTTP 429). Wait a minute before you press Retry, or it refuses again.` : "";
+    return { id: p.id, status: p.status, label: p.label, title: chipTitle(p), icon: ICON[p.status] || "○", text: chipText(p), action, site, retryTip };
   }
   function chipViewHtml(c, e) {
     const action = c.action === "retry"
-      ? `<button type="button" class="portal-summary__action" data-portal-action="retry" data-portal="${e(c.id)}">Retry</button>`
+      ? `<button type="button" class="portal-summary__action" data-portal-action="retry" data-portal="${e(c.id)}"${c.retryTip ? ` title="${e(c.retryTip)}"` : ""}>Retry</button>`
       : c.action === "resume"
         ? `<button type="button" class="portal-summary__action" data-portal-action="resume" data-portal="${e(c.id)}" title="Search ${e(c.label)} again">Resume</button>`
         : c.action === "pause"

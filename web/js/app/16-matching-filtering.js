@@ -438,7 +438,11 @@ function _filteredAndSortedRows() {
             .reduce((best, l) => (l === "all" || best === "all" ? "all" : (l === "some" || best === "some" ? "some" : "none")), "none");
           // title-only portals (no description on the row) may have matched on text we cannot see, so a partial
           // word match is tolerated there; a row with a description that lacks the words is simply off-topic.
-          const hasDesc = extractTextFromField(row.description || row.abstract || row.summary || row.scope).length > 40;
+          // GCA agreements are searched on their full agreement page, while the row carries only the short summary from the
+          // list: a several-word search it returns ("clean energy" → Vehicle Charging Infrastructure, local re-test 3.4) is
+          // treated like a title-only portal's, listed last as unconfirmed rather than hidden.
+          const fullTextPortal = /^gca/.test(String(row.source || ""));
+          const hasDesc = !fullTextPortal && extractTextFromField(row.description || row.abstract || row.summary || row.scope).length > 40;
           // A row with some of the words is a partial match: it stays in the list, ranked after the full matches
           // (Re-test 4 TN2: 37 of 38 open tenders sat behind "weaker matches"). Only a row with none of them is collapsed.
           if (level === "some" && hasDesc) row._partial = true;

@@ -229,6 +229,8 @@ function forgetKeptFile(filename) {
   const own = state._customOwn && state._customOwn.key === rowKey(_analyseRow) ? state._customOwn.own : null;
   if (own && Array.isArray(own.files)) own.files = own.files.filter(n => n !== filename);
   const key = rowKey(_analyseRow);
+  // remembered, so the Bid response tab's own copy of the list does not put it back (local re-test 12.3)
+  if (key && typeof setRemovedBidFile === "function") setRemovedBidFile(key, filename, true);
   if (!key || state._analyseFilesLoadedFor !== key) return;
   if (state._bidUploadsStored && state._bidUploadsStored.key === key) state._bidUploadsStored.map.delete(filename);
   if (state._bidUploadsLoadedFor === key && Array.isArray(state.bidUploadedFiles)) {
@@ -743,10 +745,10 @@ function analyseBusyLabel(label) {
   if (!b) return;
   if (label) b.label = label;
   const secs = Math.floor((Date.now() - b.started) / 1000);
-  const html = `<span class="btn-spinner" aria-hidden="true"></span> ${esc(b.label)}${secs >= 1 ? ` ${secs} s` : ""}`;
+  const html = `<span class="btn-spinner" aria-hidden="true"></span> ${esc(b.label)} ${secs} s`;
   b.btns.forEach(x => { x.disabled = true; if (x.innerHTML !== html) x.innerHTML = html; });
   const line = $("analyseBusyLine");
-  if (line) { line.textContent = `${b.label} ${secs >= 1 ? `(${secs} s)` : ""}`.trim(); line.classList.remove("hidden"); }
+  if (line) { line.textContent = `${b.label} (${secs} s)`; line.classList.remove("hidden"); }
 }
 function analyseBusyStart(label) {
   if (_analyseBusy) { analyseBusyLabel(label); return; }
@@ -1001,6 +1003,7 @@ async function handleFileSelect(e) {
       }
       const base64 = btoa(binary);
       if (!state.uploadedFiles.some(f => f.filename === file.name)) {
+        if (_analyseRow && typeof setRemovedBidFile === "function") setRemovedBidFile(rowKey(_analyseRow), file.name, false);
         state.uploadedFiles.push({
           filename: file.name,
           content: base64

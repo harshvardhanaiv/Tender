@@ -1,3 +1,4 @@
+let _bidClickAt = 0;   // the seconds shown while busy count from the click (local re-test 10.1)
 async function runBidAssistant(isRefresh = false) {
   if (_bidStarting) return;
   _bidStarting = true;
@@ -5,6 +6,7 @@ async function runBidAssistant(isRefresh = false) {
   const btns = ["btnRunBidAssistant", "btnReRunBidAssistant"].map(id => $(id)).filter(Boolean);
   const orig = btns.map(b => b.textContent);
   btns.forEach(b => { b.disabled = true; b.textContent = MARK; });
+  _bidClickAt = Date.now();
   try {
     return await _runBidAssistantInner(isRefresh);
   } finally {
@@ -90,9 +92,10 @@ async function _runBidAssistantInner(isRefresh = false) {
     // N9: the 3-6 s fit check used to show nothing, so people clicked Generate again.
     const _busyBtns = ["btnRunBidAssistant", "btnReRunBidAssistant"].map(id => $(id)).filter(Boolean);
     const _busyText = _busyBtns.map(b => b.textContent);
-    _busyBtns.forEach(b => { b.disabled = true; b.textContent = "⏳ Checking fit…"; });
-    // the seconds since the click, so a longer check does not look stuck (v5 N8)
-    const _busyStart = Date.now();
+    const _busyDisabled = _busyBtns.map(b => b.disabled);
+    // the seconds since the click, so a longer check does not look stuck (v5 N8); shown from 0 s
+    const _busyStart = _bidClickAt || Date.now();
+    _busyBtns.forEach(b => { b.disabled = true; b.textContent = `⏳ Checking fit… ${Math.floor((Date.now() - _busyStart) / 1000)} s`; });
     const _busyTimer = setInterval(() => {
       const secs = Math.floor((Date.now() - _busyStart) / 1000);
       _busyBtns.forEach(b => { b.textContent = `⏳ Checking fit… ${secs} s`; });
@@ -113,7 +116,8 @@ async function _runBidAssistantInner(isRefresh = false) {
       ]);
     } finally {
       clearInterval(_busyTimer);
-      _busyBtns.forEach((b, i) => { b.disabled = false; b.textContent = _busyText[i]; });
+      // back to how they were: still "Starting…" and not clickable while the run starts (local re-test 10.x)
+      _busyBtns.forEach((b, i) => { b.disabled = _busyDisabled[i]; b.textContent = _busyText[i]; });
     }
     const roles = docFacts.roles;
     _bidFitDecision = (fitCheck && typeof fitCheck === "object" && fitCheck.fit_score != null) ? fitCheck : null;
