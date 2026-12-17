@@ -686,7 +686,8 @@ async function moveUserDocuments(docs) {
   const from = new Set(docs.map((d) => (d.type === "profile" ? String(d.profile_id) : "global")));
   const to = await pickDocsCompany({
     title: one ? `Move “${docs[0].filename}”` : `Move ${docs.length} documents`,
-    intro: "Choose the company it belongs to. It then shows under that company, in its expiry alerts and in its bids.",
+    intro: one ? "Choose the company it belongs to. It then shows under that company, in its expiry alerts and in its bids."
+      : "Choose the company they belong to. They then show under that company, in its expiry alerts and in its bids.",
     ok: "Move",
   });
   if (!to || (from.size === 1 && from.has(to))) return;
@@ -822,6 +823,16 @@ async function uploadUserDocument(file, target) {
     const data = await res.json();
     if (!data.ok) {
       await showAlert("Upload failed: " + data.error);
+    } else if (data.document && data.document.id != null) {
+      // listed at once, under its company, before the list is read again (live re-test 5.1: the row and the company's
+      // count did not change after an upload until the page was reopened)
+      const prof = targetProfileId ? (state.companyProfiles || []).find((p) => String(p.id) === String(targetProfileId)) : null;
+      const doc = Object.assign({}, data.document, {
+        uploaded_at: new Date().toISOString(), type: targetProfileId ? "profile" : "user",
+        profile_id: targetProfileId ? Number(targetProfileId) : null, company_name: prof ? prof.name : null,
+      });
+      state.userDocuments = [doc].concat((state.userDocuments || []).filter((d) => !(d.type === doc.type && String(d.id) === String(doc.id))));
+      filterAndRenderUserDocuments();
     }
   } catch (err) {
     await showAlert("Upload error: " + err.message);

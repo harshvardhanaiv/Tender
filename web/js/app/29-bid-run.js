@@ -5,13 +5,18 @@ async function runBidAssistant(isRefresh = false) {
   const MARK = "⏳ Starting…";
   const btns = ["btnRunBidAssistant", "btnReRunBidAssistant"].map(id => $(id)).filter(Boolean);
   const orig = btns.map(b => b.textContent);
-  btns.forEach(b => { b.disabled = true; b.textContent = MARK; });
   _bidClickAt = Date.now();
+  // the seconds count from the click while it starts: on a tender from search the notice is read again first, which took
+  // about 3.5 s with no seconds shown (live re-test 11.3)
+  const starting = () => `${MARK} ${Math.floor((Date.now() - _bidClickAt) / 1000)} s`;
+  btns.forEach(b => { b.disabled = true; b.textContent = starting(); });
+  const tick = setInterval(() => btns.forEach(b => { if (b.textContent.startsWith(MARK)) b.textContent = starting(); }), 1000);
   try {
     return await _runBidAssistantInner(isRefresh);
   } finally {
+    clearInterval(tick);
     _bidStarting = false;
-    btns.forEach((b, i) => { if (b.textContent === MARK) { b.disabled = false; b.textContent = orig[i]; } });
+    btns.forEach((b, i) => { if (b.textContent.startsWith(MARK)) { b.disabled = false; b.textContent = orig[i]; } });
   }
 }
 
@@ -165,6 +170,7 @@ async function _runBidAssistantInner(isRefresh = false) {
   }
 
   const user_document_ids = [];
+  saveSelectedBidDocIds();   // this bid's ticks are the company's "last bid" for the next one (live re-test 8.4)
   document.querySelectorAll(".bid-user-doc-checkbox:checked").forEach(cb => {
     user_document_ids.push(parseInt(cb.dataset.id, 10));
   });
@@ -296,6 +302,8 @@ async function executeProposalTask(task) {
       const errText = await res.text();
       throw new Error(errText || `Server error: ${res.status}`);
     }
+    // charged as the run starts: the header showed the old balance until the draft was done, about a minute (live re-test 11)
+    refreshCreditsSoon();
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();

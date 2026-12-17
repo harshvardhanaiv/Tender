@@ -282,8 +282,12 @@
     // A portal that refuses automated searches can still be searched by hand: link to its own search page.
     const site = FAILED.has(p.status) && OWN_SITE[p.id] ? OWN_SITE[p.id] : "";
     // a portal limiting requests (HTTP 429) refuses a Retry pressed straight away: the button says to wait (local re-test 11)
-    const retryTip = action === "retry" && /429|rate.?limit|limiting requests/i.test(String(p.message || ""))
-      ? `${p.label} is limiting requests (HTTP 429). Wait a minute before you press Retry, or it refuses again.` : "";
+    const retryTip = action !== "retry" ? ""
+      : /429|rate.?limit|limiting requests/i.test(String(p.message || ""))
+        ? `${p.label} is limiting requests (HTTP 429). Wait a minute before you press Retry, or it refuses again.`
+        // Find a Tender reads on after its time limit and adds what it finds by itself (live re-test 12.1)
+        : /still reading/i.test(String(p.message || ""))
+          ? `${p.label} is still reading and adds what it finds here by itself. Press Retry only if nothing arrives in a few minutes.` : "";
     return { id: p.id, status: p.status, label: p.label, title: chipTitle(p), icon: ICON[p.status] || "○", text: chipText(p), action, site, retryTip };
   }
   function chipViewHtml(c, e) {

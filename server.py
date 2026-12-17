@@ -3852,6 +3852,53 @@ def start_email_scheduler():
     print("[Email Scheduler] Started — will check deadlines & empty-pipeline recommendations every 24 hours.")
 
 
+def _summary_part_normalise(key, obj):
+    """One Summary part's reply as a dict, with its list where the Summary reads it (live re-test 10.1).
+
+    The compliance part's eligibility list came back empty on live for every Summary; a reply can name it differently
+    ("mandatory_requirements", "Eligibility"), nest it ({"compliance": {"eligibility": [...]}}), give a bare list, or give
+    groups ({"eligibility": {"insurance": [...], "accreditations": [...]}}).
+    """
+    if isinstance(obj, list):
+        obj = {"eligibility": obj} if key == "compliance" else {}
+    if not isinstance(obj, dict):
+        return {}
+    fields = {"overview", "scope_of_work", "requirements", "eligibility", "estimated_value", "key_deadlines",
+              "scoring_split", "scoring_criteria"}
+    if len(obj) == 1:
+        (name, only), = obj.items()
+        if isinstance(only, dict) and name not in fields:
+            obj = only   # wrapped in the part's name: {"compliance": {...}}
+    if key != "compliance":
+        return obj
+    out = dict(obj)
+    val = out.get("eligibility")
+    answered = "eligibility" in out   # an empty list is an answer: the documents set none
+    if not val:
+        for k, v in obj.items():
+            if k != "eligibility" and v and re.search(r"eligib|mandatory|requirement|criteria|accredit|suitab|pass.?fail", str(k), re.I):
+                val, answered = v, True
+                break
+    if isinstance(val, dict):
+        items = []
+        for group, v in val.items():
+            for it in (v if isinstance(v, list) else [v]):
+                if isinstance(it, (str, int, float)) and str(it).strip():
+                    items.append(f"{group}: {it}" if not isinstance(v, list) else str(it))
+        val = items
+    if isinstance(val, str):
+        val = [ln.strip(" -•*\t") for ln in val.splitlines() if ln.strip(" -•*\t")]
+    if isinstance(val, list):
+        val = [(x.get("requirement") or x.get("criterion") or x.get("text") or json.dumps(x)) if isinstance(x, dict) else str(x)
+               for x in val if x]
+        val = [str(x).strip() for x in val if str(x).strip()]
+    if answered:
+        out["eligibility"] = val or []
+    else:
+        out.pop("eligibility", None)
+    return out
+
+
 def _parse_json_robust(text):
     import re
     if not text:
@@ -8555,7 +8602,7 @@ Extract and return this JSON:
                 {
                     "key": "compliance",
                     "role": "Compliance Auditor",
-                    "instruction": "Extract mandatory pass/fail suitability requirements, required accreditations, legal & insurance minimums. List only accreditations the documents name: never add IT or data-security certifications (ISO 27001, Cyber Essentials) the documents do not ask for.",
+                    "instruction": "Extract mandatory pass/fail suitability requirements, required accreditations, legal & insurance minimums, financial standing and exclusion grounds, as a list of short lines. Always return the \"eligibility\" key; give an empty list only when the documents set none. List only accreditations the documents name: never add IT or data-security certifications (ISO 27001, Cyber Essentials) the documents do not ask for.",
                     "schema": '"eligibility": ["mandatory criterion 1", "accreditation requirement 2", "eligibility condition 3"]'
                 },
                 {
@@ -8595,9 +8642,14 @@ Return ONLY valid JSON with no markdown fences:
 }}
 {lang_instruction}"""
                 try:
-                    res_str = call_chat_api(system="", user=p, max_tokens=1500, temperature=0.2)
-                    res_obj = _parse_json_robust(res_str)
-                    return ag["key"], res_obj if isinstance(res_obj, dict) else {}
+                    # live re-test 10.1: every Summary on 17 Dec came back without its eligibility list, so none was charged.
+                    # More room to answer (a long list was cut off and did not parse), and the list is taken in the other
+                    # shapes a reply gives it (another key name, nested, a bare list); an empty one is logged.
+                    res_str = call_chat_api(system="", user=p, max_tokens=2500, temperature=0.2)
+                    res_obj = _summary_part_normalise(ag["key"], _parse_json_robust(res_str))
+                    if ag["key"] == "compliance" and not res_obj.get("eligibility"):
+                        print(f"Summary agent {ag['role']} gave no eligibility list; reply starts: {str(res_str or '')[:300]!r}")
+                    return ag["key"], res_obj
                 except Exception as err:
                     print(f"Summary agent {ag['role']} error: {err}")
                     return ag["key"], {}
@@ -8634,7 +8686,9 @@ Return ONLY valid JSON with no markdown fences:
                 "overview": exec_part.get("overview") or (description[:350] if description else f"Tender opportunity published by {authority}."),
                 "scope_of_work": tech_part.get("scope_of_work") or ([description[:250]] if description else ["Refer to tender documentation for full scope"]),
                 "requirements": tech_part.get("requirements") or [],
-                "eligibility": comp_part.get("eligibility") or ["Refer to tender documentation for mandatory eligibility requirements"],
+                "eligibility": comp_part.get("eligibility") or (
+                    ["The documents read set no pass/fail eligibility requirements. Check the full tender pack before you bid."]
+                    if "eligibility" in comp_part else ["Refer to tender documentation for mandatory eligibility requirements"]),
                 "key_deadlines": comm_part.get("key_deadlines") or {
                     "submission": deadline or "See tender notice",
                     "clarification": clarif_end or "Not specified",
@@ -8646,7 +8700,7 @@ Return ONLY valid JSON with no markdown fences:
             }
             _missing = [n for n, part, k in (("overview", exec_part, "overview"), ("scope of work", tech_part, "scope_of_work"),
                                              ("eligibility", comp_part, "eligibility"), ("deadlines", comm_part, "key_deadlines"))
-                        if not (part if k == "key_deadlines" else part.get(k))]
+                        if not (part if k == "key_deadlines" else ("eligibility" in part) if k == "eligibility" else part.get(k))]
             if _missing:
                 summary_data["incomplete"] = _missing
             # 2.1: one deadline: the one kept with a custom tender wins; this Summary's own reading is noted when it differs

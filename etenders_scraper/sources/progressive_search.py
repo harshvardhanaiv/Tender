@@ -1192,7 +1192,13 @@ def _give_up_on_portal(job: SearchJob, sources: dict[str, dict[str, str]], sourc
         rows_now[source_id] = [dict(r) for r in stale[0]]
         job.meta.setdefault("_saved_at", {})[source_id] = stale[1]
         job.meta.setdefault("source_progress", {})[source_id] = "complete"
-        job.meta.setdefault("errors", {})[source_id] = _stale_message(label, stale[1], f"{label} {why} just now")
+        msg = _stale_message(label, stale[1], f"{label} {why} just now")
+        if source_id == "find_tender" and FIND_TENDER_LATE_SEC > 0:
+            # live re-test 12.1: with saved rows for the query it said "Retry this portal", though it reads on and adds
+            # what it finds by itself, as it says when there are no saved rows
+            msg = (msg.replace(" Retry this portal to refresh them.", "")
+                   + f" It is still reading and adds what it finds here in the next {int(FIND_TENDER_LATE_SEC // 60)} minutes; no need to press Retry")
+        job.meta.setdefault("errors", {})[source_id] = msg
         job.meta.setdefault("_portal_times", {}).setdefault(source_id, {}).setdefault("end", time.monotonic())
         _log(job, f"{source_id} TIMEOUT after {int(waited)}s ({why}); showing {len(stale[0])} saved rows")
         _finalize_job_meta(job, sources, rows_now)
