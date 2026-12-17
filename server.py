@@ -8394,8 +8394,14 @@ Extract and return this JSON:
             print("Saved summary not read:", e)
             row = None
         if row:
+            _saved = json.loads(row[0])
+            try:
+                from tender_app import tender_deadline as _tdl
+                _saved = _tdl.current_for_saved(get_db_connection, username, source, resource_id, _saved)
+            except Exception as _e:  # noqa: BLE001
+                print("Saved summary: deadline not refreshed:", _e)
             # N3: the company the Summary was made for, so a company change names it
-            return jsonify({"ok": True, "saved": True, "summary": json.loads(row[0]), "company": row[1] or "",
+            return jsonify({"ok": True, "saved": True, "summary": _saved, "company": row[1] or "",
                             "cached": True, "credits_used": 0})
         return jsonify({"ok": True, "saved": False, "cost": CREDIT_COST_SUMMARY})
 
@@ -8470,6 +8476,11 @@ Extract and return this JSON:
 
                 if cached_row:
                     summary_data = json.loads(cached_row[0])
+                    try:
+                        from tender_app import tender_deadline as _tdl
+                        summary_data = _tdl.current_for_saved(get_db_connection, username, source, resource_id, summary_data)
+                    except Exception as _e:  # noqa: BLE001
+                        print("Cached summary: deadline not refreshed:", _e)
                     # Colchester review 6.3: opening a saved Summary charged 3 credits (248 -> 245). Nothing new was made.
                     _credit_back(username, CREDIT_COST_SUMMARY, "summary_cached")
                     return jsonify({

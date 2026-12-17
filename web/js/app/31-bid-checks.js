@@ -394,9 +394,25 @@ function enteredDate(v) {
   if (m) return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   return typeof noticeDate === "function" ? noticeDate(t) : t;
 }
+// v5 D3: is the date in use (from the documents) on another day than the one entered? The same day at another time is not
+// a clash: a date entered without a time is kept as 23:59, and the documents give the hour (local re-test 8.4).
+function deadlineOtherDay(entered, inUse) {
+  const day = (v) => {
+    const t = String(v || "").trim();
+    const m = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+    const d = typeof parseDate === "function" ? parseDate(t) : null;
+    return d && !isNaN(d) ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : t;
+  };
+  return !!entered && day(entered) !== day(inUse);
+}
 function applyKeptDeadline(row, dl) {
   if (!row || !dl || !dl.value || !["documents", "form", "user"].includes(dl.source)) return;
   const key = rowKey(row);
+  // the date the user chose ("Use 30 Jan 2027", "Change deadline") is not replaced by a reading kept in an older saved
+  // Summary or analysis (local re-test 8.3)
+  const item0 = state.pipeline && state.pipeline[key];
+  if (dl.source !== "user" && (row.deadline_source === "user" || (item0 && item0.deadline_source === "user"))) return;
   const set = r => {
     if (!r || rowKey(r) !== key) return;
     r.submission_deadline = dl.value;

@@ -274,6 +274,46 @@
   ]);
   // county names that are also everyday words: on their own they stay keywords ("cork flooring")
   const PLACE_WORDS_TOO = new Set(["cork", "clare", "down", "kerry", "highland", "angus", "moray"]);
+  // Words that only introduce a list: inside a phrase they are dropped. Joining words ("and", "of", "for") stay there, as
+  // they are part of the phrase ("supply of energy", "health and safety").
+  const LIST_WORDS = new Set(["include", "includes", "including", "incl", "etc", "also", "plus", "misc", "various", "e.g", "eg"]);
+  const PLACE_LEAD_IN = new Set(["in", "across", "around", "near", "within", "throughout", "and", "&"]);
+  function tidyPhrase(typed, byWords, keep) {
+    let tokens = typed.split(/\s+/).filter(Boolean);
+    const low = (t) => t.toLowerCase().replace(/[^a-z0-9.&]/g, "");
+    const fillers = [];
+    if (tokens.length > 1) {
+      const rest = tokens.filter((t) => {
+        const w = low(t);
+        if (!LIST_WORDS.has(w) || keep.has(w)) return true;
+        if (!fillers.includes(w)) fillers.push(w);
+        return false;
+      });
+      if (rest.length) tokens = rest; else fillers.length = 0;
+    }
+    // county names at the end, read backwards, longest name first; "and" between two names is skipped
+    const plainAt = [];
+    tokens.forEach((t, i) => { const w = low(t); if (w && w !== "and" && w !== "&") plainAt.push(i); });
+    const found = [];
+    let end = plainAt.length;
+    while (end > 0) {
+      const hit = byWords.find((n) => n.words.length <= end && n.words.every((w, k) => low(tokens[plainAt[end - n.words.length + k]]) === w));
+      if (!hit) break;
+      found.unshift(hit);
+      end -= hit.words.length;
+    }
+    let cut = found.length && end > 0 ? plainAt[end] : -1;
+    const ambiguous = found.length === 1 && found[0].words.length === 1 && PLACE_WORDS_TOO.has(found[0].words[0]);
+    if (cut > 0 && !ambiguous) {
+      const place = tokens.slice(cut).join(" ");
+      if (!keep.has(place.toLowerCase())) {
+        let stop = cut;
+        while (stop > 1 && PLACE_LEAD_IN.has(low(tokens[stop - 1]))) stop--;
+        return { text: tokens.slice(0, stop).join(" "), fillers, place, counties: found.map((f) => f.name) };
+      }
+    }
+    return { text: tokens.join(" "), fillers, place: "", counties: [] };
+  }
   function tidyQuery(query, places, keep) {
     const raw = cleanText(query);
     const names = (places || []).map((n) => String(n && n.name ? n.name : n || "")).filter(Boolean);
@@ -306,7 +346,15 @@
         found.forEach((f) => { if (!counties.includes(f.name)) counties.push(f.name); });
         return;
       }
-      kept.push(typed);
+      // Typed without commas ("cleaning include schools", "cleaning essex kent suffolk"): list words such as "include"
+      // are dropped from inside the phrase, and county names at its end are split off (local re-test 2.1, 2.2, 2.5)
+      const inner = tidyPhrase(typed, byWords, kept_);
+      inner.fillers.forEach((f) => { if (!fillers.includes(f)) fillers.push(f); });
+      if (inner.place) {
+        placeTerms.push(inner.place);
+        inner.counties.forEach((c) => { if (!counties.includes(c)) counties.push(c); });
+      }
+      kept.push(inner.text);
     });
     if (!kept.length || (!fillers.length && !placeTerms.length)) return { text: raw, fillers: [], places: [], counties: [] };
     return { text: kept.join(", "), fillers, places: placeTerms, counties };

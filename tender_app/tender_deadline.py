@@ -139,6 +139,27 @@ def _pipeline_date(connect: Callable, username: str, rid: str, value: str) -> No
         conn.close()
 
 
+def current_for_saved(connect: Callable, username: str, source: str, resource_id: str, saved: dict | None) -> dict | None:
+    """A saved Summary of a custom tender, with the deadline kept with the tender now, not the one kept when it was made
+    (local re-test 8.3: after "Use 30 Jan 2027" a reopened Summary put the documents' 16 Jan back). Returns `saved`."""
+    from tender_app import custom_tender
+    if not isinstance(saved, dict) or source != "custom" or not str(resource_id).startswith("custom-") or not username:
+        return saved
+    kept = resolved(custom_tender.load(connect, username, str(resource_id))["row"])
+    if kept["source"] not in (DOCUMENTS, USER):
+        return saved
+    old = saved.get("tender_deadline") if isinstance(saved.get("tender_deadline"), dict) else {}
+    dl = dict(kept)
+    if old.get("source") == DOCUMENTS and kept["source"] == USER and iso(old.get("value")) and iso(old.get("value")) != iso(kept["value"]):
+        dl["other_reading"] = iso(old.get("value"))
+    saved["tender_deadline"] = dl
+    kd = saved.get("key_deadlines") if isinstance(saved.get("key_deadlines"), dict) else None
+    if kd is not None and kept["source"] == USER:
+        kd["submission"] = shown(kept["value"]) + (
+            f" (the date you set; the documents say {shown(dl['other_reading'])})" if dl.get("other_reading") else "")
+    return saved
+
+
 def settle(connect: Callable, username: str, row: dict | None, own: str) -> dict[str, str] | None:
     """For a run that read the deadline itself (Summary, bid draft): the date already kept from the documents stays the
     one shown (own reading kept as other_reading when it differs), else this run's reading is kept."""

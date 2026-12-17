@@ -155,6 +155,15 @@
     const st = window.getComputedStyle ? window.getComputedStyle(el) : null;
     return !st || (st.display !== "none" && st.visibility !== "hidden");
   }
+  // Something left open on the search page sits behind a full-screen page and must not count as open over it (re-test:
+  // Team closed on Escape because a dropdown under it was still marked open). Hit-test its middle: on top, or not.
+  function onTop(doc, el) {
+    if (typeof doc.elementFromPoint !== "function" || typeof el.getBoundingClientRect !== "function") return true;
+    const r = el.getBoundingClientRect();
+    if (!r || r.width <= 0 || r.height <= 0) return false;
+    const hit = doc.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 40));
+    return !hit || el.contains(hit) || (hit.contains && hit.contains(el));
+  }
   function escapeKeepsPage(doc) {
     const sectionIds = new Set(SECTIONS.map((s) => s[1]));
     const openPages = SECTIONS.filter(([, id]) => shown(doc.getElementById(id)));
@@ -166,7 +175,7 @@
     if (active && active.getAttribute && active.getAttribute("aria-expanded") === "true") return false;
     const others = Array.from(doc.querySelectorAll(DIALOG_SELECTOR)).filter((el) => {
       if (sectionIds.has(el.id)) return false;
-      return shown(el) && !(el.closest && el.closest(".hidden"));
+      return shown(el) && !(el.closest && el.closest(".hidden")) && onTop(doc, el);
     });
     return others.length === 0;
   }

@@ -22,6 +22,7 @@ async function handleBidFileSelect(e) {
       }
       const base64 = btoa(binary);
       if (!state.bidUploadedFiles.some(f => f.filename === file.name)) {
+        setRemovedBidFile(_bidUploadsKey(), file.name, false);
         state.bidUploadedFiles.push({
           filename: file.name,
           content: base64
@@ -32,6 +33,28 @@ async function handleBidFileSelect(e) {
     reader.readAsArrayBuffer(file);
   }
   e.target.value = "";
+}
+
+// Local re-test 12.3: a file taken off with × on the Clarifications or Summary tab came back when the Bid response tab
+// opened, as that tab merged its own older copy of the list (this browser's, or the one the tender was made with) into the
+// server's and kept the result. The names taken off are remembered per tender and left out of that merge, until the same
+// name is uploaded again.
+function _bidSfxFor(key) { return key ? "_" + String(key).replace(/[^A-Za-z0-9:_-]/g, "_").slice(0, 120) : "_none"; }
+function removedBidFiles(key) {
+  try { const v = JSON.parse(lsGet("tf_bid_removed_files" + _bidSfxFor(key), "[]") || "[]"); return new Set(Array.isArray(v) ? v : []); }
+  catch { return new Set(); }
+}
+function setRemovedBidFile(key, filename, removed) {
+  if (!key || !filename) return;
+  const set = removedBidFiles(key);
+  if (removed) set.add(filename); else if (!set.delete(filename)) return;
+  try { lsSet("tf_bid_removed_files" + _bidSfxFor(key), JSON.stringify([...set].slice(-200))); } catch {}
+  if (!removed) return;
+  // this browser's copy of the Bid response list loses it too
+  try {
+    const saved = JSON.parse(lsGet("tf_bid_uploaded_files" + _bidSfxFor(key), "null") || "null");
+    if (Array.isArray(saved)) lsSet("tf_bid_uploaded_files" + _bidSfxFor(key), JSON.stringify(saved.filter(f => !f || f.filename !== filename)));
+  } catch {}
 }
 
 // Uploaded buyer documents belong to one tender. They used to be kept under one key for every tender,
@@ -122,7 +145,8 @@ async function loadBidUploadsFromServer() {
     if (stored) {
       // Merge: the stored set plus anything attached here that the server does not have yet.
       const byName = new Map(stored.map(f => [f.filename, f]));
-      (state.bidUploadedFiles || []).forEach(f => { if (f && f.filename && !byName.has(f.filename)) byName.set(f.filename, f); });
+      const removed = removedBidFiles(key);
+      (state.bidUploadedFiles || []).forEach(f => { if (f && f.filename && !byName.has(f.filename) && !removed.has(f.filename)) byName.set(f.filename, f); });
       state.bidUploadedFiles = [...byName.values()];
       state._bidUploadsSyncedSig = _bidUploadsSig(stored);
       state._bidUploadsStored = { key, map: _bidUploadsStoredMap(stored) };
@@ -144,6 +168,8 @@ window.loadBidSupportingDocs = function() {
         state.bidUploadedFiles = JSON.parse(savedFiles) || [];
       } catch {}
     }
+    const removed = removedBidFiles(_bidUploadsKey());
+    if (removed.size) state.bidUploadedFiles = (state.bidUploadedFiles || []).filter(f => !f || !removed.has(f.filename));
     const savedText = lsGet("tf_bid_tender_text" + sfx, null);
     const textarea = $("bidTenderText");
     if (textarea) textarea.value = (savedText !== null && savedText !== undefined) ? savedText : "";
@@ -178,7 +204,8 @@ document.addEventListener("click", (e) => {
   if (!x) return;
   const index = parseInt(x.dataset.index, 10);
   if (!(index >= 0) || !state.bidUploadedFiles || index >= state.bidUploadedFiles.length) return;
-  state.bidUploadedFiles.splice(index, 1);
+  const gone = state.bidUploadedFiles.splice(index, 1)[0];
+  if (gone && gone.filename) setRemovedBidFile(_bidUploadsKey(), gone.filename, true);
   saveBidSupportingDocs();
   renderBidUploadedFiles();
 });

@@ -112,7 +112,7 @@ test("Billing & credits shows the credit history", async () => {
   await closeDialogs();
 });
 
-test("Connected apps opens, switches channel tabs and closes with Escape", async () => {
+test("Connected apps opens, switches channel tabs, stays open on Escape and closes from the sidebar", async () => {
   const from = errors.length;
   // the status answer is held back a second, so it lands after the tab clicks: the redraw it brings must leave the
   // focus on the tab last clicked (all tabs share data-cx="row"; the focus once jumped to the first one, Email)
@@ -133,7 +133,10 @@ test("Connected apps opens, switches channel tabs and closes with Escape", async
   assert.equal(await page.getAttribute("#connectionsPanel .cx-tabpanel[data-pane]", "data-pane"), "calls");
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-view")), "calls", "the tab keeps the focus after the status answer");
   assert.match(await page.textContent("#connectionsPanel .cx-ocard"), /Outreach/);
+  // a sidebar page with nothing open over it stays open on Escape (v5 D6); Tender search in the sidebar leaves it
   await page.keyboard.press("Escape");
+  assert.ok(await page.evaluate(() => !document.getElementById("connectionsModal").classList.contains("hidden")), "Escape keeps the page");
+  await page.evaluate(() => document.getElementById("navSearch").click());
   assert.ok(await page.evaluate(() => document.getElementById("connectionsModal").classList.contains("hidden")));
   noNewErrors(from, "using Connected apps");
 });

@@ -103,7 +103,7 @@ type Total = {
   none?: boolean; main: string; sub: string; index: string; pendingNew: Count; partial: Count; unchecked: Count;
   hidden: { n: string; what: string; why: string } | null; loose: { what: string; press: string } | null;
   terms: Term[] | null; profileNote: { name: string } | null; advice: string[]; leftOut: string | null;
-  tidy?: { fillers: string; places: string; inFilter: boolean } | null;
+  tidy?: { fillers: string; places: string; inFilter: boolean; manyFillers?: boolean; manyPlaces?: boolean } | null;
 };
 
 const NEW_TIP = "Found by the portals since your saved results were stored. They are held back so the list does not move while you read it.";
@@ -150,10 +150,11 @@ export function ResultsTotal(m: Total) {
         ? <div className="results-terms" role="group" aria-label="Filter by search term">{m.terms.map((c) => <TermChip key={c.term} c={c} />)}{note}</div>
         : note}
       {m.advice.map((a, i) => <div key={i} className="results-advice" role="note">{s(a)}</div>)}
-      {m.tidy && m.tidy.fillers ? <div className="results-advice" role="note">{`Not searched: ${s(m.tidy.fillers)}, a filler word rather than a keyword.`}</div> : null}
+      {m.tidy && m.tidy.fillers ? <div className="results-advice" role="note">{`Not searched: ${s(m.tidy.fillers)}, ${m.tidy.manyFillers ? "filler words rather than keywords" : "a filler word rather than a keyword"}.`}</div> : null}
       {m.tidy && m.tidy.places
         ? <div className="results-advice" role="note">
-            {`${s(m.tidy.places)} ${m.tidy.inFilter ? "is already in your County filter" : "looks like a place"}, so it was not searched as a keyword.`}
+            {`${s(m.tidy.places)} ${m.tidy.inFilter ? (m.tidy.manyPlaces ? "are already in your County filter" : "is already in your County filter")
+              : (m.tidy.manyPlaces ? "look like places" : "looks like a place")}, so ${m.tidy.manyPlaces ? "they were" : "it was"} not searched as ${m.tidy.manyPlaces ? "keywords" : "a keyword"}.`}
             {m.tidy.inFilter ? null : <>{" "}<button type="button" className="results-total__btn" data-tidy="county">Move to County filter</button></>}
             {" "}<button type="button" className="results-total__btn" data-tidy="keep">Search it as words</button>
           </div>

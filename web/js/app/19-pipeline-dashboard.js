@@ -232,6 +232,7 @@ function pipelineBoardModel(now) {
       ai: item.ai_score != null ? { score: item.ai_score, band: item.ai_band } : null,
       // v5 D3: the date in use came from the tender documents, not the one entered: said on the card
       dlNote: item.deadline_source === "documents" && item.form_deadline && typeof enteredDate === "function"
+        && (typeof deadlineOtherDay !== "function" || deadlineOtherDay(item.form_deadline, item.submission_deadline))
         ? `Date from the documents (you entered ${enteredDate(item.form_deadline)})` : "",
       days: daysLeft === null ? null : { left: daysLeft,
         closed: daysLeft >= 0 ? "" : (() => { const d = parseDate(item.submission_deadline); return d ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : (item.submission_deadline || ""); })() },

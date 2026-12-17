@@ -335,13 +335,17 @@ function tidyNoteModel() {
     fillers: t.fillers.length ? t.fillers.map((f) => `“${f}”`).join(", ") : "",
     places: t.places.length ? t.places.map((f) => `“${f}”`).join(", ") : "",
     inFilter,
+    manyFillers: t.fillers.length > 1,
+    manyPlaces: t.counties.length > 1,
   };
 }
 function tidyNoteViewHtml(t) {
   let html = "";
-  if (t.fillers) html += `<div class="results-advice" role="note">Not searched: ${esc(t.fillers)}, a filler word rather than a keyword.</div>`;
+  if (t.fillers) html += `<div class="results-advice" role="note">Not searched: ${esc(t.fillers)}, ${t.manyFillers ? "filler words rather than keywords" : "a filler word rather than a keyword"}.</div>`;
   if (t.places) {
-    html += `<div class="results-advice" role="note">${esc(t.places)} ${t.inFilter ? "is already in your County filter" : "looks like a place"}, so it was not searched as a keyword.`
+    const said = t.inFilter ? (t.manyPlaces ? "are already in your County filter" : "is already in your County filter")
+      : (t.manyPlaces ? "look like places" : "looks like a place");
+    html += `<div class="results-advice" role="note">${esc(t.places)} ${said}, so ${t.manyPlaces ? "they were" : "it was"} not searched as ${t.manyPlaces ? "keywords" : "a keyword"}.`
       + (t.inFilter ? "" : ` <button type="button" class="results-total__btn" data-tidy="county">Move to County filter</button>`)
       + ` <button type="button" class="results-total__btn" data-tidy="keep">Search it as words</button></div>`;
   }

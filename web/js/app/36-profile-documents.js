@@ -192,7 +192,10 @@ async function openDocDatesModal(doc, type = 'profile', profileId = null) {
 
   document.body.appendChild(modal);
 
-  const closeModal = () => modal.remove();
+  // Escape closes this dialog only, not the page under it (re-test of v5 D6)
+  const onEsc = (e) => { if (e.key === "Escape" && document.body.contains(modal)) { e.stopPropagation(); closeModal(); } };
+  const closeModal = () => { modal.remove(); document.removeEventListener("keydown", onEsc, true); };
+  document.addEventListener("keydown", onEsc, true);
   modal.querySelector(".btn-close-modal").addEventListener("click", closeModal);
   modal.querySelector(".btn-cancel").addEventListener("click", closeModal);
 

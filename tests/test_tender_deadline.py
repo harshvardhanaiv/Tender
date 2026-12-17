@@ -6,6 +6,7 @@ form is the user's correction.
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 
@@ -118,6 +119,30 @@ def test_change_deadline_survives_later_runs():
         for t in ("custom_tenders", "pipeline"):
             _sql(f"DELETE FROM {t} WHERE username = %s", (U,))
 
+
+
+def test_saved_summary_shows_the_date_kept_now():
+    """Local re-test of #153, 8.3: after "Use 30 Jan 2027" a reopened Summary put the documents' 16 Jan back."""
+    from tender_app.db import get_db_connection
+    row = {"source": "custom", "resource_id": RID, "title": "QA deadline", "submission_deadline": "2027-01-30"}
+    _sql("DELETE FROM custom_tenders WHERE username = %s", (U,))
+    try:
+        custom_tender.save(get_db_connection, U, RID, row, "")
+        td.record(get_db_connection, U, row, "16/01/2027 12:00")
+        saved = {"key_deadlines": {"submission": "16 Jan 2027, 12:00"},
+                 "tender_deadline": {"value": "2027-01-16 12:00", "source": "documents", "form": "2027-01-30"}}
+        # while the documents' date is in use, the saved one stands
+        same = td.current_for_saved(get_db_connection, U, "custom", RID, json.loads(json.dumps(saved)))
+        assert same["tender_deadline"]["source"] == "documents", same
+        custom_tender.save(get_db_connection, U, RID, {"submission_deadline": "2027-01-30"}, "", correction=True)
+        got = td.current_for_saved(get_db_connection, U, "custom", RID, json.loads(json.dumps(saved)))
+        assert got["tender_deadline"]["source"] == "user" and got["tender_deadline"]["value"] == "2027-01-30", got
+        assert got["tender_deadline"]["other_reading"] == "2027-01-16 12:00", got
+        assert got["key_deadlines"]["submission"].startswith("30 Jan 2027") and "the date you set" in got["key_deadlines"]["submission"], got
+        # not a custom tender: untouched
+        assert td.current_for_saved(get_db_connection, U, "find_tender", "x", {"a": 1}) == {"a": 1}
+    finally:
+        _sql("DELETE FROM custom_tenders WHERE username = %s", (U,))
 
 if __name__ == "__main__":
     for _name, _fn in list(globals().items()):

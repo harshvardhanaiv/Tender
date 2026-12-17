@@ -57,7 +57,7 @@ test("DC3: the Bid Response Assistant ticks the profile's current documents when
   const docs = [{ id: 1 }, { id: 2, expiry_date: "2027-03-01" }, { id: 3, expiry_date: "2026-01-01" }, { id: 4, expiry_date: "2026-10-30" }];
   assert.deepEqual([...ctx.f(docs, new Set(), today)], ["1", "2", "4"], "nothing remembered: every current document, not the expired one");
   assert.deepEqual([...ctx.f(docs, new Set(["99", "98"]), today)], ["1", "2", "4"], "only deleted documents remembered: same");
-  assert.deepEqual([...ctx.f(docs, new Set(["3", "99"]), today)], ["3"], "a remembered document that exists is kept, even if expired");
+  assert.deepEqual([...ctx.f(docs, new Set(["1", "3", "99"]), today)], ["1"], "the last bid's ticks are kept, less a document that has expired (local re-test 7.2)");
   assert.deepEqual([...ctx.f([], new Set(), today)], []);
   assert.ok(app.includes("bidDocsToTick(uniqueDocs, checkedIds, new Date())"));
 });

@@ -134,14 +134,16 @@ function setBidCompanyDocsNote(n) {
 // expiry date.
 function bidDocsToTick(docs, rememberedIds, today) {
   const exists = new Set(docs.map(d => String(d.id)));
-  const kept = new Set([...rememberedIds].map(String).filter(id => exists.has(id)));
-  if (kept.size > 0) return kept;
   const day = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  return new Set(docs.filter(d => {
+  const current = (d) => {
     if (!d.expiry_date) return true;
     const exp = new Date(String(d.expiry_date).slice(0, 10) + "T00:00:00");
     return isNaN(exp) || exp >= day;
-  }).map(d => String(d.id)));
+  };
+  const kept = new Set([...rememberedIds].map(String).filter(id => exists.has(id)));
+  // the last bid's ticks, less any document that has expired since: it is left out and says why (local re-test 7.2)
+  if (kept.size > 0) return new Set(docs.filter(d => kept.has(String(d.id)) && current(d)).map(d => String(d.id)));
+  return new Set(docs.filter(current).map(d => String(d.id)));
 }
 
 // Step 2's "Select from My Documents" list as a plain model: each document with its tick, number, size, dates, expiry
@@ -159,7 +161,7 @@ function bidDocWhyOut(doc, remembered, today) {
     ? "Left out: not ticked for this company's last bid. Tick it to include it."
     : "Left out: you unticked it. Tick it to include it.";
 }
-function bidUserDocsModel(docs, checkedIds, profileId, load, remembered = false, today = null) {
+function bidUserDocsModel(docs, checkedIds, profileId, load, remembered = false, today = null, touched = null) {
   return {
     kind: "list", profileId: String(profileId), load: Number(load) || 0,
     docs: docs.map((doc, idx) => ({
@@ -168,7 +170,8 @@ function bidUserDocsModel(docs, checkedIds, profileId, load, remembered = false,
       meta: [doc.uploaded_at ? `Uploaded: ${formatDocDateTime(doc.uploaded_at)}` : "", doc.issue_date ? `📅 Issued: ${formatDocDate(doc.issue_date)}` : "",
         doc.expiry_date ? `⏳ Expires: ${formatDocDate(doc.expiry_date)}` : ""].filter(Boolean),
       badge: expiryBadgeModel(doc.expiry_date),
-      why: checkedIds.has(String(doc.id)) ? "" : bidDocWhyOut(doc, remembered, today || new Date()),
+      // a box unticked here says "you unticked it", not the last bid's reason (local re-test 7.1)
+      why: checkedIds.has(String(doc.id)) ? "" : bidDocWhyOut(doc, remembered && !(touched && touched.has(String(doc.id))), today || new Date()),
     })),
   };
 }
@@ -194,19 +197,31 @@ function bidUserDocsHtml(m) {
     + (d.why ? `<span class="bid-user-doc-why">${esc(d.why)}</span>` : "")
     + `</div></div></div>`).join("");
 }
-let _bidUserDocs = { profileId: "", byId: {} };   // the documents last drawn, for the Dates / Preview / Delete buttons
-function drawBidUserDocs(checklist, m, docs = []) {
+// the documents last drawn, for the Dates / Preview / Delete buttons, and to draw the list again when a box is ticked
+let _bidUserDocs = { profileId: "", byId: {}, docs: [], load: 0, remembered: false, touched: new Set() };
+function drawBidUserDocs(checklist, m, docs = [], remembered = false) {
   bindBidUserDocs(checklist);
-  _bidUserDocs = { profileId: m.profileId || "", byId: Object.fromEntries(docs.map(d => [String(d.id), d])) };
+  _bidUserDocs = { profileId: m.profileId || "", byId: Object.fromEntries(docs.map(d => [String(d.id), d])), docs, load: m.load || 0,
+    remembered, touched: new Set() };
   bidDraw("bidUserDocs", checklist, m, bidUserDocsHtml);
+}
+// A tick changed: the list is drawn again from the boxes, so an unticked row says why at once
+function redrawBidUserDocs(checklist, changedId) {
+  const d = _bidUserDocs;
+  if (!d.docs.length) return;
+  if (changedId) d.touched.add(String(changedId));
+  const checked = new Set([...checklist.querySelectorAll(".bid-user-doc-checkbox")].filter(cb => cb.checked).map(cb => String(cb.dataset.id)));
+  bidDraw("bidUserDocs", checklist, bidUserDocsModel(d.docs, checked, d.profileId, d.load, d.remembered, null, d.touched), bidUserDocsHtml);
 }
 // One listener for every row ever drawn here: the tick, and the Dates, Preview and Delete buttons
 function bindBidUserDocs(checklist) {
   if (checklist.dataset.bound) return;
   checklist.dataset.bound = "1";
   checklist.addEventListener("change", (e) => {
-    if (!(e.target && e.target.closest && e.target.closest(".bid-user-doc-checkbox"))) return;
+    const box = e.target && e.target.closest ? e.target.closest(".bid-user-doc-checkbox") : null;
+    if (!box) return;
     saveSelectedBidDocIds();
+    redrawBidUserDocs(checklist, box.dataset.id);
     updateBidStepSummary(2);
     saveBidStepCheckStates();
   });
@@ -312,7 +327,7 @@ async function loadBidUserDocsChecklist(checkDocId = null, clearSelections = fal
         ticked.forEach(id => checkedIds.add(id));
       }
 
-      drawBidUserDocs(checklist, bidUserDocsModel(uniqueDocs, checkedIds, profileId, reqId, remembered), uniqueDocs);
+      drawBidUserDocs(checklist, bidUserDocsModel(uniqueDocs, checkedIds, profileId, reqId, remembered), uniqueDocs, remembered);
       setBidCompanyDocsNote(uniqueDocs.length);
     } else {
       setBidCompanyDocsNote(0);
