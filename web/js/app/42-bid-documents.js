@@ -147,7 +147,19 @@ function bidDocsToTick(docs, rememberedIds, today) {
 // Step 2's "Select from My Documents" list as a plain model: each document with its tick, number, size, dates, expiry
 // badge and buttons; or a line when no company is chosen or it has no documents. React (BidSetup.tsx) or the HTML below
 // draws it. A new load is a new list (load), so a cleared selection is not kept from the boxes drawn before.
-function bidUserDocsModel(docs, checkedIds, profileId, load) {
+// v5 N2: why a document is not ticked, shown on its row while it stays unticked. `remembered`: the ticks came from this
+// company's last bid (so a document added since, or unticked then, is out for that reason).
+function bidDocWhyOut(doc, remembered, today) {
+  if (doc.expiry_date) {
+    const day = today ? new Date(today.getFullYear(), today.getMonth(), today.getDate()) : null;
+    const exp = new Date(String(doc.expiry_date).slice(0, 10) + "T00:00:00");
+    if (day && !isNaN(exp) && exp < day) return `Left out: expired on ${formatDocDate(doc.expiry_date)}. Tick it to include it anyway.`;
+  }
+  return remembered
+    ? "Left out: not ticked for this company's last bid. Tick it to include it."
+    : "Left out: you unticked it. Tick it to include it.";
+}
+function bidUserDocsModel(docs, checkedIds, profileId, load, remembered = false, today = null) {
   return {
     kind: "list", profileId: String(profileId), load: Number(load) || 0,
     docs: docs.map((doc, idx) => ({
@@ -156,6 +168,7 @@ function bidUserDocsModel(docs, checkedIds, profileId, load) {
       meta: [doc.uploaded_at ? `Uploaded: ${formatDocDateTime(doc.uploaded_at)}` : "", doc.issue_date ? `📅 Issued: ${formatDocDate(doc.issue_date)}` : "",
         doc.expiry_date ? `⏳ Expires: ${formatDocDate(doc.expiry_date)}` : ""].filter(Boolean),
       badge: expiryBadgeModel(doc.expiry_date),
+      why: checkedIds.has(String(doc.id)) ? "" : bidDocWhyOut(doc, remembered, today || new Date()),
     })),
   };
 }
@@ -178,6 +191,7 @@ function bidUserDocsHtml(m) {
     + `</div></div><div class="bid-user-doc-subrow">`
     + (d.meta.length ? `<span class="bid-user-doc-meta-text">${d.meta.map(esc).join('<span class="meta-dot"> • </span>')}</span>` : "")
     + (d.badge ? `<span class="bid-user-doc-badge-wrap">${expiryBadgeHtml(d.badge)}</span>` : "")
+    + (d.why ? `<span class="bid-user-doc-why">${esc(d.why)}</span>` : "")
     + `</div></div></div>`).join("");
 }
 let _bidUserDocs = { profileId: "", byId: {} };   // the documents last drawn, for the Dates / Preview / Delete buttons
@@ -289,13 +303,16 @@ async function loadBidUserDocsChecklist(checkDocId = null, clearSelections = fal
 
       // Nothing remembered for this profile (or only documents that have since been deleted): tick its current certificates, so the
       // step does not say "0 documents attached" with four on file (re-test 3 DC3). A cleared selection stays cleared.
+      // the ticks are this company's last bid's when any of those documents still exist (bidDocsToTick)
+      const exists = new Set(uniqueDocs.map(d => String(d.id)));
+      const remembered = !clearSelections && [...checkedIds].some(id => exists.has(id));
       if (!clearSelections) {
         const ticked = bidDocsToTick(uniqueDocs, checkedIds, new Date());
         checkedIds.clear();
         ticked.forEach(id => checkedIds.add(id));
       }
 
-      drawBidUserDocs(checklist, bidUserDocsModel(uniqueDocs, checkedIds, profileId, reqId), uniqueDocs);
+      drawBidUserDocs(checklist, bidUserDocsModel(uniqueDocs, checkedIds, profileId, reqId, remembered), uniqueDocs);
       setBidCompanyDocsNote(uniqueDocs.length);
     } else {
       setBidCompanyDocsNote(0);

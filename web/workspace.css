@@ -347,3 +347,11 @@ body:not(.results-fullscreen) .tf-masthead:has(.topbar-dropdown--open, [aria-exp
 #bidModalBody .bid-wc { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
   color: #475569; background: #f1f5f9; border: 1px solid #e2e8f0; vertical-align: middle; }
 #bidModalBody .bid-wc--over { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
+
+/* v5 D3: the tender documents' deadline replaced the one entered: said beside it, with a button to keep the entered date */
+.ws-chip.ws-chip--dlnote { background: #fffbeb; border: 1px solid #f59e0b; color: #92400e; display: inline-flex; align-items: center; gap: 6px; }
+.ws-chip__btn { font: inherit; font-weight: 700; font-size: 11.5px; padding: 2px 8px; border-radius: 999px; border: 1px solid #d97706; background: #fff; color: #92400e; cursor: pointer; }
+.ws-chip__btn:hover { background: #fef3c7; }
+/* v5 N6: what the Run button is waiting for, with the seconds since the click */
+.analyse-busy-line { margin-top: 6px; font-size: 12.5px; font-weight: 600; color: #1d4ed8; }
+.analyse-busy-line.hidden { display: none; }

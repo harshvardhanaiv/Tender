@@ -340,18 +340,29 @@ async function classifyBidUploads(uploads) {
 
 // The same call, with what else the files show: a heavily weighted financial question, whether a financial file is
 // attached, files too short to be a buyer document, the portal they name and an excerpt for a custom tender's fit check.
+// v5 N8: files the server already keeps for this tender go by name only (it reads them there), and the answer for the
+// same files is remembered for the visit, so a second Generate does not wait again.
+const _classifyMemo = new Map();
 async function classifyBidUploadsFull(uploads) {
   const files = (uploads || []).filter(f => f && f.content).slice(0, 12);
   if (!files.length) return { roles: [], facts: {} };
+  const key = _bidRow ? rowKey(_bidRow) : "";
+  const stored = key && state._bidUploadsStored && state._bidUploadsStored.key === key ? state._bidUploadsStored.map : null;
+  const sig = key + "|" + files.map(f => `${f.filename}:${String(f.content).length}`).join("|");
+  if (_classifyMemo.has(sig)) return _classifyMemo.get(sig);
   try {
     const res = await fetch("/api/classify-bid-docs", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ files: files.map(f => ({ filename: f.filename, content: f.content })) }),
+      body: JSON.stringify({
+        tender_key: key,
+        files: files.map(f => (stored && stored.get(f.filename) === String(f.content).length
+          ? { filename: f.filename } : { filename: f.filename, content: f.content })),
+      }),
     });
     if (!res.ok) return { roles: [], facts: {} };
     const data = await res.json();
     const list = (data && data.files) || [];
-    return {
+    const out = {
       roles: [].concat(...list.map(f => f.roles || [])),
       facts: {
         financial_question_weight: data.financial_question_weight || 0,
@@ -362,6 +373,9 @@ async function classifyBidUploadsFull(uploads) {
         weighting: data.weighting || "",
       },
     };
+    if (_classifyMemo.size > 20) _classifyMemo.clear();
+    _classifyMemo.set(sig, out);
+    return out;
   } catch (e) {
     return { roles: [], facts: {} };
   }
@@ -393,9 +407,17 @@ function applyKeptDeadline(row, dl) {
   set(row);
   [window._detailRow, typeof _analyseRow !== "undefined" ? _analyseRow : null, typeof _bidRow !== "undefined" ? _bidRow : null,
    window._deepPageRow, typeof _deepRow !== "undefined" ? _deepRow : null].forEach(set);
-  if (state.pipeline && state.pipeline[key] && state.pipeline[key].submission_deadline !== dl.value) {
-    state.pipeline[key].submission_deadline = dl.value;
-    if (typeof renderPipelineBoard === "function") renderPipelineBoard();
+  const item = state.pipeline && state.pipeline[key];
+  if (item) {
+    // the Pipeline card says where its date came from (v5 D3)
+    const src = dl.source === "documents" ? "documents" : dl.source === "user" ? "user" : "";
+    const form = dl.source === "documents" ? (dl.form || item.form_deadline || "") : "";
+    if (item.submission_deadline !== dl.value || (item.deadline_source || "") !== src || (item.form_deadline || "") !== form) {
+      item.submission_deadline = dl.value;
+      if (src) item.deadline_source = src; else delete item.deadline_source;
+      if (form) item.form_deadline = form; else delete item.form_deadline;
+      if (typeof renderPipelineBoard === "function") renderPipelineBoard();
+    }
   }
   if (window._detailRow && rowKey(window._detailRow) === key) refreshDetailsHero(window._detailRow);
   if ($("modalTitle")) $("modalTitle").textContent = $("modalTitle").textContent; // redraws the page header

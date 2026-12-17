@@ -230,6 +230,9 @@ function pipelineBoardModel(now) {
       addedFrom: item.added_from && window.TFWatch ? window.TFWatch.sourceLabel(item.added_from) : "",
       fit: item.fit_score != null ? { score: item.fit_score, band: item.fit_band || "weak" } : null,
       ai: item.ai_score != null ? { score: item.ai_score, band: item.ai_band } : null,
+      // v5 D3: the date in use came from the tender documents, not the one entered: said on the card
+      dlNote: item.deadline_source === "documents" && item.form_deadline && typeof enteredDate === "function"
+        ? `Date from the documents (you entered ${enteredDate(item.form_deadline)})` : "",
       days: daysLeft === null ? null : { left: daysLeft,
         closed: daysLeft >= 0 ? "" : (() => { const d = parseDate(item.submission_deadline); return d ? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : (item.submission_deadline || ""); })() },
       prog: deepProgressModel(key), alerts: deepAlertStripModel(key), companySelect: pipelineCompanySelectModel(item.company),
@@ -320,6 +323,7 @@ function pipelineBoardHtml(m) {
   </details></div>` : "";
   const cardHtml = c => {
     const daysHtml = c.days ? `<span class="dash-card__days ${c.days.left <= 7 ? "dash-card__days--urgent" : ""}">${c.days.left >= 0 ? c.days.left + "d left" : "Closed " + esc(c.days.closed)}</span>` : "";
+    const dlNoteHtml = c.dlNote ? `<span class="dash-card__dlnote" title="${esc(c.dlNote)}">${esc(c.dlNote)}</span>` : "";
     const aiChip = c.ai ? `<span class="fit-badge-deep-pill fit-badge-deep-pill--${c.ai.band}" title="AI deep score: ${c.ai.score}/100 (a separate measure from the Keyword Score)">★ ${c.ai.score}</span>` : "";
     const fitHtml = c.fit ? `<span class="fit-badge fit-badge--${c.fit.band}" title="Keyword Score: ${c.fit.score}/100">${c.fit.score}</span>${aiChip}` : aiChip;
     const sourceBadge = c.source
@@ -329,7 +333,7 @@ function pipelineBoardHtml(m) {
     const companyBadge = c.company ? `<span class="dash-card__company" title="Tracked for ${esc(c.company)}">${esc(c.company)}</span>` : "";
     return `
         <div class="dash-card${c.nocompany ? " dash-card--nocompany" : ""}" data-key="${esc(c.key)}" data-stage="${esc(c.stage)}" draggable="true">
-          <div class="dash-card__top" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">${sourceBadge}${companyBadge}${addedFromBadge}${fitHtml}${daysHtml}${deepProgressView(c.prog)}<button class="dash-card__remove dash-card__remove--top" data-key="${esc(c.key)}" title="Remove from pipeline" aria-label="Remove from pipeline">✕</button></div>
+          <div class="dash-card__top" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">${sourceBadge}${companyBadge}${addedFromBadge}${fitHtml}${daysHtml}${dlNoteHtml}${deepProgressView(c.prog)}<button class="dash-card__remove dash-card__remove--top" data-key="${esc(c.key)}" title="Remove from pipeline" aria-label="Remove from pipeline">✕</button></div>
           <div class="dash-card__title">${esc(c.title)}</div>
           ${c.auth ? `<div class="dash-card__auth">${esc(c.auth)}</div>` : ""}
           ${c.notes ? `<div class="dash-card__notes">${esc(c.notes)}</div>` : ""}

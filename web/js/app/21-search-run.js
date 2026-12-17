@@ -75,6 +75,15 @@ async function search() {
   // A search from a link, a saved search or a button can carry more than the box allows
   const capped = typeof SearchCache !== "undefined" && SearchCache.capQuery ? SearchCache.capQuery(q) : { text: q, dropped: [] };
   q = capped.text;
+  // v5 D4: filler words ("include") are not searched, and county names typed as keywords belong in the County filter
+  const tidy = typeof SearchCache !== "undefined" && SearchCache.tidyQuery && typeof UK_COUNTIES !== "undefined"
+    ? SearchCache.tidyQuery(q, UK_COUNTIES, state._tidyKeep) : null;
+  if (tidy && (tidy.fillers.length || tidy.places.length)) {
+    state._tidied = { q: tidy.text, typed: q, fillers: tidy.fillers, places: tidy.places, counties: tidy.counties };
+    q = tidy.text;
+  } else {
+    state._tidied = null;
+  }
   if (!q || (q.length < 2 && !/^[\u0080-\uFFFF]$/.test(q))) {
     const qEl = $("rmSearchKeywordInput");
     if (qEl) {

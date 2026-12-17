@@ -45,7 +45,7 @@ function makePage(listFn) {
     updateDetailsWatchlistButton() {}, initTableColumnResizing() {}, renderEmptyState() {}, renderPortalSummary() {},
     updateActiveSearchKeywordBadge() {}, currentPortalList: () => [], profileSearchNoteModel: () => null, window: {},
     parseKeywordQuery: () => ({ query: "", scope: "all" }), shouldGroupMatchRoles: () => false, getActiveTableScope: () => "all",
-    getRowMatchRole: () => null,
+    getRowMatchRole: () => null, tidyNoteModel: () => null,
     // the list is drawn from one model of the rows on the page (resultsListModel), by drawResultsList
     resultsListModel: (rows) => { out.drawn += rows.length; return { items: rows }; },
     drawResultsList() {}, _listedRows: [],

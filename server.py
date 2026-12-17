@@ -5809,7 +5809,10 @@ def create_app() -> Flask:
                 db_rows = translate_row_list(db_rows)
                 db_rows = [r for r in db_rows if not _is_invalid_tender_row(r, q)]
                 from tender_app.tender_index import is_about as _is_about
-                db_rows = [r for r in db_rows if _is_about(r, split_terms(q))]  # not a passing mention (16 Dec)
+                _terms = split_terms(q)
+                for _r in db_rows:
+                    if not _is_about(_r, _terms):
+                        _r["passing_mention"] = True  # only a passing mention: listed with the weaker matches, not dropped (#152 retest)
             # The scheduled index of the slow scraped portals (Public Contracts Scotland): its stored notices are in the first page of results,
             # and the live search tops them up (docs/PORTAL_INDEX_DESIGN.md step 3). SEARCH_USE_INDEX=0 returns to live-only.
             index_rows = []
@@ -8398,7 +8401,7 @@ Extract and return this JSON:
 
     @app.post("/api/summary")
     @rate_limit(40, 3600)
-    @require_credits(CREDIT_COST_SUMMARY, "summary", get_db_connection)
+    @require_credits(CREDIT_COST_SUMMARY, "summary", get_db_connection, charge_on_success=True)
     def api_summary():
         """Generate a brief overview and requirements summary of a tender using DeepSeek."""
         import urllib.request
@@ -8671,8 +8674,10 @@ Return ONLY valid JSON with no markdown fences:
             _credits_used = CREDIT_COST_SUMMARY
             _note = ""
             if _rerun_free or _missing:
-                # an incomplete Summary is not charged, and neither is the Re-run that replaces one
-                _credit_back(username, CREDIT_COST_SUMMARY, "summary_incomplete" if _missing else "summary_rerun_free")
+                # an incomplete Summary is not charged, and neither is the Re-run that replaces one. The charge is taken only
+                # after the Summary is made (charge_on_success), so nothing is taken and given back (v5 T2).
+                from tender_app.metering import waive_charge
+                waive_charge()
                 _credits_used = 0
                 _note = ("Some sections came back empty, so this Summary was not charged. Re-run it for free."
                          if _missing else "The last Summary had empty sections, so this Re-run was free.")
@@ -11577,10 +11582,23 @@ Return ONLY valid JSON with no markdown fences:
         out = []
         fin_weight, has_fin, portal, excerpt, weights = 0, False, "", [], []
         from tender_app.bid_release5 import weighting_lines
-        for f in (request.get_json(silent=True) or {}).get("files", [])[:12]:
+        body = request.get_json(silent=True) or {}
+        # v5 N8: files already kept for this tender are sent by name only and read here (the page sent the whole pack,
+        # about 23 MB for 10 PDFs, before the fit check could start)
+        kept = {}
+        if body.get("tender_key"):
+            from tender_app import tender_files as _tf
+            names = {str((f or {}).get("filename") or "") for f in (body.get("files") or []) if not (f or {}).get("content")}
+            if names:
+                kept = {k["filename"]: k["content"] for k in _tf.load_files(get_db_connection, session["username"],
+                                                                             str(body["tender_key"])[:300])
+                        if k["filename"] in names}
+        for f in (body.get("files") or [])[:12]:
+            if not isinstance(f, dict):
+                continue
             name = str(f.get("filename") or "file")
             try:
-                text = _extract_bytes(base64.b64decode(f.get("content") or ""), name, max_chars=40000)
+                text = _extract_bytes(base64.b64decode(f.get("content") or kept.get(name) or ""), name, max_chars=40000)
             except Exception:  # noqa: BLE001
                 text = ""
             # R1 / pilot: what the box needs to know before credits are spent. A heavily weighted financial

@@ -17,7 +17,7 @@ const require = createRequire(import.meta.url);
 const joined: string = require(path.join(here, "..", "joined-files.cjs")).readJoined("app.js");
 const FNS = ["esc", "bidFileChipsModel", "bidFileChipsHtml", "outcomeBadgeModel", "outcomeBadgeHtml", "willUseModel", "willUseHtml",
   "_initials", "brandKitCardModel", "brandKitCardHtml", "formatDocDate", "formatDocDateTime", "cpFormatBytes", "expiryBadgeModel",
-  "expiryBadgeHtml", "getExpiryBadgeHtml", "bidUserDocsModel", "bidUserDocsHtml", "readinessModel", "readinessHtml", "renderReadiness",
+  "expiryBadgeHtml", "getExpiryBadgeHtml", "bidDocWhyOut", "bidUserDocsModel", "bidUserDocsHtml", "readinessModel", "readinessHtml", "renderReadiness",
   "learnedModel", "learnedHtml", "planModel", "planHtml", "pastPanelModel", "pastPanelHtml", "renderLearnedHtml", "renderPlanHtml",
   "renderStylePreview"];
 const CONSTS = ["READINESS_SEV"];

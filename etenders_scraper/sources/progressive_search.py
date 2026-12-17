@@ -70,6 +70,10 @@ def quick_limit(source_id: str) -> float:
     return min(QUICK_PORTAL_SEC, FIND_TENDER_LIMIT_SEC) if source_id == "find_tender" else QUICK_PORTAL_SEC
 # Find a Tender stops asking for more pages this long before its limit, so it ends with its own rows and reason
 _STOP_EARLY_SEC = 4.0
+# v5 T5: Find a Tender keeps reading in the background for this long after the search has shown its limit. The search
+# still ends at the limit (the portal says it is still reading), and what arrives later is added to the list without a
+# click: the page keeps asking while a portal is "late" (late_pending), for up to 8 minutes. 0 = stop at the limit.
+FIND_TENDER_LATE_SEC = float(os.environ.get("SEARCH_FIND_TENDER_LATE_SEC", "180"))
 # Public Contracts Scotland answers slowly (2.5 to 3 minutes for a broad word on live, ~2 MB of page state per result page),
 # so, when it is taken out of the 30 s rule, it gets 3 minutes for its first page and 10 minutes to finish listing (every other
 # portal has 150 s), and keeps the rows it had if it still runs out.
@@ -684,7 +688,11 @@ def _portal_worker(
 
     def stop_reading() -> bool:
         limit = full_list_budget(source_id, len(split_terms(keyword))) + (job.meta.get("_grace") or {}).get(source_id, 0.0)
-        return unwanted() or (source_id in QUICK_PORTALS and time_left() <= min(_STOP_EARLY_SEC, limit * 0.15))
+        if unwanted():
+            return True
+        if source_id == "find_tender" and FIND_TENDER_LATE_SEC > 0:
+            return time_left() <= -FIND_TENDER_LATE_SEC   # read on past the limit; the rows come in as late results
+        return source_id in QUICK_PORTALS and time_left() <= min(_STOP_EARLY_SEC, limit * 0.15)
 
     with job.lock:
         # the watchdog times a portal from here, not from when the search was submitted
@@ -1193,6 +1201,9 @@ def _give_up_on_portal(job: SearchJob, sources: dict[str, dict[str, str]], sourc
     job.meta.setdefault("source_progress", {})[source_id] = "timeout"
     # Re-test 9 Dec: the Retry hint was only on the message a portal writes itself; one stopped here had none
     hint = ". Press Retry to read further (each Retry waits longer), or narrow the keyword" if rows_now.get(source_id) else ""
+    if source_id == "find_tender" and FIND_TENDER_LATE_SEC > 0:
+        # v5 T5: it reads on in the background, and what it finds is added to the list by itself
+        hint = f". It is still reading and adds what it finds here in the next {int(FIND_TENDER_LATE_SEC // 60)} minutes; no need to press Retry"
     job.meta.setdefault("errors", {})[source_id] = f"{label} {why} (waited {int(waited)} s){hint}"
     job.meta.setdefault("_portal_times", {}).setdefault(source_id, {}).setdefault("end", time.monotonic())
     _log(job, f"{source_id} TIMEOUT after {int(waited)}s ({why})")

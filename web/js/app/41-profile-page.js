@@ -252,29 +252,16 @@ function initProfile() {
   }, true);
   document.addEventListener("keydown", e => {
     if (e.key === "Escape" && _escapeHadPopover) { _escapeHadPopover = false; return; }
-    if (e.key === "Escape") {
-      if (!$("supplierIntelligenceModal")?.classList.contains("hidden")) {
-        closeSupplierIntelligenceModal();
-      }
-      if (!$("buyerIntelligenceModal")?.classList.contains("hidden")) {
-        closeBuyerIntelligenceModal();
-      }
-      if (!$("buyerProfileDrawerModal")?.classList.contains("hidden")) {
-        closeBuyerProfileDrawer();
-      }
-      if (!$("pricingModal")?.classList.contains("hidden")) {
-        closePricingModal();
-      }
-      if (!$("profileModal")?.classList.contains("hidden")) {
-        closeProfile();
-      }
-      if (!$("userDocumentsModal")?.classList.contains("hidden")) {
-        closeUserDocuments();
-      }
-      if (!$("docPreviewModal")?.classList.contains("hidden")) {
-        closeDocPreviewModal();
-      }
-    }
+    if (e.key !== "Escape") return;
+    // One thing closes per press, the top one first. Pages (Documents, My profile, Buyers…) stay open (v5 D6, shell.js);
+    // Documents opened over the bid assistant is the exception, and closes back to the bid.
+    if (!$("docPreviewModal")?.classList.contains("hidden")) { closeDocPreviewModal(); return; }
+    if (!$("buyerProfileDrawerModal")?.classList.contains("hidden")) { closeBuyerProfileDrawer(); return; }
+    const bidOpen = $("bidModal") && !$("bidModal").classList.contains("hidden");
+    if (bidOpen && !$("userDocumentsModal")?.classList.contains("hidden")) { closeUserDocuments(); return; }
+    // Billing opened over a tender (buy credits) closes back to the tender
+    const overTender = bidOpen || ($("analyseModal") && !$("analyseModal").classList.contains("hidden"));
+    if (overTender && !$("pricingModal")?.classList.contains("hidden")) closePricingModal();
   });
 
 // ── SUPPLIER INTELLIGENCE ENGINE ───────────────────────────────────────
@@ -4314,11 +4301,7 @@ function initBuyerIntelligenceEvents() {
     zone.addEventListener("drop", async (e) => {
       const dt = e.dataTransfer;
       const files = dt && dt.files ? Array.from(dt.files) : [];
-      if (files.length > 0) {
-        for (const f of files) {
-          await uploadUserDocument(f);
-        }
-      }
+      if (files.length > 0) await uploadUserDocuments(files);   // asks for the company first when "All" is picked (v5 T1)
     }, false);
   }
   profileBindUploadTriggers();

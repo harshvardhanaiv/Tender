@@ -132,6 +132,8 @@ try:
         r = c2.post("/api/summary", json=body, headers=H)
         check("summary with every agent failed is a 503", r.status_code == 503 and not r.get_json()["ok"])
         check("...and the credits are refunded", balance() == 100)
+        check("...with no rows in Credit history (charged only once made)",
+              sql("SELECT count(*) FROM credit_ledger WHERE username=%s AND reason LIKE '%%summary%%'", (U2,))[0][0] == 0)
         check("...and nothing is saved", sql("SELECT count(*) FROM analyses WHERE username=%s", (U2,))[0][0] == 0)
 
         server.call_chat_api = lambda **k: json.dumps({"overview": "o", "scope_of_work": ["resurface A", "resurface B"], "requirements": ["r"], "eligibility": ["e"], "key_deadlines": {}, "estimated_value": "1m"})
@@ -139,6 +141,10 @@ try:
         check("a good summary is 200", r.status_code == 200 and r.get_json()["ok"])
         check("technical scope kept when the notice has no description", r.get_json()["summary"]["scope_of_work"] == ["resurface A", "resurface B"])
         check("a good summary is charged", balance() < 100)
+        sql("UPDATE credit_wallet SET balance = 1 WHERE username=%s", (U2,))
+        r = c2.post("/api/summary", json=body, headers=H)
+        check("not enough credits is a 402 before anything is made", r.status_code == 402)
+        sql("UPDATE credit_wallet SET balance = 97 WHERE username=%s", (U2,))
 
         # 8 Dec re-test: a Summary whose technical section came back empty is not charged, and its Re-run is free
         paid = balance()
@@ -148,10 +154,14 @@ try:
                 return json.dumps({"scope_of_work": [], "requirements": []})
             return json.dumps({"overview": "o", "eligibility": ["e"], "key_deadlines": {"submission": "x"}, "estimated_value": "1m"})
         server.call_chat_api = no_scope
+        rows_before = sql("SELECT count(*) FROM credit_ledger WHERE username=%s AND reason LIKE '%%summary%%'", (U2,))[0][0]
         r = c2.post("/api/summary", json=body, headers=H)
         j = r.get_json()
         check("an incomplete summary says so and is not charged",
               r.status_code == 200 and j.get("credits_used") == 0 and "scope of work" in j["summary"].get("incomplete", []) and balance() == paid)
+        # v5 T2: not charged and refunded, simply not charged: Credit history gains no rows
+        check("...and Credit history shows no charge and refund",
+              sql("SELECT count(*) FROM credit_ledger WHERE username=%s AND reason LIKE '%%summary%%'", (U2,))[0][0] == rows_before)
         server.call_chat_api = lambda **k: json.dumps({"overview": "o", "scope_of_work": ["resurface A"], "requirements": ["r"], "eligibility": ["e"], "key_deadlines": {"submission": "x"}, "estimated_value": "1m"})
         r = c2.post("/api/summary", json=body, headers=H)
         check("...and the Re-run that replaces it is free", r.get_json().get("credits_used") == 0 and balance() == paid)
@@ -160,7 +170,7 @@ try:
     finally:
         server.call_chat_api, server.fetch_tender_documents_and_extract = real_chat, real_fetch
 finally:
-    for t in ("pipeline", "analyses", "credit_wallet", "credit_transactions"):
+    for t in ("pipeline", "analyses", "credit_wallet", "credit_transactions", "credit_ledger", "credit_lots"):
         try:
             sql(f"DELETE FROM {t} WHERE username = ANY(%s)", ([U1, U2],))
         except Exception:

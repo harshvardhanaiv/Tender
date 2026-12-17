@@ -141,8 +141,45 @@
     }
   }
 
+  // ── Escape on a page (v5 D6) ───────────────────────────────────────────────────────────────────────
+  // Sidebar pages are built as full-screen panels, and each page's own Escape handler used to close it, which dropped the
+  // user on Tender search. Escape now closes only something open on top of a page: a dialog, a form, a filter box or a
+  // list. With nothing open it is stopped here, before any page handler sees it. A page opened from the bid assistant
+  // (Answer Bank, a company's details) is acting as a dialog over the bid, so Escape still takes the user back to the bid.
+  const DIALOG_SELECTOR = [
+    ".modal-overlay", ".ab-editor-overlay", ".tm-ov", ".cx-overlay", "[role='dialog']", "[aria-modal='true']",
+    ".tf-popover", "[role='listbox']", "[role='menu']", ".bid-company-ask",
+  ].join(", ");
+  function shown(el) {
+    if (!el || el.classList.contains("hidden") || el.hidden) return false;
+    const st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+    return !st || (st.display !== "none" && st.visibility !== "hidden");
+  }
+  function escapeKeepsPage(doc) {
+    const sectionIds = new Set(SECTIONS.map((s) => s[1]));
+    const openPages = SECTIONS.filter(([, id]) => shown(doc.getElementById(id)));
+    if (!openPages.length) return false;
+    if (typeof window.tfSectionOverBid === "function" && window.tfSectionOverBid()) return false;
+    // A company's details form on the Company profiles page closes on Escape, back to the list (35-company-profile-modal.js)
+    if (openPages.some(([, id]) => id === "cpModal") && shown(doc.getElementById("cpFormView"))) return false;
+    const active = doc.activeElement;
+    if (active && active.getAttribute && active.getAttribute("aria-expanded") === "true") return false;
+    const others = Array.from(doc.querySelectorAll(DIALOG_SELECTOR)).filter((el) => {
+      if (sectionIds.has(el.id)) return false;
+      return shown(el) && !(el.closest && el.closest(".hidden"));
+    });
+    return others.length === 0;
+  }
+  function guardEscape(e) {
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    if (!escapeKeepsPage(document)) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+  }
+
   function init() {
     if (!document.body.classList.contains("tf-shell")) return;
+    window.addEventListener("keydown", guardEscape, true);
     wireBackButton();
     addLandingStars();
     openLanding();
@@ -232,7 +269,7 @@
     });
   }
 
-  if (typeof module !== "undefined" && module.exports) module.exports = { pickActive, ROUTE_NAV, SECTIONS, historyMove, PATH_NAV };
+  if (typeof module !== "undefined" && module.exports) module.exports = { pickActive, ROUTE_NAV, SECTIONS, historyMove, PATH_NAV, escapeKeepsPage };
   if (typeof document === "undefined") return;
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();

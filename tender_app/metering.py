@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from functools import wraps
 
-from flask import jsonify, session, request
+from flask import g, jsonify, session, request
 
 from tender_app.config import LOW_CREDIT_THRESHOLD
 from tender_app.credits import InsufficientCredits, consume_credits, refund_credits
@@ -34,8 +34,17 @@ def _ref() -> str:
         return ""
 
 
-def require_credits(cost: int, reason: str, get_db_connection, skip_if=None):
+def waive_charge() -> None:
+    """Called inside a handler wrapped with require_credits(..., charge_on_success=True): what was made is not charged."""
+    g.credits_waived = True
+
+
+def require_credits(cost: int, reason: str, get_db_connection, skip_if=None, charge_on_success: bool = False):
     """Deduct credits before handler; refund on 5xx failure.
+
+    With `charge_on_success` the balance is only checked before the handler, and the credits are taken after it has
+    returned a result that is charged: not on a 5xx, and not when the handler called waive_charge() (a Summary with
+    empty sections, v5 T2). The balance and Credit history then never show a charge and its refund.
 
     `skip_if` is an optional zero-arg callable evaluated per request; when it returns
     True the handler runs without charging (auth and role checks still apply). Used by
@@ -70,6 +79,24 @@ def require_credits(cost: int, reason: str, get_db_connection, skip_if=None):
 
             deducted = False
             try:
+                if not skip_charge and charge_on_success:
+                    from tender_app.credits import get_balance as _balance
+                    have = _balance(conn, username)
+                    if have < cost:
+                        raise InsufficientCredits(have, cost)
+                    conn.close()
+                    g.credits_waived = False
+                    result = fn(*args, **kwargs)
+                    if response_status(result) < 400 and not g.get("credits_waived"):
+                        cconn = get_db_connection()
+                        try:
+                            consume_credits(cconn, username, cost, reason, _ref())
+                        except InsufficientCredits:
+                            # spent elsewhere meanwhile: the result is delivered all the same, and the shortfall logged
+                            print(f"[credits] {reason} for {username}: balance ran out while it was made; not charged")
+                        finally:
+                            cconn.close()
+                    return result
                 if not skip_charge:
                     ref = _ref()
                     consume_credits(conn, username, cost, reason, ref)

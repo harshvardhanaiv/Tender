@@ -2565,3 +2565,5 @@ html.tf-routing body.tf-shell #mainContent { position: relative; }
 /* the "Find work / Tender search" heading is part of the page above #mainContent: hide it too while a section is opening */
 html.tf-routing body.tf-shell .pg-crumb, html.tf-routing body.tf-shell .pg-title { visibility: hidden; }
 html.tf-routing body.tf-shell #mainContent::before { content: "Loading\2026"; position: absolute; top: 40vh; left: 0; right: 0; text-align: center; color: var(--muted, #64748b); font-size: 14px; }
+/* v5 D3: where a Pipeline card's deadline came from */
+.dash-card__dlnote { font-size: 10.5px; font-weight: 600; color: #92400e; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 4px; padding: 1px 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }

@@ -374,21 +374,44 @@ function companyNameById(id) {
 function wsCompanyName(row) {
   return row && typeof tenderCompanyId === "function" ? companyNameById(tenderCompanyId(row)) : "";
 }
+// v5 T4: the company of the tender last worked on. Answer Bank and Documents open on it, and the top bar names it there,
+// so after bidding as KML the Answer Bank shows KML's answers, not the search's company. Kept for the browser tab's life.
+const SS_WORK_COMPANY = "tf_work_company";
+function workCompanyId() {
+  if (state.workCompanyId === undefined) {
+    try { state.workCompanyId = sessionStorage.getItem(SS_WORK_COMPANY) || ""; } catch (_) { state.workCompanyId = ""; }
+  }
+  const id = String(state.workCompanyId || "");
+  return id && companyNameById(id) ? id : "";
+}
+function setWorkCompany(id) {
+  const v = String(id || "");
+  if (!v || v === "__add_new__" || v === String(state.workCompanyId || "")) return;
+  state.workCompanyId = v;
+  try { sessionStorage.setItem(SS_WORK_COMPANY, v); } catch (_) { /* storage blocked: kept for this page */ }
+}
+// The pages that follow the tender last worked on
+const WORK_PAGES = ["abModal", "userDocumentsModal"];
+function onWorkPage() {
+  return WORK_PAGES.some((id) => { const el = document.getElementById(id); return el && !el.classList.contains("hidden"); });
+}
 function updateCompanyPill() {
   if (typeof document === "undefined") return;
   const pill = document.getElementById("tfCompanyPill");
   if (!pill) return;
   const onTender = document.body.classList.contains("ws-open") && window._wsCompanyRow;
-  const id = onTender ? tenderCompanyId(window._wsCompanyRow) : String(state.activeProfileId || "");
+  if (onTender) setWorkCompany(tenderCompanyId(window._wsCompanyRow));
+  const work = !onTender && onWorkPage() ? workCompanyId() : "";
+  const id = onTender ? tenderCompanyId(window._wsCompanyRow) : (work || String(state.activeProfileId || ""));
   const name = companyNameById(id);
-  const k = onTender ? "Bidding as" : "Searching as";
+  const k = onTender ? "Bidding as" : work ? "Working as" : "Searching as";
   pill.hidden = !name;
   if (!name) return;
   const kEl = pill.querySelector(".tf-company-pill__k"), vEl = pill.querySelector(".tf-company-pill__v");
   if (kEl.textContent !== k) kEl.textContent = k;
   if (vEl.textContent !== name) vEl.textContent = name;
   pill.classList.toggle("tf-company-pill--bid", !!onTender);
-  pill.title = onTender ? `This tender is being worked on as ${name}.` : `Search results are ranked for ${name}. A tender you open uses the company chosen for it, shown here as "Bidding as".`;
+  pill.title = onTender ? `This tender is being worked on as ${name}.` : work ? `The tender you last worked on is for ${name}, so this page opens on ${name}. Search results are still ranked for the company chosen in Tender search.` : `Search results are ranked for ${name}. A tender you open uses the company chosen for it, shown here as "Bidding as".`;
   document.querySelectorAll("[data-ws-company] strong").forEach(el => { if (el.textContent !== name && onTender) el.textContent = name; });
 }
 if (typeof document !== "undefined") {

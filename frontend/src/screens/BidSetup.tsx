@@ -107,6 +107,7 @@ export function BidUserDocs(m: any) {
                 </span>
               ) : null}
               {d.badge ? <span className="bid-user-doc-badge-wrap"><Badge b={d.badge} /></span> : null}
+              {d.why ? <span className="bid-user-doc-why">{d.why}</span> : null}
             </div>
           </div>
         </div>

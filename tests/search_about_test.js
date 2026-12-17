@@ -30,6 +30,7 @@ vm.runInContext([
   cut("const ABOUT_LEAD_CHARS", /;/),
   cut("const ABOUT_LOT_RX", /;$/),
   cut("function _wordRx(", /^}/),
+  cut("function _phraseIn(", /^}/),
   cut("function aboutSearch(", /^}/),
   "this.aboutSearch = aboutSearch;",
 ].join("\n"), ctx);
@@ -45,6 +46,17 @@ test("a word used in another sense does not count", () => {
   assert.equal(ctx.aboutSearch(row, "clean energy"), true, "searched together, the phrase is what was asked for");
   assert.equal(ctx.aboutSearch({ title: "IT support", description: "Must integrate cleanly with NHS systems. " + filler }, "cleaning"), false);
   assert.equal(ctx.aboutSearch({ title: "Street cleansing", description: filler }, "cleaning"), true);
+});
+
+test("clean energy: every word on the notice and one in the title, or the phrase, keeps it in the main list (#152 retest)", () => {
+  const ppa = { title: "Power Purchase Agreement for renewable energy", description: filler + " The authority seeks clean energy from new generation. " };
+  assert.equal(ctx.aboutSearch(ppa, "clean energy"), true);
+  const step = { title: "STEP Fusion supply chain", description: filler + " Part of the UK clean energy programme. " };
+  assert.equal(ctx.aboutSearch(step, "clean energy"), true, "the phrase itself, even deep in the text");
+  const half = { title: "Energy audit of council buildings", description: filler };
+  assert.equal(ctx.aboutSearch(half, "clean energy"), true, "clean never shown: not judged");
+  const passing = { title: "Office refurbishment", description: filler + " clean the site. " + filler + " energy use reduced. " };
+  assert.equal(ctx.aboutSearch(passing, "clean energy"), false, "both words only in passing, apart");
 });
 
 test("a notice about the work is kept", () => {

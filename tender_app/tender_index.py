@@ -588,8 +588,9 @@ def search_notices(cursor, terms: list[str], sources: list[str] | None = None, l
         row = raw if isinstance(raw, dict) else json.loads(raw)
         row["indexed_at"] = seen_at.isoformat() if seen_at else None
         row["from_saved"] = True  # read from the stored list, not live: the portal chip says from when (client feedback R1.2)
-        if is_about(row, terms):
-            out.append(row)
+        if not is_about(row, terms):
+            row["passing_mention"] = True  # listed with the weaker matches, not dropped (live retest of #152: Footpath, Tennis)
+        out.append(row)
     return out
 
 
@@ -710,7 +711,10 @@ def stored_rows(cursor, terms: list[str], sources: list[str], limit: int = 300) 
             "detail_url": url or "", "procedure": "", "procurement_type": "",
             "indexed_at": seen.isoformat() if seen else None, "from_saved": True,
         })
-    return [r for r in out if is_about(r, terms)]
+    for r in out:
+        if not is_about(r, terms):
+            r["passing_mention"] = True  # listed with the weaker matches, not dropped (live retest of #152)
+    return out
 
 
 def freshness(cursor) -> dict[str, dict[str, Any]]:
