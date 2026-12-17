@@ -57,7 +57,8 @@ function openBidModal(row) {
   // The buyer documents kept for this tender (8 Dec: opened from Pipeline after logging in again, Bid response showed none)
   if (typeof window.loadBidSupportingDocs === "function") window.loadBidSupportingDocs();
 
-  setBidProfile(rememberedBidProfile(rkey) || state.activeProfileId);
+  // the tender's saved choice, else its Pipeline card's company (7.4: the page said TVD, the step 1 list said AIVHUB)
+  setBidProfile(rememberedBidProfile(rkey) || (typeof pipelineCompanyId === "function" ? pipelineCompanyId(rkey) : "") || state.activeProfileId);
   showBidClarificationAnswers(row);
   loadCompanyProfiles();
 
@@ -155,9 +156,12 @@ function bidClarAnswersHtml(m) {
 }
 
 function askBiddingCompany(row) {
-  const current = $("bidCompanyProfileSelect")?.value || state.activeProfileId || "";
-  const profiles = uniqueCompanyProfiles(state.companyProfiles || [], [current]);
   const key = rowKey(row);
+  // preselect the company the tender is under on Pipeline, as the "Bidding as" header shows (live retest 7.4)
+  const pipeCo = typeof pipelineCompanyId === "function" ? pipelineCompanyId(key) : "";
+  const sel = $("bidCompanyProfileSelect")?.value;
+  const current = pipeCo || (sel && sel !== "__add_new__" ? sel : "") || state.activeProfileId || "";
+  const profiles = uniqueCompanyProfiles(state.companyProfiles || [], [current]);
   if (profiles.length < 2 || rememberedBidProfile(key) || document.getElementById("bidCompanyAsk")) return;
   const box = document.createElement("div");
   box.id = "bidCompanyAsk";

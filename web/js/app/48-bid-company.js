@@ -19,6 +19,13 @@ function rememberedBidProfile(tenderKey) {
   return id && (state.companyProfiles || []).some((p) => String(p.id) === String(id)) ? String(id) : "";
 }
 
+// The company chosen on a tender's Pipeline card, as a profile id ("" if none or no such company)
+function pipelineCompanyId(tenderKey) {
+  const pipeCo = String((tenderKey && state.pipeline && state.pipeline[tenderKey] && state.pipeline[tenderKey].company) || "").trim().toLowerCase();
+  const byName = pipeCo ? (state.companyProfiles || []).find((p) => String(p.name || "").trim().toLowerCase() === pipeCo) : null;
+  return byName ? String(byName.id) : "";
+}
+
 // The one company a tender is bid as (M3/M4, 9 Dec): its saved choice, else the company shown on its open page, else the
 // company in use. Every generation call for a tender sends this, never the search bar's or a page filter's company.
 function tenderCompanyId(row) {
@@ -31,9 +38,8 @@ function tenderCompanyId(row) {
   if (saved) return saved;
   // the company kept on its Pipeline card: a new custom tender for TVD opened from Pipeline said "Bidding as" the default
   // company until Bid response was opened (live re-test 14)
-  const pipeCo = String((state.pipeline && state.pipeline[key] && state.pipeline[key].company) || "").trim().toLowerCase();
-  const byName = pipeCo ? (state.companyProfiles || []).find((p) => String(p.name || "").trim().toLowerCase() === pipeCo) : null;
-  if (byName) return String(byName.id);
+  const pipeId = pipelineCompanyId(key);
+  if (pipeId) return pipeId;
   const okVal = (v) => (v && v !== "__add_new__" ? String(v) : "");
   if (_bidRow && rowKey(_bidRow) === key && okVal($("bidCompanyProfileSelect")?.value)) return okVal($("bidCompanyProfileSelect").value);
   if (_analyseRow && rowKey(_analyseRow) === key && okVal($("analyseCompanyProfileSelect")?.value)) return okVal($("analyseCompanyProfileSelect").value);

@@ -82,7 +82,7 @@ test("11: the header credits are read again as a bid starts", () => {
 
 test("14: a tender opened from Pipeline is bid as its card's company", () => {
   const ctx = {};
-  const src = cut("rememberedBidProfile") + cut("tenderCompanyId");
+  const src = cut("rememberedBidProfile") + cut("pipelineCompanyId") + cut("tenderCompanyId");
   new Function("ctx", "state", "_bidRow", "_analyseRow", "$", "rowKey", "bidProfileMap", "proposalOnScreenCompanyId",
     src + "ctx.f = tenderCompanyId;")(ctx,
     { activeProfileId: "34", companyProfiles: [{ id: 34, name: "AIVHUB LTD" }, { id: 20, name: "TVD Driveways Ltd" }],

@@ -506,15 +506,46 @@ async function openSummaryModal(row, isRefresh = false, opts = {}) {
       }
     }
     if (!data) {
+      // Live retest 17 Dec: a long Summary hit the proxy's 524 after ~125 s and the page showed "SyntaxError: Unexpected
+      // token '<'", while the server went on, saved it and charged 3 credits. The saved one is read first so a timed-out
+      // run can be told apart from it; a timeout then waits for the new one instead of showing an error.
+      const savedNow = () => {
+        const q = new URLSearchParams({ source: activeRow.source || "", resource_id: String(activeRow.resource_id || ""), lang: state.lang || "en" });
+        return fetch(`/api/summary/saved?${q}`).then(r => (r.ok ? r.json() : null)).catch(() => null);
+      };
+      const canWait = Boolean(activeRow.source && activeRow.resource_id);
+      const before = canWait ? await savedNow() : null;
+      const beforeText = before && before.saved ? JSON.stringify(before.summary) : "";
       refreshCreditsSoon();
-      const res = await fetch(`/api/summary${langParam}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tender: activeRow, refresh: isRefresh, company: summaryRunCompany(activeRow) }),
-      });
-      data = await res.json();
-      if (data && data.ok) data.company = summaryRunCompany(activeRow);
-      if (!data.ok) throw new Error(data.error || "Failed to generate summary");
+      let parsed = null;
+      try {
+        const res = await fetch(`/api/summary${langParam}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tender: activeRow, refresh: isRefresh, company: summaryRunCompany(activeRow) }),
+        });
+        const text = await res.text();
+        try { parsed = JSON.parse(text); } catch (_) { parsed = null; } // a proxy's HTML timeout page
+      } catch (_) { parsed = null; } // connection dropped
+      if (parsed) {
+        data = parsed;
+        if (data && data.ok) data.company = summaryRunCompany(activeRow);
+        if (!data.ok) throw new Error(data.error || "Failed to generate summary");
+      } else {
+        if (!canWait) throw new Error("The connection timed out before the Summary came back. Please try again.");
+        clearInterval(textInterval);
+        loadView.text = "⏳ This tender is taking longer than usual. The Summary is still being written…";
+        tickWsLoading(loadBody, loadView);
+        const until = Date.now() + 5 * 60 * 1000;
+        while (!data && Date.now() < until) {
+          await new Promise(r => setTimeout(r, 10000));
+          if (_analyseRow !== row && _analyseRow !== activeRow) return; // another tender was opened meanwhile
+          const now = await savedNow();
+          if (now && now.saved && JSON.stringify(now.summary) !== beforeText) data = now;
+        }
+        refreshCredits();
+        if (!data) throw new Error("The Summary is taking longer than usual. It is still being written and is charged only once it is saved: open the Summary tab again in a few minutes to see it.");
+      }
       refreshCredits();
     }
     if (data.summary && data.summary.tender_deadline) applyKeptDeadline(activeRow, data.summary.tender_deadline);
@@ -525,7 +556,7 @@ async function openSummaryModal(row, isRefresh = false, opts = {}) {
     // 8 Dec re-test T3: after a live run the Re-run button (with its cost) is offered, as on a Summary reopened from History.
     // A Summary with empty sections is re-run free.
     const reSum = $("btnReRunSummary");
-    if (reSum && _analyseRow === row) {
+    if (reSum && (_analyseRow === row || _analyseRow === activeRow)) { // a re-run swaps in activeRow (it hid the button)
       const free = Boolean(data.summary && data.summary.incomplete && data.summary.incomplete.length);
       reSum.disabled = false;
       reSum.textContent = free ? "🔄 Re-run Summary (free)" : "🔄 Re-run Summary";

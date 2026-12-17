@@ -79,8 +79,19 @@ $("btnWatchlistExpand")?.addEventListener("click", () => {
 $("expandModal")?.addEventListener("click", (e) => {
   if (e.target === $("expandModal")) closeExpandModal();
 });
+// Escape closes the details panel only when it is the top layer: with Bid response or Summary open over it, Escape closed
+// the hidden panel underneath and left the page on top (live retest 7.5)
+function expandModalOnTop() {
+  const m = $("expandModal");
+  if (!m || m.classList.contains("hidden")) return false;
+  const card = m.querySelector(".expand-modal__inner") || m;
+  const r = card.getBoundingClientRect();
+  if (!(r.width > 0 && r.height > 0) || typeof document.elementFromPoint !== "function") return true;
+  const hit = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 40));
+  return !hit || m.contains(hit);
+}
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !$("expandModal")?.classList.contains("hidden")) closeExpandModal();
+  if (e.key === "Escape" && expandModalOnTop()) closeExpandModal();
 });
 
 // Mirror disabled state of main panel buttons onto expand modal buttons.
