@@ -418,6 +418,8 @@ function wsBarHtml(m) {
   const d = m.deadline;
   const when = d.kind === "notice" ? `<span class="ws-chip ws-chip--notice" title="A pre-market notice: nothing can be submitted yet">Notice · not open for bids</span>`
     : d.kind === "when" ? `<span class="ws-chip ws-chip--when"${d.title ? ` title="${esc(d.title)}"` : ""}>Closes ${esc(d.text)}</span>`
+      + (d.entered ? `<span class="ws-chip ws-chip--dlnote">From the tender documents · you entered ${esc(d.entered)}`
+        + ` <button type="button" class="ws-chip__btn" data-ws-use-entered title="Use the date you entered for this tender everywhere">Use ${esc(d.entered)}</button></span>` : "")
       : `<span class="ws-chip">No deadline stated</span>`;
   return `
       <div class="ws-bar__top">
@@ -565,11 +567,15 @@ function wsBarHtml(m) {
       buyer: String((row && row.contracting_authority) || (typeof _lastProposal !== "undefined" && _lastProposal && _lastProposal.buyer_name) || ""),
       source: String((row && (row.source_label || row.source)) || ""),
       deadline: notice ? { kind: "notice" }
-        : when ? { kind: "when", text: String(typeof noticeDate === "function" ? noticeDate(when) : when), title: whenTitle } : { kind: "none" },
+        : when ? { kind: "when", text: String(typeof noticeDate === "function" ? noticeDate(when) : when), title: whenTitle,
+          // v5 D3: the documents' date replaced the one entered: said beside it, with a button to keep the entered one
+          entered: row && row.form_deadline && row.deadline_source === "documents" && isCustomTender(row) ? String(enteredDate(row.form_deadline)) : "" }
+          : { kind: "none" },
       tabs: VIEWS.map(v => ({ view: v[0], label: v[1], selected: v[0] === view, title: wsTabHow(v[0]) })),
     };
     if (!window.TFDraw || !window.TFDraw("wsBar", bar, m)) bar.innerHTML = wsBarHtml(m);
     bar.querySelector("[data-ws-back]").addEventListener("click", () => closeOverlay(overlay.id));
+    bar.querySelector("[data-ws-use-entered]")?.addEventListener("click", (e) => { e.preventDefault(); useEnteredDeadline(row); });
     bar.querySelectorAll("[data-ws-view]").forEach(b => b.addEventListener("mouseenter", () => { b.setAttribute(b.hasAttribute("title") ? "title" : "data-tip", wsTabHow(b.dataset.wsView)); }));
     bar.querySelectorAll("[data-ws-view]").forEach(b => b.addEventListener("click", () => {
       if (b.dataset.wsView !== view) openView(b.dataset.wsView, overlay.id);

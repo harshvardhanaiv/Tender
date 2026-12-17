@@ -582,3 +582,7 @@
   display: none !important;
 }
 
+
+/* v5 N2: why an unticked company document is left out of the bid; hidden again once it is ticked */
+.bid-user-doc-why { display: block; width: 100%; margin-top: 4px; font-size: 11.5px; color: #92400e; }
+.bid-user-doc-item:has(.bid-user-doc-checkbox:checked) .bid-user-doc-why { display: none; }

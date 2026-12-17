@@ -69,6 +69,26 @@ document.addEventListener("click", (ev) => {
     updateResultsTotal();
     return;
   }
+  const tidyBtn = ev.target.closest && ev.target.closest("[data-tidy]");
+  if (tidyBtn && state._tidied) {
+    ev.preventDefault();
+    const t = state._tidied;
+    if (tidyBtn.dataset.tidy === "county") {
+      // the place goes into the County filter; the search on screen stays as it is
+      state.selectedUkCounties = t.counties.slice();
+      if (typeof updateUkCountyFilterVisibility === "function") updateUkCountyFilterVisibility();
+      if (typeof onCountySelectionChanged === "function") onCountySelectionChanged();
+      updateResultsTotal();
+    } else {
+      // search the place as words after all: remembered for this visit, so the same search is not cut again
+      state._tidyKeep = (state._tidyKeep || []).concat(t.places.map((p) => p.toLowerCase()));
+      const input = $("rmSearchKeywordInput");
+      if (input) input.value = t.typed;
+      state.q = t.typed;
+      search();
+    }
+    return;
+  }
   const showNew = ev.target.closest && ev.target.closest("[data-show-new]");
   if (showNew) {
     ev.preventDefault();
@@ -297,10 +317,35 @@ function resultsTotalModel(filteredRows) {
   // Only the first five phrases are searched, and a phrase with no commas needs every one of its words: say so
   const advice = typeof SearchCache !== "undefined" && SearchCache.queryAdvice ? SearchCache.queryAdvice(state.q || "").map(String) : [];
   const leftOut = state._leftOut && state._leftOut.q === state.q ? state._leftOut.terms.join(", ") : null;
+  const tidy = tidyNoteModel();
   return {
     main: String(headline.main), sub: String(sub), recon: recon || "", index: indexHint, pendingNew, partial, unchecked,
-    hidden: hiddenHint, loose: looseHint, terms, profileNote: profileSearchNoteModel(), advice, leftOut,
+    hidden: hiddenHint, loose: looseHint, terms, profileNote: profileSearchNoteModel(), advice, leftOut, tidy,
   };
+}
+
+// v5 D4: what the search left out of the keywords, and why. null, or
+// { fillers: "include", places: "essex kent suffolk", inFilter: true when the County filter already holds those counties }
+function tidyNoteModel() {
+  const t = state._tidied;
+  if (!t || t.q !== state.q) return null;
+  const picked = typeof activeCountySelection === "function" ? activeCountySelection() : [];
+  const inFilter = t.counties.length > 0 && t.counties.every((c) => picked.includes(c));
+  return {
+    fillers: t.fillers.length ? t.fillers.map((f) => `“${f}”`).join(", ") : "",
+    places: t.places.length ? t.places.map((f) => `“${f}”`).join(", ") : "",
+    inFilter,
+  };
+}
+function tidyNoteViewHtml(t) {
+  let html = "";
+  if (t.fillers) html += `<div class="results-advice" role="note">Not searched: ${esc(t.fillers)}, a filler word rather than a keyword.</div>`;
+  if (t.places) {
+    html += `<div class="results-advice" role="note">${esc(t.places)} ${t.inFilter ? "is already in your County filter" : "looks like a place"}, so it was not searched as a keyword.`
+      + (t.inFilter ? "" : ` <button type="button" class="results-total__btn" data-tidy="county">Move to County filter</button>`)
+      + ` <button type="button" class="results-total__btn" data-tidy="keep">Search it as words</button></div>`;
+  }
+  return html;
 }
 
 function resultsTotalHtml(m) {
@@ -327,6 +372,7 @@ function resultsTotalHtml(m) {
     html += profileNote;
   }
   html += m.advice.map((a) => `<div class="results-advice" role="note">${esc(a)}</div>`).join("");
+  if (m.tidy) html += tidyNoteViewHtml(m.tidy);
   if (m.leftOut != null) {
     html += `<div class="results-advice" role="note">Up to 5 terms are searched at once. Left out: ${esc(m.leftOut)}. Search those separately.</div>`;
   }

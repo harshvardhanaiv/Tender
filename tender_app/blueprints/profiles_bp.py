@@ -1220,6 +1220,22 @@ def api_pipeline():
             (username,),
         )
         rows = cur.fetchall()
+        # v5 D3: a custom tender whose documents gave another deadline than the one entered says so on its card
+        dl_kept = {}
+        if any(str(r[0] or "").startswith("custom:") for r in rows):
+            try:
+                cur.execute("SELECT resource_id, row_json FROM custom_tenders WHERE username=%s", (username,))
+                for rid, rj in cur.fetchall():
+                    try:
+                        cr = json.loads(rj or "{}")
+                    except ValueError:
+                        continue
+                    if cr.get("deadline_source") in ("documents", "user"):
+                        dl_kept["custom:" + str(rid)] = {"deadline_source": cr.get("deadline_source"),
+                                                         "form_deadline": cr.get("form_deadline") or ""}
+            except Exception as e:  # noqa: BLE001 - the cards still list without the note
+                print("Pipeline: deadline notes not read:", e)
+                conn.rollback()
         cur.close()
         conn.close()
         items = []
@@ -1236,6 +1252,7 @@ def api_pipeline():
                 "estimated_value": r[5], "stage": r[6], "notes": r[7] or "",
                 "fit_score": r[8], "fit_band": r[9], "updated_at": str(r[10]), "added_from": r[11] or "",
                 "company": r[12] or "",
+                **dl_kept.get(r[0], {}),
             })
         return jsonify({"items": items})
     body = request.get_json(silent=True) or {}
@@ -2081,6 +2098,79 @@ def api_delete_profile_document(profile_id: int, doc_id: int):
     except Exception as e:
         print("Failed to delete profile document:", e)
         return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@profiles_bp.post("/api/user-documents/move")
+def api_move_documents():
+    """Move documents to another company, or to Global (every company) (v5 T1). Body:
+    {"items": [{"id": 12, "type": "profile"|"user"}], "to": <profile id> | "global"}. The file stays where it is on disk;
+    only the row moves, so the document then shows under that company's chip, in its expiry alerts and in its bids."""
+    username = session.get("username", "admin")
+    body = request.get_json(silent=True) or {}
+    items = body.get("items") if isinstance(body.get("items"), list) else []
+    to_raw = str(body.get("to") or "").strip().lower()
+    if not items or len(items) > 500:
+        return jsonify({"ok": False, "error": "Choose the documents to move."}), 400
+    to_global = to_raw == "global"
+    to_id = None
+    if not to_global:
+        try:
+            to_id = int(to_raw)
+        except ValueError:
+            return jsonify({"ok": False, "error": "Choose the company to move them to."}), 400
+    conn = _get_db()
+    try:
+        cur = conn.cursor()
+        if to_id is not None:
+            cur.execute("SELECT name FROM company_profiles WHERE id = %s AND username = %s", (to_id, username))
+            if not cur.fetchone():
+                return jsonify({"ok": False, "error": "That company was not found."}), 404
+        moved = []
+        for it in items:
+            try:
+                doc_id = int((it or {}).get("id"))
+            except (TypeError, ValueError):
+                continue
+            kind = "profile" if (it or {}).get("type") == "profile" else "user"
+            cols = "filename, file_path, file_size, issue_date, expiry_date, uploaded_at"
+            if kind == "profile":
+                cur.execute(f"SELECT profile_id, {cols} FROM company_profile_documents WHERE id = %s AND username = %s",
+                            (doc_id, username))
+                row = cur.fetchone()
+                if not row:
+                    continue
+                if to_id is not None:
+                    if row[0] != to_id:
+                        cur.execute("UPDATE company_profile_documents SET profile_id = %s WHERE id = %s", (to_id, doc_id))
+                    moved.append({"id": doc_id, "type": "profile"})
+                    continue
+                cur.execute(f"INSERT INTO user_documents (username, {cols}) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                            (username, *row[1:]))
+                new_id = cur.fetchone()[0]
+                cur.execute("DELETE FROM company_profile_documents WHERE id = %s", (doc_id,))
+                moved.append({"id": new_id, "type": "user"})
+            else:
+                cur.execute(f"SELECT {cols} FROM user_documents WHERE id = %s AND username = %s", (doc_id, username))
+                row = cur.fetchone()
+                if not row:
+                    continue
+                if to_global:
+                    moved.append({"id": doc_id, "type": "user"})
+                    continue
+                cur.execute(f"INSERT INTO company_profile_documents (profile_id, username, {cols}) "
+                            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id", (to_id, username, *row))
+                new_id = cur.fetchone()[0]
+                cur.execute("DELETE FROM user_documents WHERE id = %s", (doc_id,))
+                moved.append({"id": new_id, "type": "profile"})
+        conn.commit()
+        cur.close()
+        return jsonify({"ok": True, "moved": moved})
+    except Exception as e:  # noqa: BLE001
+        conn.rollback()
+        print("Failed to move documents:", e)
+        return jsonify({"ok": False, "error": "The documents could not be moved. Please try again."}), 500
+    finally:
+        conn.close()
 
 
 def _missing_file_response():

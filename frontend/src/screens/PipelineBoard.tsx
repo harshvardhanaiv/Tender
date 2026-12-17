@@ -10,7 +10,7 @@ type Ent = { kind: string; key: string; name: string; display: string; from: str
 type Group = { latest: { message: string }; all: { message: string }[] };
 type Card = { key: string; stage: string; title: string; auth: string; notes: string; nocompany: boolean; source: string; company: string;
   addedFrom: string; fit: { score: number; band: string } | null; ai: { score: number; band: string } | null;
-  days: { left: number; closed: string } | null; prog: { done: number; total: number } | null; alerts: Group[] | null;
+  days: { left: number; closed: string } | null; dlNote?: string; prog: { done: number; total: number } | null; alerts: Group[] | null;
   companySelect: { cur: string; names: string[] } | null };
 export type BoardModel = any;
 
@@ -153,6 +153,7 @@ function TenderCard({ c }: { c: Card }) {
         {c.fit ? <span className={`fit-badge fit-badge--${c.fit.band}`} title={`Keyword Score: ${c.fit.score}/100`}>{c.fit.score}</span> : null}
         {c.ai ? <span className={`fit-badge-deep-pill fit-badge-deep-pill--${c.ai.band}`} title={`AI deep score: ${c.ai.score}/100 (a separate measure from the Keyword Score)`}>{`★ ${c.ai.score}`}</span> : null}
         {c.days ? <span className={`dash-card__days ${c.days.left <= 7 ? "dash-card__days--urgent" : ""}`}>{c.days.left >= 0 ? c.days.left + "d left" : "Closed " + c.days.closed}</span> : null}
+        {c.dlNote ? <span className="dash-card__dlnote" title={c.dlNote}>{c.dlNote}</span> : null}
         {c.prog ? <span className={"deep-prog-chip" + (c.prog.done >= c.prog.total ? " deep-prog-chip--full" : "")} title="Response steps ticked off in Deep analysis">{`✔ ${c.prog.done}/${c.prog.total}`}</span> : null}
         <button className="dash-card__remove dash-card__remove--top" data-key={str(c.key)} title="Remove from pipeline" aria-label="Remove from pipeline">✕</button>
       </div>

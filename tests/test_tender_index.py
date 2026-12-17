@@ -304,7 +304,7 @@ def test_a_word_in_another_sense_is_not_a_match():
     print("ok: a word in another sense (clean energy, clean water) is not a match")
 
 
-def test_stored_search_leaves_out_a_passing_mention():
+def test_stored_search_marks_a_passing_mention():
     conn = _conn()
     cur = conn.cursor()
     try:
@@ -315,8 +315,10 @@ def test_stored_search_leaves_out_a_passing_mention():
         office = roade_release("ocds-zz-clean-2")
         office["tender"].update(title="Office Cleaning Services - zzroadetest", description="Daily cleaning of council offices.")
         ti.upsert_notices(cur, [ti.normalise_release(r, "find_tender", "Find a Tender", now=NOW) for r in (grass, office)])
-        found = {r["resource_id"] for r in ti.stored_rows(cur, ["cleaning"], ["find_tender"], limit=5000)}
-        assert "ocds-zz-clean-2" in found and "ocds-zz-clean-1" not in found, found
+        # a passing mention is kept but marked, so the page lists it with the weaker matches (live retest of #152)
+        got = {r["resource_id"]: r for r in ti.stored_rows(cur, ["cleaning"], ["find_tender"], limit=5000)}
+        assert not got["ocds-zz-clean-2"].get("passing_mention"), got["ocds-zz-clean-2"]
+        assert got["ocds-zz-clean-1"].get("passing_mention") is True, got["ocds-zz-clean-1"]
         found = {r["resource_id"] for r in ti.stored_rows(cur, ["grass cutting"], ["find_tender"], limit=5000)}
         assert "ocds-zz-clean-1" in found, found
     finally:

@@ -152,6 +152,11 @@ function _wordRx(w, others) {
 // in the title, the buyer or the CPV text, or opens the description, or is in it twice or more. A row that shows no form
 // of a word at all is not judged here (the portal matched text the row does not carry). The same rule as is_about() on
 // the server, which already filters the stored notices; this one covers the rows the portals return live.
+function _phraseIn(text, words) {
+  const parts = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[a-z]*");
+  return new RegExp("\\b" + parts.join("[^a-z0-9]+") + "\\b").test(text);
+}
+
 function aboutSearch(row, query) {
   const alts = queryAlternatives(query);
   if (!alts.length) return true;
@@ -161,17 +166,21 @@ function aboutSearch(row, query) {
     .map((f) => extractTextFromField(f)).join(" ").toLowerCase());
   let judged = false;
   for (const words of alts) {
-    const ok = words.every((w) => {
+    let strong = false;
+    for (const w of words) {
       const others = (OTHER_SENSE[w] || []).filter((n) => !words.includes(n) && !words.includes(queryWordStem(n)));
       // any mention, in another sense too ("clean energy", "cleanly"), shows the word is there, so the row is judged
       if (new RegExp("[^a-z0-9]" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).test(" " + head + " " + desc)) judged = true;
-      const rx = _wordRx(w, others);
-      if (rx.test(head)) return true;
+      const inHead = _wordRx(w, others).test(head);
       const found = [...desc.matchAll(_wordRx(w, others))];
-      return found.length >= 2 || (found.length === 1 && (found[0].index < ABOUT_LEAD_CHARS
-        || ABOUT_LOT_RX.test(desc.slice(Math.max(0, found[0].index - 80), found[0].index))));
-    });
-    if (ok) return true;
+      if (!inHead && !found.length) continue;   // not on the row at all: the portal matched text it does not carry
+      if (inHead || found.length >= 2 || (found.length === 1 && (found[0].index < ABOUT_LEAD_CHARS
+        || ABOUT_LOT_RX.test(desc.slice(Math.max(0, found[0].index - 80), found[0].index))))) strong = true;
+    }
+    // One of the words shown is in its title, buyer or lead (or twice in the text), or the words come together as the phrase
+    // searched. A "clean energy" search keeps "Power Purchase Agreement" (energy in the title, "clean energy" further down) in
+    // the main list, where requiring every word in the title or lead had sent it to the weaker matches (live retest of #152).
+    if ((strong || (words.length > 1 && _phraseIn(head + " " + desc, words)))) return true;
   }
   return !judged;
 }
@@ -396,6 +405,13 @@ function _filteredAndSortedRows() {
       row._loose = false;
       row._partial = false;
       row._unchecked = false;
+      // the server judged a stored notice a passing mention ("Installation of New Footpath" for "cleaning"): it is listed with
+      // the weaker matches rather than dropped, so it can still be found (live retest of #152)
+      if (parsedKeyword.scope === "all" && row.passing_mention) {
+        if (!state.showLooseMatches) return false;
+        row._loose = true;
+        return true;
+      }
       if (matchRowToKeyword(row, parsedKeyword.query, parsedKeyword.scope)) {
         // found only in the description, and only in passing: listed with the loose matches (live retest 16 Dec, 8.1)
         if (parsedKeyword.scope === "all" && row._match_reason === "scope text" && !aboutSearch(row, parsedKeyword.query)) {

@@ -28,10 +28,11 @@ function expiryBadgeModel(expiryDateStr) {
 function expiryBadgeHtml(m) { return m ? `<span class="${m.cls}" title="${m.title}">${m.text}</span>` : ""; }
 function getExpiryBadgeHtml(expiryDateStr) { return expiryBadgeHtml(expiryBadgeModel(expiryDateStr)); }
 
-// Certificates, policies and accreditations expire and tenders reject expired ones; other files do not need a date.
-const EXPIRING_DOC_RE = /iso[\s_-]?\d{4,5}|certificat|insurance|liability|indemnity|cyber[\s_-]?essentials|accredit|chas|safecontractor|constructionline|licen[cs]e/i;
+// One rule for every document (v5 D1): a document with no expiry date gets the "has no expiry date" alert, whatever its
+// name or company. Guessing from the file name warned about "…certificate.pdf" but not about a policy or a KML file with
+// no date, so the same kind of document was treated two ways. A document that never expires can be given a far date.
 function docNeedsExpiryDate(doc) {
-  return !!doc && !doc.expiry_date && EXPIRING_DOC_RE.test(String(doc.filename || ""));
+  return !!doc && !doc.expiry_date;
 }
 
 // The name a stored document is listed under: the server keeps the file name with spaces and odd characters replaced.

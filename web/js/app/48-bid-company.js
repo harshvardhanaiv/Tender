@@ -37,6 +37,7 @@ function tenderCompanyId(row) {
 
 function rememberBidProfile(tenderKey, id) {
   if (!tenderKey || !id || id === "__add_new__") return;
+  if (typeof setWorkCompany === "function") setWorkCompany(id);   // v5 T4: Answer Bank and Documents follow it
   const map = bidProfileMap();
   delete map[tenderKey]; // re-inserted last, so the oldest choices are the ones dropped
   map[tenderKey] = String(id);
@@ -158,6 +159,8 @@ function editCompanyProfileById(id) {
 window.editCompanyProfileById = editCompanyProfileById;
 
 let _bidModalHiddenForCpEdit = false;
+// A page opened from the bid assistant stands in for a dialog over the bid: Escape takes the user back to the bid (shell.js)
+window.tfSectionOverBid = () => Boolean(_bidModalHiddenForCpEdit || (typeof _bidModalHiddenForAnswerBank !== "undefined" && _bidModalHiddenForAnswerBank));
 
 function hideBidModalForCpEdit() {
   const bidModalEl = $("bidModal");

@@ -43,7 +43,8 @@ def test_a_portal_stopped_part_way_says_retry_reads_further():
     try:
         base.wait_for(lambda: base.finished(job), what="the full-list budget to run out")
         msg = base.snap(job)[1]["errors"]["find_tender"]
-        assert "first 2 results" in msg and "Press Retry to read further" in msg
+        # Find a Tender reads on past the limit and adds what it finds as late results (v5 T5), so no Retry is asked for
+        assert "first 2 results" in msg and "still reading" in msg, msg
     finally:
         gate.set()
 

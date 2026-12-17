@@ -349,7 +349,9 @@ function openAnswerBank(profileId) {
   }
   const asked = typeof profileId === "string" || typeof profileId === "number" ? String(profileId) : "";
   const bidding = _bidModalHiddenForAnswerBank ? String($("bidCompanyProfileSelect")?.value || "") : "";
-  const view = asked || (bidding === "__add_new__" ? "" : bidding);
+  // opened from the menu: the company of the tender last worked on (v5 T4), else the search's company
+  const worked = !bidding && typeof workCompanyId === "function" ? workCompanyId() : "";
+  const view = asked || (bidding === "__add_new__" ? "" : bidding) || worked;
   abState.viewProfile = view || null;
   // Company profiles shares this panel's z-index and can sit later in the page, which left the Answer Bank opening
   // behind it: move to the end of <body>, as openUserDocuments does.
@@ -1016,7 +1018,8 @@ function initAnswerBank() {
   document.addEventListener("keydown", e => {
     if (e.key !== "Escape") return;
     if (!$("abEditorModal")?.classList.contains("hidden")) { abHideForm(); return; }
-    if (!$("abModal")?.classList.contains("hidden")) closeAnswerBank();
+    // the page stays; opened from the bid assistant it closes back to the bid (v5 D6)
+    if (!$("abModal")?.classList.contains("hidden") && _bidModalHiddenForAnswerBank) closeAnswerBank();
   });
 }
 

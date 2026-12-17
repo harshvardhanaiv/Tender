@@ -528,6 +528,7 @@ function userDocsListHtml(v) {
       : `<div class="profile-doc-empty">No documents uploaded yet. Add files to help tailor bid proposals. Files attached to Answer Bank answers stay with those answers and are not listed here.</div>`;
   }
   return v.rows.map((r) => `<div class="profile-doc-row dc-row">
+      <input type="checkbox" class="dc-pick" data-id="${esc(r.id)}" aria-label="Select ${esc(r.filename)}" />
       <div class="dc-icon" aria-hidden="true">${DOC_FILE_SVG}</div>
       <div class="dc-main">
         <a class="profile-doc-row__name" href="${esc(r.url)}" target="_blank" title="Click to download">${esc(r.filename)}</a>
@@ -543,6 +544,7 @@ function userDocsListHtml(v) {
         <button type="button" class="btn-doc-edit-dates" title="Set issue and expiry dates">Dates</button>
         <button type="button" class="profile-doc-row__preview" title="Preview document">View</button>
         <a href="${esc(r.url)}" target="_blank" title="Download document">Download</a>
+        <button type="button" class="dc-move" title="Move to another company">Move to company</button>
         <button type="button" class="profile-doc-row__delete dc-del" data-id="${esc(r.id)}" title="Delete document">Delete</button>
       </div>
     </div>`).join("");
@@ -592,7 +594,137 @@ function renderUserDocuments(docs) {
     row.querySelector(".profile-doc-row__delete")?.addEventListener("click", () => {
       deleteUserDocument(doc.id, doc.filename, doc.type, doc.profile_id);
     });
+    row.querySelector(".dc-move")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      moveUserDocuments([doc]);
+    });
+    const pick = row.querySelector(".dc-pick");
+    if (pick) {
+      pick.checked = _docsPicked.has(docPickKey(doc));
+      pick.addEventListener("change", () => {
+        if (pick.checked) _docsPicked.add(docPickKey(doc)); else _docsPicked.delete(docPickKey(doc));
+        drawDocsBulkBar();
+      });
+    }
   });
+  drawDocsBulkBar();
+}
+
+// ── Move to company (v5 T1) ──────────────────────────────────────────────────────────────────────────────────────
+// Each row can move to another company or to Global; ticked rows move together from the bar above the list.
+const _docsPicked = new Set();
+const docPickKey = (doc) => `${doc.type === "profile" ? "p" : "u"}:${doc.id}`;
+function drawDocsBulkBar() {
+  const list = $("profileDocsList");
+  if (!list) return;
+  let bar = $("userDocsBulk");
+  const known = new Set((state.userDocuments || []).map(docPickKey));
+  [..._docsPicked].forEach((k) => { if (!known.has(k)) _docsPicked.delete(k); });
+  const n = _docsPicked.size;
+  if (!n) { if (bar) bar.remove(); return; }
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "userDocsBulk";
+    bar.className = "dc-bulk";
+    bar.setAttribute("role", "region");
+    bar.setAttribute("aria-label", "Selected documents");
+    list.parentNode.insertBefore(bar, list);
+  }
+  bar.innerHTML = `<span>${n} document${n === 1 ? "" : "s"} selected</span>`
+    + ` <button type="button" class="pg-btn" data-bulk="move">Move to company</button>`
+    + ` <button type="button" class="pg-btn" data-bulk="clear">Clear selection</button>`;
+  bar.querySelector('[data-bulk="move"]').onclick = () => {
+    const docs = (state.userDocuments || []).filter((d) => _docsPicked.has(docPickKey(d)));
+    moveUserDocuments(docs);
+  };
+  bar.querySelector('[data-bulk="clear"]').onclick = () => { _docsPicked.clear(); filterAndRenderUserDocuments(); };
+}
+
+// Which company a document belongs to: a dialog listing the companies and Global. Resolves a profile id (string),
+// "global", or null when cancelled. `opts.title`, `opts.intro`, `opts.ok`, `opts.current` (the value ticked first).
+function pickDocsCompany(opts) {
+  return new Promise((resolve) => {
+    const profiles = (state.companyProfiles || []).filter((p) => p && p.id != null);
+    const ov = document.createElement("div");
+    ov.className = "modal-overlay dc-pickco";
+    ov.style.zIndex = "20000";
+    const first = opts.current || "";
+    const radio = (value, label, sub) => `<label class="dc-pickco__opt"><input type="radio" name="dcPickCo" value="${esc(value)}"${String(value) === String(first) ? " checked" : ""} />`
+      + ` <span><strong>${esc(label)}</strong>${sub ? `<small>${esc(sub)}</small>` : ""}</span></label>`;
+    ov.innerHTML = `<div class="modal dc-pickco__box" role="dialog" aria-modal="true" aria-labelledby="dcPickCoTitle">
+        <h3 id="dcPickCoTitle">${esc(opts.title)}</h3>
+        ${opts.intro ? `<p>${esc(opts.intro)}</p>` : ""}
+        <div class="dc-pickco__list">${profiles.map((p) => radio(String(p.id), p.name, p.is_default ? "Default company" : "")).join("")}
+        ${radio("global", "Global", "Every company can use it")}</div>
+        <div class="dc-pickco__btns"><button type="button" class="pg-btn" data-pick="cancel">Cancel</button>
+        <button type="button" class="pg-btn pg-btn--gold" data-pick="ok"${first ? "" : " disabled"}>${esc(opts.ok || "OK")}</button></div>
+      </div>`;
+    const okBtn = ov.querySelector('[data-pick="ok"]');
+    const done = (value) => {
+      document.removeEventListener("keydown", onKey, true);
+      ov.remove();
+      resolve(value);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); done(null); }
+      else if (e.key === "Enter" && !okBtn.disabled) { e.preventDefault(); e.stopImmediatePropagation(); okBtn.click(); }
+    };
+    document.addEventListener("keydown", onKey, true);
+    ov.addEventListener("change", () => { okBtn.disabled = !ov.querySelector('input[name="dcPickCo"]:checked'); });
+    ov.querySelector('[data-pick="cancel"]').onclick = () => done(null);
+    okBtn.onclick = () => done(ov.querySelector('input[name="dcPickCo"]:checked')?.value || null);
+    ov.addEventListener("click", (e) => { if (e.target === ov) done(null); });
+    document.body.appendChild(ov);
+    (ov.querySelector('input[name="dcPickCo"]:checked') || ov.querySelector('input[name="dcPickCo"]'))?.focus();
+  });
+}
+
+async function moveUserDocuments(docs) {
+  if (!docs || !docs.length) return;
+  const one = docs.length === 1;
+  const from = new Set(docs.map((d) => (d.type === "profile" ? String(d.profile_id) : "global")));
+  const to = await pickDocsCompany({
+    title: one ? `Move “${docs[0].filename}”` : `Move ${docs.length} documents`,
+    intro: "Choose the company it belongs to. It then shows under that company, in its expiry alerts and in its bids.",
+    ok: "Move",
+  });
+  if (!to || (from.size === 1 && from.has(to))) return;
+  try {
+    const res = await fetch("/api/user-documents/move", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: docs.map((d) => ({ id: d.id, type: d.type })), to }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || "The documents could not be moved.");
+    const name = to === "global" ? "Global" : ((state.companyProfiles || []).find((p) => String(p.id) === String(to))?.name || "that company");
+    _docsPicked.clear();
+    await loadUserDocuments();
+    if (typeof _showToast === "function") _showToast(`${data.moved.length} document${data.moved.length === 1 ? "" : "s"} moved to ${name}.`, "success");
+  } catch (err) {
+    await showAlert(err.message || "The documents could not be moved.");
+  }
+}
+
+// Uploads from the Documents page: with "All" or "Global" picked above the list, the company is asked first, once for
+// every file dropped or chosen together (v5 T1: they went to the default company with no question).
+async function uploadUserDocuments(files) {
+  const list = Array.from(files || []);
+  if (!list.length) return;
+  const filterVal = $("userDocsCompanyFilter")?.value || "all";
+  let target = filterVal;
+  if (filterVal === "all" || filterVal === "global") {
+    const def = (state.companyProfiles || []).find((p) => p.is_default);
+    target = await pickDocsCompany({
+      title: "Which company is this for?",
+      intro: list.length === 1 ? `“${list[0].name}”` : `${list.length} files`,
+      ok: "Upload",
+      current: filterVal === "global" ? "global" : (def ? String(def.id) : ""),
+    });
+    if (!target) return;
+  }
+  for (const f of list) await uploadUserDocument(f, target);
 }
 
 async function deleteUserDocument(docId, filename, type, profileId) {
@@ -631,7 +763,7 @@ function drawUploadZone(zone, uploading) {
   if (!window.TFDraw || !window.TFDraw("uploadZone", zone, v)) zone.innerHTML = uploadZoneHtml(v);
 }
 
-async function uploadUserDocument(file) {
+async function uploadUserDocument(file, target) {
   if (file.size > 500 * 1024 * 1024) {
     await showAlert("File exceeds the 500MB size limit.");
     return;
@@ -650,15 +782,11 @@ async function uploadUserDocument(file) {
 
   const zone = $("profileUploadZone");
 
-  const filter = $("userDocsCompanyFilter");
-  const filterVal = filter ? filter.value : "all";
+  // the company chosen for this upload (uploadUserDocuments asks when "All" or "Global" is picked); "global" = every company
+  const filterVal = target || $("userDocsCompanyFilter")?.value || "all";
   let targetProfileId = null;
-
-  if (filterVal && filterVal !== "all") {
-    targetProfileId = filterVal;
-  } else if (filterVal === "all" && state.activeProfileId) {
-    targetProfileId = state.activeProfileId;
-  }
+  if (filterVal && filterVal !== "all" && filterVal !== "global") targetProfileId = filterVal;
+  else if (filterVal === "all" && !target && state.activeProfileId) targetProfileId = state.activeProfileId;
 
   if (zone) {
     drawUploadZone(zone, file.name);
@@ -717,9 +845,7 @@ function profileBindUploadTriggers() {
       if (input.files && input.files.length > 0) {
         const files = Array.from(input.files);
         input.value = "";
-        for (const f of files) {
-          await uploadUserDocument(f);
-        }
+        await uploadUserDocuments(files);
       }
     };
   }

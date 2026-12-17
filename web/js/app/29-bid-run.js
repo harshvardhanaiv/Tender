@@ -91,6 +91,12 @@ async function _runBidAssistantInner(isRefresh = false) {
     const _busyBtns = ["btnRunBidAssistant", "btnReRunBidAssistant"].map(id => $(id)).filter(Boolean);
     const _busyText = _busyBtns.map(b => b.textContent);
     _busyBtns.forEach(b => { b.disabled = true; b.textContent = "⏳ Checking fit…"; });
+    // the seconds since the click, so a longer check does not look stuck (v5 N8)
+    const _busyStart = Date.now();
+    const _busyTimer = setInterval(() => {
+      const secs = Math.floor((Date.now() - _busyStart) / 1000);
+      _busyBtns.forEach(b => { b.textContent = `⏳ Checking fit… ${secs} s`; });
+    }, 1000);
     let publicDocs, fitCheck, docFacts = { roles: [], facts: {} };
     try {
       docFacts = await classifyBidUploadsFull(uploads);
@@ -106,6 +112,7 @@ async function _runBidAssistantInner(isRefresh = false) {
           ? fetchBidCheck(_bidRow, $("bidCompanyProfileSelect")?.value || "", customText) : Promise.resolve(null),
       ]);
     } finally {
+      clearInterval(_busyTimer);
       _busyBtns.forEach((b, i) => { b.disabled = false; b.textContent = _busyText[i]; });
     }
     const roles = docFacts.roles;

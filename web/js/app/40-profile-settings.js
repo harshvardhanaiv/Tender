@@ -607,7 +607,9 @@ function openUserDocuments(profileId) {
   const asked = typeof profileId === "string" || typeof profileId === "number" ? String(profileId) : "";
   const bidModal = $("bidModal");
   const bidding = bidModal && !bidModal.classList.contains("hidden") ? String($("bidCompanyProfileSelect")?.value || "") : "";
-  state.docsProfileWanted = asked || (bidding === "__add_new__" ? "" : bidding);
+  // opened from the menu: the company of the tender last worked on (v5 T4)
+  const worked = typeof workCompanyId === "function" ? workCompanyId() : "";
+  state.docsProfileWanted = asked || (bidding === "__add_new__" ? "" : bidding) || worked;
   loadUserDocuments();
 }
 

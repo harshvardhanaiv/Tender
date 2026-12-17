@@ -264,7 +264,56 @@
     return terms.map((term) => ({ term, count: (rows || []).filter((r) => matches(r, term)).length }));
   }
 
+  /* v5 D4: a comma term made only of filler words ("include", "etc", "and") is not searched for, and a term made only of
+     county names ("essex kent suffolk") is a place, not a keyword: it belongs in the County filter. `places` is the
+     county list (UK_COUNTIES names). Returns { text, fillers, places: [term], counties: [name] }. When nothing would be
+     left to search, the query is kept as typed. `keep` lists terms the reader chose to search as words anyway. */
+  const FILLER_WORDS = new Set([
+    "include", "includes", "including", "incl", "inc", "etc", "also", "plus", "other", "others", "misc", "various", "e.g", "eg",
+    "and", "or", "the", "for", "with", "of", "in", "to", "a", "an", "on", "at", "by", "from", "any", "all", "some", "such", "as", "like",
+  ]);
+  // county names that are also everyday words: on their own they stay keywords ("cork flooring")
+  const PLACE_WORDS_TOO = new Set(["cork", "clare", "down", "kerry", "highland", "angus", "moray"]);
+  function tidyQuery(query, places, keep) {
+    const raw = cleanText(query);
+    const names = (places || []).map((n) => String(n && n.name ? n.name : n || "")).filter(Boolean);
+    const byWords = names.map((n) => ({ name: n, words: n.toLowerCase().replace(/&/g, " and ").split(/[^a-z]+/).filter((w) => w && w !== "and") }))
+      .filter((n) => n.words.length).sort((a, b) => b.words.length - a.words.length);
+    const kept = [];
+    const fillers = [];
+    const placeTerms = [];
+    const counties = [];
+    const kept_ = new Set((keep || []).map((t) => String(t).trim().toLowerCase()));
+    raw.split(/[,;]+/).forEach((part, i) => {
+      const typed = part.trim();
+      if (!typed) return;
+      const bare = (i ? typed : typed.replace(PREFIX, "")).toLowerCase();
+      if (bare !== typed.toLowerCase() || kept_.has(bare)) { kept.push(typed); return; }   // a supplier:/buyer: search stays as typed
+      const words = bare.split(/[^a-z0-9.&]+/).filter(Boolean);
+      if (words.length && words.every((w) => FILLER_WORDS.has(w))) { fillers.push(typed); return; }
+      const found = [];
+      let at = 0;
+      const plain = words.filter((w) => w !== "and" && w !== "&");
+      while (at < plain.length) {
+        const hit = byWords.find((n) => n.words.every((w, k) => plain[at + k] === w));
+        if (!hit) break;
+        found.push(hit);
+        at += hit.words.length;
+      }
+      const ambiguous = found.length === 1 && found[0].words.length === 1 && PLACE_WORDS_TOO.has(found[0].words[0]);
+      if (plain.length && at === plain.length && !ambiguous) {
+        placeTerms.push(typed);
+        found.forEach((f) => { if (!counties.includes(f.name)) counties.push(f.name); });
+        return;
+      }
+      kept.push(typed);
+    });
+    if (!kept.length || (!fillers.length && !placeTerms.length)) return { text: raw, fillers: [], places: [], counties: [] };
+    return { text: kept.join(", "), fillers, places: placeTerms, counties };
+  }
+
   const api = {
+    tidyQuery, FILLER_WORDS,
     MAX_TERMS, cleanText, capQuery, countTerms, splitTerms, queryAdvice, pastedList, hiddenMessage, entryKey, rowIdentity, mergeRows, lookup, store, init, clear, combineChips, termCounts,
     _lookupIn: lookupIn, _storeIn: storeIn, MAX_AGE_MS, MAX_ENTRIES,
   };

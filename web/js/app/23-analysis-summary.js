@@ -130,6 +130,23 @@ async function changeCustomDeadline(row) {
     if (typeof showToast === "function") showToast("The deadline could not be saved: " + e.message, "error");
   }
 }
+// v5 D3: keep the deadline that was entered when the documents gave another one. It becomes the tender's own date
+// (as Change deadline does), so later readings of the documents do not replace it again.
+async function useEnteredDeadline(row) {
+  if (!isCustomTender(row) || !row.form_deadline) return;
+  const value = parseTypedDeadline(row.form_deadline) || String(row.form_deadline);
+  try {
+    const res = await fetch(`/api/custom-tender/${encodeURIComponent(row.resource_id)}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ row: { submission_deadline: value }, text: "", correction: true }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || "not saved");
+    applyKeptDeadline(row, { value: (data.row || {}).submission_deadline || value, source: "user" });
+    if (typeof showToast === "function") showToast("The date you entered is used for this tender from now on.", "success");
+  } catch (e) {
+    if (typeof showToast === "function") showToast("The deadline could not be saved: " + e.message, "error");
+  }
+}
 document.addEventListener("click", e => {
   const b = e.target && e.target.closest && e.target.closest("[data-edit-deadline]");
   if (!b) return;
@@ -190,7 +207,8 @@ function loadAnalyseKept(row) {
   fetch(`/api/bid-uploads?tender_key=${encodeURIComponent(key)}`).then(r => r.json()).then(data => {
     if (!_analyseRow || rowKey(_analyseRow) !== key || !data || !data.ok) return;
     const have = new Set((state.uploadedFiles || []).map(f => f.filename));
-    (data.files || []).forEach(f => { if (f && f.filename && f.content && !have.has(f.filename)) state.uploadedFiles.push(f); });
+    // marked as already kept on the server, so the free documents check does not send them back (v5 N6)
+    (data.files || []).forEach(f => { if (f && f.filename && f.content && !have.has(f.filename)) state.uploadedFiles.push(Object.assign(f, { _kept: true })); });
     state._analyseFilesLoadedFor = key;
     renderUploadedFiles();
   }).catch(() => {});
@@ -207,6 +225,9 @@ function loadAnalyseKept(row) {
 // listed. Before they load the run decides (it then only adds files, see analyseKeptPayload).
 function forgetKeptFile(filename) {
   if (!_analyseRow) return;
+  // the tender's own file list counted it too, so "(10 documents)" stayed until a redraw (live retest of #152)
+  const own = state._customOwn && state._customOwn.key === rowKey(_analyseRow) ? state._customOwn.own : null;
+  if (own && Array.isArray(own.files)) own.files = own.files.filter(n => n !== filename);
   const key = rowKey(_analyseRow);
   if (!key || state._analyseFilesLoadedFor !== key) return;
   if (state._bidUploadsStored && state._bidUploadsStored.key === key) state._bidUploadsStored.map.delete(filename);
@@ -714,16 +735,51 @@ if (typeof document !== "undefined") {
 }
 
 // N10: the fit check before a run takes a few seconds; the Run buttons say so at once instead of looking dead.
-async function analyseFitCheckBusy(check) {
+// v5 N6: the documents check after it read a 10-file pack for about a minute with the button back to "Run" and nothing on
+// screen. Both checks now keep the buttons disabled with what is being done and the seconds since the click.
+let _analyseBusy = null;   // { btns, before, started, timer, label }
+function analyseBusyLabel(label) {
+  const b = _analyseBusy;
+  if (!b) return;
+  if (label) b.label = label;
+  const secs = Math.floor((Date.now() - b.started) / 1000);
+  const html = `<span class="btn-spinner" aria-hidden="true"></span> ${esc(b.label)}${secs >= 1 ? ` ${secs} s` : ""}`;
+  b.btns.forEach(x => { x.disabled = true; if (x.innerHTML !== html) x.innerHTML = html; });
+  const line = $("analyseBusyLine");
+  if (line) { line.textContent = `${b.label} ${secs >= 1 ? `(${secs} s)` : ""}`.trim(); line.classList.remove("hidden"); }
+}
+function analyseBusyStart(label) {
+  if (_analyseBusy) { analyseBusyLabel(label); return; }
   const btns = ["btnRunAnalysis", "btnReRunAnalysis"].map(id => $(id)).filter(b => b && !b.classList.contains("hidden"));
   // the label is kept as markup (the credit cost and its tooltip), not as plain text
-  const before = btns.map(b => [b.innerHTML, b.disabled]);
-  btns.forEach(b => { b.disabled = true; b.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span> Checking fit…`; });
-  try { return await check(); }
-  finally {
-    btns.forEach((b, i) => { b.innerHTML = before[i][0]; b.disabled = before[i][1]; });
-    if (typeof refreshAnalyseButtons === "function") { try { refreshAnalyseButtons(); } catch (_) { /* labels stay as they were */ } }
+  _analyseBusy = { btns, before: btns.map(b => [b.innerHTML, b.disabled]), started: Date.now(), label };
+  let line = $("analyseBusyLine");
+  const anchor = btns[0];
+  if (!line && anchor && anchor.parentNode) {
+    line = document.createElement("div");
+    line.id = "analyseBusyLine";
+    line.className = "analyse-busy-line";
+    line.setAttribute("role", "status");
+    anchor.parentNode.insertBefore(line, anchor.nextSibling);
   }
+  analyseBusyLabel(label);
+  _analyseBusy.timer = setInterval(() => analyseBusyLabel(), 1000);
+}
+function analyseBusyEnd() {
+  const b = _analyseBusy;
+  _analyseBusy = null;
+  if (!b) return;
+  clearInterval(b.timer);
+  b.btns.forEach((x, i) => { x.innerHTML = b.before[i][0]; x.disabled = b.before[i][1]; });
+  const line = $("analyseBusyLine");
+  if (line) { line.textContent = ""; line.classList.add("hidden"); }
+  if (typeof refreshAnalyseButtons === "function") { try { refreshAnalyseButtons(); } catch (_) { /* labels stay as they were */ } }
+}
+async function analyseFitCheckBusy(check, label = "Checking fit…") {
+  const mine = !_analyseBusy;
+  analyseBusyStart(label);
+  try { return await check(); }
+  finally { if (mine) analyseBusyEnd(); }
 }
 
 // Colchester review 6.2: before credits are spent, say which documents the uploaded pack refers to but were not
@@ -732,7 +788,10 @@ async function confirmMissingDocuments(row, files) {
   let missing = [];
   try {
     const res = await fetch("/api/clarify-precheck", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tender: { source: row.source, resource_id: row.resource_id }, files: (files || []).filter(f => f && f.filename && f.content) }) });
+      // v5 N6: files the server already keeps for this tender are read there; only new ones are sent (a 10-file pack was
+      // sent in full, about 23 MB, which took most of the minute before anything showed)
+      body: JSON.stringify({ tender: { source: row.source, resource_id: row.resource_id },
+        files: (files || []).filter(f => f && f.filename && f.content && !f._kept) }) });
     const data = await res.json().catch(() => ({}));
     missing = (res.ok && data && Array.isArray(data.missing)) ? data.missing : [];
   } catch (e) { return true; }
@@ -759,8 +818,17 @@ function closeConfirmDialog() {
 
 async function runAnalysis() {
   if (!_analyseRow) return;
-  if (!(await analyseFitCheckBusy(() => confirmFitBeforeSpend(_analyseRow, "The clarification analysis", $("analyseCompanyProfileSelect")?.value || "")))) return;
-  if (!(await confirmMissingDocuments(_analyseRow, state.uploadedFiles))) return;
+  if (_analyseBusy) return;   // a second click while the checks run
+  // one busy state from the click until the run starts: the fit check, then the documents check (v5 N6)
+  analyseBusyStart("Checking fit…");
+  try {
+    if (!(await analyseFitCheckBusy(() => confirmFitBeforeSpend(_analyseRow, "The clarification analysis", $("analyseCompanyProfileSelect")?.value || ""), "Checking fit…"))) return;
+    const n = (state.uploadedFiles || []).length;
+    analyseBusyLabel(n ? `Checking the ${n} document${n === 1 ? "" : "s"}…` : "Checking documents…");
+    if (!(await confirmMissingDocuments(_analyseRow, state.uploadedFiles))) return;
+  } finally {
+    analyseBusyEnd();
+  }
   const company = ($("companyName")?.value || "").trim();
   const files = state.uploadedFiles || [];
 
@@ -960,8 +1028,8 @@ function renderUploadedFiles() {
     btn.addEventListener("click", (e) => {
       const index = parseInt(e.target.dataset.index);
       const gone = state.uploadedFiles.splice(index, 1)[0];
-      renderUploadedFiles();
       if (gone && gone.filename) forgetKeptFile(gone.filename);
+      renderUploadedFiles();
     });
   });
   refreshCustomDocsRow();

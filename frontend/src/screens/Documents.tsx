@@ -35,6 +35,7 @@ export function UserDocs(v: List) {
     <>
       {v.rows.map((r, i) => (
         <div key={i} className="profile-doc-row dc-row">
+          <input type="checkbox" className="dc-pick" data-id={s(r.id)} aria-label={"Select " + s(r.filename)} />
           <div className="dc-icon" aria-hidden="true"><svg {...ICON}><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></svg></div>
           <div className="dc-main">
             <a className="profile-doc-row__name" href={s(r.url)} target="_blank" title="Click to download">{s(r.filename)}</a>
@@ -50,6 +51,7 @@ export function UserDocs(v: List) {
             <button type="button" className="btn-doc-edit-dates" title="Set issue and expiry dates">Dates</button>
             <button type="button" className="profile-doc-row__preview" title="Preview document">View</button>
             <a href={s(r.url)} target="_blank" title="Download document">Download</a>
+            <button type="button" className="dc-move" title="Move to another company">Move to company</button>
             <button type="button" className="profile-doc-row__delete dc-del" data-id={s(r.id)} title="Delete document">Delete</button>
           </div>
         </div>

@@ -9,7 +9,19 @@ type Bar = { crumb: string; title: string; company: string; buyer: string; sourc
 
 function Deadline({ d }: { d: any }) {
   if (d.kind === "notice") return <span className="ws-chip ws-chip--notice" title="A pre-market notice: nothing can be submitted yet">Notice · not open for bids</span>;
-  if (d.kind === "when") return <span className="ws-chip ws-chip--when" title={d.title ? s(d.title) : undefined}>{"Closes " + s(d.text)}</span>;
+  if (d.kind === "when") {
+    return (
+      <>
+        <span className="ws-chip ws-chip--when" title={d.title ? s(d.title) : undefined}>{"Closes " + s(d.text)}</span>
+        {d.entered ? (
+          <span className="ws-chip ws-chip--dlnote">
+            {"From the tender documents · you entered " + s(d.entered)}{" "}
+            <button type="button" className="ws-chip__btn" data-ws-use-entered="" title="Use the date you entered for this tender everywhere">{"Use " + s(d.entered)}</button>
+          </span>
+        ) : null}
+      </>
+    );
+  }
   return <span className="ws-chip">No deadline stated</span>;
 }
 

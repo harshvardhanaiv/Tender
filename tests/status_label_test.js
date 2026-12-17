@@ -17,7 +17,7 @@ function cut(first, lastPattern) {
 }
 const CODE = [
   cut("function _calendarDate(", /^}/), cut("function parseDate(", /^}/), cut("function isDeadlinePassed(", /^}/),
-  cut("function tableDate(", /^}/), cut("function isAwardNotice(", /^}/), cut("function isClosedTender(", /^}/), cut("function statusLabel(", /^}/), cut("function dashDaysLeft(", /^}/), cut("const EXPIRING_DOC_RE", /;$/), cut("function docNeedsExpiryDate(", /^}/), cut("function docNameKey(", /^}/),
+  cut("function tableDate(", /^}/), cut("function isAwardNotice(", /^}/), cut("function isClosedTender(", /^}/), cut("function statusLabel(", /^}/), cut("function dashDaysLeft(", /^}/), cut("function docNeedsExpiryDate(", /^}/), cut("function docNameKey(", /^}/),
   'this.statusLabel = statusLabel; this.tableDate = tableDate; this.dashDaysLeft = dashDaysLeft; this.docNeedsExpiryDate = docNeedsExpiryDate; this.docNameKey = docNameKey;',
 ].join("\n");
 const ctx = vm.createContext({});
@@ -169,11 +169,12 @@ test("re-test 3 PN1/PN2: 'developer' alone is not a building word, and a new sea
   assert.ok(src.includes("clearDetail()") && src.includes("view.emptyShown = true") && src.includes('TFDraw("planningEmpty"'));
 });
 
-test("re-test 3 DC1/DC2: a certificate with no expiry date is flagged, and the same file is recognised", () => {
+test("v5 D1: every document with no expiry date is flagged by one rule, whatever its name", () => {
   assert.equal(ctx.docNeedsExpiryDate({ filename: "AIVHUB_LTD_QMS_ISO9001.pdf" }), true);
   assert.equal(ctx.docNeedsExpiryDate({ filename: "Public Liability Insurance 2026.pdf" }), true);
   assert.equal(ctx.docNeedsExpiryDate({ filename: "Public Liability Insurance 2026.pdf", expiry_date: "2027-01-01" }), false);
-  assert.equal(ctx.docNeedsExpiryDate({ filename: "Company brochure.pdf" }), false, "an ordinary file needs no date");
+  assert.equal(ctx.docNeedsExpiryDate({ filename: "D1_policy_no_expiry_KML.pdf" }), true, "a policy is flagged like a certificate");
+  assert.equal(ctx.docNeedsExpiryDate({ filename: "Company brochure.pdf" }), true, "one rule: no name-based exceptions");
   assert.equal(ctx.docNameKey("AIVHUB LTD - ISMS ISO27001.pdf"), ctx.docNameKey("AIVHUB_LTD_-_ISMS_ISO27001.pdf"), "the server stores the name with underscores");
   const src = require("../frontend/joined-files.cjs").readJoined("app.js");
   assert.ok(src.includes("diffDays <= 60"), "the expiry warning starts 60 days before");

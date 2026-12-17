@@ -715,10 +715,15 @@ async function setDefaultCompanyProfile(id) {
     if (e.target === $("cpModal")) closeCpModal();
   });
 
-  // Escape key
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !$("cpModal")?.classList.contains("hidden")) {
-      closeCpModal();
+  // Escape key: a company's details form goes back to the list; the page itself stays (v5 D6). Opened from the bid
+  // assistant, the whole panel closes and the bid shows again.
+  document.addEventListener("keydown", async (e) => {
+    if (e.key !== "Escape" || $("cpModal")?.classList.contains("hidden")) return;
+    if (_bidModalHiddenForCpEdit) { closeCpModal(); return; }
+    if ($("cpFormView") && !$("cpFormView").classList.contains("hidden")) {
+      if (cpState.dirty && !await showConfirm("Discard unsaved changes?")) return;
+      cpState.dirty = false;
+      cpShowListView();
     }
   });
 
