@@ -71,6 +71,8 @@ def validate_csrf() -> bool:
         return True
     if request.path.startswith("/api/stripe/webhook"):
         return True
+    if request.path == "/api/webhooks/ticketing":   # signed by the support portal (HMAC), no session
+        return True
     if request.path.startswith("/api/auth/firebase"):
         return True
     if request.path.startswith("/api/auth/forgot-password"):
