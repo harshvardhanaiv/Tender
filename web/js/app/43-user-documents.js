@@ -622,7 +622,10 @@ function drawDocsBulkBar() {
   const known = new Set((state.userDocuments || []).map(docPickKey));
   [..._docsPicked].forEach((k) => { if (!known.has(k)) _docsPicked.delete(k); });
   const n = _docsPicked.size;
-  if (!n) { if (bar) bar.remove(); return; }
+  // Outstanding issues 18 Dec, T1: moving several documents at once was there (tick the rows) but nothing said so, so the
+  // testers moved them one by one. With two or more documents shown the bar is always there: it says how, and "Select all".
+  const shown = Array.from(list.querySelectorAll(".dc-pick"));
+  if (!n && shown.length < 2) { if (bar) bar.remove(); return; }
   if (!bar) {
     bar = document.createElement("div");
     bar.id = "userDocsBulk";
@@ -631,14 +634,21 @@ function drawDocsBulkBar() {
     bar.setAttribute("aria-label", "Selected documents");
     list.parentNode.insertBefore(bar, list);
   }
-  bar.innerHTML = `<span>${n} document${n === 1 ? "" : "s"} selected</span>`
-    + ` <button type="button" class="pg-btn" data-bulk="move">Move to company</button>`
-    + ` <button type="button" class="pg-btn" data-bulk="clear">Clear selection</button>`;
-  bar.querySelector('[data-bulk="move"]').onclick = () => {
+  const allShown = shown.length > 0 && shown.every((cb) => cb.checked);
+  bar.classList.toggle("dc-bulk--hint", !n);
+  bar.innerHTML = (n ? `<span>${n} document${n === 1 ? "" : "s"} selected</span>`
+      + ` <button type="button" class="pg-btn" data-bulk="move">Move ${n === 1 ? "it" : `all ${n}`} to company</button>`
+    : `<span>Tick documents to move several to another company at once.</span>`)
+    + (!allShown && shown.length > 1 ? ` <button type="button" class="pg-btn" data-bulk="all">Select all ${shown.length}</button>` : "")
+    + (n ? ` <button type="button" class="pg-btn" data-bulk="clear">Clear selection</button>` : "");
+  bar.querySelector('[data-bulk="move"]')?.addEventListener("click", () => {
     const docs = (state.userDocuments || []).filter((d) => _docsPicked.has(docPickKey(d)));
     moveUserDocuments(docs);
-  };
-  bar.querySelector('[data-bulk="clear"]').onclick = () => { _docsPicked.clear(); filterAndRenderUserDocuments(); };
+  });
+  bar.querySelector('[data-bulk="all"]')?.addEventListener("click", () => {
+    shown.forEach((cb) => { if (!cb.checked) { cb.checked = true; cb.dispatchEvent(new Event("change", { bubbles: true })); } });
+  });
+  bar.querySelector('[data-bulk="clear"]')?.addEventListener("click", () => { _docsPicked.clear(); filterAndRenderUserDocuments(); });
 }
 
 // Which company a document belongs to: a dialog listing the companies and Global. Resolves a profile id (string),

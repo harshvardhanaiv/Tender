@@ -644,12 +644,14 @@ function wsBarHtml(m) {
     const row = (typeof _analyseRow !== "undefined" && _analyseRow) || currentRow() || {};
     const shownTitle = ((overlay.querySelector(".ws-bar__title") || {}).textContent || "").trim();
     const key = (rowKey(row) || String(row.title || row.tender_title || "")) + "|" + shownTitle;
-    const have = body.querySelector(":scope > .ws-extra");
-    if (have && have.dataset.view === view && have.dataset.key === key) return;
+    // Outstanding issues 18 Dec, N10: the notice banner had no key, so on a notice's Summary (the Run Summary step) it never
+    // matched, was removed and added again, and each change woke this observer: an endless loop that froze the tab.
+    const extras = Array.from(body.querySelectorAll(":scope > .ws-extra"));
+    if (extras.length && extras.every(e => e.dataset.view === view && e.dataset.key === key)) return;
     body.querySelectorAll(":scope > .ws-extra").forEach(e => e.remove());
     if (body.querySelector(".modal-placeholder, .analysis-loading")) return;
     const banner = () => isPreMarketNotice(row)
-      ? wsExtraBlock("div", "ws-extra ws-extra--notice", { notice: "pre_market", view }, "noticeBanner", preMarketBannerModel(row, view !== "summary"), noticeBannerInnerHtml)
+      ? wsExtraBlock("div", "ws-extra ws-extra--notice", { notice: "pre_market", view, key }, "noticeBanner", preMarketBannerModel(row, view !== "summary"), noticeBannerInnerHtml)
       : null;
     const first = (...els) => body.prepend(...els.filter(Boolean));
     if (view === "summary") {
@@ -686,7 +688,13 @@ function wsBarHtml(m) {
   function startViewExtras() {
     const body = $("modalBody");
     if (!body) return;
-    new MutationObserver(() => { try { enhanceView(); } catch (_) { /* the page works without the extra block */ } }).observe(body, { childList: true });
+    // A safety net against any other redraw loop: at most 20 redraws in a row before the page gets a chance to paint
+    let burst = 0;
+    new MutationObserver(() => {
+      if (burst++ > 20) return;
+      if (burst === 1) setTimeout(() => { burst = 0; }, 0);
+      try { enhanceView(); } catch (_) { /* the page works without the extra block */ }
+    }).observe(body, { childList: true });
     body.addEventListener("click", e => {
       const b = e.target.closest && e.target.closest(".ws-ask__copy");
       if (!b) return;

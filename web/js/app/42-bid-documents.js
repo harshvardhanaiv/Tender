@@ -254,6 +254,7 @@ async function loadBidUserDocsChecklist(checkDocId = null, clearSelections = fal
   }
 
   container.classList.add("hidden");
+  delete container.dataset.profile;   // whose documents the list shows: set once it is drawn (S13 guard in Generate)
 
   // Track existing checkbox states scoped by profileId
   // Try to load from server-persisted preferences first, then fall back to localStorage
@@ -328,12 +329,14 @@ async function loadBidUserDocsChecklist(checkDocId = null, clearSelections = fal
       }
 
       drawBidUserDocs(checklist, bidUserDocsModel(uniqueDocs, checkedIds, profileId, reqId, remembered), uniqueDocs, remembered);
+      container.dataset.profile = String(profileId);
       setBidCompanyDocsNote(uniqueDocs.length);
     } else {
       setBidCompanyDocsNote(0);
       // Show empty state for selected profile
       container.classList.remove("hidden");
       drawBidUserDocs(checklist, { kind: "empty" });
+      container.dataset.profile = String(profileId);
     }
   } catch (err) {
     console.error("Error loading user documents checklist:", err);
