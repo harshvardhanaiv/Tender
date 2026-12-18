@@ -58,7 +58,7 @@ test("11.3: Generate shows seconds from the click while it starts", () => {
   assert.match(run, /const starting = \(\) => `\$\{MARK\} \$\{Math\.floor\(\(Date\.now\(\) - _bidClickAt\) \/ 1000\)\} s`/);
   assert.match(run, /setInterval/);
   assert.match(run, /clearInterval\(tick\)/);
-  assert.match(run, /startsWith\(MARK\)\) \{ b\.disabled = false/);
+  assert.match(run, /if \(busy\(b\)\) \{ b\.disabled = false/);  // busy(): "Starting…" or "Waiting for your answer…" (18 Dec)
 });
 
 test("14a: a sidebar page closes the tender details panel", () => {

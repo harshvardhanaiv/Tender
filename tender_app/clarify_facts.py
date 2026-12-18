@@ -133,6 +133,15 @@ def is_placeholder(value: Any) -> bool:
     return bool(_PLACEHOLDER.search(t)) and not re.search(r"\d", t)
 
 
+_BLANK_MARK = re.compile(r"^[\s\-\u2010-\u2015.\u00b7*/]*$|^(?:£|€|\$|gbp|eur|usd)?\s*0+(?:[.,]0+)?\s*(?:£|€|gbp|eur|usd)?$", re.I)
+
+
+def is_blank_mark(value: Any) -> bool:
+    """A field left blank as the app shows it: "—", "-", "0" or "£0" (local full test 18 Dec, D3: a custom tender with no
+    value gave "you entered —, but ... gives GBP 650,000" and a CRITICAL contradiction question)."""
+    return bool(_BLANK_MARK.match(str(value or "").strip()))
+
+
 def _clean_entries(raw: Any, default_source: str) -> list[dict[str, str]]:
     out = []
     for item in raw if isinstance(raw, list) else ([raw] if raw not in (None, "", {}) else []):
@@ -141,7 +150,8 @@ def _clean_entries(raw: Any, default_source: str) -> list[dict[str, str]]:
         else:
             value, source = item, None
         value = str(value if value is not None else "").strip()
-        if not value or value.lower() in ("null", "none", "n/a", "not stated", "not specified", "unknown") or is_placeholder(value):
+        if not value or value.lower() in ("null", "none", "n/a", "not stated", "not specified", "unknown") or is_placeholder(value) \
+                or is_blank_mark(value):
             continue
         out.append({"value": value[:400], "source": str(source or default_source).strip()[:300]})
     return out

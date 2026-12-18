@@ -1,4 +1,7 @@
 let _bidClickAt = 0;   // the seconds shown while busy count from the click (local re-test 10.1)
+// While "Before we write your bid" waits for an answer the button says so instead of counting on: it read
+// "Starting… 245 s" and looked stuck (local full test 18 Dec, E4)
+const BID_WAIT_MARK = "⏳ Waiting for your answer…";
 async function runBidAssistant(isRefresh = false) {
   if (_bidStarting) return;
   _bidStarting = true;
@@ -11,12 +14,13 @@ async function runBidAssistant(isRefresh = false) {
   const starting = () => `${MARK} ${Math.floor((Date.now() - _bidClickAt) / 1000)} s`;
   btns.forEach(b => { b.disabled = true; b.textContent = starting(); });
   const tick = setInterval(() => btns.forEach(b => { if (b.textContent.startsWith(MARK)) b.textContent = starting(); }), 1000);
+  const busy = (b) => b.textContent.startsWith(MARK) || b.textContent.startsWith(BID_WAIT_MARK);
   try {
     return await _runBidAssistantInner(isRefresh);
   } finally {
     clearInterval(tick);
     _bidStarting = false;
-    btns.forEach((b, i) => { if (b.textContent.startsWith(MARK)) { b.disabled = false; b.textContent = orig[i]; } });
+    btns.forEach((b, i) => { if (busy(b)) { b.disabled = false; b.textContent = orig[i]; } });
   }
 }
 
@@ -141,11 +145,15 @@ async function _runBidAssistantInner(isRefresh = false) {
                                deep: (state.fitCache && state.fitCache[rowKey(_bidRow)] && state.fitCache[rowKey(_bidRow)].deep) || null,
                                needsFinancials: Boolean(_lastProposal && _lastProposal.needs_financial_upload) });
     if (pre.show) {
+      _busyBtns.forEach(b => { if (b.textContent.startsWith("⏳ Starting…")) b.textContent = BID_WAIT_MARK; });
       const go = window.showConfirm
         ? await window.showConfirm(pre.message, pre.noBid ? "Advice: do not bid" : "Before we write your bid",
             pre.noBid ? { okText: "Generate anyway", cancelText: "Don't generate", danger: true, html: pre.html }
                       : { okText: "Generate", cancelText: "Add documents first", danger: false, html: pre.html })
         : window.confirm(pre.message);
+      // the run starts now: count from the answer, not from the first click
+      _bidClickAt = Date.now();
+      _busyBtns.forEach(b => { if (b.textContent.startsWith(BID_WAIT_MARK)) b.textContent = "⏳ Starting… 0 s"; });
       if (!go) {
         if (!pre.noBid) openBidUploadStep();
         return;
