@@ -226,6 +226,7 @@ body.tf-shell #profileDocsList .dc-row:first-child { border-top: 0 !important; }
 /* v5 T1: Move to company — ticks on each row, the bar for the ticked rows, and the company question */
 .dc-pick { width: 16px; height: 16px; margin: 0; cursor: pointer; accent-color: var(--primary, #2563eb); }
 .dc-bulk { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 22px; margin: 0 0 8px; border: 1px solid var(--pg-line, #e2e8f0); border-radius: 10px; background: var(--pg-ground, #f8fafc); font: 600 13px var(--font-sans, inherit); }
+.dc-bulk--hint { font-weight: 500; color: var(--pg-ink-2, #475569); background: transparent; border-style: dashed; }
 .dc-pickco { display: flex; align-items: center; justify-content: center; }
 .dc-pickco__box { background: #fff; border-radius: 14px; padding: 22px 24px; width: min(440px, 92vw); max-height: 86vh; overflow: auto; box-shadow: 0 20px 50px rgba(15, 23, 42, .25); }
 .dc-pickco__box h3 { margin: 0 0 6px; font-size: 17px; }

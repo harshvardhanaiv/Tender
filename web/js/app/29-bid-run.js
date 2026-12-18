@@ -178,6 +178,23 @@ async function _runBidAssistantInner(isRefresh = false) {
     }
   }
 
+  // Outstanding issues 18 Dec, S13: step 2 must list the documents of the company in step 1. A list still loading, or
+  // drawn for another company (step 1 changed while it loaded), blocks Generate: the list is reloaded for step 1's company
+  // and the reader presses Generate again once it shows. The server only ever reads the step 1 company's documents.
+  {
+    const step1 = String($("bidCompanyProfileSelect")?.value || "");
+    const box = $("bidUserDocsChecklistContainer");
+    const listFor = box ? String(box.dataset.profile || "") : step1;
+    const usesDocs = Boolean($("bidStepCheck2")?.checked);
+    if (step1 && step1 !== "__add_new__" && usesDocs && listFor !== step1 && bidCompanyMismatch(step1, listFor)) {
+      try { loadBidUserDocsChecklist(); } catch (_) { /* the reader can reopen step 2 */ }
+      await showAlert(listFor
+        ? `Step 2 listed the documents of ${companyNameById(listFor) || "another company"}, but step 1 is ${companyNameById(step1) || "a different company"}. Step 2 is being reloaded with ${companyNameById(step1) || "that company"}'s documents. Check the ticks, then press Generate again.`
+        : `Step 2 is still loading ${companyNameById(step1) || "the company"}'s documents. Wait for the list, check the ticks, then press Generate again.`);
+      return;
+    }
+  }
+
   // Derive company name from selected profile (bidCompanyName field removed)
   const selectedProfileForName = state.companyProfiles?.find(p => String(p.id) === String($("bidCompanyProfileSelect")?.value || ""));
   const company = selectedProfileForName?.name?.trim() || "";
@@ -774,3 +791,8 @@ function updateResolvedPlaceholders() {
   markReusedParagraphs();
 }
 
+// S13: true when step 2's documents list (listFor: the company it was drawn for, "" while it loads) does not belong to
+// step 1's company (step1)
+function bidCompanyMismatch(step1, listFor) {
+  return Boolean(step1) && String(listFor || "") !== String(step1);
+}
