@@ -22,7 +22,13 @@ from .place_suggest import _COUNTY_TOWNS
 # places the town list does not hold, read only in location fields and buyer names
 _EXTRA_PLACES: dict[str, tuple[str, ...]] = {
     "kent": ("medway", "tonbridge", "gravesham", "thanet", "ramsgate", "broadstairs", "swale", "sittingbourne", "rochester",
-             "chatham", "gillingham", "sandwich", "deal town", "faversham", "whitstable", "herne bay"),
+             "chatham", "gillingham", "sandwich", "deal town", "faversham", "whitstable", "herne bay", "hythe", "tonbridge and malling",
+             "dartford", "gravesend", "sevenoaks", "folkestone"),
+    # S2 (v1 re-test, 18 Dec 2026): Tendring District Council named no county, so its notice was counted as "no location"
+    "essex": ("tendring", "uttlesford", "epping forest", "rochford", "castle point", "chigwell", "loughton", "saffron walden",
+              "frinton", "walton-on-the-naze", "burnham-on-crouch", "canvey island", "southend-on-sea"),
+    "suffolk": ("babergh", "mid suffolk", "waveney", "forest heath", "st edmundsbury", "suffolk coastal", "haverhill", "newmarket",
+                "stowmarket", "woodbridge", "beccles", "bungay", "halesworth", "leiston", "aldeburgh", "framlingham"),
 }
 # ITL codes that lie inside one county
 _CODE_COUNTY = (("UKJ4", "Kent"), ("UKH3", "Essex"), ("UKH14", "Suffolk"), ("UKH15", "Norfolk"), ("UKH16", "Norfolk"),
@@ -64,7 +70,9 @@ _ITL1 = re.compile(r"\bUK[C-N](?=\s*-|\b)")
 # these were counted as "no location stated" in a Kent search). Not NHS trusts: North East London NHS Foundation Trust also
 # runs services in Essex, so its name is no guide; its address is read instead.
 _PUBLIC = re.compile(r"\b(county council|borough council|district council|city council|council|constabulary|police|fire (and|&) rescue"
-                     r"|london borough|royal borough|borough of|university|diocese|combined authority)\b", re.I)
+                     r"|london borough|royal borough|borough of|university|diocese|combined authority"
+                     # S2: homes, colleges and schools are named for where they work too ("Wellingborough Homes", "Trafford College")
+                     r"|homes|college|school|academy|academies|hospice)\b", re.I)
 # Portals that carry one nation's notices: a notice there that names no place is in that nation
 NATION_PORTALS = {"pcs": "Scotland", "sell2wales": "Wales", "etenders_ni": "Northern Ireland", "etenders_ie": "Ireland"}
 # NHS bodies: the counties in the name ("East Suffolk and North Essex NHS Foundation Trust") put a notice in those counties
@@ -148,6 +156,8 @@ class CountyPlaces:
         buyer_name = str(row.get("contracting_authority") or "")
         buyer_address = " ".join(str(row.get(k) or "") for k in ("buyer_locality", "buyer_postcode", "buyer_region_code"))
         return {
+            # S2: a national framework (Government Commercial Agency) is open to buyers anywhere: UK-wide, not "no location"
+            "national": is_national_framework(row),
             "at": list(dict.fromkeys(at)),
             "wide": wide or not entries,
             "own": self.named_in(buyer_name),
@@ -155,6 +165,24 @@ class CountyPlaces:
             "nhs": bool(_NHS.search(buyer_name)),
             "buyer": self.named_in(buyer_address),
         }
+
+
+NATIONAL_FRAMEWORK_LOCATION = "UK-wide framework"
+
+
+def is_national_framework(row: dict[str, Any] | None) -> bool:
+    row = row or {}
+    return str(row.get("source") or "").lower() == "gca_agreements" or row.get("location_source") == "national framework"
+
+
+def mark_national_framework(row: dict[str, Any]) -> bool:
+    """A framework from the Government Commercial Agency names no place because it covers the whole UK: say so, so it is
+    neither counted nor hidden as "no location stated" (S2). True when set."""
+    if is_national_framework(row) and row_place_unstated(row):
+        row["location"] = NATIONAL_FRAMEWORK_LOCATION
+        row["location_source"] = "national framework"
+        return True
+    return False
 
 
 _UNSTATED = re.compile(r"^(?:location\s+)?(?:not\s+(?:stated|specified|available|known|provided)|unspecified|unknown|n/?a|none|-+)$"
@@ -200,6 +228,15 @@ def postcode_counties(row: dict[str, Any]) -> list[str]:
     return found
 
 
+_TITLE_TOWN = re.compile(r"^\s*GB\s*-\s*([^:]{2,40}):")
+
+
+def title_counties(row: dict[str, Any], places: "CountyPlaces") -> list[str]:
+    """S2: Contracts Finder titles start with the town: "GB-Southend: M1920-03 ...". Read only that prefix."""
+    m = _TITLE_TOWN.match(str(row.get("title") or ""))
+    return places.named_in(m.group(1)) if m else []
+
+
 def buyer_key(name: Any) -> str:
     """One key per buyer across portals: "London Borough of Harrow" and "Harrow Council" are one buyer (S4)."""
     t = str(name or "").lower().replace("&", " and ")
@@ -243,6 +280,9 @@ def place_from_buyer(row: dict[str, Any], places: "CountyPlaces") -> bool:
         counties = postcode_counties(row)
         source = "postcode on the notice" if counties else None
     if not counties:
+        counties = title_counties(row, places)
+        source = "town in the title" if counties else None
+    if not counties:
         return False
     town = str(row.get("buyer_locality") or "").strip()
     lower = {c.lower() for c in counties}
@@ -265,6 +305,8 @@ def decide(place: dict[str, Any], selected: Iterable[str], mentioned: bool) -> b
     chosen = {c.lower() for c in selected}
     hit = lambda key: any(c.lower() in chosen for c in place.get(key) or ())
     if hit("at") or hit("buyer"):
+        return True
+    if place.get("national") and not place.get("at"):
         return True
     if place.get("at") and not place.get("wide"):
         return False

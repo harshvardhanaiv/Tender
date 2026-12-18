@@ -75,6 +75,37 @@ def test_buyer_postcode_and_nhs_name_place_a_notice():
     print("ok    test_buyer_postcode_and_nhs_name_place_a_notice")
 
 
+def test_s2_district_councils_homes_and_national_frameworks():
+    # S2 (v1 re-test, 18 Dec 2026): 35 notices were still hidden as "no location stated" in an Essex / Kent / Suffolk search
+    from tender_app.county_match import mark_national_framework, place_from_buyer, row_place_unstated
+    # a district council that names no county
+    tendring = {"location": "", "contracting_authority": "Tendring District Council"}
+    assert verdict(tendring, SOUTH_EAST) is True and verdict(tendring, ["Kent"]) is False
+    # homes / colleges named for another county are elsewhere, not "no location"
+    ealing = CountyPlaces({**ALIASES, "Greater Manchester": ["trafford", "manchester"]}, {}, ["Kent", "Essex", "Suffolk", "Greater Manchester"])
+    trafford = {"location": "", "contracting_authority": "Trafford College"}
+    assert decide(ealing.place_of(trafford), SOUTH_EAST, False) is False
+    assert decide(ealing.place_of(trafford), ["Greater Manchester"], False) is True
+    # ... and one named for a selected county stays in
+    assert verdict({"location": "", "contracting_authority": "South Essex Homes Ltd"}, SOUTH_EAST) is True
+    # a national framework is UK-wide: kept for every county, and not "no location"
+    gca = {"source": "gca_agreements", "location": None, "contracting_authority": "Government Commercial Agency (GCA / CCS)",
+           "title": "G-Cloud 15"}
+    assert row_place_unstated(gca) and mark_national_framework(gca) and not row_place_unstated(gca)
+    assert gca["location"] == "UK-wide framework" and gca["location_source"] == "national framework"
+    for counties in (SOUTH_EAST, ["Norfolk"], ["Kent"]):
+        assert decide(PLACES.place_of(gca), counties, False) is True
+    assert not mark_national_framework({"source": "contracts_finder", "location": None})
+    # the town in a Contracts Finder title places a notice that has no location
+    southend = {"source": "contracts_finder", "location": None, "contracting_authority": "A Housing Company",
+                "title": "GB-Southend: M1920-03 Supply & Installation of New Boilers"}
+    assert place_from_buyer(southend, PLACES) and "Essex" in southend["location"]
+    assert southend["location_source"] == "town in the title"
+    plain = {"source": "contracts_finder", "location": None, "title": "Boiler replacement in Southend"}
+    assert not place_from_buyer(plain, PLACES)  # only the "GB-Town:" prefix is read, not any word in the title
+    print("ok    test_s2_district_councils_homes_and_national_frameworks")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

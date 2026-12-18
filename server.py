@@ -6050,9 +6050,11 @@ def create_app() -> Flask:
         # TF-R1: first the buyer's county (its address, or a council's own name: Kent County Council, County Hall, Maidstone
         # -> Kent), which is what the county filter goes by; only then a region, before the notice is called "no location".
         from tender_app.regions import infer_notice_location
-        from tender_app.county_match import place_from_buyer
+        from tender_app.county_match import place_from_buyer, mark_national_framework
         for r in rows:
             if not is_location_unstated(r):
+                continue
+            if mark_national_framework(r):  # S2: a UK-wide framework is not "no location stated"
                 continue
             if (r.get("source") or "").lower() in UK_IE_SOURCE_IDS and place_from_buyer(r, _county_places):
                 continue
