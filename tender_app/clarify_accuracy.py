@@ -394,9 +394,16 @@ _DUPLICATE_SLIP = re.compile(r"duplicat|repeat(?:s|ed)?\b|same (?:wording|text) 
 _PERCENT = re.compile(r"(\d{1,3}(?:\.\d+)?)\s?%")
 
 
+# A form line left blank in a draft ("Schedule 3 is marked INSERT PRICING SCHEDULE", "the date is to be inserted"): the
+# draft is unfinished, not in disagreement with anything.
+_BLANK_LINE = re.compile(r"\b(?:marked|headed|reads|states|says|shows|left)\s+(?:as\s+)?['\"“‘\[]?\s*(?:INSERT\b|TBC\b|TBD\b|"
+                         r"\[)|\bplaceholder\b|\bto be (?:inserted|completed|confirmed|filled)\b|\bleft blank\b", re.I)
+
+
 def tidy_contradictions(questions: list[dict]) -> list[dict]:
     """A3: a drafting slip (a clause repeated, a numbering error) is not a contradiction and is rated Medium; weightings
-    that add up to the same split are not a contradiction (handled by same_percentages)."""
+    that add up to the same split are not a contradiction (handled by same_percentages); neither is a line of a draft
+    form that is still blank (A4, live 18 Dec: Manwood "Schedule 3 is marked INSERT PRICING SCHEDULE")."""
     for q in questions:
         if q.get("origin") != "contradiction":
             continue
@@ -405,7 +412,33 @@ def tidy_contradictions(questions: list[dict]) -> list[dict]:
             q["origin"] = "pack_prompt"
             q["contradiction_untagged"] = "a drafting slip, not two values"
             q["priority"] = "Medium"
+        elif _BLANK_LINE.search(text) and not _days(text) and not _money(text):
+            q["origin"] = "pack_prompt"
+            q["contradiction_untagged"] = "a blank line of a draft form, not two values"
+            q["priority"] = "Medium"
     return questions
+
+
+_SUB_OF = re.compile(r"(?:of|out of)\s+(?:the\s+)?(\d{1,3}(?:\.\d+)?)\s?%[^.?]{0,80}\bor\b[^.?]{0,60}\b(?:total|overall|whole)\b", re.I)
+
+
+def drop_arithmetic_weightings(questions: list[dict]) -> tuple[list[dict], list[dict]]:
+    """A1 (live 18 Dec): "are the sub-criteria 20%, 15%, 15%, 10% of the 60% technical score or of the total?" is answered
+    by the numbers: when they add up to the parent weight they are shares of the total."""
+    kept, dropped = [], []
+    for q in questions:
+        text = str(q.get("question") or "")
+        m = _SUB_OF.search(text)
+        parent = float(m.group(1)) if m else 0.0
+        if parent and q.get("origin") not in ("contradiction", "pack_check"):
+            subs = [n for n in (float(x) for x in _PERCENT.findall(text)) if n != parent]
+            if len(subs) >= 2 and abs(sum(subs) - parent) < 0.01:
+                dropped.append({**q, "answered_in": "; ".join(_sources(q)) or "the tender documents",
+                                "answer": f"The sub-criteria ({', '.join(f'{s:g}%' for s in subs)}) add up to {parent:g}%, "
+                                          "so they are shares of the total score."})
+                continue
+        kept.append(q)
+    return kept, dropped
 
 
 def same_percentages(parts: list[str]) -> bool:

@@ -200,3 +200,20 @@ def test_v1_b1_stabiliser_merges_by_topic_and_caps_the_ordinary_questions():
     many = [mk(f"Contradiction {i}?", "High", "contradiction") for i in range(30)]
     kept2, _ = st.stabilise(many + qs, budget=24)
     assert sum(q["origin"] == "contradiction" for q in kept2) == 30
+
+
+def test_v1_live18dec_blank_form_line_and_arithmetic_weightings():
+    from tender_app import clarify_accuracy as acc
+    blank = {"question": "Annex C Schedule 3 is marked 'INSERT PRICING SCHEDULE'. Please confirm that Annex B-01 will be inserted.",
+             "origin": "contradiction", "priority": "High", "quote": "x | y", "source": []}
+    real = {"question": "ITT 1.4.2 says the DSO works are by others, but Annex A section 10 lists Contractor works.",
+            "origin": "contradiction", "priority": "High", "quote": "x | y", "source": []}
+    out = acc.tidy_contradictions([blank, real])
+    assert out[0]["origin"] == "pack_prompt" and out[0]["priority"] == "Medium"
+    assert out[1]["origin"] == "contradiction"
+    sub = {"question": "Are the technical sub-criteria weightings (20%, 15%, 15%, 10%) percentages of the 60% technical score or of the total score?",
+           "origin": "pack_prompt", "priority": "High", "source": []}
+    other = {"question": "Are the sub-criteria (20%, 15%) of the 60% technical score or of the total score?",
+             "origin": "pack_prompt", "priority": "High", "source": []}
+    kept, dropped = acc.drop_arithmetic_weightings([sub, other])
+    assert kept == [other] and len(dropped) == 1 and "add up to 60%" in dropped[0]["answer"]

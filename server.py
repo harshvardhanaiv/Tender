@@ -8138,6 +8138,8 @@ Extract and return this JSON:
                 deduped_q = _acc.tidy_contradictions(deduped_q)
                 deduped_q, _not_in_docs = _acc.check_citations(deduped_q, pack_view.get("_documents"))
                 deduped_q, _stated = _acc.drop_stated_facts(deduped_q, pack_view.get("_documents"), doc_text or "")
+                deduped_q, _arith = _acc.drop_arithmetic_weightings(deduped_q)
+                _stated = list(_stated) + list(_arith)
                 deduped_q += _acc.cost_conflicts(deduped_q, packs, pack_view.get("_documents"))
                 deduped_q = _acc.fix_articles(deduped_q)
                 print(f"[clarify] accuracy (9 Dec pm): {len(_not_in_docs)} not in the documents, {len(_stated)} stated by them")
