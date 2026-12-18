@@ -800,10 +800,15 @@ function bidStepSavedPref(i) {
   if (!v && (i === 2 || i === 3) && !bidStepUserChose().includes(i)) return undefined;
   return !!v;
 }
-document.addEventListener("change", (e) => {
+// Live test 18 Dec, E2: the mark was set on "change", which comes after "click", and the step's own onclick saves the
+// steps on the click: the save never saw the mark, so "u" stayed empty and the next tender ticked step 3 again. The
+// mark is now set on the click itself (this capture listener runs before the checkbox's onclick).
+const markBidStepUserSet = (e) => {
   const t = e.target;
   if (e.isTrusted && t && /^bidStepCheck[1-5]$/.test(t.id || "")) t.dataset.userSet = "1";
-}, true);
+};
+document.addEventListener("click", markBidStepUserSet, true);
+document.addEventListener("change", markBidStepUserSet, true);
 
 // Steps 2 and 3 that are switched off, as one line each for the "Before we write your bid" box.
 function bidStepsOffWarnings() {

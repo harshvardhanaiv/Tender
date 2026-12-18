@@ -260,7 +260,7 @@ async function saveProposalToServer(proposalData, tenderKey) {
 const BID_STAGES = [
   "Analysing tender documents...",
   "Building submission checklist...",
-  "Drafting bid response... (takes 30-60 seconds)",
+  "Drafting bid response... (usually 1 to 3 minutes)",
   "Generating clarification questions...",
   "Extracting Gantt project timeline..."
 ];
@@ -270,6 +270,13 @@ const BID_STAGE_LOOK = {
   paused: { item: "progress-stage-item stage--paused", icon: "progress-stage-icon icon--paused", mark: "⏸" },
   todo: { item: "progress-stage-item", icon: "progress-stage-icon icon--pending", mark: "⬜" },
 };
+// Live test 18 Dec, L2: after "Generate" was confirmed the button said "Generating..." with no seconds, for 1.5 to 2.5
+// minutes. It counts on from the click, as "Starting… N s" did.
+function bidGeneratingLabel(task) {
+  const from = (typeof _bidClickAt !== "undefined" && _bidClickAt && task && task.startTime && _bidClickAt <= task.startTime)
+    ? _bidClickAt : (task && task.startTime) || Date.now();
+  return `⏳ Generating… ${Math.max(0, Math.floor((Date.now() - from) / 1000))} s`;
+}
 function bidPlaceholderModel() { return { kind: "placeholder" }; }
 function bidProgressModel(task) {
   const paused = Boolean(task.isPaused), stage = Number(task.stage) || 0;
@@ -475,12 +482,12 @@ function updateActiveModalProgress(task) {
   const btnRun = $("btnRunBidAssistant");
   if (btnRun) {
     btnRun.disabled = true;
-    btnRun.textContent = task.isPaused ? "Paused" : "Generating...";
+    btnRun.textContent = task.isPaused ? "Paused" : bidGeneratingLabel(task);
   }
   const btnReRun = $("btnReRunBidAssistant");
   if (btnReRun) {
     btnReRun.disabled = true;
-    btnReRun.textContent = task.isPaused ? "Paused" : "Generating...";
+    btnReRun.textContent = task.isPaused ? "Paused" : bidGeneratingLabel(task);
   }
 
   showBidState(bidProgressModel(task));

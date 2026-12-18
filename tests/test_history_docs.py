@@ -58,7 +58,7 @@ def test_history_lists_how_many_documents_a_run_read():
 
 def test_a_run_opened_from_history_shows_its_documents():
     src = joined_text("app.js")
-    start = src.index("async function loadHistoryItem(id)")
+    start = src.index("async function loadHistoryItem(id, btn)")
     branch = src[start:src.index('} else if (d.type === "deep")', start)]
     for call in ("loadAnalyseKept(_analyseRow)", "showAnalyseDocStatus(_analyseRow)", "state.uploadedFiles = []"):
         assert call in branch, call

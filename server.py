@@ -7208,6 +7208,25 @@ Include every question, in the form's order."""
             print(f"[title] could not save the real title for {source}:{resource_id}: {exc}")
         return better
 
+    # Live test 18 Dec, F5: a run keeps the documents it read (10 x 2 MB as base64), so opening it from History downloaded
+    # ~27 MB first: History closed and nothing showed for a long time. The record now comes with the files' names and sizes
+    # only; ?files=1 adds their contents (Re-run, and putting a bid's documents back).
+    def _files_for_reply(files, full):
+        if full:
+            return files
+        def lite(f):
+            if not isinstance(f, dict) or "content" not in f:
+                return f
+            out = {k: v for k, v in f.items() if k != "content"}
+            out["content_omitted"] = True
+            out.setdefault("size", len(f.get("content") or "") * 3 // 4)
+            return out
+        if isinstance(files, list):
+            return [lite(f) for f in files]
+        if isinstance(files, dict) and isinstance(files.get("files"), list):
+            return {**files, "files": [lite(f) for f in files["files"]]}
+        return files
+
     @app.get("/api/analyses/<int:analysis_id>")
     def get_analysis_detail(analysis_id):
         username = session.get("username", "admin")
@@ -7234,7 +7253,7 @@ Include every question, in the form's order."""
                     # Live test 14 Dec: the list showed a tidy title but the reopened item its raw stand-in or notice ID
                     "tender_title": _reopened_title(username, row[1], row[2], row[3]),
                     "company": row[4],
-                    "files_json": json.loads(row[5]) if row[5] else [],
+                    "files_json": _files_for_reply(json.loads(row[5]) if row[5] else [], request.args.get("files") == "1"),
                     "type": row[6],
                     "analysis_json": json.loads(row[7]) if row[7] else {},
                     "created_at": row[8].isoformat() if hasattr(row[8], "isoformat") else str(row[8])
@@ -7398,9 +7417,15 @@ Include every question, in the form's order."""
         if not files:
             return jsonify({"ok": True, "files": [], "missing": []})
         docs = []
+        # Live test 18 Dec, N1: the check of a 10-file pack never answered (7.5 min). It reads for 25 s at most, then
+        # judges on what it has read.
+        _until = time.monotonic() + 25
         try:
             with tender_pack.ocr_budget(0):  # a quick look: no text recognition of scanned pages
                 for name, content in list(files.items())[:20]:
+                    if time.monotonic() > _until:
+                        print(f"[precheck] stopped after 25 s, {len(docs)} parts read")
+                        break
                     try:
                         docs += tender_pack.read_file(name, _b64.b64decode(content))
                     except Exception as exc:  # noqa: BLE001

@@ -295,7 +295,7 @@ function renderHistoryList() {
   container.querySelectorAll(".btn-history-view").forEach(btn => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      loadHistoryItem(btn.dataset.id);
+      loadHistoryItem(btn.dataset.id, btn);
     });
   });
 
@@ -454,13 +454,22 @@ function adoptTenderCompany(row, companyName) {
   if (typeof syncAnalyseCompanyNameInput === "function") syncAnalyseCompanyNameInput();
 }
 
-async function loadHistoryItem(id) {
+async function loadHistoryItem(id, btn) {
+  // F5 (live 18 Dec): History closed before the record arrived, so a slow one looked like nothing happened. It stays
+  // open, with "Opening…" on the button, until the record is here.
+  const label = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = "Opening…"; }
   try {
+    let data;
+    try {
+      const res = await fetch(`/api/analyses/${id}`);
+      data = await res.json();
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = label; }
+    }
+    if (!data.ok) throw new Error(data.error || "Failed to retrieve history item");
     closeHistoryModal();
     state._returnToHistory = true;
-    const res = await fetch(`/api/analyses/${id}`);
-    const data = await res.json();
-    if (!data.ok) throw new Error(data.error || "Failed to retrieve history item");
 
     const d = data.analysis;
     if (d.type === "analysis") {
@@ -553,12 +562,22 @@ async function loadHistoryItem(id) {
         // Release 12: Chemonics and Thetford came back with no documents and Cornwall College with 2 of 5, where the
         // browser copy and the server copy were both short. The History record holds the files the bid was written
         // from: any of those not on screen are added back (and kept on the server by the next sync).
+        // F5 (live 18 Dec): the record comes without the files' contents, so the bid shows at once; they are read after.
+        const putBack = (recFiles) => {
+          const have = new Set((state.bidUploadedFiles || []).map(f => f && f.filename));
+          recFiles.forEach(f => {
+            if (f && f.filename && f.content && !have.has(f.filename)) { state.bidUploadedFiles.push({ filename: f.filename, content: f.content }); have.add(f.filename); }
+          });
+          if (recFiles.length) { renderBidUploadedFiles(); state._bidUploadsFromRecord = recFiles.length; }
+        };
         const recFiles = (d.files_json && Array.isArray(d.files_json.files)) ? d.files_json.files : [];
-        const have = new Set((state.bidUploadedFiles || []).map(f => f && f.filename));
-        recFiles.forEach(f => {
-          if (f && f.filename && f.content && !have.has(f.filename)) { state.bidUploadedFiles.push({ filename: f.filename, content: f.content }); have.add(f.filename); }
-        });
-        if (recFiles.length) { renderBidUploadedFiles(); state._bidUploadsFromRecord = recFiles.length; }
+        if (recFiles.some(f => f && f.content_omitted)) {
+          const forBid = _bidRow;
+          fetch(`/api/analyses/${d.id}?files=1`).then(r => r.json()).then(r => {
+            const full = r && r.ok && r.analysis.files_json && Array.isArray(r.analysis.files_json.files) ? r.analysis.files_json.files : [];
+            if (_bidRow === forBid) putBack(full);
+          }).catch(() => { /* the tender's kept documents stay */ });
+        } else putBack(recFiles);
         setTimeout(() => { try { applyPastBidPrefs(); restoreBidStepsForBid(); } catch (e) { /* default stays */ } }, 600);
         if (typeof updateBidStepSummary === "function") updateBidStepSummary(4);
         if (typeof updateBidStepSummary === "function") updateBidStepSummary(3);
@@ -607,8 +626,13 @@ function showSavedAnalysis(d, isRunning) {
     btnReRunAnalyse.classList.remove("hidden");
     btnReRunAnalyse.disabled = isRunning;
     btnReRunAnalyse.textContent = isRunning ? "Running Clarification Analysis…" : analyseRunLabel(true);
-    btnReRunAnalyse.onclick = () => {
-      reRunAnalysis(_analyseRow, d.company, d.files_json);
+    btnReRunAnalyse.onclick = async () => {
+      // the record came without its files' contents (F5): they are read only for a Re-run
+      let files = d.files_json;
+      if (Array.isArray(files) && files.some(f => f && f.content_omitted) && d.id) {
+        try { const r = await (await fetch(`/api/analyses/${d.id}?files=1`)).json(); if (r && r.ok) files = r.analysis.files_json; } catch (_) { /* the kept files are used */ }
+      }
+      reRunAnalysis(_analyseRow, d.company, files);
     };
   }
   $("analyseModal").classList.remove("hidden");
