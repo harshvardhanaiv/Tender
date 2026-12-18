@@ -4499,6 +4499,8 @@ def create_app() -> Flask:
         return got if isinstance(got, dict) else None
     app.register_blueprint(init_people_blueprint(get_db_connection, _people_ai_json))
     app.register_blueprint(init_policy_blueprint(get_db_connection))
+    from tender_app.blueprints.support_bp import init_support_blueprint
+    app.register_blueprint(init_support_blueprint(get_db_connection))
     if ENABLE_BUYER_WORKSPACE:
         app.register_blueprint(init_market_radar_blueprint(get_db_connection))
         app.register_blueprint(init_market_engagement_blueprint(get_db_connection))
@@ -5058,6 +5060,8 @@ def create_app() -> Flask:
             # without a session; the handlers do their own checks.
             "/api/alerts/preference", "/api/alerts/feedback", "/api/funding/alerts/unsubscribe",
             "/api/health", "/api/config/public", "/api/public/stats", "/api/stripe/webhook",
+            # the AIV Support Portal's events: signed, checked by the handler
+            "/api/webhooks/ticketing",
             "/api/billing/catalog", "/translations.js", "/api/auth/bypass",
             "/favicon.ico", "/favicon.svg", "/apple-touch-icon.png",
             # pricing.html is public, so the stylesheet/scripts it loads must be too —
