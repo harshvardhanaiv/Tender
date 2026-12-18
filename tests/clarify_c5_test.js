@@ -93,7 +93,7 @@ test("C5.3 the fit check before a run assesses the company on the screen, not th
 test("C5.4 the Ask the buyer box is built for the Clarifications tender and rebuilt when it changes", () => {
   const src = lines.join("\n");
   assert.match(src, /const row = \(typeof _analyseRow !== "undefined" && _analyseRow\) \|\| currentRow\(\) \|\| \{\};/);
-  assert.match(src, /have\.dataset\.view === view && have\.dataset\.key === key\) return;/);
+  assert.match(src, /extras\.every\(e => e\.dataset\.view === view && e\.dataset\.key === key\)\) return;/);
   const c = sandbox();
   assert.equal(c.tidyName("SIR ROGER MANWOOD'S SCHOOL"), "Sir Roger Manwood's School");
   assert.equal(c.tidyName("THANET DISTRICT COUNCIL"), "Thanet District Council");
