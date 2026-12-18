@@ -7634,14 +7634,24 @@ Extract and return this JSON:
             _s1_creds = get_ai_credentials()  # read here: the worker threads have no request
 
             def _stage1(ctx):
-                try:
-                    raw = _ask_retry(system="", user=stage1_prompt.replace("{TENDER_CONTEXT}", ctx), max_tokens=4000,
-                                        temperature=0.0, provider=_s1_creds[0], api_key=_s1_creds[1], model=_s1_creds[2])
-                    got = _parse_json_robust(raw) if raw else {}
-                    return got if isinstance(got, dict) else {}
-                except Exception as st1_err:
-                    print(f"[Stage 1 Error]: {st1_err}")
-                    return {}
+                # v1 re-test B1/A5: a part whose reply could not be read (or had no fact sheet) used to be dropped with no
+                # message, and a Manwood run then had no ITT facts at all (no ITT-versus-notice conflicts, retention and
+                # term asked again). It is asked again, up to twice, and a part that still fails is logged.
+                last = {}
+                for attempt in range(3):
+                    try:
+                        raw = _ask_retry(system="", user=stage1_prompt.replace("{TENDER_CONTEXT}", ctx), max_tokens=4000,
+                                            temperature=0.0, provider=_s1_creds[0], api_key=_s1_creds[1], model=_s1_creds[2])
+                        got = _parse_json_robust(raw) if raw else {}
+                        got = got if isinstance(got, dict) else {}
+                    except Exception as st1_err:
+                        print(f"[Stage 1 Error]: {st1_err}")
+                        got = {}
+                    if isinstance(got.get("fact_sheet"), dict) and got["fact_sheet"]:
+                        return got
+                    last = got or last
+                    print(f"[Stage 1] a part of the pack gave no fact sheet (try {attempt + 1}/3)")
+                return last
             with ThreadPoolExecutor(max_workers=min(4, len(slice_contexts))) as _pool:
                 _s1_parts = list(_pool.map(_stage1, slice_contexts))
             stage1_data = {}

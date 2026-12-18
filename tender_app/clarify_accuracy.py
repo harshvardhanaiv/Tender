@@ -128,6 +128,12 @@ def check_contradictions(questions: list[dict]) -> tuple[list[dict], list[dict]]
             kept.append(q)
             continue
         parts = _parts(q)
+        # a blank of a draft form ("£XXXX (placeholder)") is not a second value: one real value left means no conflict
+        from .clarify_facts import is_placeholder
+        if len(parts) >= 2 and sum(1 for p in parts if not is_placeholder(p)) < 2:
+            dropped.append({**q, "answered_in": "; ".join(_sources(q)) or "the tender documents",
+                            "answer": "Not a contradiction: one source is a blank placeholder, not a value."})
+            continue
         same = same_values(parts) or ("the same weightings" if same_percentages(parts) else "")
         if same:
             dropped.append({**q, "answered_in": "; ".join(_sources(q)) or "the tender documents",
@@ -243,8 +249,10 @@ def _clause_keys(q: dict) -> set[str]:
             doc, secs = _split_where(s)
         else:
             continue
-        for sec in secs:
-            m = _CLAUSE.match(str(sec).strip())
+        # "Q2/A2" (a question and its answer in a clarification log) cites clause Q2 and A2: each is read on its own, so a
+        # question citing "Q2" and one citing "Q2/A2" are one clause (v1 re-test A8: two questions on the 16% shared costs)
+        for sec in [p for s2 in secs for p in re.split(r"\s*[/&]\s*", str(s2)) if p.strip()]:
+            m = _CLAUSE.match(sec.strip())
             if m:
                 keys.add(f"{short_doc(doc).lower()}#{m.group(1).lower()}")
     return keys

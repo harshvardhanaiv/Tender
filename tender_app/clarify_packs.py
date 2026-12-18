@@ -1462,8 +1462,15 @@ _MUST_ASK: list[tuple] = [
     # runs on the same site. Raised on every run when the documents say both.
     (("works", "housing", "windows"),
      r"principal contractor[\s\S]{0,4000}?\b(?:another|separate|concurrent|adjacent|other|existing)\s+(?:construction\s+)?(?:project|contract|contractor|scheme|works)\b|"
-     r"\b(?:another|separate|concurrent|adjacent|other|existing)\s+(?:construction\s+)?(?:project|contract|contractor|scheme|works)\b[\s\S]{0,4000}?principal contractor",
-     r"", r"principal contractor", "Health, safety and CDM", "Critical",
+     r"\b(?:another|separate|concurrent|adjacent|other|existing)\s+(?:construction\s+)?(?:project|contract|contractor|scheme|works)\b[\s\S]{0,4000}?principal contractor|"
+     # 18 Dec (v1 re-test A5): Manwood says it in two documents far apart: the ITT appoints the Principal Contractor, and
+     # Annex A-01 says "This project is to run concurrently with the wider Grange Refurbishment project"
+     r"\A(?=[\s\S]*principal contractor)[\s\S]*?\bconcurrent(?:ly)?\s+with\b[^.\n]{0,80}\b(?:project|refurbishment|scheme|works|contract)\b",
+     # "covered" only when a question is about the clash itself; a question that merely names the Principal Contractor
+     # (segregation, sign-in records) does not cover it (Manwood runs asked those and still lacked L1)
+     r"", r"(?:who is|which (?:party|contractor)|two|both|another|other|concurrent|separate|shared)\b[^.?]{0,80}principal contractor"
+          r"|principal contractor[^.?]{0,140}\b(?:while|both|concurrent\w*|another|other project|grange|shared areas|coordinat\w*)\b",
+     "Health, safety and CDM", "Critical",
      "The documents appoint the contractor as Principal Contractor, while another project or contractor is working on "
      "the same site. Who is Principal Contractor for the shared areas and access routes while both run, and how are the "
      "two construction phase plans and site rules coordinated?",
@@ -1490,7 +1497,9 @@ _MUST_ASK: list[tuple] = [
      "Quantities and pricing", "High",
      "Has the landlord opted to tax the property, so that VAT is charged on the rent and service charges?",
      "VAT on rent is a 20% cost for an operator that cannot recover it.", ""),
-    (("lease",), r"broadband|waste|cleaning|service contracts?|maintenance contracts?|existing contracts?", r"",
+    # 18 Dec (v1 re-test A7): a core lease topic, so asked for any lease pack whether or not the documents name a contract
+    # (the Mathewsgreen run never mentioned broadband, waste or cleaning and so never asked)
+    (("lease",), r"lease|heads of terms|landlord|existing contracts?|service contracts?", r"",
      r"existing (?:service |maintenance )?contracts|service contracts|contracts (?:that )?(?:pass|transfer)|novat",
      "Scope and specification", "Medium",
      "Which existing service and maintenance contracts (broadband, waste, cleaning, lift, alarms) pass to the operator, "
@@ -1677,6 +1686,10 @@ def finalise(questions: list[dict], packs: list[str], doc_text: str = "", receiv
     kept = merge_duplicates(kept)
     kept += must_ask(kept, packs, doc_text, held)
     kept += ask_timetable_clash(kept, doc_text, held)
+    # B1 (v1 re-test): one question per point and a fixed budget, so the list does not swing with the model's wording
+    from tender_app import clarify_stable
+    kept, held_back = clarify_stable.stabilise(kept)
+    dropped = list(dropped) + held_back
     tidy_citations(kept, received, documents)
     for q in kept:
         p = str(q.get("priority") or "Medium").capitalize()

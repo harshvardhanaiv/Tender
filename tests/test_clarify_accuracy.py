@@ -106,8 +106,97 @@ def test_a9_only_named_documents_are_missing():
     assert acc.named_documents_only([{"name": "good tenantable repair"}, {"name": "Annex G-01"}]) == [{"name": "Annex G-01"}]
 
 
+def test_v1_a8_q_and_a_citations_are_one_clause():
+    # Mathewsgreen: two questions on the 16% shared costs, one citing "Q2" and one "Q2/A2" of the clarification log
+    one = q("Does the Council's contribution to utility costs under Q2 include the operator's 16% share of drains, plant, gas "
+            "and water, and the car park running costs?", source=[{"doc": "Document 2", "section": "Heads of Terms summary"},
+                                                                     {"doc": "Document 3", "section": "Q2"}])
+    two = q("For utility and shared costs, does the operator pay a fixed 16% of shared costs (Heads of Terms) or a share by "
+            "floor area adjusted for hours of use (clarification log)? The two bases conflict.", origin="contradiction",
+            source=[{"doc": "Document 2", "section": "Heads of Terms summary"}, {"doc": "Document 3", "section": "Q2/A2"}])
+    assert acc._clause_keys(two) == {"document 3#q2", "document 3#a2"}
+    out = acc.merge_same_clause([one, two])
+    assert len(out) == 1 and out[0]["origin"] == "contradiction"
+    # a different clause of the same document is not merged
+    other = q("Is the rent payable to the Council, with no prescribed model?", source=[{"doc": "Document 3", "section": "Q1"}])
+    assert len(acc.merge_same_clause([one, other])) == 2
+
+
+def test_v1_a3_a_blank_form_placeholder_is_not_a_second_value():
+    # Manwood: the notice says £178,000 and Annex C-01 has "£XXXX excluding VAT (placeholder)"
+    from tender_app.clarify_facts import is_placeholder
+    for blank in ("£XXXX excluding VAT (placeholder)", "[date to be inserted]", "TBC", "£XXXX excluding VAT (Amount in words)",
+                  "The Time for Completion of the Works means [DATE]", "[add email]"):
+        assert is_placeholder(blank), blank
+    for real in ("£178,000", "2 Dec 2026", "5% retention", "TBC by 12 Dec 2026"):
+        assert not is_placeholder(real), real
+    c = q("The sources give different values for the estimated value: notice £178,000; Annex C-01 £XXXX (placeholder).",
+          "contradiction", "£178,000 | £XXXX excluding VAT (placeholder)", [{"doc": "Find a Tender notice"}, {"doc": "Annex C-01"}])
+    kept, dropped = acc.check_contradictions([c])
+    assert not kept and "placeholder" in dropped[0]["answer"]
+    two = q("x", "contradiction", "£178,000 | £213,600", [{"doc": "Find a Tender notice"}, {"doc": "Annex C-01"}])
+    assert acc.check_contradictions([two])[0]
+    # and in the fact sheet: a blank is not an entry, so it cannot conflict with the notice
+    sheet = cf.build_fact_sheet({"value": 178000}, {"value_ex_vat": [{"value": "£XXXX excluding VAT", "source": "Annex C-01"}]})
+    assert not sheet["value_ex_vat"]["conflict"] and len(sheet["value_ex_vat"]["values"]) == 1, sheet["value_ex_vat"]
+    real = cf.build_fact_sheet({"value": 178000}, {"value_ex_vat": [{"value": "£213,600", "source": "Annex C-01"}]})
+    assert real["value_ex_vat"]["conflict"]
+
+
+def test_v1_a5_manwood_l1_is_raised_from_the_real_wording():
+    # Manwood: the ITT appoints the Principal Contractor (section 2.12); Annex A-01, far away in the pack, says the project
+    # "is to run concurrently with the wider Grange Refurbishment project". The old rule needed "another project" nearby.
+    text = ("ITT 2.12. The Contractor will be appointed as the Principal Designer and Principal Contractor under CDM. "
+            + "Filler. " * 3000 +
+            "Annex A-01. This project is to run concurrently with the wider Grange Refurbishment project which involves "
+            "significant internal alterations.")
+    added = cp.must_ask([q("Is a site visit offered?")], ["works"], text)
+    assert any("Principal Contractor" in a["question"] and a["priority"] == "Critical" for a in added), added
+    # a question that merely names the Principal Contractor does not cover the clash
+    segregation = q("Please confirm our understanding that the Principal Contractor must ensure complete segregation of all work areas.")
+    assert any("Principal Contractor" in a["question"] for a in cp.must_ask([segregation], ["works"], text))
+    # one that is about the clash does
+    clash = q("Who is Principal Contractor for the shared areas while both projects run?")
+    assert not any("Principal Contractor" in a["question"] for a in cp.must_ask([clash], ["works"], text))
+    # no second project: nothing is added
+    assert not cp.must_ask([], ["works"], "The Contractor will be appointed as Principal Contractor. Works run in term time.")
+
+
+def test_v1_a7_service_contracts_are_asked_for_any_lease_pack():
+    # Mathewsgreen's documents never name broadband, waste or cleaning, so the check used to stay silent
+    text = "Heads of Terms. The landlord grants a ten year lease of the community centre to the operator."
+    added = cp.must_ask([q("Is the demise defined?")], ["lease"], text)
+    assert any("service and maintenance contracts" in a["question"] for a in added), [a["question"][:50] for a in added]
+    # not for another pack, and not when a question already covers it
+    assert not any("service and maintenance contracts" in a["question"] for a in cp.must_ask([], ["works"], text))
+    covered = cp.must_ask([q("Which existing service contracts pass to the operator?")], ["lease"], text)
+    assert not any("service and maintenance contracts" in a["question"] for a in covered)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
             fn()
     print("ok")
+
+
+def test_v1_b1_stabiliser_merges_by_topic_and_caps_the_ordinary_questions():
+    from tender_app import clarify_stable as st
+    def mk(text, pri="Medium", origin="pack_prompt", quote="x"):
+        return {"question": text, "priority": pri, "origin": origin, "quote": quote, "source": []}
+    qs = [mk("What retention percentage applies?"), mk("Please confirm the retention rate and release date.", "High"),
+          mk("Please confirm what insurance levels are required.")]
+    qs += [mk(f"Unrelated point number {i} about something else entirely?", "Low", quote="") for i in range(40)]
+    keep = [mk("Which deadline applies?", "Critical", "contradiction"), mk("Who is Principal Contractor?", "Medium", "pack_check")]
+    kept, held = st.stabilise(qs + keep, budget=24)
+    texts = [q["question"] for q in kept]
+    assert sum("retention" in t for t in texts) == 1 and "Please confirm the retention rate and release date." in texts  # clearer (High) kept
+    assert all(q in kept for q in keep), "contradictions and required checks are never cut"
+    assert len(kept) == 24 and len(held) == len(qs) + len(keep) - 24
+    # the same list in gives the same list out, in any order
+    again, _ = st.stabilise(list(reversed([dict(q) for q in qs + keep])), budget=24)
+    assert sorted(q["question"] for q in again) == sorted(texts)
+    # protected questions beyond the budget still stay
+    many = [mk(f"Contradiction {i}?", "High", "contradiction") for i in range(30)]
+    kept2, _ = st.stabilise(many + qs, budget=24)
+    assert sum(q["origin"] == "contradiction" for q in kept2) == 30

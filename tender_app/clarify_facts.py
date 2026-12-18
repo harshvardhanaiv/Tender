@@ -121,6 +121,18 @@ def show_when(d: datetime | None) -> str:
 # The fact sheet
 # ---------------------------------------------------------------------------
 
+_PLACEHOLDER = re.compile(r"X{3,}|\[\s*\]|\[(?:date|amount|value|sum|name|email|address|insert|add|tbc|tbd)\b[^\]\d]{0,30}\]"
+                          r"|_{3,}|\bplaceholder\b|\bto be (?:inserted|completed|confirmed|agreed|advised|filled)\b"
+                          r"|\bTB[CD]\b|\binsert (?:amount|value|date|sum)\b", re.I)
+
+
+def is_placeholder(value: Any) -> bool:
+    """A blank of a draft form ("£XXXX excluding VAT (placeholder)", "[date to be inserted]", "TBC"): no digit, so no value
+    (v1 re-test A3: Manwood's notice value £178,000 was reported as contradicting the draft contract's £XXXX)."""
+    t = str(value or "")
+    return bool(_PLACEHOLDER.search(t)) and not re.search(r"\d", t)
+
+
 def _clean_entries(raw: Any, default_source: str) -> list[dict[str, str]]:
     out = []
     for item in raw if isinstance(raw, list) else ([raw] if raw not in (None, "", {}) else []):
@@ -129,7 +141,7 @@ def _clean_entries(raw: Any, default_source: str) -> list[dict[str, str]]:
         else:
             value, source = item, None
         value = str(value if value is not None else "").strip()
-        if not value or value.lower() in ("null", "none", "n/a", "not stated", "not specified", "unknown"):
+        if not value or value.lower() in ("null", "none", "n/a", "not stated", "not specified", "unknown") or is_placeholder(value):
             continue
         out.append({"value": value[:400], "source": str(source or default_source).strip()[:300]})
     return out
