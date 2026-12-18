@@ -31,7 +31,7 @@ test("7.4: the company question and step 1 start on the Pipeline company before 
   const ask = cut("askBiddingCompany");
   assert.match(ask, /const current = pipeCo \|\| \(sel && sel !== "__add_new__" \? sel : ""\) \|\| state\.activeProfileId/);
   assert.ok(ask.indexOf("pipelineCompanyId(key)") < ask.indexOf("const current"));
-  assert.match(app, /setBidProfile\(rememberedBidProfile\(rkey\) \|\| \(typeof pipelineCompanyId === "function" \? pipelineCompanyId\(rkey\) : ""\) \|\| state\.activeProfileId\)/);
+  assert.match(app, /const ownCo = tenderOwnCompanyId\(row\);\s*setBidProfile\(ownCo \|\| state\.activeProfileId\)/);
   assert.match(cut("tenderCompanyId"), /const pipeId = pipelineCompanyId\(key\);/);
 });
 
@@ -300,6 +300,47 @@ test("Address: opening another tender on the search page drops the old tender li
   assert.equal(run("/pipeline", "", "etenders_ie", "9585449"), null);
   assert.equal(run("/", "?q=clean", "etenders_ie", "9585449"), null);
   assert.match(cut("loadDetails"), /state\.activeKey = key;\s*dropOtherTenderAddress\(source, rid\);/);
+});
+
+test("v6 S13/T4: a tender's own company (saved, else Pipeline card) is never overwritten by the search bar's company", () => {
+  const profiles = [{ id: 1, name: "Solitaire" }, { id: 2, name: "KML" }];
+  const mk = (saved, pipeCo) => {
+    const state = { companyProfiles: profiles, userPrefs: { tf_bid_profiles: JSON.stringify(saved) }, pipeline: { "custom:1": { company: pipeCo } } };
+    const lsGet = () => "";
+    const rowKey = (r) => r.key;
+    return new Function("state", "lsGet", "rowKey", 'const BID_PROFILE_PREF = "tf_bid_profiles";' + cut("bidProfileMap") + cut("rememberedBidProfile") + cut("pipelineCompanyId") + cut("tenderOwnCompanyId") + "return tenderOwnCompanyId;")(state, lsGet, rowKey);
+  };
+  const row = { key: "custom:1" };
+  assert.equal(mk({}, "KML")(row), "2", "Pipeline-only company counts as the tender's own");
+  assert.equal(mk({ "custom:1": "1" }, "KML")(row), "1", "saved choice wins");
+  assert.equal(mk({}, "")(row), "", "no company of its own");
+  assert.match(app, /const tenderOwns = \(sel\) => \(sel && sel\.id === "bidCompanyProfileSelect" && _bidRow && tenderOwnCompanyId\(_bidRow\)\)/);
+  assert.match(app, /setBidProfile\(ownCo \|\| state\.activeProfileId\)/);
+});
+
+test("v6 S13: Generate stops and resets step 1 when it disagrees with the tender header's company", () => {
+  assert.match(app, /want && have && want !== have[\s\S]{0,200}setBidProfile\(want\);[\s\S]{0,300}return;/);
+});
+
+test("v6 N1: an off the user never clicked is not a saved choice for steps 2 and 3", () => {
+  const mk = (saved) => {
+    const state = { userPrefs: { tf_bid_step_checks: JSON.stringify(saved) } };
+    return new Function("state", "lsGet", cut("bidStepSavedObj") + cut("bidStepUserChose") + cut("bidStepSavedPref") + "return bidStepSavedPref;")(state, () => null);
+  };
+  assert.equal(mk({ 2: false, 3: false })(2), undefined, "legacy off, never clicked");
+  assert.equal(mk({ 2: false, 3: false })(3), undefined);
+  assert.equal(mk({ 2: false, 3: true, u: [2] })(2), false, "user switched it off");
+  assert.equal(mk({ 2: false, 3: true, u: [2] })(3), true);
+  assert.equal(mk({ 4: false })(4), false, "other steps unchanged");
+  assert.match(app, /states\.u = \[\.\.\.chose\]/);
+  assert.match(app, /const pref = bidStepSavedPref\(i\);/);
+});
+
+test("v6 N4: the saved draft no longer scrolls the page, and paid buttons ignore clicks just after it appears", () => {
+  const m = app.match(/proposals\/latest[\s\S]{0,1800}?\n    \}\)/);
+  assert.ok(m && !/scrollIntoView/.test(m[0]), "no scrollIntoView in the draft restore");
+  assert.match(app, /window\._bidDraftShownAt = Date\.now\(\);\s*showProposalResultInModal/);
+  assert.match(app, /Date\.now\(\) - window\._bidDraftShownAt > 900/);
 });
 
 (async () => {

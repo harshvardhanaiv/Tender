@@ -26,6 +26,15 @@ function pipelineCompanyId(tenderKey) {
   return byName ? String(byName.id) : "";
 }
 
+// The company a tender already has of its own: its saved choice, else the one on its Pipeline card. Never the dropdown or
+// the account default. Pickers must not be overwritten while this is set (live 17 Dec S13: a custom tender made as KML had
+// only a Pipeline company, so the search bar's company reset step 1 to Solitaire while the header still said KML).
+function tenderOwnCompanyId(row) {
+  if (!row) return "";
+  const key = rowKey(row);
+  return rememberedBidProfile(key) || pipelineCompanyId(key) || "";
+}
+
 // The one company a tender is bid as (M3/M4, 9 Dec): its saved choice, else the company shown on its open page, else the
 // company in use. Every generation call for a tender sends this, never the search bar's or a page filter's company.
 function tenderCompanyId(row) {
@@ -92,21 +101,14 @@ document.addEventListener("change", (e) => {
 
 window.loadBidStepCheckStates = function() {
   refreshBidAnswerCount();
-  let saved = state.userPrefs && state.userPrefs.tf_bid_step_checks;
-  if (saved) {
-    try {
-      saved = typeof saved === 'string' ? JSON.parse(saved) : saved;
-    } catch {}
-  }
-  if (!saved || typeof saved !== 'object') {
-    saved = lsGet("bid_step_checks", null);
-  }
   for (let i = 1; i <= 5; i++) {
     const chk = document.getElementById(`bidStepCheck${i}`);
     if (chk) {
-      if (saved && (saved[i] !== undefined || saved[String(i)] !== undefined)) {
-        chk.checked = !!(saved[i] ?? saved[String(i)]);
-      } else if (!saved || i === 5 || i <= 3) {
+      delete chk.dataset.userSet;
+      const pref = bidStepSavedPref(i);   // N1: an "off" the user never clicked is not a choice
+      if (pref !== undefined) {
+        chk.checked = pref;
+      } else if (i === 5 || i <= 3 || !bidStepSavedObj()) {
         // Default to checked if no saved preference exists (step 5 is newer than most saved states; steps 1-3
         // are on unless the user switched them off)
         chk.checked = true;

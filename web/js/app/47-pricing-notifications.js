@@ -755,6 +755,12 @@ window.saveBidStepCheckStates = function() {
     // again once there is something to use (QA S2: steps 2 and 3 opened unticked on some tenders).
     if (chk) states[i] = chk.dataset.autoOff === "1" ? (bidStepSavedPref(i) !== false) : chk.checked;
   }
+  // N1 (live 17 Dec): a step only counts as the user's own choice once they clicked it. Before, any save (typing in the
+  // tender text box, a step turning itself off while its list loaded) wrote "off" for steps 2 and 3, and every later
+  // new tender opened with them unticked and nothing clicked.
+  const chose = new Set(bidStepUserChose());
+  for (let i = 1; i <= 5; i++) { const chk = document.getElementById(`bidStepCheck${i}`); if (chk && chk.dataset.userSet === "1") chose.add(i); }
+  states.u = [...chose];
   lsSet("bid_step_checks", states);
   savePrefsToServer({ tf_bid_step_checks: JSON.stringify(states) }, true);
 };
@@ -774,14 +780,30 @@ window.collapseAllBidSteps = function() {
 };
 
 // The user's own saved choice for a step: true, false, or undefined when they never chose.
-function bidStepSavedPref(i) {
+function bidStepSavedObj() {
   let saved = state.userPrefs && state.userPrefs.tf_bid_step_checks;
   if (saved) { try { saved = typeof saved === "string" ? JSON.parse(saved) : saved; } catch (e) { saved = null; } }
   if (!saved || typeof saved !== "object") saved = lsGet("bid_step_checks", null);
-  if (!saved || typeof saved !== "object") return undefined;
-  const v = saved[i] ?? saved[String(i)];
-  return v === undefined ? undefined : !!v;
+  return saved && typeof saved === "object" ? saved : null;
 }
+// The steps the user has ever clicked themselves (saved as "u"); an "off" for steps 2 and 3 that they never clicked was
+// written by the app, so it is ignored.
+function bidStepUserChose() {
+  const s = bidStepSavedObj();
+  return s && Array.isArray(s.u) ? s.u.map(Number) : [];
+}
+function bidStepSavedPref(i) {
+  const saved = bidStepSavedObj();
+  if (!saved) return undefined;
+  const v = saved[i] ?? saved[String(i)];
+  if (v === undefined) return undefined;
+  if (!v && (i === 2 || i === 3) && !bidStepUserChose().includes(i)) return undefined;
+  return !!v;
+}
+document.addEventListener("change", (e) => {
+  const t = e.target;
+  if (e.isTrusted && t && /^bidStepCheck[1-5]$/.test(t.id || "")) t.dataset.userSet = "1";
+}, true);
 
 // Steps 2 and 3 that are switched off, as one line each for the "Before we write your bid" box.
 function bidStepsOffWarnings() {

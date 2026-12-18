@@ -58,7 +58,8 @@ function openBidModal(row) {
   if (typeof window.loadBidSupportingDocs === "function") window.loadBidSupportingDocs();
 
   // the tender's saved choice, else its Pipeline card's company (7.4: the page said TVD, the step 1 list said AIVHUB)
-  setBidProfile(rememberedBidProfile(rkey) || (typeof pipelineCompanyId === "function" ? pipelineCompanyId(rkey) : "") || state.activeProfileId);
+  const ownCo = tenderOwnCompanyId(row);
+  setBidProfile(ownCo || state.activeProfileId);
   showBidClarificationAnswers(row);
   loadCompanyProfiles();
 
@@ -92,16 +93,26 @@ function openBidModal(row) {
           _ganttPhases = data.proposal.gantt.phases || [];
           _ganttUnit = data.proposal.gantt.unit || 'weeks';
         }
+        window._bidDraftShownAt = Date.now();
         showProposalResultInModal({ id: "proposal-" + rkey, row: row, proposal: data.proposal });
         // The draft exists and is paid for: offer "Re-run", not "Generate", and bring it into view.
         $("btnRunBidAssistant")?.classList.add("hidden");
         $("btnReRunBidAssistant")?.classList.remove("hidden");
-        $("bidModalBody").scrollIntoView({ block: "start" });
+        // N4 (live 17 Dec): no scrolling here. The draft arrives a moment after the page shows; scrolling to it moved
+        // "Change" off the screen and put "Download draft · 3 credits" under a pointer already on its way to "Change".
         _showToast("Your saved draft is shown below.", "success");
       }
     })
     .catch(err => { console.warn("Could not load saved proposal:", err); if (_bidRow && rowKey(_bidRow) === rkey) askBiddingCompany(row); });
 }
+
+// N4: a click in the first moments after a saved draft appears is almost always aimed at what was on screen a moment
+// before, so it must not reach a paid button (Download draft · 3 credits).
+document.addEventListener("click", (e) => {
+  if (!window._bidDraftShownAt || Date.now() - window._bidDraftShownAt > 900) return;
+  const b = e.target && e.target.closest ? e.target.closest("#bidModal button, #bidModal a") : null;
+  if (b && /\bcredits?\b/i.test(b.textContent || "")) { e.preventDefault(); e.stopPropagation(); }
+}, true);
 
 // D1 (client re-test 4 Dec): the client's original problem was a bid made as the default company without noticing. With
 // more than one company, the first time a tender is opened for a bid the page asks which company is bidding; the answer is

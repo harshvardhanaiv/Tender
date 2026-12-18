@@ -157,6 +157,19 @@ async function _runBidAssistantInner(isRefresh = false) {
     }
   }
 
+  // S13 (live 17 Dec): never draft when the company in step 1 is not the one the tender header names. Put step 1 (and with it
+  // the documents and Answer Bank steps) back on the tender's company and ask for a second press, so two companies are
+  // never mixed in one bid.
+  if (_bidRow && typeof tenderCompanyId === "function") {
+    const want = String(tenderCompanyId(_bidRow) || "");
+    const have = String($("bidCompanyProfileSelect")?.value || "");
+    if (want && have && want !== have && !(typeof proposalOnScreenCompanyId === "function" && proposalOnScreenCompanyId())) {
+      setBidProfile(want);
+      await showAlert(`Step 1 showed a different company from this tender (${companyNameById(want)}). It has been set back to ${companyNameById(want)} and the documents were reloaded. Check steps 1 to 3, then press Generate again.`);
+      return;
+    }
+  }
+
   // Derive company name from selected profile (bidCompanyName field removed)
   const selectedProfileForName = state.companyProfiles?.find(p => String(p.id) === String($("bidCompanyProfileSelect")?.value || ""));
   const company = selectedProfileForName?.name?.trim() || "";

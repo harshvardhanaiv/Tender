@@ -141,8 +141,8 @@ function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccou
     // 3. Immediately update dropdown option labels and values across all selects synchronously
     // M4 (9 Dec): a tender that has its bidding company keeps it; the search bar's company only fills pickers of a
     // tender with no company yet.
-    const tenderOwns = (sel) => (sel && sel.id === "bidCompanyProfileSelect" && _bidRow && rememberedBidProfile(rowKey(_bidRow)))
-      || (sel && sel.id === "analyseCompanyProfileSelect" && _analyseRow && rememberedBidProfile(rowKey(_analyseRow)));
+    const tenderOwns = (sel) => (sel && sel.id === "bidCompanyProfileSelect" && _bidRow && tenderOwnCompanyId(_bidRow))
+      || (sel && sel.id === "analyseCompanyProfileSelect" && _analyseRow && tenderOwnCompanyId(_analyseRow));
     const selects = [
       $("rmCompanyProfileSelect"),
       $("bidCompanyProfileSelect"),
@@ -228,7 +228,7 @@ function handleCompanyProfileSelectionChange(val, { makeDefault = true, setAccou
   } else {
     if ($("rmCompanyProfileSelect")) $("rmCompanyProfileSelect").value = idStr;
     // TF-R4 F4: a tender's own bidding company is kept; the search bar's company only fills a picker for a tender with none
-    const pickFor = (row) => (row && typeof rememberedBidProfile === "function" ? rememberedBidProfile(rowKey(row)) : "");
+    const pickFor = (row) => (row && typeof tenderOwnCompanyId === "function" ? tenderOwnCompanyId(row) : "");
     const bidPick = pickFor(typeof _bidRow !== "undefined" ? _bidRow : null);
     const analysePick = pickFor(typeof _analyseRow !== "undefined" ? _analyseRow : null);
     if ($("bidCompanyProfileSelect")) {
