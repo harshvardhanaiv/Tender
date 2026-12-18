@@ -356,15 +356,65 @@ def share_get(token):
                   dedupe=f"planopen:{token[:40]}")
         cur.execute("UPDATE bid_plan_delegates SET last_seen = NOW() AT TIME ZONE 'utc' WHERE token = %s", (token,))
         conn.commit()
-        others = [{"name": x["name"], "email": x["email"], "items": x["items"]} for x in _delegates(cur, d["owner"], d["tender_key"])]
+        others = [{"name": x["name"] or _mask_email(x["email"]), "email": "", "items": x["items"]}
+                  for x in _delegates(cur, d["owner"], d["tender_key"])]
+        owner_label = _owner_label(cur, d["owner"])
     finally:
         cur.close()
         conn.close()
     if not row or not row[1]:
         return _err("The bid plan is not available any more.", 404)
-    return jsonify({"ok": True, "title": row[0] or "", "plan": json.loads(row[1]), "state": bp.load_state(row[2]),
-                    "owner": d["owner"], "you": {"name": d["name"], "email": d["email"], "role": d["role"], "items": d["items"]},
+    # Live test 18 Dec, N2: the link (no sign-in) gave the owner's sign-in email, in "owner" and in the "by" of the items
+    # they ticked, and the other delegates' emails. It now gives the owner's name and the others' names (or a masked
+    # email); the delegate sees their own email only.
+    return jsonify({"ok": True, "title": row[0] or "", "plan": json.loads(row[1]),
+                    "state": _state_for_link(bp.load_state(row[2]), d["owner"], owner_label, d["email"]),
+                    "owner": owner_label, "you": {"name": d["name"], "email": d["email"], "role": d["role"], "items": d["items"]},
                     "delegates": others})
+
+
+def _mask_email(email):
+    e = str(email or "")
+    if "@" not in e:
+        return e
+    local, _, domain = e.partition("@")
+    return (local[:1] or "?") + "***@" + domain
+
+
+def _owner_label(cur, owner):
+    """The owner as the people they share a plan with see them: their display name, else "the bid owner"."""
+    try:
+        cur.execute("SELECT display_name FROM users WHERE username = %s OR LOWER(email) = LOWER(%s) LIMIT 1", (owner, owner))
+        r = cur.fetchone()
+        name = str((r and r[0]) or "").strip()
+        if name and "@" not in name:
+            return name
+    except Exception:  # noqa: BLE001 - a missing column or user: the plain label
+        pass
+    return "the bid owner"
+
+
+def _state_for_link(state, owner, owner_label, viewer_email):
+    """The plan's ticks and notes with no email in them but the viewer's own: the owner by name, others masked."""
+    def who(v):
+        v = str(v or "")
+        if not v:
+            return v
+        if v.lower() == str(owner or "").lower():
+            return owner_label
+        if "@" in v and v.lower() != str(viewer_email or "").lower():
+            return _mask_email(v)
+        return v
+    out = json.loads(json.dumps(state or {}))
+    for it in (out.get("items") or {}).values():
+        if isinstance(it, dict):
+            for k in ("by", "note_by"):
+                if k in it:
+                    it[k] = who(it[k])
+    for sec in (out.get("sections") or {}).values():
+        if isinstance(sec, dict) and "by" in sec:
+            sec["by"] = who(sec["by"])
+    return out
 
 
 def _share_change(token, apply, describe):
@@ -404,13 +454,14 @@ def _share_change(token, apply, describe):
                 cur.execute("UPDATE bid_plan_delegates SET pending_json = %s, last_seen = NOW() AT TIME ZONE 'utc' WHERE token = %s",
                             (json.dumps(pending), token))
         conn.commit()
+        owner_label = _owner_label(cur, d["owner"])
     finally:
         cur.close()
         conn.close()
     if notify:
         subject, html, plain = bp.owner_update_email(notify[1], notify[2], notify[3], _base_url() + "/")
         _send(notify[0], subject, html, plain)
-    return jsonify({"ok": True, "state": state})
+    return jsonify({"ok": True, "state": _state_for_link(state, d["owner"], owner_label, d["email"])})
 
 
 def _describe_item(b):

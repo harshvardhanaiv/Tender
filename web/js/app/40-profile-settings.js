@@ -439,6 +439,14 @@ function openProfile(targetSection = "") {
   $("profilePlan").textContent = planDisplayName(state.plan);
   $("profileCredits").textContent = state.creditBalance != null ? `${state.creditBalance} cr` : "—";
   $("profileRole").textContent = state.role ? state.role.toUpperCase() : "—";
+  // Live test 18 Dec, F4: My Profile said "MEMBER" (the account type) while Team said "Owner". In a team it shows the
+  // team role, as the Team page does.
+  fetch("/api/team").then(r => (r.ok ? r.json() : null)).then(d => {
+    const t = d && d.team;
+    if (!t) return;
+    const role = t.is_owner || t.role === "owner" ? "Owner" : String(t.role_name || t.role || "").trim();
+    if (role && $("profileRole")) $("profileRole").textContent = `${role} (team: ${t.name || "your team"})`;
+  }).catch(() => { /* the account type stays */ });
 
   if (state.isAdmin) {
     $("adminManagementSection")?.classList.remove("hidden");

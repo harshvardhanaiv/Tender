@@ -76,11 +76,19 @@ def documents_block(docs: Sequence[dict], read: Callable[[str, int], str] | None
             seen.add(k)
             uniq.append(d)
     lines = [f"The company has {len(uniq)} document{'s' if len(uniq) != 1 else ''} on file (policies, certificates, "
-             "accreditations, insurance). A current document is evidence for the matching criterion or requirement:"]
+             "accreditations, insurance). A current document is evidence for the matching criterion or requirement. One marked "
+             "\"no expiry date\" is current: a date in its text (an issue date) is not an expiry date unless it says so:"]
     for d in uniq:
         bits = []
+        # Live test 18 Dec: a certificate issued on 1 Mar 2025 with no expiry on file was called "expired 1 March 2025"
+        # by the fit check, which had only the date in its text. The issue date is named as such, and a document with
+        # no expiry date is said to be current.
+        if d.get("issue_date"):
+            bits.append("issued " + str(d["issue_date"])[:10])
         if d.get("expiry_date"):
             bits.append(("EXPIRED " if _expired(d.get("expiry_date"), today) else "valid until ") + str(d["expiry_date"])[:10])
+        else:
+            bits.append("no expiry date")
         lines.append(f"- {_name(d['filename'])}{' (' + ', '.join(bits) + ')' if bits else ''}")
     out = "\n".join(lines)
     if read is None:

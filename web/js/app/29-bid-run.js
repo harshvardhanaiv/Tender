@@ -272,12 +272,12 @@ async function _runBidAssistantInner(isRefresh = false) {
   const btn = $("btnRunBidAssistant");
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "Generating...";
+    btn.textContent = bidGeneratingLabel(task);
   }
   const btnReRun = $("btnReRunBidAssistant");
   if (btnReRun) {
     btnReRun.disabled = true;
-    btnReRun.textContent = "Generating...";
+    btnReRun.textContent = bidGeneratingLabel(task);
   }
 
   _activeModalTaskId = task.id;
@@ -552,12 +552,12 @@ function viewTask(taskId) {
     const btnRun = $("btnRunBidAssistant");
     if (btnRun) {
       btnRun.disabled = task.status === "running";
-      btnRun.textContent = task.status === "running" ? "Generating..." : "📝 Generate Bid Response";
+      btnRun.textContent = task.status === "running" ? bidGeneratingLabel(task) : "📝 Generate Bid Response";
     }
     const btnReRun = $("btnReRunBidAssistant");
     if (btnReRun) {
       btnReRun.disabled = task.status === "running";
-      btnReRun.textContent = task.status === "running" ? "Generating..." : "🔄 Re-run Bid Response";
+      btnReRun.textContent = task.status === "running" ? bidGeneratingLabel(task) : "🔄 Re-run Bid Response";
     }
 
     // company name is from profile, no separate input field

@@ -845,15 +845,19 @@ async function analyseFitCheckBusy(check, label = "Checking fit…") {
 // uploaded, and let the user upload them first. Free; a failed check never blocks the run.
 async function confirmMissingDocuments(row, files) {
   let missing = [];
+  // Live test 18 Dec, N1: the check never answered and the page waited 7.5 minutes. After 45 s the run goes ahead
+  // without it (the check is advice; the run itself reports missing documents).
+  const ctl = typeof AbortController === "function" ? new AbortController() : null;
+  const stop = ctl ? setTimeout(() => ctl.abort(), 45000) : null;
   try {
-    const res = await fetch("/api/clarify-precheck", { method: "POST", headers: { "Content-Type": "application/json" },
+    const res = await fetch("/api/clarify-precheck", { method: "POST", headers: { "Content-Type": "application/json" }, signal: ctl ? ctl.signal : undefined,
       // v5 N6: files the server already keeps for this tender are read there; only new ones are sent (a 10-file pack was
       // sent in full, about 23 MB, which took most of the minute before anything showed)
       body: JSON.stringify({ tender: { source: row.source, resource_id: row.resource_id },
         files: (files || []).filter(f => f && f.filename && f.content && !f._kept) }) });
     const data = await res.json().catch(() => ({}));
     missing = (res.ok && data && Array.isArray(data.missing)) ? data.missing : [];
-  } catch (e) { return true; }
+  } catch (e) { return true; } finally { if (stop) clearTimeout(stop); }
   if (!missing.length) return true;
   const cost = creditCostText("analyse");
   const list = missing.slice(0, 25).map(d => `• ${d.name}`).join("\n") + (missing.length > 25 ? `\n• … and ${missing.length - 25} more` : "");

@@ -50,6 +50,19 @@ if (typeof window !== "undefined") {
     bidplan: async (a, m) => {
       const row = _mcRowFor(a.tender_key, m && m.title);
       if (!row) return;
+      // Live test 18 Dec, G7: from a message the KML tender opened as the default company, with "Which company is
+      // bidding?" on AIVHUB. With no company remembered for it in this browser (or the companies not read yet), the
+      // tender is bid as the company of its saved bid, as History and Pipeline do.
+      try {
+        if (!(state.companyProfiles || []).length && typeof loadCompanyProfiles === "function") await loadCompanyProfiles();
+        const key = rowKey(row);
+        if (!rememberedBidProfile(key) && !pipelineCompanyId(key)) {
+          const rec = await savedRecordFor(row, "proposal", "");
+          const name = String((rec && (rec.company || (rec.analysis_json || {}).bid_company)) || "").trim().toLowerCase();
+          const hit = name && (state.companyProfiles || []).find((p) => String(p.name || "").trim().toLowerCase() === name);
+          if (hit) rememberBidProfile(key, hit.id);
+        }
+      } catch (_) { /* the company question is asked as before */ }
       openBidModal(row);
       // the saved plan (with its ticks and the delegate's changes) opens without any credits
       setTimeout(() => { if (_bidRow && rowKey(_bidRow) === rowKey(row)) runBidPlan(null, false); }, 300);
