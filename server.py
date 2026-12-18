@@ -7494,6 +7494,11 @@ Include every question, in the form's order."""
         source     = tender.get("source", "")
         resource_id= tender.get("resource_id", "")
         detail_url = tender.get("detail_url", "")
+        if clarify_facts.is_blank_mark(value):
+            # local full test 18 Dec, D3: "Estimated Value: —" on a custom tender was read as a stated value and asked of the
+            # buyer as a CRITICAL contradiction with the documents' GBP 650,000
+            value = ("not entered (a custom tender has no notice; use the documents' value)" if source == "custom"
+                     else "not stated in the notice")
 
         username = session.get("username", "admin")
         files_json = json.dumps(uploaded_files, sort_keys=True)

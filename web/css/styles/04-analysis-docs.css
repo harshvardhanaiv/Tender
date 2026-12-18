@@ -84,7 +84,13 @@
   min-height: 0;
   flex: 1 1 auto;
 }
-.modal--dialog { max-height: calc(100vh - 48px); }
+/* the overlay's padding is 40px above and 16px below: a taller box put its buttons below the fold on a short screen
+   (local full test 18 Dec, E4: "Before we write your bid" off screen in a 373 px pane) */
+.modal--dialog { max-height: calc(100vh - 56px); max-height: calc(100dvh - 56px); display: flex; flex-direction: column; width: 100%; box-sizing: border-box; }
+@media (max-width: 480px), (max-height: 560px) {
+  #customConfirmModal.modal-overlay, #customAlertModal.modal-overlay { padding: 12px 8px; align-items: center; }
+  #customConfirmModal .modal--dialog, #customAlertModal .modal--dialog { max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); }
+}
 .modal--dialog > .modal__actions-row { flex: 0 0 auto; padding: 0 20px 16px; box-sizing: border-box; }
 .modal__footer--dialog {
   display: flex;
