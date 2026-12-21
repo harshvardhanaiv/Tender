@@ -224,6 +224,7 @@
       "@media (max-width:560px){.ts-form{grid-template-columns:1fr}}" +
       ".ts-form label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted,#64748b)}" +
       ".ts-form .tm-in,.ts-form .tm-sel,.ts-form textarea{width:100%;box-sizing:border-box}" +
+      ".ts-form .tm-in,.ts-form .tm-sel{flex:0 0 auto}" +   /* the panel's .tm-in flex basis would become a height in these column labels */
       ".ts-form textarea{font:inherit;font-size:13px;padding:7px 9px;border:1px solid var(--line,#cbd5e1);border-radius:8px;min-height:74px;background:var(--panel,#fff);color:inherit}" +
       ".ts-checks{display:flex;flex-wrap:wrap;gap:6px 14px}.ts-checks label{flex-direction:row;align-items:center;color:var(--ink,#0f172a);font-size:13px}" +
       ".ts-contact{border:1px solid var(--line,#e2e8f0);border-radius:10px;padding:10px 12px;margin:0 0 10px}" +
@@ -244,6 +245,7 @@
       ".ts-fu{background:#fef3c7;color:#92400e}" +
       ".ts-tl{list-style:none;margin:0;padding:0}.ts-ev{border-left:3px solid var(--line,#e2e8f0);padding:6px 0 8px 10px;margin:0 0 6px}" +
       ".ts-evh{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;font-size:13px}.ts-evh .ts-sp{flex:1 1 auto}" +
+      ".ts-evh .tm-btn,.ts-quick .tm-btn{height:auto;min-height:0;padding:2px 6px;font-size:12.5px}" +
       ".ts-kind{font-weight:600;font-size:12px;padding:2px 8px;border-radius:999px;background:var(--ground,#f1f5f9)}" +
       ".ts-kind--email{background:#e0f2fe;color:#075985}.ts-kind--call{background:#dcfce7;color:#166534}.ts-kind--note{background:#f1f5f9;color:#334155}" +
       ".ts-kind--whatsapp{background:#dcfce7;color:#14532d}.ts-kind--linkedin{background:#dbeafe;color:#1e3a8a}.ts-kind--meeting{background:#ede9fe;color:#5b21b6}" +
