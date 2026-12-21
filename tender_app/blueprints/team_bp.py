@@ -6,8 +6,12 @@ from datetime import datetime
 from flask import Blueprint, Response, jsonify, request, session
 
 from tender_app import integrations as ig
+from tender_app import mail_account as ma
 from tender_app import teams as tm
+from tender_app import user_mailer as um
 from tender_app import team_perms as tp
+from tender_app import team_suppliers as ts
+from tender_app.config import MAIL_CRED_KEY
 from tender_app.security import csrf_required, rate_limit
 
 team_bp = Blueprint("team", __name__)
@@ -30,6 +34,7 @@ def _db():
         cur = conn.cursor()
         tm.ensure_schema(cur)
         tp.ensure_schema(cur)
+        ts.ensure_schema(cur)
         if tp.enabled():
             tp.migrate_all(cur)   # every team gets its roles; nobody's access changes
         cur.execute(
@@ -201,6 +206,8 @@ def api_team():
                        tasks=tm.tasks(cur, team["id"]))
     elif tp.enabled():
         out["invites"] = _my_invites(cur, username)
+    if team:
+        out["supplier_count"] = ts.count(cur, team["id"])
     conn.commit()
     cur.close()
     conn.close()
@@ -537,6 +544,553 @@ def api_team_task_delete(task_id):
         conn.close()
         return jsonify({"ok": False, "error": "Task not found"}), 404
     return _done(conn, cur)
+
+
+# ── Team suppliers (supplier contacts plan, phase 1) ───────────────────────────────────────────────────────────
+# Permissions: "suppliers.view" (everyone in the team by default), "suppliers.edit" (add and change suppliers and
+# contacts), "suppliers.manage" (delete, import, export). With TEAM_ROLES off: any member sees, owner/admin/member edit,
+# owner/admin manage.
+def _sup_team(level):
+    if level == "contact":
+        return _with_team(write=True, perm="suppliers.contact")
+    if level == "manage":
+        return _with_team(write=True, admin=True, perm="suppliers.manage")
+    if level == "edit":
+        return _with_team(write=True, perm="suppliers.edit")
+    return _with_team(perm="suppliers.view")
+
+
+def _sup_can(team):
+    return {"edit": _can(team, "suppliers.edit", tm.can_write(team["role"])),
+            "manage": _can(team, "suppliers.manage", tm.is_admin(team["role"])),
+            "intel": _can(team, "intel.suppliers", True),
+            "contact": _can(team, "suppliers.contact", tm.can_write(team["role"])),
+            "tasks": _can(team, "tasks.manage", tm.can_write(team["role"]))}
+
+
+def _sup_profiles(cur, team, raw_ids):
+    """The profile ids that belong to someone in the team, or (None, problem)."""
+    allowed = {p["id"] for p in ts.team_profiles(cur, team["id"])}
+    bad = [i for i in raw_ids if i not in allowed]
+    if bad:
+        return None, "A company chosen is not one of your team's company profiles."
+    return raw_ids, None
+
+
+def _sup_audit(cur, team, username, action, target, detail=""):
+    if tp.enabled():
+        tp.audit(cur, team["id"], username, action, target, detail)
+
+
+@team_bp.get("/api/team/suppliers")
+def api_team_suppliers():
+    conn, cur, username, team, bad = _sup_team("view")
+    if bad:
+        return bad
+    out = {"ok": True, "suppliers": ts.list_suppliers(cur, team["id"]), "profiles": ts.team_profiles(cur, team["id"]),
+           "can": _sup_can(team), "limit": ts.MAX_SUPPLIERS, "statuses": list(ts.STATUSES)}
+    conn.commit(); cur.close(); conn.close()
+    return jsonify(out)
+
+
+@team_bp.get("/api/team/suppliers/suggested")
+@rate_limit(30, 60)
+def api_team_suppliers_suggested():
+    """Suppliers that won public contracts for the kind of work one of the team's companies does (its profile's own
+    words, or the words given in ?words=a,b). Needs the Supplier intelligence permission, as the data comes from there."""
+    conn, cur, username, team, bad = _sup_team("view")
+    if bad:
+        return bad
+    if not _can(team, "intel.suppliers", True):
+        return _fail(conn, cur, tp.refusal("intel.suppliers", team.get("role_name", "")), 403)
+    profiles = ts.team_profiles(cur, team["id"])
+    try:
+        pid = int(request.args.get("profile_id") or (profiles[0]["id"] if profiles else 0))
+    except (TypeError, ValueError):
+        return _fail(conn, cur, "Choose a company.")
+    if pid not in {p["id"] for p in profiles}:
+        return _fail(conn, cur, "That company is not one of your team's company profiles.", 404)
+    words = ts.clean_words(request.args.get("words")) if request.args.get("words") is not None else None
+    out = ts.suggest_for_profile(cur, team["id"], pid, words)
+    conn.commit(); cur.close(); conn.close()
+    return jsonify(dict({"ok": True}, **out))
+
+
+@team_bp.get("/api/team/suppliers/<int:sid>")
+def api_team_supplier_get(sid):
+    conn, cur, username, team, bad = _sup_team("view")
+    if bad:
+        return bad
+    s = ts.get_supplier(cur, team["id"], sid)
+    conn.commit(); cur.close(); conn.close()
+    if not s:
+        return _err("Supplier not found.", 404)
+    return jsonify({"ok": True, "supplier": s})
+
+
+def _add_supplier(cur, team, username, body, source="manual", supplier_id=None, contacts=None):
+    """(id, None) or (None, (message, code, extra))."""
+    sup, problems = ts.clean_supplier(body)
+    if problems:
+        return None, (problems[0], 400, {"problems": problems})
+    ids, perr = _sup_profiles(cur, team, sup.get("profile_ids") or [])
+    if perr:
+        return None, (perr, 400, {})
+    if ts.count(cur, team["id"]) >= ts.MAX_SUPPLIERS:
+        return None, (f"Your team list is full ({ts.MAX_SUPPLIERS} suppliers). Delete some first.", 409, {})
+    dup = ts.find_duplicate(cur, team["id"], sup["name"], sup.get("company_number") or "")
+    if dup and not body.get("allow_duplicate"):
+        return None, (f"{dup['name']} is already in your list (same {dup['why']}).", 409, {"duplicate": dup})
+    cleaned = []
+    given = contacts if contacts is not None else body.get("contacts")
+    for c in (given if isinstance(given, list) else [])[: ts.MAX_CONTACTS]:
+        cc, cp = ts.clean_contact(c if isinstance(c, dict) else {})
+        if cp:
+            return None, ("Contact: " + cp[0], 400, {"problems": cp})
+        cleaned.append(cc)
+    sid = ts.insert_supplier(cur, team["id"], username, sup, source, supplier_id)
+    ts.set_profiles(cur, sid, ids)
+    for cc in cleaned:
+        if not ts.same_contact(cur, sid, cc):
+            ts.insert_contact(cur, sid, username, cc)
+    _sup_audit(cur, team, username, "supplier.added", sup["name"], source)
+    return sid, None
+
+
+@team_bp.post("/api/team/suppliers")
+@csrf_required
+@rate_limit(120, 60)
+def api_team_supplier_add():
+    conn, cur, username, team, bad = _sup_team("edit")
+    if bad:
+        return bad
+    sid, err = _add_supplier(cur, team, username, request.get_json(silent=True) or {})
+    if err:
+        conn.rollback(); cur.close(); conn.close()
+        return jsonify(dict({"ok": False, "error": err[0]}, **err[2])), err[1]
+    s = ts.get_supplier(cur, team["id"], sid)
+    return _done(conn, cur, {"ok": True, "id": sid, "supplier": s})
+
+
+@team_bp.post("/api/team/suppliers/from-intel")
+@csrf_required
+@rate_limit(60, 60)
+def api_team_supplier_from_intel():
+    """Copy a supplier from Supplier intelligence into the team list, with the contact details on record."""
+    conn, cur, username, team, bad = _sup_team("edit")
+    if bad:
+        return bad
+    if not _can(team, "intel.suppliers", True):
+        return _fail(conn, cur, tp.refusal("intel.suppliers", team.get("role_name", "")), 403)
+    body = request.get_json(silent=True) or {}
+    try:
+        supplier_id = int(body.get("supplier_id"))
+    except (TypeError, ValueError):
+        return _fail(conn, cur, "Choose a supplier.")
+    found = ts.from_intel(cur, supplier_id)
+    if not found:
+        return _fail(conn, cur, "That supplier was not found.", 404)
+    sup, contacts = found
+    sup["profile_ids"] = body.get("profile_ids") or []
+    sup["status"] = body.get("status") or "new"
+    sup["trades"] = body.get("trades") or []
+    sup["allow_duplicate"] = body.get("allow_duplicate")
+    sid, err = _add_supplier(cur, team, username, sup, "intel", supplier_id, contacts)
+    if err:
+        conn.rollback(); cur.close(); conn.close()
+        return jsonify(dict({"ok": False, "error": err[0]}, **err[2])), err[1]
+    s = ts.get_supplier(cur, team["id"], sid)
+    return _done(conn, cur, {"ok": True, "id": sid, "supplier": s})
+
+
+@team_bp.patch("/api/team/suppliers/<int:sid>")
+@csrf_required
+def api_team_supplier_update(sid):
+    conn, cur, username, team, bad = _sup_team("edit")
+    if bad:
+        return bad
+    if not ts.owned(cur, team["id"], sid):
+        return _fail(conn, cur, "Supplier not found.", 404)
+    body = request.get_json(silent=True) or {}
+    sup, problems = ts.clean_supplier(body, partial=True)
+    if problems:
+        return _fail(conn, cur, problems[0])
+    if "name" in sup or "company_number" in sup:
+        cur.execute("SELECT name, company_number FROM team_suppliers WHERE id = %s", (sid,))
+        old_name, old_cnum = cur.fetchone()
+        dup = ts.find_duplicate(cur, team["id"], sup.get("name", old_name), sup.get("company_number", old_cnum), not_id=sid)
+        if dup and not body.get("allow_duplicate"):
+            conn.rollback(); cur.close(); conn.close()
+            return jsonify({"ok": False, "error": f"{dup['name']} is already in your list (same {dup['why']}).",
+                            "duplicate": dup}), 409
+    if "profile_ids" in sup:
+        ids, perr = _sup_profiles(cur, team, sup.pop("profile_ids"))
+        if perr:
+            return _fail(conn, cur, perr)
+        ts.set_profiles(cur, sid, ids)
+    ts.update_supplier(cur, sid, username, sup)
+    if "status" in sup:
+        _sup_audit(cur, team, username, "supplier.status", str(sid), sup["status"])
+    s = ts.get_supplier(cur, team["id"], sid)
+    return _done(conn, cur, {"ok": True, "supplier": s})
+
+
+@team_bp.delete("/api/team/suppliers/<int:sid>")
+@csrf_required
+def api_team_supplier_delete(sid):
+    conn, cur, username, team, bad = _sup_team("manage")
+    if bad:
+        return bad
+    cur.execute("DELETE FROM team_suppliers WHERE id = %s AND team_id = %s RETURNING name", (sid, team["id"]))
+    row = cur.fetchone()
+    if not row:
+        return _fail(conn, cur, "Supplier not found.", 404)
+    # its follow-up tasks stay in Team Tasks, no longer linked
+    cur.execute("UPDATE team_tasks SET team_supplier_id = NULL WHERE team_id = %s AND team_supplier_id = %s", (team["id"], sid))
+    _sup_audit(cur, team, username, "supplier.deleted", row[0])
+    return _done(conn, cur)
+
+
+@team_bp.post("/api/team/suppliers/<int:sid>/contacts")
+@csrf_required
+@rate_limit(120, 60)
+def api_team_supplier_contact_add(sid):
+    conn, cur, username, team, bad = _sup_team("edit")
+    if bad:
+        return bad
+    if not ts.owned(cur, team["id"], sid):
+        return _fail(conn, cur, "Supplier not found.", 404)
+    c, problems = ts.clean_contact(request.get_json(silent=True) or {})
+    if problems:
+        return _fail(conn, cur, problems[0])
+    if ts.contact_count(cur, sid) >= ts.MAX_CONTACTS:
+        return _fail(conn, cur, f"A supplier can have up to {ts.MAX_CONTACTS} contacts.", 409)
+    if ts.same_contact(cur, sid, c):
+        return _fail(conn, cur, "That contact is already on this supplier.", 409)
+    cid = ts.insert_contact(cur, sid, username, c)
+    cur.execute("UPDATE team_suppliers SET updated_at = (NOW() AT TIME ZONE 'utc'), updated_by = %s WHERE id = %s",
+                (username, sid))
+    s = ts.get_supplier(cur, team["id"], sid)
+    return _done(conn, cur, {"ok": True, "id": cid, "supplier": s})
+
+
+@team_bp.patch("/api/team/suppliers/<int:sid>/contacts/<int:cid>")
+@csrf_required
+def api_team_supplier_contact_update(sid, cid):
+    conn, cur, username, team, bad = _sup_team("edit")
+    if bad:
+        return bad
+    if not ts.contact_owned(cur, team["id"], sid, cid):
+        return _fail(conn, cur, "Contact not found.", 404)
+    c, problems = ts.clean_contact(request.get_json(silent=True) or {}, partial=True)
+    if problems:
+        return _fail(conn, cur, problems[0])
+    ts.update_contact(cur, sid, cid, c)
+    if "do_not_contact" in c:
+        _sup_audit(cur, team, username, "supplier.do_not_contact", str(sid), "on" if c["do_not_contact"] else "off")
+    s = ts.get_supplier(cur, team["id"], sid)
+    return _done(conn, cur, {"ok": True, "supplier": s})
+
+
+@team_bp.delete("/api/team/suppliers/<int:sid>/contacts/<int:cid>")
+@csrf_required
+def api_team_supplier_contact_delete(sid, cid):
+    conn, cur, username, team, bad = _sup_team("edit")
+    if bad:
+        return bad
+    if not ts.contact_owned(cur, team["id"], sid, cid):
+        return _fail(conn, cur, "Contact not found.", 404)
+    cur.execute("DELETE FROM team_supplier_contacts WHERE id = %s", (cid,))
+    s = ts.get_supplier(cur, team["id"], sid)
+    return _done(conn, cur, {"ok": True, "supplier": s})
+
+
+@team_bp.post("/api/team/suppliers/import")
+@csrf_required
+@rate_limit(10, 60)
+def api_team_supplier_import():
+    """A CSV (sent as text). preview=true only checks it. A row whose supplier is already in the list adds its contact
+    to that supplier (when new); rows with problems are skipped and reported with their line number."""
+    conn, cur, username, team, bad = _sup_team("manage")
+    if bad:
+        return bad
+    body = request.get_json(silent=True) or {}
+    rows, file_problems = ts.parse_csv(body.get("csv"))
+    if not rows:
+        return _fail(conn, cur, file_problems[0] if file_problems else "Nothing to import.")
+    ids, perr = _sup_profiles(cur, team, ts.clean_supplier({"profile_ids": body.get("profile_ids") or []}, partial=True)[0]["profile_ids"])
+    if perr:
+        return _fail(conn, cur, perr)
+    preview = bool(body.get("preview"))
+    room = ts.MAX_SUPPLIERS - ts.count(cur, team["id"])
+    result = {"added": 0, "contacts_added": 0, "merged": 0, "skipped": [], "lines": len(rows)}
+    made: dict[str, int] = {}   # name_key / company number -> id, for repeats inside the file
+    for r in rows:
+        if r["problems"]:
+            result["skipped"].append({"line": r["line"], "reason": r["problems"][0]})
+            continue
+        sup = r["supplier"]
+        key = sup.get("company_number") or ts.name_key(sup["name"])
+        sid = made.get(key)
+        if sid is None:
+            dup = ts.find_duplicate(cur, team["id"], sup["name"], sup.get("company_number") or "")
+            sid = dup["id"] if dup else None
+        if sid is not None:
+            if r["contact"] and (sid < 0 or not ts.same_contact(cur, sid, r["contact"])):
+                if not preview and ts.contact_count(cur, sid) < ts.MAX_CONTACTS:
+                    ts.insert_contact(cur, sid, username, r["contact"])
+                result["contacts_added"] += 1
+            else:
+                result["merged"] += 1
+            continue
+        if room <= 0:
+            result["skipped"].append({"line": r["line"], "reason": f"Your list is full ({ts.MAX_SUPPLIERS} suppliers)."})
+            continue
+        room -= 1
+        if preview:
+            made[key] = -r["line"]
+        else:
+            sid = ts.insert_supplier(cur, team["id"], username, sup, "import")
+            ts.set_profiles(cur, sid, ids)
+            if r["contact"]:
+                ts.insert_contact(cur, sid, username, r["contact"])
+            made[key] = sid
+        result["added"] += 1
+        if r["contact"]:
+            result["contacts_added"] += 1
+    result["notes"] = file_problems
+    if preview:
+        conn.rollback(); cur.close(); conn.close()
+        return jsonify(dict(result, ok=True, preview=True))
+    _sup_audit(cur, team, username, "suppliers.imported", f"{result['added']} suppliers",
+               f"{result['contacts_added']} contacts, {len(result['skipped'])} rows skipped")
+    return _done(conn, cur, dict(result, ok=True, preview=False))
+
+
+@team_bp.get("/api/team/suppliers/export.csv")
+def api_team_supplier_export():
+    conn, cur, username, team, bad = _sup_team("manage")
+    if bad:
+        return bad
+    rows = ts.list_suppliers(cur, team["id"])
+    conn.commit(); cur.close(); conn.close()
+    stamp = datetime.utcnow().strftime("%Y-%m-%d")
+    return Response("\ufeff" + ts.to_csv(rows), mimetype="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="team-suppliers-{stamp}.csv"',
+                             "Cache-Control": "no-store"})
+
+
+# ── Team suppliers, phase 2: emails, the call/note log and the timeline ─────────────────────────────────────────
+# Emails go from the signed-in person's own mailbox (Connections › Email, mail_account.py / user_mailer.py), within that
+# mailbox's daily limit and at most ts.PER_USER_DAILY supplier emails a day. Needs "suppliers.contact".
+_SMTP_FACTORY = None                 # tests put a fake SMTP connection here; None means a real one
+_SMTP_PAUSE = um.SEND_PAUSE_SECONDS
+
+
+def _mail_on():
+    return bool((MAIL_CRED_KEY or "").strip())
+
+
+@team_bp.get("/api/team/suppliers/mail-setup")
+def api_team_suppliers_mail_setup():
+    """What the email composer needs: the person's own email accounts (no passwords), the templates and the limits."""
+    conn, cur, username, team, bad = _sup_team("view")
+    if bad:
+        return bad
+    try:
+        accounts = [a for a in ma.public_all(conn, username) if a] if _mail_on() else []
+    except Exception:   # noqa: BLE001 - the composer still opens and says to set up an account
+        conn.rollback()
+        accounts = []
+    used = ts.sent_last_day(cur, username)
+    out = {"ok": True, "available": _mail_on(), "accounts": accounts, "templates": list(ts.TEMPLATES),
+           "fields": list(ts.MERGE_FIELDS), "per_user_daily": ts.PER_USER_DAILY, "sent_today": used,
+           "max_bulk": ts.MAX_BULK, "opt_out": ts.opt_out_line("{company}"), "can": _sup_can(team)}
+    conn.commit(); cur.close(); conn.close()
+    return jsonify(out)
+
+
+@team_bp.get("/api/team/suppliers/<int:sid>/activity")
+def api_team_supplier_activity(sid):
+    conn, cur, username, team, bad = _sup_team("view")
+    if bad:
+        return bad
+    if not ts.owned(cur, team["id"], sid):
+        return _fail(conn, cur, "Supplier not found.", 404)
+    out = {"ok": True, "activity": ts.activity(cur, sid), "follow_ups": ts.follow_ups(cur, team["id"], sid)}
+    conn.commit(); cur.close(); conn.close()
+    return jsonify(out)
+
+
+@team_bp.post("/api/team/suppliers/<int:sid>/activity")
+@csrf_required
+@rate_limit(60, 60)
+def api_team_supplier_log(sid):
+    """Log a call, WhatsApp, LinkedIn message, meeting, an email sent elsewhere, or a note; optionally with a follow-up
+    date, which becomes a Team task linked to the supplier."""
+    conn, cur, username, team, bad = _sup_team("contact")
+    if bad:
+        return bad
+    if not ts.owned(cur, team["id"], sid):
+        return _fail(conn, cur, "Supplier not found.", 404)
+    entry, problems = ts.clean_log(request.get_json(silent=True) or {})
+    if problems:
+        return _fail(conn, cur, problems[0])
+    if entry["contact_id"] is not None and not ts.contact_owned(cur, team["id"], sid, entry["contact_id"]):
+        return _fail(conn, cur, "That contact is not at this supplier.")
+    due = None
+    if entry["follow_up"]:
+        due = tm.clean_due(entry["follow_up"])
+        if not due:
+            return _fail(conn, cur, "The follow-up date is not a real date.")
+        if not _can(team, "tasks.manage", tm.can_write(team["role"])):
+            return _fail(conn, cur, tp.refusal("tasks.manage", team.get("role_name", "")), 403)
+    aid = ts.add_activity(cur, sid, username, entry["kind"], contact_id=entry["contact_id"], direction=entry["direction"],
+                          subject=entry["subject"], body=entry["note"], outcome=entry["outcome"])
+    task_id = None
+    if due:
+        cur.execute("SELECT name FROM team_suppliers WHERE id = %s", (sid,))
+        task_id = ts.add_follow_up(cur, team["id"], sid, username, ts.follow_up_title(cur.fetchone()[0], entry["follow_up_title"]), due)
+        cur.execute("UPDATE team_supplier_activity SET task_id = %s WHERE id = %s", (task_id, aid))
+    out = {"ok": True, "id": aid, "task_id": task_id, "activity": ts.activity(cur, sid),
+           "follow_ups": ts.follow_ups(cur, team["id"], sid), "supplier": ts.get_supplier(cur, team["id"], sid)}
+    return _done(conn, cur, out)
+
+
+@team_bp.delete("/api/team/suppliers/<int:sid>/activity/<int:aid>")
+@csrf_required
+def api_team_supplier_log_delete(sid, aid):
+    """Remove a logged entry: your own, or anyone's with suppliers.manage. Emails sent from TenderFlow stay on record."""
+    conn, cur, username, team, bad = _sup_team("contact")
+    if bad:
+        return bad
+    cur.execute(
+        """SELECT a.by_user, a.kind, a.mail_account_id FROM team_supplier_activity a JOIN team_suppliers s ON s.id = a.team_supplier_id
+           WHERE a.id = %s AND a.team_supplier_id = %s AND s.team_id = %s""",
+        (aid, sid, team["id"]),
+    )
+    row = cur.fetchone()
+    if not row:
+        return _fail(conn, cur, "That entry was not found.", 404)
+    if row[1] == "email" and row[2] is not None:
+        return _fail(conn, cur, "Emails sent from TenderFlow stay on the timeline.", 409)
+    if row[0] != username and not _can(team, "suppliers.manage", tm.is_admin(team["role"])):
+        return _fail(conn, cur, "You can only remove entries you added.", 403)
+    cur.execute("DELETE FROM team_supplier_activity WHERE id = %s", (aid,))
+    out = {"ok": True, "activity": ts.activity(cur, sid), "supplier": ts.get_supplier(cur, team["id"], sid)}
+    return _done(conn, cur, out)
+
+
+@team_bp.post("/api/team/suppliers/email")
+@csrf_required
+@rate_limit(10, 60)
+def api_team_suppliers_email():
+    """Email one or more suppliers from the person's own mailbox: one email each, to the chosen contact or the main
+    contact with an email. {field}s are filled in per supplier, and an opt-out line is added under every email."""
+    conn, cur, username, team, bad = _sup_team("contact")
+    if bad:
+        return bad
+    if not _mail_on():
+        return _fail(conn, cur, "Sending email is not switched on for this server. Ask your administrator to set MAIL_CRED_KEY.", 409)
+    req, problems = ts.clean_email_request(request.get_json(silent=True) or {})
+    if problems:
+        return _fail(conn, cur, problems[0])
+    company = ""
+    if req["profile_id"] is not None:
+        prof = next((p for p in ts.team_profiles(cur, team["id"]) if p["id"] == req["profile_id"]), None)
+        if not prof:
+            return _fail(conn, cur, "That company is not one of your team's company profiles.")
+        company = prof["name"]
+    due = None
+    if req["follow_up"]:
+        due = tm.clean_due(req["follow_up"])
+        if not due:
+            return _fail(conn, cur, "The follow-up date is not a real date.")
+        if not _can(team, "tasks.manage", tm.can_write(team["role"])):
+            return _fail(conn, cur, tp.refusal("tasks.manage", team.get("role_name", "")), 403)
+    account = ma.get(conn, username, req["account_id"])
+    if not account or not account["verified_at"]:
+        return _fail(conn, cur, "Set up your email account in Connections first, then send again.", 409)
+    try:
+        password = ma.password_for(account, MAIL_CRED_KEY)
+    except um.MailError as exc:
+        return _fail(conn, cur, exc.message, 409)
+    my_name = account.get("from_name") or ""
+    items, skipped = [], []
+    for r in req["recipients"]:
+        s = ts.get_supplier(cur, team["id"], r["supplier_id"])
+        if not s:
+            skipped.append({"supplier_id": r["supplier_id"], "name": "", "reason": "it is not in your team's list"})
+            continue
+        c, why = ts.pick_contact(s, r["contact_id"])
+        if not c:
+            skipped.append({"supplier_id": s["id"], "name": s["name"], "reason": why})
+            continue
+        vals = ts.merge_values(s, c, company, my_name, req["tender"], req["deadline"])
+        vals["contact_name"] = vals["contact_name"] or s["name"]
+        subject, miss1 = ts.fill(req["subject"], vals)
+        body, miss2 = ts.fill(req["body"], vals)
+        missing = [m for m in miss1 + miss2 if m]
+        if missing:
+            return _fail(conn, cur, "Fill in " + ", ".join(dict.fromkeys(ts.FIELD_LABEL[m] for m in missing)) +
+                         ", or take it out of the email.")
+        items.append({"key": s["id"], "to": c["email"], "subject": subject[: ts.MAX_SUBJECT],
+                      "body": body + ts.opt_out_line(company), "contact_id": c["id"], "name": s["name"]})
+    if not items:
+        why = "; ".join(f"{x['name'] or 'a supplier'}: {x['reason']}" for x in skipped)
+        return _fail(conn, cur, "Nobody could be emailed. " + why + ".")
+    room_box = int(account["daily_cap"]) - ma.sent_last_day(conn, username, account["id"])
+    room_me = ts.PER_USER_DAILY - ts.sent_last_day(cur, username)
+    room = min(room_box, room_me)
+    if room <= 0:
+        msg = (f"Your limit of {account['daily_cap']} emails a day from {account['from_email']} is used up." if room_box <= 0
+               else f"You've sent {ts.PER_USER_DAILY} supplier emails in the last 24 hours, the most allowed.")
+        return _fail(conn, cur, msg + " Try again tomorrow.", 429)
+    warnings = []
+    if len(items) > room:
+        warnings.append(f"Only {room} could be sent now because of the daily limit. Send again tomorrow for the rest.")
+        for it in items[room:]:
+            skipped.append({"supplier_id": it["key"], "name": it["name"], "reason": "the daily limit was reached"})
+        items = items[:room]
+    sent, failed = [], []
+    stopped = None
+
+    def record(item, res):
+        nonlocal stopped
+        if res["error"] == "not attempted":
+            failed.append({"supplier_id": item["key"], "name": item["name"], "reason": "not sent because an earlier email failed"})
+            return
+        status = "sent" if res["ok"] else "failed"
+        aid = ts.add_activity(cur, item["key"], username, "email", contact_id=item["contact_id"], subject=item["subject"],
+                              body=item["body"], to_address=item["to"], status=status, error=res["error"] or "",
+                              ref=res["message_id"] or "", mail_account_id=account["id"])
+        if res["ok"]:
+            sent.append({"supplier_id": item["key"], "name": item["name"], "to": item["to"], "activity_id": aid})
+        else:
+            failed.append({"supplier_id": item["key"], "name": item["name"], "reason": res["error"]})
+            if res.get("fatal") and not stopped:
+                stopped = res["error"]
+        conn.commit()
+
+    um.send_batch(ma.smtp_settings(account), password, items, on_result=record, factory=_SMTP_FACTORY, pause=_SMTP_PAUSE)
+    if due:
+        for s in sent:
+            tid = ts.add_follow_up(cur, team["id"], s["supplier_id"], username, ts.follow_up_title(s["name"]), due)
+            cur.execute("UPDATE team_supplier_activity SET task_id = %s WHERE id = %s", (tid, s["activity_id"]))
+    if sent:
+        _sup_audit(cur, team, username, "suppliers.emailed", f"{len(sent)} supplier{'s' if len(sent) != 1 else ''}",
+                   ", ".join(s["name"] for s in sent)[:300])
+    conn.commit()
+    try:
+        ma.note_error(conn, username, stopped, account["id"])
+    except Exception:   # noqa: BLE001 - the emails are already recorded
+        conn.rollback()
+    touched = [ts.get_supplier(cur, team["id"], x["supplier_id"]) for x in sent + failed]
+    out = {"ok": bool(sent), "sent": sent, "failed": failed, "skipped": skipped, "warnings": warnings, "stopped": stopped,
+           "from": account["from_email"], "suppliers": [s for s in touched if s]}
+    if not sent:
+        out["error"] = stopped or (failed[0]["reason"] if failed else "Nothing was sent.")
+    return _done(conn, cur, out)
 
 
 # ── Roles and permissions (TEAM_ROLES=1) ────────────────────────────────────────────────────────────────────────

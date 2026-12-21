@@ -370,7 +370,8 @@
   function can(perm) {
     if (!rolesOn()) {
       if (perm === "pipeline.remove_any") return isAdmin();
-      if (perm === "pipeline.view") return true;
+      if (perm === "pipeline.view" || perm === "suppliers.view") return true;
+      if (perm === "suppliers.manage") return isAdmin();
       return canEdit();
     }
     return (T.data.perms || []).indexOf(perm) >= 0;
@@ -378,6 +379,7 @@
 
   function openTeam() {
     open("Team workspace", "Share tenders, assign work, keep notes in one place");
+    if (window.TFTeamSuppliers) window.TFTeamSuppliers.reset();   // read the supplier list again each time
     load();
   }
   function load() {
@@ -387,7 +389,7 @@
   }
   // React's file arrived while the Team panel was open: draw it again with React (it looks the same)
   root.addEventListener("tf:react-screens", function () {
-    if (ov && T.data && ov.querySelector('[aria-label="Team workspace"]') && !(rolesOn() && ["roles", "activity", "members"].indexOf(T.tab) >= 0)) render();
+    if (ov && T.data && ov.querySelector('[aria-label="Team workspace"]') && T.tab !== "suppliers" && !(rolesOn() && ["roles", "activity", "members"].indexOf(T.tab) >= 0)) render();
   });
   // Reads the team again without drawing (the Roles screens redraw their own part).
   function refresh() { return api("/api/team").then(function (d) { T.data = d; return d; }); }
@@ -396,6 +398,8 @@
   window.TFTeam = {
     api: api, esc: esc, ask: ask, load: load, refresh: refresh, note: note,
     data: function () { return T.data; },
+    can: function (perm) { return can(perm); },
+    tab: function () { return T.tab; },
     body: function () { return ov && ov.querySelector(".tm-body"); },
     overlay: function () { return ov; }
   };
@@ -432,6 +436,7 @@
     tabs.hidden = false;
     var open_tasks = (d.tasks || []).filter(function (t) { return !t.done; }).length;
     var tabList = [["pipeline", "Shared pipeline (" + (d.items || []).length + ")"], ["tasks", "Tasks (" + open_tasks + " open)"], ["members", "Members (" + (d.members || []).length + ")"]];
+    if (window.TFTeamSuppliers && can("suppliers.view")) tabList.splice(2, 0, ["suppliers", "Suppliers (" + (d.supplier_count || 0) + ")"]);
     if (rolesOn()) {
       tabList.push(["roles", "Roles"]);
       if (can("team.activity")) tabList.push(["activity", "Activity"]);
@@ -439,7 +444,8 @@
     if (!tabList.some(function (t) { return t[0] === T.tab; })) T.tab = "pipeline";
     paint(tabs, "teamTabs", { tabs: tabList, tab: T.tab }, tabsHtml);
     Array.prototype.forEach.call(tabs.querySelectorAll(".tm-tab"), function (b) { b.addEventListener("click", function () { T.tab = b.getAttribute("data-tab"); render(); }); });
-    if (rolesOn() && T.tab === "roles") window.TFTeamRoles.renderRoles(body);
+    if (T.tab === "suppliers") window.TFTeamSuppliers.render(body);
+    else if (rolesOn() && T.tab === "roles") window.TFTeamRoles.renderRoles(body);
     else if (rolesOn() && T.tab === "activity") window.TFTeamRoles.renderActivity(body);
     else if (rolesOn() && T.tab === "members") window.TFTeamRoles.renderMembers(body);
     else if (T.tab === "tasks") renderTasks(body); else if (T.tab === "members") renderMembers(body); else renderPipeline(body);

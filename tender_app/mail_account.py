@@ -83,7 +83,18 @@ def sent_counts(conn, username: str) -> dict[int, int]:
             (username,),
         )
         counts = {r[0]: int(r[1]) for r in cur.fetchall()}
-    out = {a["id"]: counts.get(a["id"], 0) for a in accounts}
+        # emails to suppliers from Team › Suppliers count against the same daily limit (21 Dec 2026)
+        cur.execute("SELECT to_regclass('team_supplier_activity') IS NOT NULL")
+        if cur.fetchone()[0]:
+            cur.execute(
+                "SELECT mail_account_id, COUNT(*) FROM team_supplier_activity WHERE by_user = %s AND kind = 'email' "
+                "AND status = 'sent' AND mail_account_id IS NOT NULL AND at >= (NOW() AT TIME ZONE 'utc') - INTERVAL '24 hours' "
+                "GROUP BY mail_account_id",
+                (username,),
+            )
+            for aid, n in cur.fetchall():
+                counts[aid] = counts.get(aid, 0) + int(n)
+    out ={a["id"]: counts.get(a["id"], 0) for a in accounts}
     out[accounts[0]["id"]] += counts.get(None, 0)
     return out
 

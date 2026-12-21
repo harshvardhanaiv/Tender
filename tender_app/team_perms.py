@@ -28,6 +28,10 @@ PERMISSIONS: tuple[tuple[str, str, str, bool], ...] = (
     ("pipeline.remove_any", "Team pipeline", "Remove tenders someone else shared", False),
     ("pipeline.comment", "Team pipeline", "Comment on team tenders", False),
     ("tasks.manage", "Team pipeline", "Add, edit and tick off tasks", False),
+    ("suppliers.view", "Team suppliers", "See the team's supplier list and contacts", False),
+    ("suppliers.edit", "Team suppliers", "Add and edit suppliers and their contacts", False),
+    ("suppliers.manage", "Team suppliers", "Delete suppliers, import and export the list", False),
+    ("suppliers.contact", "Team suppliers", "Email suppliers and log calls and notes", False),
     ("ai.summary", "AI work", "Run tender summaries", True),
     ("ai.fit", "AI work", "Run AI fit scores", True),
     ("ai.analysis", "AI work", "Run analysis and deep analysis", True),
@@ -53,23 +57,35 @@ LABEL = {p[0]: p[2] for p in PERMISSIONS}
 GROUPS: tuple[str, ...] = tuple(dict.fromkeys(p[1] for p in PERMISSIONS))
 TEAM_PAGE = {"pipeline.view", "pipeline.share", "pipeline.update", "pipeline.remove_any", "pipeline.comment", "tasks.manage"}
 TEAM_ADMIN = {"team.members", "team.assign", "team.roles", "team.activity"}
-OWN_WORK = set(KEYS) - TEAM_PAGE - TEAM_ADMIN   # what a person does in their own account
+TEAM_SUPPLIERS = {"suppliers.view", "suppliers.edit", "suppliers.manage", "suppliers.contact"}
+OWN_WORK = set(KEYS) - TEAM_PAGE - TEAM_ADMIN - TEAM_SUPPLIERS   # what a person does in their own account
 
 # Today's four roles, with exactly today's powers (see the module note).
 SYSTEM_ROLES: tuple[tuple[str, str, str, frozenset], ...] = (
     ("owner", "Owner", "Everything, including deleting the team. Locked.", frozenset(KEYS)),
     ("admin", "Admin", "Everything except deleting the team.", frozenset(KEYS)),
     ("member", "Member", "Shares tenders, comments, updates stages and adds tasks.",
-     frozenset(OWN_WORK | {"pipeline.view", "pipeline.share", "pipeline.update", "pipeline.comment", "tasks.manage"})),
-    ("viewer", "Viewer", "Sees the team's work but cannot change it.", frozenset(OWN_WORK | {"pipeline.view"})),
+     frozenset(OWN_WORK | {"pipeline.view", "pipeline.share", "pipeline.update", "pipeline.comment", "tasks.manage",
+                           "suppliers.view", "suppliers.edit", "suppliers.contact"})),
+    ("viewer", "Viewer", "Sees the team's work but cannot change it.", frozenset(OWN_WORK | {"pipeline.view", "suppliers.view"})),
 )
 # Extra starter roles for a team created once roles are on (an existing team keeps its four).
 STARTER_ROLES: tuple[tuple[str, str, frozenset], ...] = (
     ("Bid Manager", "Runs bids end to end and manages who does what, but not roles or billing.",
      frozenset((set(KEYS) - {"team.roles", "billing.buy"}))),
     ("Bid Writer", "Writes bids and works on team tenders.",
-     frozenset(TEAM_PAGE - {"pipeline.remove_any"} | {k for k in OWN_WORK if k.startswith(("ai.", "intel."))})),
+     frozenset(TEAM_PAGE - {"pipeline.remove_any"} | {"suppliers.view", "suppliers.edit", "suppliers.contact"}
+               | {k for k in OWN_WORK if k.startswith(("ai.", "intel."))})),
     ("Finance", "Credits, plan and exports only.", frozenset({"pipeline.view", "billing.buy", "export.csv", "team.activity"})),
+)
+# Permissions added after teams already had roles. A team's roles get each one once, from a permission they already
+# hold (so a Member gets "edit" because Members can share tenders), and never again: an admin who later takes it away
+# keeps it taken away. A team whose roles are made after the permission existed is marked as done straight away.
+ADDED_LATER: tuple[tuple[str, str], ...] = (
+    ("suppliers.view", "pipeline.view"),
+    ("suppliers.edit", "pipeline.share"),
+    ("suppliers.manage", "team.members"),
+    ("suppliers.contact", "pipeline.share"),
 )
 LEGACY_ORDER = ("owner", "admin", "member", "viewer")
 
@@ -80,6 +96,10 @@ MSG = {
     "pipeline.remove_any": "remove tenders other people shared",
     "pipeline.comment": "comment on team tenders",
     "tasks.manage": "manage team tasks",
+    "suppliers.view": "see the team's suppliers",
+    "suppliers.edit": "add or edit team suppliers",
+    "suppliers.manage": "delete, import or export team suppliers",
+    "suppliers.contact": "email suppliers or log calls and notes",
     "ai.summary": "run summaries",
     "ai.fit": "run AI fit scores",
     "ai.analysis": "run analyses",
@@ -251,6 +271,36 @@ def ensure_schema(cur: Any) -> None:
                created_at TIMESTAMP NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc'))"""
     )
     cur.execute("CREATE INDEX IF NOT EXISTS team_audit_team ON team_audit_log (team_id, id DESC)")
+    cur.execute(
+        """CREATE TABLE IF NOT EXISTS team_perm_added (
+               team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+               permission VARCHAR(40) NOT NULL,
+               added_at TIMESTAMP NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc'),
+               PRIMARY KEY (team_id, permission))"""
+    )
+
+
+def add_later_perms(cur: Any, team_id: int, seed: bool = True) -> list[str]:
+    """Give a team's roles the permissions added after the team had roles (ADDED_LATER), once per team.
+
+    seed=False only marks them done (the team's roles were just made and already carry them). Returns what was added."""
+    cur.execute("SELECT permission FROM team_perm_added WHERE team_id = %s", (team_id,))
+    done = {r[0] for r in cur.fetchall()}
+    added = []
+    for perm, source in ADDED_LATER:
+        if perm in done:
+            continue
+        if seed:
+            cur.execute(
+                """INSERT INTO team_role_permissions (role_id, permission)
+                   SELECT p.role_id, %s FROM team_role_permissions p JOIN team_roles r ON r.id = p.role_id
+                   WHERE r.team_id = %s AND p.permission = %s
+                   ON CONFLICT DO NOTHING""",
+                (perm, team_id, source),
+            )
+            added.append(perm)
+        cur.execute("INSERT INTO team_perm_added (team_id, permission) VALUES (%s, %s) ON CONFLICT DO NOTHING", (team_id, perm))
+    return added
 
 
 def _insert_role(cur, team_id, name, description, perms, system_key=None, position=100) -> int:
@@ -269,12 +319,14 @@ def ensure_team_roles(cur: Any, team_id: int, starters: bool = False) -> None:
     """Give a team its roles (once) and put every member without one in the role matching their old role."""
     cur.execute("SELECT system_key, id FROM team_roles WHERE team_id = %s AND system_key IS NOT NULL", (team_id,))
     have = dict(cur.fetchall())
+    fresh = not have
     for pos, (key, name, desc, perms) in enumerate(SYSTEM_ROLES):
         if key not in have:
             have[key] = _insert_role(cur, team_id, name, desc, perms, key, pos)
             if starters and key == "admin":
                 for i, (sname, sdesc, sperms) in enumerate(STARTER_ROLES):
                     _insert_role(cur, team_id, sname, sdesc, sperms, None, 10 + i)
+    add_later_perms(cur, team_id, seed=not fresh)
     for key, rid in have.items():
         cur.execute("UPDATE team_members SET role_id = %s WHERE team_id = %s AND role_id IS NULL AND role = %s", (rid, team_id, key))
     # someone with an unknown old role gets Viewer rather than nothing
@@ -290,6 +342,14 @@ def migrate_all(cur: Any) -> int:
     cur.execute("SELECT DISTINCT team_id FROM team_members WHERE role_id IS NULL")
     for (tid,) in cur.fetchall():
         ensure_team_roles(cur, tid)
+    # teams that already had roles get the permissions added since (once each)
+    cur.execute(
+        """SELECT DISTINCT r.team_id FROM team_roles r WHERE NOT EXISTS
+               (SELECT 1 FROM team_perm_added a WHERE a.team_id = r.team_id AND a.permission = %s)""",
+        (ADDED_LATER[-1][0],),
+    )
+    for (tid,) in cur.fetchall():
+        add_later_perms(cur, tid)
     return len(ids)
 
 
