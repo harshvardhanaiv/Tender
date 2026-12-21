@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Request for quote · TenderFlow</title>
+  <link rel="icon" href="/favicon.svg" />
+  <style>
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f8fafc; color: #1e293b; font-size: 14px; line-height: 1.5; }
+    .wrap { max-width: 820px; margin: 0 auto; padding: 20px 16px 60px; }
+    .brand { font-weight: 800; color: #166534; font-size: 17px; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px 18px; margin-top: 14px; }
+    h1 { font-size: 20px; margin: 4px 0 4px; }
+    h2 { font-size: 16px; margin: 0 0 8px; }
+    .muted { color: #64748b; }
+    .meta { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 6px; }
+    .scope { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .err { padding: 10px 12px; border-radius: 8px; background: #fee2e2; color: #991b1b; margin-top: 10px; }
+    .ok { padding: 10px 12px; border-radius: 8px; background: #dcfce7; color: #166534; margin-top: 10px; }
+    .warn { padding: 10px 12px; border-radius: 8px; background: #fef3c7; color: #78350f; margin-top: 10px; }
+    ul.docs { margin: 0; padding-left: 18px; } ul.docs li { margin: 4px 0; }
+    a { color: #0f766e; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { text-align: left; padding: 6px 6px; border-bottom: 1px solid #e2e8f0; vertical-align: middle; }
+    th { color: #64748b; font-weight: 600; font-size: 12.5px; }
+    td.num, th.num { text-align: right; }
+    input, select, textarea { font: inherit; font-size: 14px; padding: 7px 9px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; color: inherit; box-sizing: border-box; }
+    textarea { width: 100%; min-height: 80px; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+    .grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: #64748b; }
+    .grid .wide { grid-column: 1 / -1; }
+    @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
+    .price { width: 130px; text-align: right; }
+    .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; align-items: center; }
+    button { font: inherit; font-size: 14px; border-radius: 8px; padding: 8px 14px; cursor: pointer; border: 1px solid #cbd5e1; background: #fff; color: #1e293b; }
+    button.p { background: #0f766e; border-color: #0f766e; color: #fff; font-weight: 600; }
+    button:disabled { opacity: .6; cursor: default; }
+    .hist li { margin: 4px 0; }
+    .foot { margin-top: 22px; font-size: 12.5px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="brand">TenderFlow</div>
+    <div id="root"><div class="card muted">Opening the request…</div></div>
+    <p class="foot muted">This page is private to your business. Don't forward the link: anyone who has it can send a price for you.</p>
+  </div>
+  <script>
+  (function () {
+    "use strict";
+    var token = new URLSearchParams(location.search).get("t") || "";
+    var root = document.getElementById("root");
+    var data = null, note = null, busy = false, showDecline = false;
+
+    function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+    function base() { return "/api/quote/" + encodeURIComponent(token); }
+    function money(n, cur) {
+      if (n == null || n === "" || isNaN(+n)) return "";
+      return (cur === "EUR" ? "€" : "£") + (+n).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    function num(raw) { var s = String(raw || "").replace(/[£€$,\s]/g, ""); return /^\d+(\.\d{1,2})?$|^\.\d{1,2}$/.test(s) ? +s : null; }
+    function when(iso) { if (!iso) return ""; var d = new Date(iso + (/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? "" : "Z")); return isNaN(d) ? "" : d.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }); }
+    function send(path, opts) {
+      return fetch(base() + path, opts || {}).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (d) {
+          if (!r.ok || d.ok === false) throw new Error(d.error || "That didn't work. Try again.");
+          return d;
+        });
+      }, function () { throw new Error("Could not reach TenderFlow. Check your connection and try again."); });
+    }
+
+    function linesHtml(last) {
+      var lines = data.lines || [];
+      if (!lines.length) return "";
+      var prev = (last && last.line_prices) || [];
+      return '<h2 style="margin-top:14px">Price per line <span class="muted" style="font-weight:400;font-size:13px">(optional if you give a total)</span></h2>' +
+        '<table><thead><tr><th>Item</th><th class="num">Qty</th><th>Unit</th><th class="num">Your rate</th><th class="num">Line total</th></tr></thead><tbody>' +
+        lines.map(function (l, i) {
+          return "<tr><td>" + esc(l.text) + '</td><td class="num">' + esc(l.qty || "") + "</td><td>" + esc(l.unit || "") + "</td>" +
+            '<td class="num">' + (data.can_submit ? '<input class="price" data-line="' + i + '" inputmode="decimal" aria-label="Rate for ' + esc(l.text) + '" value="' + esc(prev[i] || "") + '">' : esc(prev[i] ? money(prev[i], last.currency) : "")) + "</td>" +
+            '<td class="num" data-lt="' + i + '"></td></tr>';
+        }).join("") + "</tbody></table>";
+    }
+
+    function draw() {
+      var d = data, last = (d.quotes || [])[0] || null;
+      var h = '<div class="card"><div class="muted">Request for quote from ' + esc(d.company || "a TenderFlow user") + " to " + esc(d.supplier) + "</div>" +
+        "<h1>" + esc(d.title) + "</h1>" +
+        '<div class="meta muted">' +
+          (d.deadline_text ? "<span><b>Reply by:</b> " + esc(d.deadline_text) + "</span>" : "") +
+          (d.site ? "<span><b>Site:</b> " + esc(d.site) + "</span>" : "") +
+          (d.tender_ref ? "<span><b>Tender:</b> " + esc(d.tender_ref) + "</span>" : "") + "</div>" +
+        (d.scope ? '<h2 style="margin-top:14px">What we need</h2><div class="scope">' + esc(d.scope) + "</div>" : "") + "</div>";
+      if ((d.documents || []).length) {
+        h += '<div class="card"><h2>Documents</h2><ul class="docs">' + d.documents.map(function (f) {
+          return '<li><a href="' + base() + "/files/" + f.id + '" download>' + esc(f.name) + '</a> <span class="muted">' + esc(f.size_text) + "</span></li>";
+        }).join("") + "</ul></div>";
+      }
+      if (note) h += '<div class="' + note.kind + '" role="' + (note.kind === "err" ? "alert" : "status") + '">' + esc(note.text) + "</div>";
+      if (last) {
+        h += '<div class="card"><h2>Your price</h2><p style="margin:0"><b>' + esc(last.total_text) + "</b> " + esc(last.vat_label) +
+          (last.lead_time ? " · lead time " + esc(last.lead_time) : "") + (last.validity_days ? " · valid " + last.validity_days + " days" : "") +
+          '</p><p class="muted" style="margin:4px 0 0">Sent ' + esc(when(last.submitted_at)) + (d.quotes.length > 1 ? " (version " + last.version + ")" : "") + ".</p>" +
+          (d.quotes.length > 1 ? '<details style="margin-top:6px"><summary class="muted">Earlier versions</summary><ul class="hist">' + d.quotes.slice(1).map(function (q) {
+            return "<li>" + esc(q.total_text) + " " + esc(q.vat_label) + ' <span class="muted">' + esc(when(q.submitted_at)) + "</span></li>";
+          }).join("") + "</ul></details>" : "") +
+          ((d.your_files || []).length ? '<p style="margin:8px 0 0">Your files: ' + d.your_files.map(function (f) { return '<a href="' + base() + "/files/" + f.id + '" download>' + esc(f.name) + "</a>"; }).join(", ") + "</p>" : "") +
+          "</div>";
+      }
+      if (d.declined && !d.can_submit) h += '<div class="warn">You told ' + esc(d.company || "them") + " you can't quote this time.</div>";
+      if (!d.can_submit) {
+        h += '<div class="warn">' + esc(d.closed_reason) + "</div>";
+        root.innerHTML = h;
+        return;
+      }
+      if (d.declined) h += '<div class="warn">You said you can\'t quote this time' + (d.decline_reason ? ": " + esc(d.decline_reason) : "") + ". You can still send a price below.</div>";
+      h += '<form class="card" id="qf" novalidate><h2>' + (last ? "Send a new price" : "Send your price") + "</h2>" +
+        (last ? '<p class="muted" style="margin-top:0">A new price replaces the one above. The earlier one is kept for the record.</p>' : "") +
+        linesHtml(last) +
+        '<div class="grid" style="margin-top:14px">' +
+          '<label>Total price' + ((d.lines || []).length ? " (left empty, the lines are added up)" : "") + '<input id="qTotal" inputmode="decimal" placeholder="e.g. 12,500.00" value="' + esc(last && !(last.line_prices || []).length ? last.total : "") + '"></label>' +
+          '<label>Currency<select id="qCur">' + d.currencies.map(function (c) { return "<option" + ((last ? last.currency : "GBP") === c ? " selected" : "") + ">" + c + "</option>"; }).join("") + "</select></label>" +
+          '<label>VAT<select id="qVat">' + d.vat_bases.map(function (v) { return '<option value="' + v.id + '"' + ((last ? last.vat : "excl") === v.id ? " selected" : "") + ">" + esc(v.label.charAt(0).toUpperCase() + v.label.slice(1)) + "</option>"; }).join("") + "</select></label>" +
+          '<label>Lead time<input id="qLead" maxlength="120" placeholder="e.g. 2 weeks from order" value="' + esc(last ? last.lead_time : "") + '"></label>' +
+          '<label>Price valid for (days)<input id="qValid" inputmode="numeric" maxlength="3" placeholder="e.g. 30" value="' + esc(last && last.validity_days ? last.validity_days : "") + '"></label>' +
+          '<label>Your name<input id="qName" maxlength="120" autocomplete="name" value="' + esc(last ? last.submitted_name : "") + '"></label>' +
+          '<label class="wide">Notes, exclusions and conditions<textarea id="qNotes" maxlength="4000">' + esc(last ? last.notes : "") + "</textarea></label>" +
+          '<label class="wide">Your quote document (optional; PDF, Word, Excel or a picture, up to ' + d.max_file_mb + ' MB each)<input id="qFile" type="file" multiple accept="' + esc(d.accept) + '"></label>' +
+        "</div>" +
+        '<p class="muted" id="qSum" style="margin:10px 0 0"></p>' +
+        '<div class="btns"><button type="submit" class="p" id="qSend">Send price to ' + esc(d.company || "them") + "</button>" +
+          (d.declined ? "" : '<button type="button" id="qNo">I can\'t quote this time</button>') + "</div>" +
+        (showDecline ? '<div class="card" style="margin-top:12px;background:#f8fafc"><label class="muted" for="qWhy">Reason (optional, helps them ask you for the right work next time)</label>' +
+          '<textarea id="qWhy" maxlength="500" style="margin-top:4px"></textarea><div class="btns"><button type="button" id="qNoGo">Tell them I can\'t quote</button><button type="button" id="qNoCancel">Cancel</button></div></div>' : "") +
+        "</form>";
+      root.innerHTML = h;
+      wire();
+    }
+
+    function sum() {
+      var lines = data.lines || [], total = 0, any = false, cur = (document.getElementById("qCur") || {}).value || "GBP";
+      lines.forEach(function (l, i) {
+        var inp = root.querySelector('[data-line="' + i + '"]'), out = root.querySelector('[data-lt="' + i + '"]');
+        var p = inp ? num(inp.value) : null;
+        if (p == null) { if (out) out.textContent = ""; return; }
+        var lt = Math.round(p * (l.qty ? +l.qty : 1) * 100) / 100;
+        any = true; total += lt;
+        if (out) out.textContent = money(lt, cur);
+      });
+      var el = document.getElementById("qSum");
+      var t = num((document.getElementById("qTotal") || {}).value);
+      if (el) el.textContent = t != null ? "Total: " + money(t, cur) : any ? "Total of the lines: " + money(total, cur) : "";
+    }
+
+    function wire() {
+      var f = document.getElementById("qf");
+      f.addEventListener("input", sum);
+      f.addEventListener("change", sum);
+      sum();
+      f.addEventListener("submit", function (e) {
+        e.preventDefault();
+        if (busy) return;
+        var fd = new FormData();
+        var v = function (id) { return (document.getElementById(id) || {}).value || ""; };
+        fd.append("total", v("qTotal")); fd.append("currency", v("qCur")); fd.append("vat", v("qVat"));
+        fd.append("lead_time", v("qLead")); fd.append("validity_days", v("qValid")); fd.append("name", v("qName")); fd.append("notes", v("qNotes"));
+        fd.append("line_prices", JSON.stringify((data.lines || []).map(function (l, i) { var inp = root.querySelector('[data-line="' + i + '"]'); return inp ? inp.value.trim() : ""; })));
+        var files = document.getElementById("qFile").files || [];
+        for (var i = 0; i < files.length; i++) {
+          if (files[i].size > data.max_file_mb * 1024 * 1024) { note = { kind: "err", text: files[i].name + " is over " + data.max_file_mb + " MB." }; draw(); return; }
+          fd.append("file", files[i]);
+        }
+        busy = true;
+        var b = document.getElementById("qSend"); b.disabled = true; b.textContent = "Sending…";
+        send("", { method: "POST", body: fd }).then(function (d) {
+          data = d; note = { kind: "ok", text: "Thank you. Your price was sent to " + (d.company || "them") + "." }; busy = false; draw();
+          window.scrollTo(0, 0);
+        }).catch(function (err) { busy = false; note = { kind: "err", text: err.message }; draw(); });
+      });
+      var no = document.getElementById("qNo");
+      if (no) no.addEventListener("click", function () { showDecline = true; draw(); var w = document.getElementById("qWhy"); if (w) w.focus(); });
+      var cancel = document.getElementById("qNoCancel");
+      if (cancel) cancel.addEventListener("click", function () { showDecline = false; draw(); });
+      var go = document.getElementById("qNoGo");
+      if (go) go.addEventListener("click", function () {
+        if (busy) return;
+        busy = true; go.disabled = true;
+        send("/decline", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: document.getElementById("qWhy").value }) })
+          .then(function (d) { data = d; showDecline = false; busy = false; note = { kind: "ok", text: "Thanks for letting them know." }; draw(); })
+          .catch(function (err) { busy = false; note = { kind: "err", text: err.message }; draw(); });
+      });
+    }
+
+    if (!token) { root.innerHTML = '<div class="card err">This link is incomplete. Open it again from your email.</div>'; return; }
+    send("").then(function (d) { data = d; document.title = (d.title || "Request for quote") + " · TenderFlow"; draw(); })
+      .catch(function (e) { root.innerHTML = '<div class="card err">' + esc(e.message) + "</div>"; });
+  })();
+  </script>
+</body>
+</html>

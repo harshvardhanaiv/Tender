@@ -11,6 +11,7 @@ from tender_app import teams as tm
 from tender_app import user_mailer as um
 from tender_app import team_perms as tp
 from tender_app import team_suppliers as ts
+from tender_app import team_rfq as rq
 from tender_app.config import MAIL_CRED_KEY
 from tender_app.security import csrf_required, rate_limit
 
@@ -35,6 +36,7 @@ def _db():
         tm.ensure_schema(cur)
         tp.ensure_schema(cur)
         ts.ensure_schema(cur)
+        rq.ensure_schema(cur)
         if tp.enabled():
             tp.migrate_all(cur)   # every team gets its roles; nobody's access changes
         cur.execute(
@@ -565,7 +567,9 @@ def _sup_can(team):
             "manage": _can(team, "suppliers.manage", tm.is_admin(team["role"])),
             "intel": _can(team, "intel.suppliers", True),
             "contact": _can(team, "suppliers.contact", tm.can_write(team["role"])),
-            "tasks": _can(team, "tasks.manage", tm.can_write(team["role"]))}
+            "tasks": _can(team, "tasks.manage", tm.can_write(team["role"])),
+            "rfq": _can(team, "rfq.send", tm.can_write(team["role"])),
+            "award": _can(team, "rfq.award", tm.is_admin(team["role"]))}
 
 
 def _sup_profiles(cur, team, raw_ids):
@@ -1090,6 +1094,695 @@ def api_team_suppliers_email():
            "from": account["from_email"], "suppliers": [s for s in touched if s]}
     if not sent:
         out["error"] = stopped or (failed[0]["reason"] if failed else "Nothing was sent.")
+    return _done(conn, cur, out)
+
+
+# ── Team suppliers, phase 3: requests for quote (team_rfq.py) ────────────────────────────────────────────────────
+# "rfq.send" writes, documents and sends requests, reminds, enters a quote received another way, closes and reopens;
+# "rfq.award" chooses the quote. Seeing them needs "suppliers.view". With TEAM_ROLES off: owner/admin/member send,
+# owner/admin choose. Emails go from the sender's own mailbox, within the same limits as phase 2's supplier emails.
+# The supplier's side is /api/quote/<token>* below (no sign-in; the token is the key; allowed by check_auth in server.py).
+def _rfq_team(level):
+    if level == "award":
+        return _with_team(write=True, admin=True, perm="rfq.award")
+    if level == "send":
+        return _with_team(write=True, perm="rfq.send")
+    return _with_team(perm="suppliers.view")
+
+
+def _base_url():
+    try:
+        from tender_app.config import APP_BASE_URL
+        if APP_BASE_URL:
+            return APP_BASE_URL.rstrip("/")
+    except Exception:  # noqa: BLE001
+        pass
+    return request.host_url.rstrip("/")
+
+
+def _quote_link(token):
+    return f"{_base_url()}/quote.html?t={token}"
+
+
+def _rfq_get(cur, team, rfq_id, lock=False):
+    return rq.get(cur, team["id"], rfq_id, lock=lock)
+
+
+def _rfq_detail(cur, team, rfq):
+    rc = rq.recipients(cur, rfq["id"])
+    allf = rq.files(cur, rfq["id"], everyone=True)
+    for r in rc:
+        r["files"] = [f for f in allf if f["recipient_id"] == r["id"]]
+    out = rq.rfq_public(rfq)
+    out["company"] = rq.profile_name(cur, rfq["profile_id"])
+    return {"ok": True, "rfq": out, "documents": [f for f in allf if f["recipient_id"] is None], "recipients": rc,
+            "comparison": rq.compare(rc), "can": _sup_can(team)}
+
+
+def _rfq_out(conn, cur, team, rfq_id, extra=None):
+    rfq = _rfq_get(cur, team, rfq_id)
+    out = _rfq_detail(cur, team, rfq) if rfq else {"ok": True}
+    out.update(extra or {})
+    return _done(conn, cur, out)
+
+
+def _rfq_closed(rfq):
+    if rfq["status"] == "awarded":
+        return "A quote has been chosen, so this request is finished. Take the choice back to change it."
+    if rfq["status"] == "closed":
+        return "This request is closed. Reopen it first."
+    return ""
+
+
+def _notify(conn, username, title, body, dedupe):
+    try:
+        from tender_app.blueprints.messages_bp import post_message
+        post_message(conn, username, "task", title, body, action={"type": "team", "label": "Open Team"}, dedupe=dedupe)
+    except Exception as e:  # noqa: BLE001 - a notice is never worth failing the action for
+        print("rfq notice not posted:", e)
+
+
+@team_bp.get("/api/team/rfqs")
+def api_team_rfqs():
+    conn, cur, username, team, bad = _rfq_team("view")
+    if bad:
+        return bad
+    out = {"ok": True, "rfqs": rq.list_rfqs(cur, team["id"]), "can": _sup_can(team), "profiles": ts.team_profiles(cur, team["id"]),
+           "limits": {"max_files": rq.MAX_FILES, "max_file_mb": rq.MAX_FILE_BYTES // (1024 * 1024),
+                      "max_total_mb": rq.MAX_TOTAL_BYTES // (1024 * 1024), "accept": rq.FILE_ACCEPT, "max_lines": rq.MAX_LINES,
+                      "max_bulk": ts.MAX_BULK},
+           "default_subject": rq.DEFAULT_SUBJECT, "default_message": rq.DEFAULT_MESSAGE,
+           "reminder_subject": rq.REMINDER_SUBJECT, "reminder_message": rq.REMINDER_MESSAGE,
+           "currencies": list(rq.CURRENCIES), "vat_bases": [{"id": k, "label": rq.VAT_LABEL[k]} for k in rq.VAT_BASES]}
+    conn.commit(); cur.close(); conn.close()
+    return jsonify(out)
+
+
+@team_bp.post("/api/team/rfqs")
+@csrf_required
+@rate_limit(30, 60)
+def api_team_rfq_create():
+    conn, cur, username, team, bad = _rfq_team("send")
+    if bad:
+        return bad
+    r, problems = rq.clean_rfq(request.get_json(silent=True) or {})
+    if problems:
+        return _fail(conn, cur, problems[0])
+    if r["profile_id"] is not None:
+        _, why = _sup_profiles(cur, team, [r["profile_id"]])
+        if why:
+            return _fail(conn, cur, why)
+    if rq.count(cur, team["id"]) >= rq.MAX_RFQS:
+        return _fail(conn, cur, f"Your team has {rq.MAX_RFQS} requests for quote, the most allowed. Delete old drafts first.", 409)
+    rid = rq.create(cur, team["id"], username, r)
+    _sup_audit(cur, team, username, "rfq.created", r["title"])
+    return _rfq_out(conn, cur, team, rid, {"id": rid})
+
+
+@team_bp.get("/api/team/rfqs/<int:rfq_id>")
+def api_team_rfq_get(rfq_id):
+    conn, cur, username, team, bad = _rfq_team("view")
+    if bad:
+        return bad
+    rfq = _rfq_get(cur, team, rfq_id)
+    if not rfq:
+        return _fail(conn, cur, "That request for quote was not found.", 404)
+    out = _rfq_detail(cur, team, rfq)
+    conn.commit(); cur.close(); conn.close()
+    return jsonify(out)
+
+
+@team_bp.patch("/api/team/rfqs/<int:rfq_id>")
+@csrf_required
+@rate_limit(60, 60)
+def api_team_rfq_update(rfq_id):
+    conn, cur, username, team, bad = _rfq_team("send")
+    if bad:
+        return bad
+    rfq = _rfq_get(cur, team, rfq_id, lock=True)
+    if not rfq:
+        return _fail(conn, cur, "That request for quote was not found.", 404)
+    why = _rfq_closed(rfq)
+    if why:
+        return _fail(conn, cur, why, 409)
+    r, problems = rq.clean_rfq(request.get_json(silent=True) or {}, partial=True)
+    if problems:
+        return _fail(conn, cur, problems[0])
+    if r.get("profile_id") is not None:
+        _, why = _sup_profiles(cur, team, [r["profile_id"]])
+        if why:
+            return _fail(conn, cur, why)
+    rq.update(cur, rfq_id, r)
+    return _rfq_out(conn, cur, team, rfq_id)
+
+
+@team_bp.delete("/api/team/rfqs/<int:rfq_id>")
+@csrf_required
+def api_team_rfq_delete(rfq_id):
+    """A draft: anyone who may send requests. One already sent (its quotes go too): suppliers.manage only."""
+    conn, cur, username, team, bad = _rfq_team("send")
+    if bad:
+        return bad
+    rfq = _rfq_get(cur, team, rfq_id, lock=True)
+    if not rfq:
+        return _fail(conn, cur, "That request for quote was not found.", 404)
+    if rfq["status"] != "draft" and not _can(team, "suppliers.manage", tm.is_admin(team["role"])):
+        return _fail(conn, cur, "Only a draft can be deleted. Close the request instead, or ask an admin.", 403)
+    cur.execute("DELETE FROM team_rfqs WHERE id = %s", (rfq_id,))
+    _sup_audit(cur, team, username, "rfq.deleted", rfq["title"])
+    return _done(conn, cur, {"ok": True})
+
+
+@team_bp.post("/api/team/rfqs/<int:rfq_id>/files")
+@csrf_required
+@rate_limit(30, 60)
+def api_team_rfq_files_add(rfq_id):
+    """Add requirement documents (form field "file", one or more). Each is checked on its own; the good ones are kept."""
+    conn, cur, username, team, bad = _rfq_team("send")
+    if bad:
+        return bad
+    rfq = _rfq_get(cur, team, rfq_id, lock=True)
+    if not rfq:
+        return _fail(conn, cur, "That request for quote was not found.", 404)
+    why = _rfq_closed(rfq)
+    if why:
+        return _fail(conn, cur, why, 409)
+    ups = [u for u in request.files.getlist("file") if u and u.filename]
+    if not ups:
+        return _fail(conn, cur, "Choose a file to add.")
+    n, total = rq.files_used(cur, rfq_id)
+    added, problems = [], []
+    for up in ups:
+        name, ctype, why = rq.clean_filename(up.filename)
+        if why:
+            problems.append(f"{up.filename}: {why}")
+            continue
+        data = up.read(rq.MAX_FILE_BYTES + 1)
+        if not data:
+            problems.append(f"{name}: the file is empty.")
+            continue
+        if len(data) > rq.MAX_FILE_BYTES:
+            problems.append(f"{name}: it is over {rq.MAX_FILE_BYTES // (1024 * 1024)} MB. Split it, or add a ZIP of smaller parts.")
+            continue
+        if n >= rq.MAX_FILES:
+            problems.append(f"{name}: a request can have up to {rq.MAX_FILES} documents.")
+            continue
+        if total + len(data) > rq.MAX_TOTAL_BYTES:
+            problems.append(f"{name}: the documents together would be over {rq.MAX_TOTAL_BYTES // (1024 * 1024)} MB.")
+            continue
+        rq.add_file(cur, rfq_id, name, ctype, data, username)
+        n += 1
+        total += len(data)
+        added.append(name)
+    if not added:
+        return _fail(conn, cur, problems[0] if problems else "No file was added.")
+    cur.execute("UPDATE team_rfqs SET updated_at = NOW() AT TIME ZONE 'utc' WHERE id = %s", (rfq_id,))
+    return _rfq_out(conn, cur, team, rfq_id, {"added": added, "problems": problems})
+
+
+@team_bp.delete("/api/team/rfqs/<int:rfq_id>/files/<int:fid>")
+@csrf_required
+def api_team_rfq_file_delete(rfq_id, fid):
+    conn, cur, username, team, bad = _rfq_team("send")
+    if bad:
+        return bad
+    rfq = _rfq_get(cur, team, rfq_id, lock=True)
+    if not rfq:
+        return _fail(conn, cur, "That request for quote was not found.", 404)
+    why = _rfq_closed(rfq)
+    if why:
+        return _fail(conn, cur, why, 409)
+    cur.execute("DELETE FROM team_rfq_files WHERE id = %s AND rfq_id = %s AND recipient_id IS NULL", (fid, rfq_id))
+    if not cur.rowcount:
+        return _fail(conn, cur, "That document was not found. A supplier's own files can't be removed.", 404)
+    return _rfq_out(conn, cur, team, rfq_id)
+
+
+def _file_response(f):
+    from io import BytesIO
+    from flask import send_file
+    resp = send_file(BytesIO(f["data"]), as_attachment=True, download_name=f["name"], mimetype=f["type"] or "application/octet-stream")
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Cache-Control"] = "private, no-store"
+    return resp
+
+
+@team_bp.get("/api/team/rfqs/<int:rfq_id>/files/<int:fid>")
+def api_team_rfq_file_get(rfq_id, fid):
+    conn, cur, username, team, bad = _rfq_team("view")
+    if bad:
+        return bad
+    rfq = _rfq_get(cur, team, rfq_id)
+    f = rq.file_data(cur, rfq_id, fid) if rfq else None
+    conn.commit(); cur.close(); conn.close()
+    if not f:
+        return _err("That file was not found.", 404)
+    return _file_response(f)
+
+
+def _mailbox(conn, cur, username, account_id):
+    """(account, password, None) or (None, None, response)."""
+    if not _mail_on():
+        return None, None, _fail(conn, cur, "Sending email is not switched on for this server. Ask your administrator to set MAIL_CRED_KEY.", 409)
+    account = ma.get(conn, username, account_id)
+    if not account or not account["verified_at"]:
+        return None, None, _fail(conn, cur, "Set up your email account in Connections first, then send again.", 409)
+    try:
+        return account, ma.password_for(account, MAIL_CRED_KEY), None
+    except um.MailError as exc:
+        return None, None, _fail(conn, cur, exc.message, 409)
+
+
+def _room(conn, cur, username, account):
+    """(how many emails may go now, message when none)."""
+    room_box = int(account["daily_cap"]) - ma.sent_last_day(conn, username, account["id"])
+    room_me = ts.PER_USER_DAILY - ts.sent_last_day(cur, username)
+    room = min(room_box, room_me)
+    msg = ""
+    if room <= 0:
+        msg = (f"Your limit of {account['daily_cap']} emails a day from {account['from_email']} is used up." if room_box <= 0
+               else f"You've sent {ts.PER_USER_DAILY} supplier emails in the last 24 hours, the most allowed.") + " Try again tomorrow."
+    return room, msg
+
+
+def _rfq_values(rfq, s, c, company, my_name):
+    vals = ts.merge_values(s, c, company, my_name, rfq["title"], rq.long_date(rfq["deadline"]))
+    vals["contact_name"] = vals["contact_name"] or s["name"]
+    return vals
+
+
+def _rfq_mail(conn, cur, username, team, rfq, account, password, items, reminder=False):
+    """Send prepared items ({rid, sid, name, contact_id, to, subject, body}); record each on the request and the supplier's
+    timeline. Returns (sent, failed, stopped)."""
+    sent, failed = [], []
+    stopped = None
+
+    def record(item, res):
+        nonlocal stopped
+        if res["error"] == "not attempted":
+            failed.append({"supplier_id": item["sid"], "name": item["name"], "reason": "not sent because an earlier email failed"})
+            return
+        if reminder:
+            if res["ok"]:
+                cur.execute("UPDATE team_rfq_recipients SET reminded_at = NOW() AT TIME ZONE 'utc' WHERE id = %s", (item["rid"],))
+        else:
+            rq.mark_sent(cur, item["rid"], res["ok"], res["error"] or "", username, item["contact_id"], item["to"])
+        ts.add_activity(cur, item["sid"], username, "email", contact_id=item["contact_id"], subject=item["subject"],
+                        body=item["body"], to_address=item["to"], status="sent" if res["ok"] else "failed",
+                        error=res["error"] or "", ref=res["message_id"] or "", mail_account_id=account["id"])
+        if res["ok"]:
+            sent.append({"supplier_id": item["sid"], "name": item["name"], "to": item["to"]})
+        else:
+            failed.append({"supplier_id": item["sid"], "name": item["name"], "reason": res["error"]})
+            if res.get("fatal") and not stopped:
+                stopped = res["error"]
+        conn.commit()
+
+    um.send_batch(ma.smtp_settings(account), password,
+                  [{"key": it["rid"], "to": it["to"], "subject": it["subject"], "body": it["body"], **it} for it in items],
+                  on_result=record, factory=_SMTP_FACTORY, pause=_SMTP_PAUSE)
+    try:
+        ma.note_error(conn, username, stopped, account["id"])
+    except Exception:   # noqa: BLE001 - the emails are already recorded
+        conn.rollback()
+    return sent, failed, stopped
+
+
+def _today():
+    return datetime.utcnow().date()
+
+
+@team_bp.post("/api/team/rfqs/<int:rfq_id>/send")
+@csrf_required
+@rate_limit(10, 60)
+def api_team_rfq_send(rfq_id):
+    """Email the request to suppliers: one email each, from the person's own mailbox, each with its own private link."""
+    conn, cur, username, team, bad = _rfq_team("send")
+    if bad:
+        return bad
+    rfq = _rfq_get(cur, team, rfq_id, lock=True)
+    if not rfq:
+        return _fail(conn, cur, "That request for quote was not found.", 404)
+    why = _rfq_closed(rfq)
+    if why:
+        return _fail(conn, cur, why, 409)
+    if rfq["deadline"] and rfq["deadline"] < _today():
+        return _fail(conn, cur, "The reply-by date has passed. Change it before sending.")
+    if not (rfq["scope"].strip() or rfq["lines"] or rq.files_used(cur, rfq_id)[0]):
+        return _fail(conn, cur, "Describe the work, add price lines or attach a document before sending, so suppliers know what to price.")
+    req, problems = rq.clean_send(request.get_json(silent=True) or {}, ts.MAX_BULK)
+    if problems:
+        return _fail(conn, cur, problems[0])
+    account, password, bad = _mailbox(conn, cur, username, req["account_id"])
+    if bad:
+        return bad
+    company = rq.profile_name(cur, rfq["profile_id"])
+    my_name = account.get("from_name") or ""
+    items, skipped = [], []
+    for r in req["recipients"]:
+        s = ts.get_supplier(cur, team["id"], r["supplier_id"])
+        if not s:
+            skipped.append({"supplier_id": r["supplier_id"], "name": "", "reason": "it is not in your team's list"})
+            continue
+        have = rq.recipient_for_supplier(cur, rfq_id, s["id"])
+        if have and have["status"] not in ("pending", "failed", "manual") and not have["revoked"]:
+            skipped.append({"supplier_id": s["id"], "name": s["name"], "reason": "already asked (use Remind to send it again)"})
+            continue
+        c, why = ts.pick_contact(s, r["contact_id"])
+        if not c:
+            skipped.append({"supplier_id": s["id"], "name": s["name"], "reason": why})
+            continue
+        vals = _rfq_values(rfq, s, c, company, my_name)
+        subject, m1 = ts.fill(req["subject"], vals)
+        body, m2 = ts.fill(req["message"], vals)
+        missing = [m for m in m1 + m2 if m]
+        if missing:
+            return _fail(conn, cur, "Fill in " + ", ".join(dict.fromkeys(ts.FIELD_LABEL[m] for m in missing)) +
+                         ", or take it out of the email.")
+        items.append({"sid": s["id"], "name": s["name"], "contact_id": c["id"], "to": c["email"], "have": have,
+                      "subject": subject[: ts.MAX_SUBJECT], "body": body})
+    if not items:
+        return _fail(conn, cur, "Nobody could be asked. " + "; ".join(f"{x['name'] or 'a supplier'}: {x['reason']}" for x in skipped) + ".")
+    room, msg = _room(conn, cur, username, account)
+    if room <= 0:
+        return _fail(conn, cur, msg, 429)
+    warnings = []
+    if len(items) > room:
+        warnings.append(f"Only {room} could be sent now because of the daily limit. Send again tomorrow for the rest.")
+        skipped += [{"supplier_id": it["sid"], "name": it["name"], "reason": "the daily limit was reached"} for it in items[room:]]
+        items = items[:room]
+    for it in items:
+        rc = it.pop("have") or rq.add_recipient(cur, rfq_id, it["sid"], it["contact_id"], it["to"])
+        it["rid"] = rc["id"]
+        it["body"] = rq.put_link(it["body"], _quote_link(rc["token"])) + ts.opt_out_line(company)
+    conn.commit()
+    sent, failed, stopped = _rfq_mail(conn, cur, username, team, rfq, account, password, items)
+    if sent:
+        if rfq["status"] == "draft":
+            rq.set_status(cur, rfq_id, "sent")
+        _sup_audit(cur, team, username, "rfq.sent", rfq["title"], ", ".join(s["name"] for s in sent)[:300])
+    extra = {"sent": sent, "failed": failed, "skipped": skipped, "warnings": warnings, "stopped": stopped,
+             "from": account["from_email"]}
+    if not sent:
+        extra["ok"] = False
+        extra["error"] = stopped or (failed[0]["reason"] if failed else "Nothing was sent.")
+    return _rfq_out(conn, cur, team, rfq_id, extra)
+
+
+@team_bp.post("/api/team/rfqs/<int:rfq_id>/remind")
+@csrf_required
+@rate_limit(10, 60)
+def api_team_rfq_remind(rfq_id):
+    """Send the link again to suppliers that were asked and have not answered (all of them, or recipient_ids)."""
+    conn, cur, username, team, bad = _rfq_team("send")
+    if bad:
+        return bad
+    rfq = _rfq_get(cur, team, rfq_id, lock=True)
+    if not rfq:
+        return _fail(conn, cur, "That request for quote was not found.", 404)
+    why = _rfq_closed(rfq) or ("" if rfq["status"] == "sent" else "Send the request first.")
+    if why:
+        return _fail(conn, cur, why, 409)
+    if rfq["deadline"] and rfq["deadline"] < _today():
+        return _fail(conn, cur, "The reply-by date has passed. Move it later first if you still want prices.")
+    body = request.get_json(silent=True) or {}
+    acc, ok = rq._int_or_none(body.get("account_id"))
+    if not ok:
+        return _fail(conn, cur, "Choose the email account to send from.")
+    only = {int(x) for x in body.get("recipient_ids") or [] if str(x).isdigit()} if isinstance(body.get("recipient_ids"), list) else set()
+    subject_t = rq._one_line(body.get("subject"), 200) or rq.REMINDER_SUBJECT
+    message_t = rq._text(body.get("message"), rq.MAX_MESSAGE) or rq.REMINDER_MESSAGE
+    targets = [r for r in rq.recipients(cur, rfq_id, with_token=True)
+               if r["status"] in ("sent", "opened") and not r["revoked"] and (not only or r["id"] in only)]
+    if not targets:
+        return _fail(conn, cur, "Everyone asked has answered, so there is nobody to remind.")
+    account, password, bad = _mailbox(conn, cur, username, acc)
+    if bad:
+        return bad
+    company = rq.profile_name(cur, rfq["profile_id"])
+    items, skipped = [], []
+    for r in targets[: ts.MAX_BULK]:
+        s = ts.get_supplier(cur, team["id"], r["team_supplier_id"])
+        c, why = ts.pick_contact(s, r["contact_id"]) if s else (None, "it is not in your team's list")
+        if not c and s and r["contact_id"] is not None:
+            c, why = ts.pick_contact(s, None)
+        if not c:
+            skipped.append({"supplier_id": r["team_supplier_id"], "name": r["supplier_name"], "reason": why})
+            continue
+        vals = _rfq_values(rfq, s, c, company, account.get("from_name") or "")
+        subject, m1 = ts.fill(subject_t, vals)
+        text, m2 = ts.fill(message_t, vals)
+        missing = [m for m in m1 + m2 if m]
+        if missing:
+            return _fail(conn, cur, "Fill in " + ", ".join(dict.fromkeys(ts.FIELD_LABEL[m] for m in missing)) +
+                         ", or take it out of the email.")
+        items.append({"rid": r["id"], "sid": s["id"], "name": s["name"], "contact_id": c["id"], "to": c["email"],
+                      "subject": subject[: ts.MAX_SUBJECT],
+                      "body": rq.put_link(text, _quote_link(r["token"])) + ts.opt_out_line(company)})
+    if not items:
+        return _fail(conn, cur, "Nobody could be reminded. " + "; ".join(f"{x['name']}: {x['reason']}" for x in skipped) + ".")
+    room, msg = _room(conn, cur, username, account)
+    if room <= 0:
+        return _fail(conn, cur, msg, 429)
+    warnings = []
+    if len(items) > room:
+        warnings.append(f"Only {room} could be sent now because of the daily limit.")
+        skipped += [{"supplier_id": it["sid"], "name": it["name"], "reason": "the daily limit was reached"} for it in items[room:]]
+        items = items[:room]
+    sent, failed, stopped = _rfq_mail(conn, cur, username, team, rfq, account, password, items, reminder=True)
+    extra = {"sent": sent, "failed": failed, "skipped": skipped, "warnings": warnings, "stopped": stopped}
+    if not sent:
+        extra["ok"] = False
+        extra["error"] = stopped or (failed[0]["reason"] if failed else "Nothing was sent.")
+    return _rfq_out(conn, cur, team, rfq_id, extra)
+
+
+@team_bp.post("/api/team/rfqs/<int:rfq_id>/recipients/<int:rid>/revoke")
+@csrf_required
+def api_team_rfq_revoke(rfq_id, rid):
+    """Withdraw one supplier's link (it stops opening). Sending the request to them again gives it back."""
+    conn, cur, username, team, bad = _rfq_team("send")
+    if bad:
+        return bad
+    if not _rfq_get(cur, team, rfq_id):
+        return _fail(conn, cur, "That request for quote was not found.", 404)
+    cur.execute("UPDATE team_rfq_recipients SET revoked = TRUE WHERE id = %s AND rfq_id = %s", (rid, rfq_id))
+    if not cur.rowcount:
+        return _fail(conn, cur, "That supplier is not on this request.", 404)
+    return _rfq_out(conn, cur, team, rfq_id)
+
+
+@team_bp.post("/api/team/rfqs/<int:rfq_id>/quotes")
+@csrf_required
+@rate_limit(30, 60)
+def api_team_rfq_quote_add(rfq_id):
+    """Enter a quote that came by email, post or phone: for a supplier on the request, or one from the list (added)."""
+    conn, cur, username, team, bad = _rfq_team("send")
+    if bad:
+        return bad
+    rfq = _rfq_get(cur, team, rfq_id, lock=True)
+    if not rfq:
+        return _fail(conn, cur, "That request for quote was not found.", 404)
+    if rfq["status"] == "awarded":
+        return _fail(conn, cur, _rfq_closed(rfq), 409)
+    body = request.get_json(silent=True) or {}
+    sid, ok = rq._int_or_none(body.get("supplier_id"))
+    if not ok or sid is None:
+        return _fail(conn, cur, "Choose the supplier the quote is from.")
+    s = ts.get_supplier(cur, team["id"], sid)
+    if not s:
+        return _fail(conn, cur, "That supplier is not in your team's list.", 404)
+    q, problems = rq.clean_quote(body, rfq["lines"])
+    if problems:
+        return _fail(conn, cur, problems[0])
+    rc = rq.recipient_for_supplier(cur, rfq_id, sid) or rq.add_recipient(cur, rfq_id, sid, None, "", "manual")
+    saved = rq.add_quote(cur, rc["id"], q, entered_by=username)
+    ts.add_activity(cur, sid, username, "quote", direction="in", subject=f"Quote {saved['total_text']} for {rfq['title']}"[:200],
+                    body=(q["notes"] or "") + "\n(Entered by hand.)")
+    return _rfq_out(conn, cur, team, rfq_id, {"quote": saved})
+
+
+@team_bp.post("/api/team/rfqs/<int:rfq_id>/choose")
+@csrf_required
+def api_team_rfq_choose(rfq_id):
+    """{quote_id}: choose it (the request is finished); {quote_id: null}: take the choice back (the request is closed)."""
+    conn, cur, username, team, bad = _rfq_team("award")
+    if bad:
+        return bad
+    rfq = _rfq_get(cur, team, rfq_id, lock=True)
+    if not rfq:
+        return _fail(conn, cur, "That request for quote was not found.", 404)
+    body = request.get_json(silent=True) or {}
+    qid, ok = rq._int_or_none(body.get("quote_id"))
+    if not ok:
+        return _fail(conn, cur, "Choose a quote.")
+    if qid is None:
+        if rfq["status"] != "awarded":
+            return _fail(conn, cur, "No quote is chosen yet.", 409)
+        rq.set_status(cur, rfq_id, "closed")
+        _sup_audit(cur, team, username, "rfq.unchosen", rfq["title"])
+        return _rfq_out(conn, cur, team, rfq_id)
+    q = rq.quote_owner(cur, rfq_id, qid)
+    if not q:
+        return _fail(conn, cur, "That quote is not on this request.", 404)
+    rq.set_status(cur, rfq_id, "awarded", qid)
+    ts.add_activity(cur, q["team_supplier_id"], username, "quote", subject=f"Quote chosen: {q['total_text']} for {rfq['title']}"[:200])
+    _sup_audit(cur, team, username, "rfq.chosen", rfq["title"], f"{q['supplier_name']} {q['total_text']}")
+    return _rfq_out(conn, cur, team, rfq_id)
+
+
+@team_bp.post("/api/team/rfqs/<int:rfq_id>/status")
+@csrf_required
+def api_team_rfq_status(rfq_id):
+    """{status: "closed"} stops new prices; {status: "open"} reopens a closed request."""
+    conn, cur, username, team, bad = _rfq_team("send")
+    if bad:
+        return bad
+    rfq = _rfq_get(cur, team, rfq_id, lock=True)
+    if not rfq:
+        return _fail(conn, cur, "That request for quote was not found.", 404)
+    want = str((request.get_json(silent=True) or {}).get("status") or "")
+    if want == "closed":
+        if rfq["status"] in ("closed", "awarded"):
+            return _fail(conn, cur, "The request is already closed.", 409)
+        rq.set_status(cur, rfq_id, "closed")
+    elif want == "open":
+        if rfq["status"] != "closed":
+            return _fail(conn, cur, "Only a closed request can be reopened." if rfq["status"] != "awarded"
+                         else "Take back the chosen quote first.", 409)
+        cur.execute("SELECT 1 FROM team_rfq_recipients WHERE rfq_id = %s AND sent_at IS NOT NULL LIMIT 1", (rfq_id,))
+        rq.set_status(cur, rfq_id, "sent" if cur.fetchone() else "draft")
+    else:
+        return _fail(conn, cur, "Say whether to close or reopen the request.")
+    _sup_audit(cur, team, username, "rfq." + want, rfq["title"])
+    return _rfq_out(conn, cur, team, rfq_id)
+
+
+# ── The supplier's link (no sign-in) ──────────────────────────────────────────────────────────────────────────────
+def _link(token):
+    """(conn, cur, recipient, rfq, None) or (None, None, None, None, response)."""
+    conn = _db()
+    cur = conn.cursor()
+    found = rq.by_token(cur, token)
+    why = "This link is not valid. Open it again from the email you were sent." if not found else rq.link_problem(found[1], found[0], _today())
+    if why:
+        conn.rollback(); cur.close(); conn.close()
+        return None, None, None, None, _err(why, 404)
+    return conn, cur, found[0], found[1], None
+
+
+def _link_view(cur, rc, rfq):
+    cur.execute("SELECT s.name, t.name FROM team_suppliers s JOIN teams t ON t.id = s.team_id WHERE s.id = %s", (rc["team_supplier_id"],))
+    row = cur.fetchone() or ("", "")
+    company = rq.profile_name(cur, rfq["profile_id"]) or row[1] or ""
+    return rq.for_link(rfq, rc, company, row[0] or "", rq.files(cur, rfq["id"]), rq.files(cur, rfq["id"], rc["id"]),
+                       rq.quotes_for(cur, [rc["id"]]).get(rc["id"], []), _today()), row[0] or "the supplier"
+
+
+def _tell_team(conn, rc, rfq, title, body, dedupe):
+    for who in dict.fromkeys(x for x in (rc.get("sent_by"), rfq.get("created_by")) if x):
+        _notify(conn, who, title, body, dedupe)
+
+
+@team_bp.get("/api/quote/<token>")
+@rate_limit(60, 60)
+def api_quote_get(token):
+    conn, cur, rc, rfq, bad = _link(token)
+    if bad:
+        return bad
+    try:
+        out, name = _link_view(cur, rc, rfq)
+        if not rc["opened_at"]:
+            cur.execute("""UPDATE team_rfq_recipients SET opened_at = NOW() AT TIME ZONE 'utc',
+                              status = CASE WHEN status = 'sent' THEN 'opened' ELSE status END WHERE id = %s""", (rc["id"],))
+            _tell_team(conn, rc, rfq, f"{name} opened your request for quote", rfq["title"], f"rfqopen:{rc['id']}")
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+    resp = jsonify(out)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@team_bp.get("/api/quote/<token>/files/<int:fid>")
+@rate_limit(60, 60)
+def api_quote_file(token, fid):
+    conn, cur, rc, rfq, bad = _link(token)
+    if bad:
+        return bad
+    try:
+        f = rq.file_data(cur, rfq["id"], fid)
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+    if not f or (f["recipient_id"] is not None and f["recipient_id"] != rc["id"]):
+        return _err("That file was not found.", 404)
+    return _file_response(f)
+
+
+@team_bp.post("/api/quote/<token>")
+@rate_limit(20, 60)
+def api_quote_submit(token):
+    """The supplier's price, as a form (with files in "file") or JSON. A new price before the reply-by date is a new version."""
+    conn, cur, rc, rfq, bad = _link(token)
+    if bad:
+        return bad
+    why = rq.submit_problem(rfq, rc, _today())
+    if why:
+        return _fail(conn, cur, why, 409)
+    body = request.form.to_dict() if request.form else (request.get_json(silent=True) or {})
+    q, problems = rq.clean_quote(body, rfq["lines"])
+    if problems:
+        return _fail(conn, cur, problems[0])
+    ups = [u for u in request.files.getlist("file") if u and u.filename]
+    n, _ = rq.files_used(cur, rfq["id"], rc["id"])
+    if n + len(ups) > rq.MAX_QUOTE_FILES:
+        return _fail(conn, cur, f"You can add up to {rq.MAX_QUOTE_FILES} files to this request in all.")
+    files = []
+    for up in ups:
+        name, ctype, why = rq.clean_filename(up.filename)
+        if why:
+            return _fail(conn, cur, f"{up.filename}: {why}")
+        data = up.read(rq.MAX_FILE_BYTES + 1)
+        if not data:
+            return _fail(conn, cur, f"{name}: the file is empty.")
+        if len(data) > rq.MAX_FILE_BYTES:
+            return _fail(conn, cur, f"{name}: it is over {rq.MAX_FILE_BYTES // (1024 * 1024)} MB.")
+        files.append((name, ctype, data))
+    saved = rq.add_quote(cur, rc["id"], q)
+    for name, ctype, data in files:
+        rq.add_file(cur, rfq["id"], name, ctype, data, None, rc["id"])
+    cur.execute("SELECT name FROM team_suppliers WHERE id = %s", (rc["team_supplier_id"],))
+    sname = (cur.fetchone() or ("A supplier",))[0]
+    ts.add_activity(cur, rc["team_supplier_id"], q["name"] or sname, "quote", direction="in", contact_id=rc["contact_id"],
+                    subject=f"Quote {saved['total_text']} for {rfq['title']}"[:200],
+                    body=(q["notes"] or "") + (f"\n{len(files)} file(s) attached." if files else ""))
+    _tell_team(conn, rc, rfq, f"Quote received from {sname}: {saved['total_text']}",
+               f"{rfq['title']} (version {saved['version']})", f"rfqquote:{rc['id']}:{saved['version']}")
+    out, _ = _link_view(cur, dict(rc, status="quoted"), rfq)
+    out["saved"] = True
+    return _done(conn, cur, out)
+
+
+@team_bp.post("/api/quote/<token>/decline")
+@rate_limit(20, 60)
+def api_quote_decline(token):
+    conn, cur, rc, rfq, bad = _link(token)
+    if bad:
+        return bad
+    why = rq.submit_problem(rfq, rc, _today())
+    if why:
+        return _fail(conn, cur, why, 409)
+    reason = rq._text((request.get_json(silent=True) or {}).get("reason"), rq.MAX_DECLINE)
+    cur.execute("""UPDATE team_rfq_recipients SET status = 'declined', decline_reason = %s,
+                      answered_at = NOW() AT TIME ZONE 'utc' WHERE id = %s""", (reason, rc["id"]))
+    cur.execute("SELECT name FROM team_suppliers WHERE id = %s", (rc["team_supplier_id"],))
+    sname = (cur.fetchone() or ("A supplier",))[0]
+    ts.add_activity(cur, rc["team_supplier_id"], sname, "quote", direction="in", contact_id=rc["contact_id"],
+                    subject=f"Declined to quote for {rfq['title']}"[:200], body=reason)
+    _tell_team(conn, rc, rfq, f"{sname} can't quote this time", (rfq["title"] + (": " + reason if reason else ""))[:300],
+               f"rfqdecline:{rc['id']}")
+    out, _ = _link_view(cur, dict(rc, status="declined", decline_reason=reason), rfq)
     return _done(conn, cur, out)
 
 

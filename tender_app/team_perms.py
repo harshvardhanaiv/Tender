@@ -32,6 +32,8 @@ PERMISSIONS: tuple[tuple[str, str, str, bool], ...] = (
     ("suppliers.edit", "Team suppliers", "Add and edit suppliers and their contacts", False),
     ("suppliers.manage", "Team suppliers", "Delete suppliers, import and export the list", False),
     ("suppliers.contact", "Team suppliers", "Email suppliers and log calls and notes", False),
+    ("rfq.send", "Team suppliers", "Ask suppliers for quotes, with the requirement documents", False),
+    ("rfq.award", "Team suppliers", "Choose the winning quote", False),
     ("ai.summary", "AI work", "Run tender summaries", True),
     ("ai.fit", "AI work", "Run AI fit scores", True),
     ("ai.analysis", "AI work", "Run analysis and deep analysis", True),
@@ -57,7 +59,7 @@ LABEL = {p[0]: p[2] for p in PERMISSIONS}
 GROUPS: tuple[str, ...] = tuple(dict.fromkeys(p[1] for p in PERMISSIONS))
 TEAM_PAGE = {"pipeline.view", "pipeline.share", "pipeline.update", "pipeline.remove_any", "pipeline.comment", "tasks.manage"}
 TEAM_ADMIN = {"team.members", "team.assign", "team.roles", "team.activity"}
-TEAM_SUPPLIERS = {"suppliers.view", "suppliers.edit", "suppliers.manage", "suppliers.contact"}
+TEAM_SUPPLIERS = {"suppliers.view", "suppliers.edit", "suppliers.manage", "suppliers.contact", "rfq.send", "rfq.award"}
 OWN_WORK = set(KEYS) - TEAM_PAGE - TEAM_ADMIN - TEAM_SUPPLIERS   # what a person does in their own account
 
 # Today's four roles, with exactly today's powers (see the module note).
@@ -66,7 +68,7 @@ SYSTEM_ROLES: tuple[tuple[str, str, str, frozenset], ...] = (
     ("admin", "Admin", "Everything except deleting the team.", frozenset(KEYS)),
     ("member", "Member", "Shares tenders, comments, updates stages and adds tasks.",
      frozenset(OWN_WORK | {"pipeline.view", "pipeline.share", "pipeline.update", "pipeline.comment", "tasks.manage",
-                           "suppliers.view", "suppliers.edit", "suppliers.contact"})),
+                           "suppliers.view", "suppliers.edit", "suppliers.contact", "rfq.send"})),
     ("viewer", "Viewer", "Sees the team's work but cannot change it.", frozenset(OWN_WORK | {"pipeline.view", "suppliers.view"})),
 )
 # Extra starter roles for a team created once roles are on (an existing team keeps its four).
@@ -74,7 +76,7 @@ STARTER_ROLES: tuple[tuple[str, str, frozenset], ...] = (
     ("Bid Manager", "Runs bids end to end and manages who does what, but not roles or billing.",
      frozenset((set(KEYS) - {"team.roles", "billing.buy"}))),
     ("Bid Writer", "Writes bids and works on team tenders.",
-     frozenset(TEAM_PAGE - {"pipeline.remove_any"} | {"suppliers.view", "suppliers.edit", "suppliers.contact"}
+     frozenset(TEAM_PAGE - {"pipeline.remove_any"} | {"suppliers.view", "suppliers.edit", "suppliers.contact", "rfq.send"}
                | {k for k in OWN_WORK if k.startswith(("ai.", "intel."))})),
     ("Finance", "Credits, plan and exports only.", frozenset({"pipeline.view", "billing.buy", "export.csv", "team.activity"})),
 )
@@ -86,6 +88,8 @@ ADDED_LATER: tuple[tuple[str, str], ...] = (
     ("suppliers.edit", "pipeline.share"),
     ("suppliers.manage", "team.members"),
     ("suppliers.contact", "pipeline.share"),
+    ("rfq.send", "pipeline.share"),
+    ("rfq.award", "team.members"),
 )
 LEGACY_ORDER = ("owner", "admin", "member", "viewer")
 
@@ -100,6 +104,8 @@ MSG = {
     "suppliers.edit": "add or edit team suppliers",
     "suppliers.manage": "delete, import or export team suppliers",
     "suppliers.contact": "email suppliers or log calls and notes",
+    "rfq.send": "ask suppliers for quotes",
+    "rfq.award": "choose the winning quote",
     "ai.summary": "run summaries",
     "ai.fit": "run AI fit scores",
     "ai.analysis": "run analyses",

@@ -5071,9 +5071,11 @@ def create_app() -> Flask:
             "/react-draw.js", "/react/islands.js",
             # A delegate opens the bid plan from the link in their email, without an account; the token is the key.
             "/plan.html", "/bid-plan-tracker.js",
+            # A supplier answers a team's request for quote from the link in their email, without an account (team_bp).
+            "/quote.html",
         ]
         # /api/calendar/feed/<token>.ics is opened by calendar apps, which cannot sign in; the handler checks the token.
-        allowed_prefixes = ("/static/", "/legal/", "/api/calendar/feed/", "/api/plan-share/", "/react/chunks/")
+        allowed_prefixes = ("/static/", "/legal/", "/api/calendar/feed/", "/api/plan-share/", "/api/quote/", "/react/chunks/")
         if request.path in allowed_paths or request.path.startswith(allowed_prefixes):
             if session.get("logged_in") and request.path == "/login.html":
                 return redirect("/")

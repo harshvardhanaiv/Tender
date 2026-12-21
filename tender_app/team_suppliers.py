@@ -927,7 +927,7 @@ def suggest_for_profile(cur: Any, team_id: int, profile_id: int, words: Optional
 # supplier's timeline (team_supplier_activity), which the whole team sees. A follow-up date becomes a Team task linked to
 # the supplier. A contact marked "do not contact", or a supplier marked Blocked, is never emailed.
 
-ACTIVITY_KINDS = ("email", "call", "whatsapp", "linkedin", "meeting", "note")
+ACTIVITY_KINDS = ("email", "call", "whatsapp", "linkedin", "meeting", "note", "quote")   # "quote": from team_rfq (phase 3)
 LOG_KINDS = ("email", "call", "whatsapp", "linkedin", "meeting", "note")   # what the log form may record by hand
 CALL_OUTCOMES = ("answered", "voicemail", "no_answer", "wrong_number")
 OUTCOME_LABEL = {"answered": "Answered", "voicemail": "Left a voicemail", "no_answer": "No answer",

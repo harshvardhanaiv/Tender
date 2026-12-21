@@ -3,6 +3,7 @@
    a rating, notes and the people to contact. Phase 2: emails from the person's own mailbox (one or many suppliers,
    templates with {fields}), call / WhatsApp / LinkedIn links that open a log form, the contact history on each card and
    follow-up dates that become Team tasks (/api/team/suppliers/email, /mail-setup, /<id>/activity).
+   Phase 3: the "Quote requests" views (rfqs, rfq, rfqedit, rfqsend) are drawn by team-rfq.js through ctx().
    Talks to /api/team/suppliers*, and to /api/suppliers/search and /api/suppliers/<id>/contacts/enrich for
    "Add from Supplier intelligence" and "Find contact details". Drawn inside the Team panel by team.js. */
 (function (root) {
@@ -87,7 +88,7 @@
   var MERGE_FIELDS = ["first_name", "contact_name", "supplier", "company", "my_name", "tender", "deadline"];
   var FIELD_LABEL = { first_name: "the contact's first name", contact_name: "the contact's name", supplier: "the supplier",
                       company: "your company", my_name: "your name", tender: "the tender", deadline: "the reply-by date" };
-  var KIND_LABEL = { email: "Email", call: "Call", whatsapp: "WhatsApp", linkedin: "LinkedIn", meeting: "Meeting", note: "Note" };
+  var KIND_LABEL = { email: "Email", call: "Call", whatsapp: "WhatsApp", linkedin: "LinkedIn", meeting: "Meeting", note: "Note", quote: "Quote" };
   var OUTCOME_LABEL = { answered: "Answered", voicemail: "Left a voicemail", no_answer: "No answer", wrong_number: "Wrong number" };
 
   function firstName(name) {
@@ -256,6 +257,9 @@
       ".ts-fus{font-size:13px;margin:0 0 10px}.ts-fus ul{margin:4px 0 0;padding-left:18px}.ts-fus label{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}" +
       ".ts-rcpt{margin:0;padding-left:18px;font-size:13.5px}.ts-rcpt li{margin:4px 0}.ts-rcpt .tm-sel{max-width:100%}.ts-skip{opacity:.8}" +
       ".ts-prev{font-size:13px;display:flex;flex-direction:column;gap:4px}.ts-prev .ts-ebody{border-top:1px solid var(--line,#e2e8f0);padding-top:8px;margin-top:6px}" +
+      ".ts-subnav{display:flex;gap:4px;margin:0 0 14px;border-bottom:1px solid var(--line,#e2e8f0)}" +
+      ".ts-subnav button{border:0;background:none;font:inherit;font-size:14px;padding:8px 12px;cursor:pointer;color:var(--muted,#64748b);border-bottom:2px solid transparent;margin-bottom:-1px}" +
+      ".ts-subnav button[aria-pressed=true]{color:var(--ink,#0f172a);font-weight:600;border-bottom-color:var(--teal,#0f766e)}" +
       ".ts-dup{background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px 12px;margin:8px 0;font-size:13px}";
     document.head.appendChild(st);
   }
@@ -290,7 +294,17 @@
     else if (S.view === "intel") drawIntel();
     else if (S.view === "import") drawImport();
     else if (S.view === "email" && S.compose) drawCompose();
+    else if (S.view.indexOf("rfq") === 0 && root.TFTeamRfq) root.TFTeamRfq.draw(ctx());
     else { S.view = "list"; drawList(); }
+  }
+
+  // What team-rfq.js (the Quote requests views, phase 3) uses from this tab.
+  function ctx() {
+    return { body: function () { return BODY; }, view: function () { return S.view; }, openId: function () { return S.openId; },
+             go: go, call: call, ask: ask, can: can, sup: sup, data: function () { return S.data; }, stillHere: stillHere,
+             mail: function () { return S.mail; }, loadMail: loadMail, pickContact: pickContact, mergeValues: mergeValues,
+             MERGE_FIELDS: MERGE_FIELDS, FIELD_LABEL: FIELD_LABEL, openCompose: openCompose,
+             unselect: function (id) { delete S.sel[id]; } };
   }
 
   function go(view, id) {
@@ -346,7 +360,9 @@
   // ── List ───────────────────────────────────────────────────────────────────────────────────────────────────
   function drawList() {
     var d = S.data, f = S.f, rows = filterSuppliers(d.suppliers, f), trades = allTrades(d.suppliers);
-    var h = '<div class="ts-bar">' +
+    var h = (root.TFTeamRfq ? '<div class="ts-subnav" role="group" aria-label="Suppliers area"><button type="button" data-go="list" aria-pressed="true">Suppliers</button>' +
+        '<button type="button" data-go="rfqs" aria-pressed="false">Quote requests</button></div>' : "") +
+      '<div class="ts-bar">' +
       '<input class="tm-in" id="tsQ" type="search" placeholder="Search name, trade, contact, notes…" aria-label="Search suppliers" value="' + esc(f.q) + '">' +
       '<select class="tm-sel" id="tsStatus" aria-label="Status"><option value="">Any status</option>' + d.statuses.map(function (s) { return '<option value="' + s + '"' + (f.status === s ? " selected" : "") + ">" + STATUS_LABEL[s] + "</option>"; }).join("") + "</select>" +
       '<select class="tm-sel" id="tsProfile" aria-label="Company">' + profileOptions(f.profile, true) + "</select>" +
@@ -355,6 +371,7 @@
         [["email", "Has an email"], ["phone", "Has a phone"], ["none", "No way to contact"]].map(function (o) { return '<option value="' + o[0] + '"' + (f.reach === o[0] ? " selected" : "") + ">" + o[1] + "</option>"; }).join("") + "</select>" +
       '<div class="ts-actions">' +
         (can("contact") && selCount() ? '<button type="button" class="tm-btn tm-btn--p" id="tsMailSel">Email selected (' + selCount() + ")</button>" : "") +
+        (can("rfq") && root.TFTeamRfq && selCount() ? '<button type="button" class="tm-btn" id="tsQuoteSel">Request quotes (' + selCount() + ")</button>" : "") +
         (can("edit") ? '<button type="button" class="tm-btn' + (can("contact") && selCount() ? "" : " tm-btn--p") + '" data-go="add">+ Add supplier</button>' : "") +
         (can("edit") && can("intel") ? '<button type="button" class="tm-btn" data-go="intel">Add from Supplier intelligence</button>' : "") +
         (can("manage") ? '<button type="button" class="tm-btn" data-go="import">Import CSV</button>' : "") +
@@ -405,6 +422,8 @@
     if (all) all.addEventListener("change", function () { rows.forEach(function (s) { if (all.checked) S.sel[s.id] = true; else delete S.sel[s.id]; }); drawList(); var n = BODY.querySelector("#tsSelAll"); if (n) n.focus(); });
     var ms = BODY.querySelector("#tsMailSel");
     if (ms) ms.addEventListener("click", function () { openCompose(selIds(), {}); });
+    var qs = BODY.querySelector("#tsQuoteSel");
+    if (qs) qs.addEventListener("click", function () { root.TFTeamRfq.start(ctx(), selIds()); });
     wireGo();
     Array.prototype.forEach.call(BODY.querySelectorAll("tr[data-open]"), function (tr) {
       var open = function () { go("card", +tr.getAttribute("data-open")); };
@@ -635,7 +654,8 @@
     var contacts = s.contacts || [];
     var h = '<button type="button" class="tm-btn tm-btn--link ts-back" data-go="list">← All suppliers</button>' +
       '<div class="ts-head"><h3>' + esc(s.name) + '</h3><span class="ts-pill ts-pill--' + esc(s.status) + '">' + esc(STATUS_LABEL[s.status]) + "</span>" +
-      (s.rating ? '<span class="ts-stars" aria-label="' + s.rating + ' out of 5">' + stars(s.rating) + "</span>" : "") + "</div>" +
+      (s.rating ? '<span class="ts-stars" aria-label="' + s.rating + ' out of 5">' + stars(s.rating) + "</span>" : "") +
+      (can("rfq") && root.TFTeamRfq && s.status !== "blocked" ? '<button type="button" class="tm-btn" id="tsAskQuote" style="margin-left:auto">Ask for a quote</button>' : "") + "</div>" +
       '<div id="tsMsg"></div>' + msgHtml() +
       '<div class="ts-grid"><div>' +
         '<div class="tm-card"><h3>Details</h3>' +
@@ -658,6 +678,8 @@
     BODY.innerHTML = h;
     wireGo();
     S.msg = ""; S.err = "";
+    var aq = BODY.querySelector("#tsAskQuote");
+    if (aq) aq.addEventListener("click", function () { root.TFTeamRfq.start(ctx(), [s.id]); });
     if (edit) wireCardEdit(s);
     wireHistory(s);
     var del = BODY.querySelector("#tsDel");
@@ -916,16 +938,18 @@
     call("/api/team/suppliers/mail-setup").then(function (r) {
       S.mailBusy = false;
       S.mail = r.ok ? r : { error: r.error || "Email settings could not load." };
-      if (stillHere() && S.view === "email") drawCompose();
+      if (stillHere() && (S.view === "email" || S.view === "rfqsend" || S.view === "rfq")) draw();
     });
   }
   if (typeof document !== "undefined") document.addEventListener("connections:changed", function () { if (S.mail) loadMail(true); });
 
-  function openCompose(ids, pick, back) {
+  // opts (from a quote request): {template, tender, profile, backId}
+  function openCompose(ids, pick, back, opts) {
+    var o = opts || {};
     var first = sup(ids[0]) || {};
-    var prof = (first.profiles && first.profiles[0] && first.profiles[0].id) || S.f.profile || ((S.data.profiles || [])[0] || {}).id || "";
-    S.compose = { ids: ids.slice(0, (S.mail && S.mail.max_bulk) || 25), pick: pick || {}, back: back || (S.view === "card" ? "card" : "list"), backId: S.openId,
-                  template: "", subject: "", body: "", tender: "", deadline: "", account: "", profile: prof ? String(prof) : "", follow: "", result: null, busy: false,
+    var prof = o.profile || (first.profiles && first.profiles[0] && first.profiles[0].id) || S.f.profile || ((S.data.profiles || [])[0] || {}).id || "";
+    S.compose = { ids: ids.slice(0, (S.mail && S.mail.max_bulk) || 25), pick: pick || {}, back: back || (S.view === "card" ? "card" : "list"), backId: o.backId || S.openId,
+                  template: o.template || "", subject: "", body: "", tender: o.tender || "", deadline: "", account: "", profile: prof ? String(prof) : "", follow: "", result: null, busy: false,
                   dropped: Math.max(0, ids.length - 25) };
     S.view = "email"; S.msg = ""; S.err = "";
     drawCompose();
@@ -971,7 +995,7 @@
     if (!C) { go("list"); return; }
     if (!S.mail) loadMail();
     var M = S.mail, t = composeTargets();
-    var backLabel = C.back === "card" && sup(C.backId) ? "← " + sup(C.backId).name : "← All suppliers";
+    var backLabel = C.back === "rfq" ? "← Quote request" : C.back === "card" && sup(C.backId) ? "← " + sup(C.backId).name : "← All suppliers";
     var h = '<button type="button" class="tm-btn tm-btn--link ts-back" id="tsCBack">' + esc(backLabel) + "</button>" +
       '<div class="ts-head"><h3>Email ' + (C.ids.length === 1 ? esc((sup(C.ids[0]) || {}).name || "supplier") : C.ids.length + " suppliers") + "</h3></div>" +
       '<div id="tsMsg"></div>' + msgHtml();
@@ -1045,7 +1069,8 @@
 
   function composeBack() {
     var C = S.compose; S.compose = null;
-    if (C && C.back === "card" && sup(C.backId)) go("card", C.backId); else go("list");
+    if (C && C.back === "rfq" && root.TFTeamRfq) root.TFTeamRfq.open(ctx(), C.backId);
+    else if (C && C.back === "card" && sup(C.backId)) go("card", C.backId); else go("list");
   }
 
   function wireCompose() {
@@ -1221,6 +1246,7 @@
   function reset() {
     S.data = null; S.view = "list"; S.openId = null; S.intel = { q: "", results: null, busy: false }; IMP.preview = null;
     S.sel = {}; S.mail = null; S.act = {}; S.log = null; S.compose = null;
+    if (root.TFTeamRfq) root.TFTeamRfq.reset();
   }
 
   root.TFTeamSuppliers = { render: render, reset: reset, reload: load, _api: api };

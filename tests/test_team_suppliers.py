@@ -203,11 +203,12 @@ def run_api():
         conn.commit()
 
         # a new team's roles carry the permissions and are marked done, so nothing is added twice
-        for c, want in ((o, tp.TEAM_SUPPLIERS), (m, {"suppliers.view", "suppliers.edit", "suppliers.contact"}), (v, {"suppliers.view"})):
+        for c, want in ((o, tp.TEAM_SUPPLIERS), (m, {"suppliers.view", "suppliers.edit", "suppliers.contact", "rfq.send"}), (v, {"suppliers.view"})):
             perms = set(c.get("/api/me/permissions").get_json()["perms"])
             assert perms & tp.TEAM_SUPPLIERS == set(want), (perms & tp.TEAM_SUPPLIERS, want)
         d = o.get("/api/team/suppliers").get_json()
-        assert d["ok"] and d["suppliers"] == [] and d["can"] == {"edit": True, "manage": True, "intel": True, "contact": True, "tasks": True}, d
+        assert d["ok"] and d["suppliers"] == [] and d["can"] == {"edit": True, "manage": True, "intel": True, "contact": True, "tasks": True,
+                                                                 "rfq": True, "award": True}, d
         assert [p["id"] for p in d["profiles"]] == [own_profile], "only the team's company profiles"
         assert v.get("/api/team/suppliers").get_json()["can"]["edit"] is False
         assert o.get("/api/team").get_json()["supplier_count"] == 0
@@ -350,14 +351,14 @@ def run_api():
             cur.execute("DELETE FROM team_role_permissions WHERE permission LIKE 'suppliers.%%' AND role_id IN (SELECT id FROM team_roles WHERE team_id = %s)", (team_id,))
             cur.execute("DELETE FROM team_perm_added WHERE team_id = %s", (team_id,))
             added = tp.add_later_perms(cur, team_id)
-            assert added == ["suppliers.view", "suppliers.edit", "suppliers.manage", "suppliers.contact"], added
+            assert added == ["suppliers.view", "suppliers.edit", "suppliers.manage", "suppliers.contact", "rfq.send", "rfq.award"], added
             cur.execute("""SELECT r.system_key, p.permission FROM team_role_permissions p JOIN team_roles r ON r.id = p.role_id
                            WHERE r.team_id = %s AND p.permission LIKE 'suppliers.%%'""", (team_id,))
             got = {}
             for key, perm in cur.fetchall():
                 got.setdefault(key, set()).add(perm)
             assert got.get("member") == {"suppliers.view", "suppliers.edit", "suppliers.contact"} and got.get("viewer") == {"suppliers.view"}, got
-            assert got.get("admin") == tp.TEAM_SUPPLIERS, got
+            assert got.get("admin") == {k for k in tp.TEAM_SUPPLIERS if k.startswith("suppliers.")}, got
             # an admin then takes "edit" away from Members: it is not given back
             cur.execute("""DELETE FROM team_role_permissions WHERE permission = 'suppliers.edit' AND role_id =
                            (SELECT id FROM team_roles WHERE team_id = %s AND system_key = 'member')""", (team_id,))
