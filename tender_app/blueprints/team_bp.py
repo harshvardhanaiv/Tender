@@ -1,7 +1,8 @@
 """Team workspace and integrations routes: /api/team*, /api/integrations*, /api/export/*, /api/calendar/*."""
 from __future__ import annotations
 
-from datetime import datetime
+import threading
+from datetime import datetime, timedelta
 
 from flask import Blueprint, Response, jsonify, request, session
 
@@ -12,7 +13,8 @@ from tender_app import user_mailer as um
 from tender_app import team_perms as tp
 from tender_app import team_suppliers as ts
 from tender_app import team_rfq as rq
-from tender_app.config import MAIL_CRED_KEY
+from tender_app.config import CREDIT_COST_RFQ_SCOPE, MAIL_CRED_KEY
+from tender_app.metering import require_credits
 from tender_app.security import csrf_required, rate_limit
 
 team_bp = Blueprint("team", __name__)
@@ -210,6 +212,13 @@ def api_team():
         out["invites"] = _my_invites(cur, username)
     if team:
         out["supplier_count"] = ts.count(cur, team["id"])
+        if out.get("tasks"):
+            # phase 4: a request for quote's "Quotes due" task opens that request
+            cur.execute("SELECT id, rfq_id FROM team_tasks WHERE team_id = %s AND rfq_id IS NOT NULL", (team["id"],))
+            links = dict(cur.fetchall())
+            for t in out["tasks"]:
+                if links.get(t["id"]):
+                    t["rfq_id"] = links[t["id"]]
     conn.commit()
     cur.close()
     conn.close()
@@ -1135,8 +1144,14 @@ def _rfq_detail(cur, team, rfq):
         r["files"] = [f for f in allf if f["recipient_id"] == r["id"]]
     out = rq.rfq_public(rfq)
     out["company"] = rq.profile_name(cur, rfq["profile_id"])
+    comparison = rq.compare(rc)
+    bid = None
+    if rfq["status"] == "awarded" and rfq["chosen_quote_id"]:
+        q = rq.quote_owner(cur, rfq["id"], rfq["chosen_quote_id"])
+        if q:
+            bid = rq.bid_texts(rfq, q, q["supplier_name"], len(comparison))
     return {"ok": True, "rfq": out, "documents": [f for f in allf if f["recipient_id"] is None], "recipients": rc,
-            "comparison": rq.compare(rc), "can": _sup_can(team)}
+            "comparison": comparison, "can": _sup_can(team), "bid": bid}
 
 
 def _rfq_out(conn, cur, team, rfq_id, extra=None):
@@ -1173,9 +1188,29 @@ def api_team_rfqs():
                       "max_bulk": ts.MAX_BULK},
            "default_subject": rq.DEFAULT_SUBJECT, "default_message": rq.DEFAULT_MESSAGE,
            "reminder_subject": rq.REMINDER_SUBJECT, "reminder_message": rq.REMINDER_MESSAGE,
-           "currencies": list(rq.CURRENCIES), "vat_bases": [{"id": k, "label": rq.VAT_LABEL[k]} for k in rq.VAT_BASES]}
+           "currencies": list(rq.CURRENCIES), "vat_bases": [{"id": k, "label": rq.VAT_LABEL[k]} for k in rq.VAT_BASES],
+           "tenders": rq.tender_options(cur, team["id"], username),
+           "ai_scope_cost": CREDIT_COST_RFQ_SCOPE, "auto_remind_days": list(rq.AUTO_REMIND_DAYS)}
     conn.commit(); cur.close(); conn.close()
     return jsonify(out)
+
+
+def _rfq_tender(cur, team, username, r):
+    """A request may only be linked to a tender in the team's or the person's own pipeline. Returns a problem or ''."""
+    key = r.get("tender_key")
+    if not key:
+        return ""
+    found = [t for t in rq.tender_options(cur, team["id"], username) if t["key"] == key]
+    if not found:
+        return "Choose the tender from your pipeline, or leave it empty."
+    if not r.get("tender_ref"):
+        r["tender_ref"] = found[0]["title"][: rq.MAX_REF]
+    return ""
+
+
+def _rfq_sync(cur, team, rfq_id, username):
+    """The request's "Quotes due" task follows its state (team_rfq.sync_task)."""
+    rq.sync_task(cur, rq.get(cur, team["id"], rfq_id), username)
 
 
 @team_bp.post("/api/team/rfqs")
@@ -1192,6 +1227,9 @@ def api_team_rfq_create():
         _, why = _sup_profiles(cur, team, [r["profile_id"]])
         if why:
             return _fail(conn, cur, why)
+    why = _rfq_tender(cur, team, username, r)
+    if why:
+        return _fail(conn, cur, why)
     if rq.count(cur, team["id"]) >= rq.MAX_RFQS:
         return _fail(conn, cur, f"Your team has {rq.MAX_RFQS} requests for quote, the most allowed. Delete old drafts first.", 409)
     rid = rq.create(cur, team["id"], username, r)
@@ -1222,17 +1260,23 @@ def api_team_rfq_update(rfq_id):
     rfq = _rfq_get(cur, team, rfq_id, lock=True)
     if not rfq:
         return _fail(conn, cur, "That request for quote was not found.", 404)
-    why = _rfq_closed(rfq)
+    body = request.get_json(silent=True) or {}
+    # linking the request to a tender is allowed at any time (a chosen price can still be taken into the bid)
+    why = "" if body and set(body) <= {"tender_key", "tender_ref"} else _rfq_closed(rfq)
     if why:
         return _fail(conn, cur, why, 409)
-    r, problems = rq.clean_rfq(request.get_json(silent=True) or {}, partial=True)
+    r, problems = rq.clean_rfq(body, partial=True)
     if problems:
         return _fail(conn, cur, problems[0])
     if r.get("profile_id") is not None:
         _, why = _sup_profiles(cur, team, [r["profile_id"]])
         if why:
             return _fail(conn, cur, why)
+    why = _rfq_tender(cur, team, username, r)
+    if why:
+        return _fail(conn, cur, why)
     rq.update(cur, rfq_id, r)
+    _rfq_sync(cur, team, rfq_id, username)
     return _rfq_out(conn, cur, team, rfq_id)
 
 
@@ -1248,6 +1292,7 @@ def api_team_rfq_delete(rfq_id):
         return _fail(conn, cur, "That request for quote was not found.", 404)
     if rfq["status"] != "draft" and not _can(team, "suppliers.manage", tm.is_admin(team["role"])):
         return _fail(conn, cur, "Only a draft can be deleted. Close the request instead, or ask an admin.", 403)
+    cur.execute("DELETE FROM team_tasks WHERE rfq_id = %s AND team_id = %s", (rfq_id, team["id"]))
     cur.execute("DELETE FROM team_rfqs WHERE id = %s", (rfq_id,))
     _sup_audit(cur, team, username, "rfq.deleted", rfq["title"])
     return _done(conn, cur, {"ok": True})
@@ -1480,6 +1525,7 @@ def api_team_rfq_send(rfq_id):
     if sent:
         if rfq["status"] == "draft":
             rq.set_status(cur, rfq_id, "sent")
+        _rfq_sync(cur, team, rfq_id, username)
         _sup_audit(cur, team, username, "rfq.sent", rfq["title"], ", ".join(s["name"] for s in sent)[:300])
     extra = {"sent": sent, "failed": failed, "skipped": skipped, "warnings": warnings, "stopped": stopped,
              "from": account["from_email"]}
@@ -1487,6 +1533,31 @@ def api_team_rfq_send(rfq_id):
         extra["ok"] = False
         extra["error"] = stopped or (failed[0]["reason"] if failed else "Nothing was sent.")
     return _rfq_out(conn, cur, team, rfq_id, extra)
+
+
+def _remind_items(cur, team, rfq, targets, account, subject_t, message_t, link_for):
+    """The reminder emails for these recipients: (items, skipped, problem). Used by Remind and the automatic reminder."""
+    company = rq.profile_name(cur, rfq["profile_id"])
+    items, skipped = [], []
+    for r in targets[: ts.MAX_BULK]:
+        s = ts.get_supplier(cur, team["id"], r["team_supplier_id"])
+        c, why = ts.pick_contact(s, r["contact_id"]) if s else (None, "it is not in your team's list")
+        if not c and s and r["contact_id"] is not None:
+            c, why = ts.pick_contact(s, None)
+        if not c:
+            skipped.append({"supplier_id": r["team_supplier_id"], "name": r["supplier_name"], "reason": why})
+            continue
+        vals = _rfq_values(rfq, s, c, company, account.get("from_name") or "")
+        subject, m1 = ts.fill(subject_t, vals)
+        text, m2 = ts.fill(message_t, vals)
+        missing = [m for m in m1 + m2 if m]
+        if missing:
+            return [], skipped, ("Fill in " + ", ".join(dict.fromkeys(ts.FIELD_LABEL[m] for m in missing)) +
+                                 ", or take it out of the email.")
+        items.append({"rid": r["id"], "sid": s["id"], "name": s["name"], "contact_id": c["id"], "to": c["email"],
+                      "subject": subject[: ts.MAX_SUBJECT],
+                      "body": rq.put_link(text, link_for(r["token"])) + ts.opt_out_line(company)})
+    return items, skipped, ""
 
 
 @team_bp.post("/api/team/rfqs/<int:rfq_id>/remind")
@@ -1519,26 +1590,9 @@ def api_team_rfq_remind(rfq_id):
     account, password, bad = _mailbox(conn, cur, username, acc)
     if bad:
         return bad
-    company = rq.profile_name(cur, rfq["profile_id"])
-    items, skipped = [], []
-    for r in targets[: ts.MAX_BULK]:
-        s = ts.get_supplier(cur, team["id"], r["team_supplier_id"])
-        c, why = ts.pick_contact(s, r["contact_id"]) if s else (None, "it is not in your team's list")
-        if not c and s and r["contact_id"] is not None:
-            c, why = ts.pick_contact(s, None)
-        if not c:
-            skipped.append({"supplier_id": r["team_supplier_id"], "name": r["supplier_name"], "reason": why})
-            continue
-        vals = _rfq_values(rfq, s, c, company, account.get("from_name") or "")
-        subject, m1 = ts.fill(subject_t, vals)
-        text, m2 = ts.fill(message_t, vals)
-        missing = [m for m in m1 + m2 if m]
-        if missing:
-            return _fail(conn, cur, "Fill in " + ", ".join(dict.fromkeys(ts.FIELD_LABEL[m] for m in missing)) +
-                         ", or take it out of the email.")
-        items.append({"rid": r["id"], "sid": s["id"], "name": s["name"], "contact_id": c["id"], "to": c["email"],
-                      "subject": subject[: ts.MAX_SUBJECT],
-                      "body": rq.put_link(text, _quote_link(r["token"])) + ts.opt_out_line(company)})
+    items, skipped, why = _remind_items(cur, team, rfq, targets, account, subject_t, message_t, _quote_link)
+    if why:
+        return _fail(conn, cur, why)
     if not items:
         return _fail(conn, cur, "Nobody could be reminded. " + "; ".join(f"{x['name']}: {x['reason']}" for x in skipped) + ".")
     room, msg = _room(conn, cur, username, account)
@@ -1555,6 +1609,214 @@ def api_team_rfq_remind(rfq_id):
         extra["ok"] = False
         extra["error"] = stopped or (failed[0]["reason"] if failed else "Nothing was sent.")
     return _rfq_out(conn, cur, team, rfq_id, extra)
+
+
+@team_bp.post("/api/team/rfqs/<int:rfq_id>/auto-remind")
+@csrf_required
+@rate_limit(30, 60)
+def api_team_rfq_auto_remind(rfq_id):
+    """Switch the automatic reminder on ({days, account_id}: that many days before the reply-by date, from the person's own
+    mailbox, to suppliers who have not answered) or off ({days: 0})."""
+    conn, cur, username, team, bad = _rfq_team("send")
+    if bad:
+        return bad
+    rfq = _rfq_get(cur, team, rfq_id, lock=True)
+    if not rfq:
+        return _fail(conn, cur, "That request for quote was not found.", 404)
+    days, acc, why = rq.clean_auto_remind(request.get_json(silent=True) or {})
+    if why:
+        return _fail(conn, cur, why)
+    if days:
+        why = _rfq_closed(rfq)
+        if why:
+            return _fail(conn, cur, why, 409)
+        if not rfq["deadline"]:
+            return _fail(conn, cur, "Set a reply-by date first: the reminder goes a few days before it.")
+        if rfq["deadline"] < _today():
+            return _fail(conn, cur, "The reply-by date has passed. Move it later first.")
+        if not _mail_on():
+            return _fail(conn, cur, "Sending email is not switched on for this server. Ask your administrator to set MAIL_CRED_KEY.", 409)
+        account = ma.get(conn, username, acc)
+        if not account or not account["verified_at"]:
+            return _fail(conn, cur, "Choose one of your own email accounts that is set up in Connections.", 409)
+    rq.set_auto_remind(cur, rfq_id, days, username, acc, _base_url() if days else "")
+    _sup_audit(cur, team, username, "rfq.auto_remind", rfq["title"], f"{days} days before" if days else "off")
+    return _rfq_out(conn, cur, team, rfq_id)
+
+
+@require_credits(CREDIT_COST_RFQ_SCOPE, "rfq_scope_draft", lambda: _get_db())
+def _charged_scope_draft(system, user):
+    """The only place the scope draft costs credits. Raising makes require_credits refund them."""
+    from server import AIServiceError, call_chat_json
+    try:
+        return rq.clean_ai_scope(call_chat_json(system, user, max_tokens=1800, temperature=0.3))
+    except AIServiceError as exc:
+        status = exc.status_code if isinstance(exc.status_code, int) and 400 <= exc.status_code < 600 else 502
+        raise _ScopeFailed(str(exc), status) from exc
+    except ValueError as exc:  # no API key, or a reply with no scope in it
+        raise _ScopeFailed(str(exc), 502) from exc
+
+
+class _ScopeFailed(Exception):
+    def __init__(self, message, status):
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+@team_bp.post("/api/team/rfqs/ai-scope")
+@csrf_required
+@rate_limit(10, 60)
+def api_team_rfq_ai_scope():
+    """A first draft of the scope and price lines for one package of work, from the linked tender's saved Summary.
+    {tender_key, title, site, notes} -> {scope, lines, check}. Returned, not saved: the person reads it, edits it, saves.
+    Charged CREDIT_COST_RFQ_SCOPE only when a draft comes back."""
+    conn, cur, username, team, bad = _rfq_team("send")
+    if bad:
+        return bad
+    body = request.get_json(silent=True) or {}
+    title = rq._one_line(body.get("title"), rq.MAX_TITLE)
+    key = rq._one_line(body.get("tender_key"), 200)
+    if not title:
+        return _fail(conn, cur, "Give the request a title first, for example \"Scaffolding for the school roof\": the draft is for that package.")
+    options = {o["key"]: o["title"] for o in rq.tender_options(cur, team["id"], username)}
+    if not key or key not in options:
+        return _fail(conn, cur, "Choose the tender from your pipeline first: the draft is written from its Summary.")
+    summary = rq.summary_for(cur, team["id"], username, key, options[key])
+    conn.commit(); cur.close(); conn.close()
+    if not summary:
+        return _err("This tender has no Summary yet. Open the tender, run its Summary, then draft the scope again. "
+                    "You have not been charged.", 409)
+    system, user = rq.scope_prompt(title, rq._one_line(body.get("site"), rq.MAX_SITE), options[key], summary,
+                                   rq._text(body.get("notes"), 800))
+    try:
+        out = _charged_scope_draft(system, user)
+    except _ScopeFailed as exc:
+        return _err(f"The AI draft failed and you have not been charged: {exc.message}", exc.status)
+    if isinstance(out, tuple):  # require_credits answered itself: not enough credits, or a viewer account
+        return out
+    return jsonify({"ok": True, **out, "cost": CREDIT_COST_RFQ_SCOPE})
+
+
+# ---- the automatic reminder job -------------------------------------------------------------------------------------
+
+AUTO_REMIND_EVERY = 3600          # seconds between runs
+AUTO_REMIND_GAP = timedelta(hours=20)   # a supplier reminded by hand this recently is not reminded again
+
+
+def _team_for(cur, username, team_id):
+    """The person's team with their permissions, as _with_team builds it, or None if they left this team."""
+    team = tm.membership(cur, username) if username else None
+    if not team or team["id"] != team_id:
+        return None
+    if tp.enabled():
+        access = tp.member_access(cur, username)
+        team["perms"] = access["perms"] if access else set()
+        team["role_name"] = access["role_name"] if access else team["role"]
+    return team
+
+
+def _auto_remind_one(conn, cur, rfq_id, claim, now):
+    """Send one request's automatic reminder. Returns the note shown on the request."""
+    username = claim["username"]
+    team = _team_for(cur, username, claim["team_id"])
+    if not team:
+        return rq.auto_remind_text(0, 0, 0, f"{username} is no longer in the team.")
+    if not _sup_can(team)["rfq"]:
+        return rq.auto_remind_text(0, 0, 0, f"{username} may no longer send requests for quote.")
+    rfq = rq.get(cur, team["id"], rfq_id)
+    if not _mail_on():
+        return rq.auto_remind_text(0, 0, 0, "sending email is not switched on for this server.")
+    account = ma.get(conn, username, claim["account_id"])
+    if not account or not account["verified_at"]:
+        return rq.auto_remind_text(0, 0, 0, "the email account it was to go from is no longer set up.")
+    try:
+        password = ma.password_for(account, MAIL_CRED_KEY)
+    except um.MailError as exc:
+        return rq.auto_remind_text(0, 0, 0, exc.message)
+    recent = now - AUTO_REMIND_GAP
+    targets = []
+    for r in rq.recipients(cur, rfq_id, with_token=True):
+        if r["status"] not in ("sent", "opened") or r["revoked"]:
+            continue
+        if r["reminded_at"] and datetime.fromisoformat(r["reminded_at"]) > recent:
+            continue
+        targets.append(r)
+    if not targets:
+        return "Not needed: everyone asked had answered or was just reminded."
+    base = (claim["base"] or "").rstrip("/")
+    if not base:
+        try:
+            from tender_app.config import APP_BASE_URL
+            base = (APP_BASE_URL or "").rstrip("/")
+        except Exception:  # noqa: BLE001
+            base = ""
+    if not base:
+        return rq.auto_remind_text(0, 0, 0, "the site address for the suppliers' links is not known.")
+    items, skipped, why = _remind_items(cur, team, rfq, targets, account, rq.REMINDER_SUBJECT, rq.REMINDER_MESSAGE,
+                                        lambda token: f"{base}/quote.html?t={token}")
+    if why:
+        return rq.auto_remind_text(0, 0, 0, why)
+    if not items:
+        return rq.auto_remind_text(0, len(skipped), 0, "nobody could be reminded (" +
+                                   "; ".join(f"{x['name']}: {x['reason']}" for x in skipped)[:200] + ").")
+    room, msg = _room(conn, cur, username, account)
+    if room <= 0:
+        return rq.auto_remind_text(0, 0, 0, msg)
+    if len(items) > room:
+        skipped += items[room:]
+        items = items[:room]
+    sent, failed, stopped = _rfq_mail(conn, cur, username, team, rfq, account, password, items, reminder=True)
+    if sent:
+        _sup_audit(cur, team, username, "rfq.auto_reminded", rfq["title"], ", ".join(s["name"] for s in sent)[:300])
+    why = "" if sent else (stopped or (failed[0]["reason"] if failed else "nothing was sent."))
+    return rq.auto_remind_text(len(sent), len(skipped), len(failed), why)
+
+
+def run_auto_reminders(today=None, now=None):
+    """One run: every request whose reminder day has come. Each is claimed before sending, so no supplier is reminded
+    twice by two workers or two runs; a failure is noted on the request instead of retried."""
+    now = now or datetime.utcnow()
+    today = today or now.date()
+    conn = _db()
+    cur = conn.cursor()
+    done = 0
+    try:
+        for rfq_id in rq.due_auto_reminders(cur, today):
+            claim = rq.claim_auto_reminder(cur, rfq_id, today)
+            conn.commit()
+            if not claim:
+                continue
+            try:
+                note = _auto_remind_one(conn, cur, rfq_id, claim, now)
+            except Exception as exc:  # noqa: BLE001 - one bad request never stops the others
+                conn.rollback()
+                note = rq.auto_remind_text(0, 0, 0, f"an error happened ({type(exc).__name__}). Use Remind to send it.")
+                print(f"[RFQ reminders] request {rfq_id}: {exc}")
+            rq.note_auto_reminder(cur, rfq_id, note)
+            conn.commit()
+            done += 1
+    finally:
+        cur.close()
+        conn.close()
+    return done
+
+
+def start_auto_reminders(first_wait=120):
+    """A background thread that runs run_auto_reminders every AUTO_REMIND_EVERY seconds."""
+    def _loop():
+        threading.Event().wait(first_wait)
+        while True:
+            try:
+                n = run_auto_reminders()
+                if n:
+                    print(f"[RFQ reminders] {n} request(s) handled")
+            except Exception as exc:  # noqa: BLE001
+                print(f"[RFQ reminders] run failed: {exc}")
+            threading.Event().wait(AUTO_REMIND_EVERY)
+
+    threading.Thread(target=_loop, daemon=True, name="RfqAutoReminders").start()
+    print("[RFQ reminders] Started - checks every hour for requests whose automatic reminder is due.")
 
 
 @team_bp.post("/api/team/rfqs/<int:rfq_id>/recipients/<int:rid>/revoke")
@@ -1620,12 +1882,15 @@ def api_team_rfq_choose(rfq_id):
         if rfq["status"] != "awarded":
             return _fail(conn, cur, "No quote is chosen yet.", 409)
         rq.set_status(cur, rfq_id, "closed")
+        cur.execute("UPDATE team_rfqs SET used_in_bid_at = NULL, used_in_bid_by = NULL WHERE id = %s", (rfq_id,))
+        _rfq_sync(cur, team, rfq_id, username)
         _sup_audit(cur, team, username, "rfq.unchosen", rfq["title"])
         return _rfq_out(conn, cur, team, rfq_id)
     q = rq.quote_owner(cur, rfq_id, qid)
     if not q:
         return _fail(conn, cur, "That quote is not on this request.", 404)
     rq.set_status(cur, rfq_id, "awarded", qid)
+    _rfq_sync(cur, team, rfq_id, username)
     ts.add_activity(cur, q["team_supplier_id"], username, "quote", subject=f"Quote chosen: {q['total_text']} for {rfq['title']}"[:200])
     _sup_audit(cur, team, username, "rfq.chosen", rfq["title"], f"{q['supplier_name']} {q['total_text']}")
     return _rfq_out(conn, cur, team, rfq_id)
@@ -1654,8 +1919,53 @@ def api_team_rfq_status(rfq_id):
         rq.set_status(cur, rfq_id, "sent" if cur.fetchone() else "draft")
     else:
         return _fail(conn, cur, "Say whether to close or reopen the request.")
+    _rfq_sync(cur, team, rfq_id, username)
     _sup_audit(cur, team, username, "rfq." + want, rfq["title"])
     return _rfq_out(conn, cur, team, rfq_id)
+
+
+# ── Phase 4: "Use in bid" ─────────────────────────────────────────────────────────────────────────────────────────
+@team_bp.get("/api/bid-supplier-quotes")
+@rate_limit(120, 60)
+def api_bid_supplier_quotes():
+    """For a tender's bid page: the quotes the person's team chose on requests linked to this tender, with the words
+    "Use in bid" puts in the draft, and requests for it still waiting. Someone not in a team, or who may not see the
+    supplier list, gets an empty answer (the bid page then shows nothing)."""
+    key = str(request.args.get("tender_key") or "").strip()
+    if not _user():
+        return jsonify({"error": "Unauthorized"}), 401
+    if not key:
+        return jsonify({"ok": True, "chosen": [], "open": []})
+    conn, cur, username, team, bad = _rfq_team("view")
+    if bad:
+        return jsonify({"ok": True, "chosen": [], "open": []})
+    out = rq.for_tender(cur, team["id"], key, str(request.args.get("title") or ""))
+    out.update(ok=True, can_record=_sup_can(team)["rfq"])
+    conn.commit(); cur.close(); conn.close()
+    return jsonify(out)
+
+
+@team_bp.post("/api/team/rfqs/<int:rfq_id>/used-in-bid")
+@csrf_required
+@rate_limit(30, 60)
+def api_team_rfq_used_in_bid(rfq_id):
+    """The bid page put the chosen price in a draft: note it on the request and on the supplier's history."""
+    conn, cur, username, team, bad = _rfq_team("view")
+    if bad:
+        return bad
+    rfq = _rfq_get(cur, team, rfq_id, lock=True)
+    if not rfq:
+        return _fail(conn, cur, "That request for quote was not found.", 404)
+    if rfq["status"] != "awarded" or not rfq["chosen_quote_id"]:
+        return _fail(conn, cur, "No quote is chosen on this request.", 409)
+    q = rq.quote_owner(cur, rfq_id, rfq["chosen_quote_id"])
+    first = not rfq.get("used_in_bid_at")
+    rq.mark_used_in_bid(cur, rfq_id, username)
+    if q and first:
+        ts.add_activity(cur, q["team_supplier_id"], username, "note",
+                        subject=f"Price used in the bid: {q['total_text']} for {rfq['title']}"[:200])
+    _sup_audit(cur, team, username, "rfq.used_in_bid", rfq["title"])
+    return _done(conn, cur, {"ok": True})
 
 
 # ── The supplier's link (no sign-in) ──────────────────────────────────────────────────────────────────────────────
@@ -2227,6 +2537,21 @@ def _pipeline_rows(cur, username):
     return [dict(zip(_PIPE_COLS, r)) for r in cur.fetchall()]
 
 
+def _calendar_rows(cur, username):
+    """The calendar: the person's pipeline deadlines, then the reply-by dates of their team's open requests for quote
+    (phase 4) when they may see the supplier list."""
+    rows = _pipeline_rows(cur, username)
+    team = tm.membership(cur, username)
+    if team:
+        allowed = True
+        if tp.enabled():
+            access = tp.member_access(cur, username)
+            allowed = bool(access and "suppliers.view" in access["perms"])
+        if allowed:
+            rows += rq.calendar_rows(cur, team["id"])
+    return rows
+
+
 def _settings(cur, username):
     cur.execute("SELECT calendar_token, webhook_url FROM integration_settings WHERE username = %s", (username,))
     row = cur.fetchone()
@@ -2275,7 +2600,7 @@ def api_calendar_download():
         return jsonify({"error": "Unauthorized"}), 401
     conn = _db()
     cur = conn.cursor()
-    rows = _pipeline_rows(cur, username)
+    rows = _calendar_rows(cur, username)
     cur.close(); conn.close()
     return _ics_response(rows, "Tender deadlines")
 
@@ -2290,7 +2615,7 @@ def api_calendar_feed(token):
     cur = conn.cursor()
     cur.execute("SELECT username FROM integration_settings WHERE calendar_token = %s", (token,))
     row = cur.fetchone()
-    rows = _pipeline_rows(cur, row[0]) if row else None
+    rows = _calendar_rows(cur, row[0]) if row else None
     cur.close(); conn.close()
     if rows is None:
         return Response("Not found", status=404)

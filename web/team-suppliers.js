@@ -281,7 +281,7 @@
     return call("/api/team/suppliers").then(function (d) {
       if (!d.ok) { S.data = null; if (stillHere()) BODY.innerHTML = '<p class="tm-err">' + esc(d.error || "The supplier list could not load.") + "</p>"; return; }
       S.data = d;
-      if (S.openId && !sup(S.openId)) { S.openId = null; S.view = "list"; }
+      if (S.view === "card" && S.openId && !sup(S.openId)) { S.openId = null; S.view = "list"; }   // a quote request's id is not a supplier's
       setCount();
       if (stillHere()) draw();
     });
@@ -1249,5 +1249,11 @@
     if (root.TFTeamRfq) root.TFTeamRfq.reset();
   }
 
-  root.TFTeamSuppliers = { render: render, reset: reset, reload: load, _api: api };
+  // Phase 4: a "Quotes due" task in Team Tasks opens its request here. Call before team.js draws the Suppliers tab.
+  function openRfq(id) {
+    S.view = "rfq"; S.openId = +id; S.msg = ""; S.err = "";
+    if (root.TFTeamRfq && root.TFTeamRfq.focus) root.TFTeamRfq.focus(+id);
+  }
+
+  root.TFTeamSuppliers = { render: render, reset: reset, reload: load, openRfq: openRfq, _api: api };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -457,6 +457,18 @@ def ensure_schema(cur: Any) -> None:
                at TIMESTAMP NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc'))"""
     )
     cur.execute("CREATE INDEX IF NOT EXISTS team_rfq_files_rfq ON team_rfq_files (rfq_id, recipient_id)")
+    # Phase 4: the request's "Quotes due" task in Team Tasks (sync_task), and when its price went into a bid
+    cur.execute("ALTER TABLE team_tasks ADD COLUMN IF NOT EXISTS rfq_id INTEGER")
+    cur.execute("CREATE INDEX IF NOT EXISTS team_tasks_rfq ON team_tasks (rfq_id) WHERE rfq_id IS NOT NULL")
+    cur.execute("ALTER TABLE team_rfqs ADD COLUMN IF NOT EXISTS used_in_bid_at TIMESTAMP")
+    cur.execute("ALTER TABLE team_rfqs ADD COLUMN IF NOT EXISTS used_in_bid_by TEXT")
+    cur.execute("CREATE INDEX IF NOT EXISTS team_rfqs_tender ON team_rfqs (team_id, tender_key) WHERE tender_key IS NOT NULL")
+    # Phase 4 D: an automatic reminder N days before the reply-by date, from the mailbox of the person who switched it on
+    for col, kind in (("auto_remind_days", "INTEGER"), ("auto_remind_by", "TEXT"), ("auto_remind_account", "INTEGER"),
+                      ("auto_remind_base", "TEXT"), ("auto_reminded_at", "TIMESTAMP"), ("auto_remind_note", "TEXT")):
+        cur.execute(f"ALTER TABLE team_rfqs ADD COLUMN IF NOT EXISTS {col} {kind}")
+    cur.execute("CREATE INDEX IF NOT EXISTS team_rfqs_auto_remind ON team_rfqs (deadline) "
+                "WHERE auto_remind_days IS NOT NULL AND auto_reminded_at IS NULL")
 
 
 def _iso(v):
@@ -464,7 +476,8 @@ def _iso(v):
 
 
 _RFQ_COLS = ("id", "team_id", "profile_id", "title", "scope", "site", "tender_ref", "tender_key", "lines_json", "deadline",
-             "status", "chosen_quote_id", "created_by", "created_at", "updated_at", "closed_at")
+             "status", "chosen_quote_id", "created_by", "created_at", "updated_at", "closed_at", "used_in_bid_at", "used_in_bid_by",
+             "auto_remind_days", "auto_remind_by", "auto_remind_account", "auto_reminded_at", "auto_remind_note")
 
 
 def _rfq_row(row) -> dict:
@@ -479,8 +492,10 @@ def _rfq_row(row) -> dict:
 def rfq_public(d: dict) -> dict:
     """For JSON: dates as text."""
     out = dict(d)
-    for k in ("deadline", "created_at", "updated_at", "closed_at"):
+    for k in ("deadline", "created_at", "updated_at", "closed_at", "used_in_bid_at", "auto_reminded_at"):
         out[k] = _iso(out.get(k))
+    out["auto_remind_on"] = _iso(auto_remind_when(d.get("deadline"), d.get("auto_remind_days")))
+    out["auto_remind_note"] = out.get("auto_remind_note") or ""
     out["status_label"] = STATUS_LABEL.get(out.get("status"), out.get("status"))
     return out
 
@@ -513,6 +528,10 @@ def update(cur: Any, rfq_id: int, r: dict) -> None:
         vals.append(json.dumps(r["lines"]))
     if not sets:
         return
+    if "deadline" in r:   # a new reply-by date: the automatic reminder goes again before it
+        sets.append("auto_reminded_at = CASE WHEN deadline IS DISTINCT FROM %s THEN NULL ELSE auto_reminded_at END")
+        sets.append("auto_remind_note = CASE WHEN deadline IS DISTINCT FROM %s THEN NULL ELSE auto_remind_note END")
+        vals += [r.get("deadline"), r.get("deadline")]
     cur.execute(f"UPDATE team_rfqs SET {', '.join(sets)}, updated_at = NOW() AT TIME ZONE 'utc' WHERE id = %s", (*vals, rfq_id))
 
 
@@ -786,3 +805,350 @@ def for_link(rfq: dict, rc: dict, company: str, supplier_name: str, docs: list[d
                        for q in quotes if not q.get("entered_by")],
             "currencies": list(CURRENCIES), "vat_bases": [{"id": k, "label": VAT_LABEL[k]} for k in VAT_BASES],
             "accept": FILE_ACCEPT, "max_file_mb": MAX_FILE_BYTES // (1024 * 1024), "max_files": MAX_QUOTE_FILES}
+
+
+# ── Phase 4 (22 Dec 2026): the chosen price in a bid, and the reply-by date in Tasks, the calendar and notices ─────────
+# "Use in bid": a request linked to a tender (tender_key, the pipeline's "source:resource_id") whose quote was chosen
+# shows on that tender's bid page; one click adds bid_texts() to the draft's Pricing notes and Team and personnel. The
+# words come only from the chosen quote: no figure is made up, and nothing is sent anywhere.
+_VAT_IN_BID = {"excl": "excluding VAT", "incl": "including VAT", "none": "(no VAT: the supplier is not VAT registered)"}
+
+
+def _day(iso: Any) -> Optional[date]:
+    if isinstance(iso, datetime):
+        return iso.date()
+    if isinstance(iso, date):
+        return iso
+    d, ok = clean_date(str(iso or "")[:10])
+    return d if ok else None
+
+
+def bid_texts(rfq: dict, quote: dict, supplier: str, quotes_count: int = 1) -> dict:
+    """{pricing, team, mark}: the paragraph (and priced lines) for Pricing notes, the line for Team and personnel, and the
+    words that show it is already in a draft."""
+    total = money_text(quote.get("total"), quote.get("currency") or "GBP")
+    when = _day(quote.get("submitted_at"))
+    bits = []
+    if quote.get("lead_time"):
+        bits.append("lead time " + quote["lead_time"])
+    if quote.get("validity_days"):
+        bits.append(f"valid for {quote['validity_days']} days" + (f" from {when.day} {when.strftime('%B %Y')}" if when else ""))
+    mark = f"{supplier} quoted {total}"
+    head = f"Subcontract price, {rfq.get('title') or 'this work'}: {mark} {_VAT_IN_BID.get(quote.get('vat'), '')}".rstrip()
+    head += (" (" + "; ".join(bits) + ")" if bits else "") + "."
+    if quotes_count > 1:
+        head += f" Chosen from {quotes_count} quotes received."
+    lines = []
+    prices = quote.get("line_prices") or []
+    for i, ln in enumerate(rfq.get("lines") or []):
+        p = prices[i] if i < len(prices) else None
+        if not p:
+            continue
+        rate = Decimal(str(p))
+        cur = quote.get("currency") or "GBP"
+        if ln.get("qty"):
+            qty = Decimal(str(ln["qty"]))
+            amount = (rate * qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            qty_text = (f"{qty.normalize():f}" + (" " + ln["unit"] if ln.get("unit") else "")).strip()
+            lines.append(f"- {ln['text']}: {qty_text} at {money_text(rate, cur)} = {money_text(amount, cur)}")
+        else:
+            lines.append(f"- {ln['text']}: {money_text(rate, cur)}")
+    pricing = head + ("\n" + "\n".join(lines) if lines else "")
+    team = (f"Subcontractor: {supplier}, for {rfq.get('title') or 'this work'}, at the price they quoted"
+            + (f" on {when.day} {when.strftime('%B %Y')}" if when else "") + ".")
+    return {"pricing": pricing, "team": team, "mark": mark}
+
+
+def quotes_count(cur: Any, rfq_id: int) -> int:
+    """How many suppliers sent a price."""
+    cur.execute("""SELECT COUNT(DISTINCT r.id) FROM team_rfq_recipients r JOIN team_rfq_quotes q ON q.recipient_id = r.id
+                   WHERE r.rfq_id = %s AND q.total IS NOT NULL""", (rfq_id,))
+    return int(cur.fetchone()[0])
+
+
+def for_tender(cur: Any, team_id: int, tender_key: str, title: str = "") -> dict:
+    """The team's requests for one tender: {chosen: [{rfq_id, title, supplier, total_text, ..., texts}], open: [...]}.
+
+    A tender of one's own (source "custom") opened from History has no id on the bid page, so its key there is
+    "custom:<title>" while the pipeline's is "custom:custom-<n>". For those, a request linked to a custom tender of the
+    same title (tender_ref holds the pipeline's title) counts too."""
+    key = str(tender_key or "").strip()[:200]
+    out: dict = {"chosen": [], "open": []}
+    if not key:
+        return out
+    name = _one_line(title, 200) if key.startswith("custom:") else ""
+    cur.execute(f"""SELECT {', '.join(_RFQ_COLS)} FROM team_rfqs
+                    WHERE team_id = %s AND (tender_key = %s
+                          OR (%s <> '' AND left(tender_key, 7) = 'custom:' AND lower(tender_ref) = lower(%s)))
+                    ORDER BY created_at DESC LIMIT 20""",
+                (team_id, key, name, name))
+    for r in [_rfq_row(x) for x in cur.fetchall()]:
+        if r["status"] == "awarded" and r["chosen_quote_id"]:
+            q = quote_owner(cur, r["id"], r["chosen_quote_id"])
+            if not q:
+                continue
+            out["chosen"].append({"rfq_id": r["id"], "title": r["title"], "supplier": q["supplier_name"],
+                                  "total_text": q["total_text"], "vat_label": q["vat_label"], "lead_time": q["lead_time"],
+                                  "used_in_bid_at": _iso(r.get("used_in_bid_at")),
+                                  "texts": bid_texts(r, q, q["supplier_name"], quotes_count(cur, r["id"]))})
+        elif r["status"] in ("draft", "sent"):
+            out["open"].append({"rfq_id": r["id"], "title": r["title"], "status_label": STATUS_LABEL[r["status"]],
+                                "deadline": _iso(r["deadline"])})
+    return out
+
+
+def mark_used_in_bid(cur: Any, rfq_id: int, username: str) -> None:
+    cur.execute("UPDATE team_rfqs SET used_in_bid_at = NOW() AT TIME ZONE 'utc', used_in_bid_by = %s WHERE id = %s", (username, rfq_id))
+
+
+def tender_options(cur: Any, team_id: int, username: str) -> list[dict]:
+    """Tenders a request can be for: the team's shared pipeline, then the person's own pipeline. [{key, title}]"""
+    out, seen = [], set()
+    cur.execute("SELECT tender_key, title FROM team_items WHERE team_id = %s ORDER BY updated_at DESC LIMIT 200", (team_id,))
+    rows = list(cur.fetchall())
+    cur.execute("SELECT tender_key, title FROM pipeline WHERE username = %s ORDER BY updated_at DESC LIMIT 200", (username,))
+    rows += list(cur.fetchall())
+    for key, title in rows:
+        if key and key not in seen and len(key) <= 200:
+            seen.add(key)
+            out.append({"key": key, "title": _one_line(title, 200) or key})
+    return out
+
+
+def task_title(rfq: dict) -> str:
+    return ("Quotes due: " + (rfq.get("title") or ""))[:200]
+
+
+def sync_task(cur: Any, rfq: Optional[dict], username: str) -> None:
+    """Keep the request's "Quotes due" task in Team Tasks in step with it: open while it waits for quotes and has a
+    reply-by date, ticked once it is closed or a quote is chosen, gone when it is a draft or has no date."""
+    if not rfq:
+        return
+    cur.execute("SELECT id FROM team_tasks WHERE rfq_id = %s AND team_id = %s ORDER BY id LIMIT 1", (rfq["id"], rfq["team_id"]))
+    row = cur.fetchone()
+    if rfq["status"] == "sent" and rfq.get("deadline"):
+        if row:
+            cur.execute("UPDATE team_tasks SET title = %s, due = %s, done = FALSE WHERE id = %s", (task_title(rfq), rfq["deadline"], row[0]))
+        else:
+            cur.execute("""INSERT INTO team_tasks (team_id, tender_key, title, assignee, due, created_by, rfq_id)
+                           VALUES (%s, NULL, %s, %s, %s, %s, %s)""",
+                        (rfq["team_id"], task_title(rfq), username, rfq["deadline"], username, rfq["id"]))
+    elif row and rfq["status"] in ("closed", "awarded") and rfq.get("deadline"):
+        cur.execute("UPDATE team_tasks SET title = %s, done = TRUE WHERE id = %s", (task_title(rfq), row[0]))
+    elif row:
+        cur.execute("DELETE FROM team_tasks WHERE id = %s", (row[0],))
+
+
+def calendar_rows(cur: Any, team_id: int) -> list[dict]:
+    """The team's open requests with a reply-by date, as rows for integrations.build_ics."""
+    cur.execute(
+        """SELECT q.id, q.title, q.deadline, q.status, p.name,
+                  (SELECT COUNT(*) FROM team_rfq_recipients r WHERE r.rfq_id = q.id
+                     AND (r.sent_at IS NOT NULL OR r.status IN ('quoted', 'manual'))),
+                  (SELECT COUNT(*) FROM team_rfq_recipients r WHERE r.rfq_id = q.id AND r.status IN ('quoted', 'manual'))
+           FROM team_rfqs q LEFT JOIN company_profiles p ON p.id = q.profile_id
+           WHERE q.team_id = %s AND q.status IN ('draft', 'sent') AND q.deadline IS NOT NULL
+           ORDER BY q.deadline LIMIT 200""",
+        (team_id,),
+    )
+    out = []
+    for rid, title, deadline, status, company, asked, quoted in cur.fetchall():
+        desc = " | ".join(x for x in ("Request for quote", company or "",
+                                      f"{quoted} of {asked} suppliers have quoted" if asked else "Not sent yet") if x)
+        out.append({"tender_key": f"rfq:{rid}", "title": title, "submission_deadline": deadline.isoformat(),
+                    "summary": "Quotes due: " + title, "description": desc})
+    return out
+
+
+def due_rows(cur: Any, username: str, today: date) -> list[tuple]:
+    """For the Message center: requests this person sent or created that wait for quotes, with a reply-by date from 14
+    days ago to tomorrow. (id, title, deadline, waiting, quoted)."""
+    cur.execute(
+        """SELECT q.id, q.title, q.deadline,
+                  (SELECT COUNT(*) FROM team_rfq_recipients r WHERE r.rfq_id = q.id AND NOT r.revoked AND r.status IN ('sent', 'opened')),
+                  (SELECT COUNT(*) FROM team_rfq_recipients r WHERE r.rfq_id = q.id AND r.status IN ('quoted', 'manual'))
+           FROM team_rfqs q JOIN team_members m ON m.team_id = q.team_id AND m.username = %s
+           WHERE q.status = 'sent' AND q.deadline BETWEEN %s AND %s
+             AND (q.created_by = %s OR EXISTS (SELECT 1 FROM team_rfq_recipients r WHERE r.rfq_id = q.id AND r.sent_by = %s))
+           ORDER BY q.deadline LIMIT 20""",
+        (username, today - timedelta(days=14), today + timedelta(days=1), username, username),
+    )
+    return list(cur.fetchall())
+
+
+# ---- Phase 4 D: automatic reminder before the reply-by date ----------------------------------------------------------
+
+AUTO_REMIND_DAYS = (1, 2, 3, 5, 7)
+
+
+def auto_remind_when(deadline: Optional[date], days: Any) -> Optional[date]:
+    """The day the automatic reminder goes, or None when it is off or there is no reply-by date."""
+    if not deadline or not days:
+        return None
+    return deadline - timedelta(days=int(days))
+
+
+def auto_remind_due(deadline: Optional[date], days: Any, today: date) -> bool:
+    """True from the reminder day up to the reply-by date itself (a job that missed its day still reminds in time)."""
+    when = auto_remind_when(deadline, days)
+    return bool(when and when <= today <= deadline)
+
+
+def clean_auto_remind(body: dict) -> tuple[Optional[int], Optional[int], str]:
+    """(days or None for off, account id, problem)."""
+    days, ok = _int_or_none(body.get("days"))
+    if not ok or (days is not None and days != 0 and days not in AUTO_REMIND_DAYS):
+        return None, None, "Choose when the reminder goes: " + ", ".join(str(d) for d in AUTO_REMIND_DAYS) + " days before."
+    if not days:
+        return None, None, ""
+    acc, ok = _int_or_none(body.get("account_id"))
+    if not ok or acc is None:
+        return None, None, "Choose the email account the reminder goes from."
+    return days, acc, ""
+
+
+def set_auto_remind(cur: Any, rfq_id: int, days: Optional[int], username: str, account_id: Optional[int], base: str) -> None:
+    """Switch it on (by this person, from this mailbox) or off. Switching on again re-arms it."""
+    if not days:
+        cur.execute("""UPDATE team_rfqs SET auto_remind_days = NULL, auto_remind_by = NULL, auto_remind_account = NULL,
+                              auto_remind_base = NULL, auto_reminded_at = NULL, auto_remind_note = NULL WHERE id = %s""", (rfq_id,))
+        return
+    cur.execute("""UPDATE team_rfqs SET auto_remind_days = %s, auto_remind_by = %s, auto_remind_account = %s,
+                          auto_remind_base = %s, auto_reminded_at = NULL, auto_remind_note = NULL WHERE id = %s""",
+                (days, username, account_id, base[:300], rfq_id))
+
+
+def due_auto_reminders(cur: Any, today: date) -> list[int]:
+    """Requests whose automatic reminder should go now."""
+    cur.execute(
+        """SELECT id FROM team_rfqs
+           WHERE status = 'sent' AND auto_remind_days IS NOT NULL AND auto_reminded_at IS NULL AND deadline IS NOT NULL
+             AND deadline >= %s AND deadline - auto_remind_days <= %s
+           ORDER BY deadline LIMIT 200""",
+        (today, today),
+    )
+    return [r[0] for r in cur.fetchall()]
+
+
+def claim_auto_reminder(cur: Any, rfq_id: int, today: date) -> Optional[dict]:
+    """Take one request's reminder for this run, so a second worker or a later run never sends it again.
+    {team_id, username, account_id, base} or None when someone else took it (or it is no longer due)."""
+    cur.execute(
+        """UPDATE team_rfqs SET auto_reminded_at = NOW() AT TIME ZONE 'utc', auto_remind_note = 'Sending…'
+           WHERE id = %s AND status = 'sent' AND auto_remind_days IS NOT NULL AND auto_reminded_at IS NULL
+             AND deadline >= %s AND deadline - auto_remind_days <= %s
+           RETURNING team_id, auto_remind_by, auto_remind_account, COALESCE(auto_remind_base, '')""",
+        (rfq_id, today, today),
+    )
+    row = cur.fetchone()
+    return {"team_id": row[0], "username": row[1], "account_id": row[2], "base": row[3]} if row else None
+
+
+def note_auto_reminder(cur: Any, rfq_id: int, note: str) -> None:
+    cur.execute("UPDATE team_rfqs SET auto_remind_note = %s WHERE id = %s", (_one_line(note, 300), rfq_id))
+
+
+def auto_remind_text(sent: int, skipped: int, failed: int, why: str = "") -> str:
+    """What the request shows after the automatic reminder ran."""
+    if why:
+        return "Not sent: " + why
+    parts = [f"Reminded {sent} supplier{'s' if sent != 1 else ''}" if sent else "Nobody was reminded"]
+    if failed:
+        parts.append(f"{failed} failed")
+    if skipped:
+        parts.append(f"{skipped} skipped")
+    return ", ".join(parts) + "."
+
+
+# ---- Phase 4 B: a first draft of the scope from the tender's Summary (AI, charged) ------------------------------------
+
+AI_SCOPE_MAX = 6000
+AI_SCOPE_LINES = 15
+_SUMMARY_FIELDS = (("authority", "Buyer"), ("overview", "Overview"), ("scope_of_work", "Scope of work"),
+                   ("requirements", "Requirements"), ("eligibility", "Eligibility"), ("key_deadlines", "Key dates"),
+                   ("estimated_value", "Estimated value"))
+
+
+def summary_for(cur: Any, team_id: int, username: str, tender_key: str, title: str = "") -> Optional[dict]:
+    """The latest saved Summary of the tender: the person's own first, then a team member's. A custom tender's Summary
+    may be saved without its id (made from History), so for those the title also finds it."""
+    key = str(tender_key or "")
+    source, _, rid = key.partition(":")
+    if not source or not rid:
+        return None
+    name = _one_line(title, 300) if source == "custom" else ""
+    cur.execute(
+        """SELECT a.analysis_json FROM analyses a
+           WHERE a.type = 'summary'
+             AND (a.username = %s OR a.username IN (SELECT username FROM team_members WHERE team_id = %s))
+             AND ((a.source = %s AND a.resource_id = %s) OR (%s <> '' AND a.source = 'custom' AND lower(a.tender_title) = lower(%s)))
+           ORDER BY (a.username = %s) DESC, (a.resource_id = %s) DESC, a.id DESC LIMIT 1""",
+        (username, team_id, source, rid, name, name, username, rid),
+    )
+    row = cur.fetchone()
+    if not row:
+        return None
+    try:
+        d = json.loads(row[0] or "{}")
+    except ValueError:
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def _summary_text(s: dict, limit: int = 9000) -> str:
+    out = []
+    for key, label in _SUMMARY_FIELDS:
+        v = s.get(key)
+        if isinstance(v, list):
+            items = [_one_line(x if not isinstance(x, dict) else json.dumps(x), 400) for x in v[:40] if x]
+            if items:
+                out.append(label + ":\n" + "\n".join("- " + x for x in items))
+        elif isinstance(v, dict):
+            out.append(label + ": " + _one_line(json.dumps(v), 1500))
+        elif v not in (None, ""):
+            out.append(label + ": " + _text(v, 3000))
+    return "\n\n".join(out)[:limit]
+
+
+def scope_prompt(rfq_title: str, site: str, tender_title: str, summary: dict, notes: str = "") -> tuple[str, str]:
+    system = (
+        "You write the scope for a request for quote that a UK or Irish contractor sends to its subcontractors and suppliers, "
+        "for one package of work within a public tender it is bidding for. Use only the facts in the tender summary you are "
+        "given and the user's notes. Never invent quantities, sizes, dates, standards, accreditations or prices: when the "
+        "documents do not give a quantity, leave it blank. Write plain British English, short sentences, no marketing.\n"
+        "Return JSON only, in this shape: {\"scope\": \"...\", \"lines\": [{\"text\": \"...\", \"qty\": \"\", \"unit\": \"\"}], "
+        "\"check\": [\"...\"]}.\n"
+        "scope: the work in this package only, as short paragraphs or dash lists under these headings where the summary has "
+        "something for them: The work; Site and access; Standards and specifications; Programme; Include in your price; "
+        "Not included; What to send back. "
+        f"lines: up to {AI_SCOPE_LINES} items the supplier can price for this package, qty only when stated. "
+        "check: up to 6 things the contractor should confirm before sending (facts the summary does not give)."
+    )
+    user = (f"Package to be priced: {_one_line(rfq_title, MAX_TITLE)}\n"
+            + (f"Site: {_one_line(site, MAX_SITE)}\n" if site else "")
+            + (f"Notes from the contractor: {_text(notes, 800)}\n" if notes else "")
+            + f"\nTender: {_one_line(tender_title or summary.get('title'), 300)}\n\n{_summary_text(summary)}")
+    return system, user
+
+
+def clean_ai_scope(obj: Any) -> dict:
+    """{scope, lines, check} from the model's reply. Raises ValueError when it has no scope (then nothing is charged)."""
+    if not isinstance(obj, dict):
+        raise ValueError("The AI reply could not be read.")
+    scope = obj.get("scope")
+    if isinstance(scope, list):
+        scope = "\n".join(str(x) for x in scope if x)
+    scope = _text(scope, AI_SCOPE_MAX)
+    if len(scope) < 20:
+        raise ValueError("The AI reply had no scope in it.")
+    raw = []
+    for r in (obj.get("lines") if isinstance(obj.get("lines"), list) else [])[:AI_SCOPE_LINES]:
+        if isinstance(r, str):
+            r = {"text": r}
+        if isinstance(r, dict):
+            qty = r.get("qty")
+            raw.append({"text": r.get("text") or r.get("item") or "", "unit": r.get("unit") or "",
+                        "qty": qty if qty not in (None, "") and parse_qty(qty) is not None else ""})
+    lines, _ = clean_lines(raw)
+    check = [_one_line(x, 200) for x in (obj.get("check") if isinstance(obj.get("check"), list) else []) if isinstance(x, str) and x.strip()][:6]
+    return {"scope": scope, "lines": lines, "check": check}

@@ -4426,6 +4426,11 @@ def create_app() -> Flask:
     # also starting the scrapers below, which hit live external portals on every container start.
     if ENABLE_EMAIL_SCHEDULER:
         start_email_scheduler()
+        try:  # Team › Suppliers: automatic reminders before a request for quote's reply-by date (hourly)
+            from tender_app.blueprints.team_bp import start_auto_reminders
+            start_auto_reminders()
+        except Exception as _ar_err:
+            print("Warning: Could not start the request-for-quote reminders:", _ar_err)
     else:
         print("[Email Scheduler] Disabled (ENABLE_EMAIL_SCHEDULER=0)")
 

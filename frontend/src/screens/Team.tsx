@@ -178,7 +178,7 @@ export function TeamComments({ comments, canComment }: { comments: Comment[]; ca
   );
 }
 
-type Task = { id: number | string; title?: string; assignee?: string; due?: string; done?: boolean; tender_key?: string };
+type Task = { id: number | string; title?: string; assignee?: string; due?: string; done?: boolean; tender_key?: string; rfq_id?: number | string };
 export function TeamTasks({ tasks, items, members, me, canManage }: { tasks: Task[]; items: Item[]; members: Member[]; me?: string; canManage?: boolean }) {
   return (
     <>
@@ -205,7 +205,7 @@ export function TeamTasks({ tasks, items, members, me, canManage }: { tasks: Tas
               return (
                 <tr key={n}>
                   <td><input type="checkbox" data-done={str(t.id)} defaultChecked={!!t.done} disabled={!canManage} aria-label="Done" /></td>
-                  <td style={t.done ? { textDecoration: "line-through", color: "#64748b" } : undefined}>{str(t.title)}{tender ? <div className="tm-muted">{str(tender.title)}</div> : null}</td>
+                  <td style={t.done ? { textDecoration: "line-through", color: "#64748b" } : undefined}>{str(t.title)}{tender ? <div className="tm-muted">{str(tender.title)}</div> : null}{t.rfq_id ? <div><button type="button" className="tm-btn tm-btn--link" data-tkrfq={str(t.rfq_id)}>Open the quote request</button></div> : null}</td>
                   <td>{str(t.assignee || "—")}</td>
                   <td>{str(t.due || "—")}</td>
                   <td>{canManage ? <button className="tm-btn" type="button" data-tkrm={str(t.id)}>✕</button> : null}</td>

@@ -190,6 +190,38 @@ def task_messages(rows: Iterable[tuple], today: date) -> list[dict]:
     return out
 
 
+def rfq_messages(rows: Iterable[tuple], today: date) -> list[dict]:
+    """rows: (id, title, reply-by date, suppliers still to answer, suppliers that quoted) of requests for quote the user
+    sent (team_rfq.due_rows). Due today or tomorrow with answers missing; or the date passed and a choice is waiting."""
+    out = []
+    for rid, title, due, waiting, quoted in rows:
+        if not due:
+            continue
+        days = (due - today).days
+        name = _clip(title or "a request for quote", 120)
+        if days >= 0:
+            if not waiting:
+                continue
+            out.append({"key": f"rfq:{rid}:due:{due.isoformat()}", "kind": "task", "severity": "red" if days == 0 else "warn",
+                        "title": f"Quotes due {_days_word(days)}: {name}",
+                        "body": f"{waiting} supplier{'' if waiting == 1 else 's'} {'has' if waiting == 1 else 'have'} not answered yet"
+                                f"{f', {quoted} quoted' if quoted else ''}. You can send a reminder from the request.",
+                        "action": {"type": "team", "label": "Open Team"}, "when": _iso(today), "sort": days})
+        elif quoted:
+            out.append({"key": f"rfq:{rid}:choose:{due.isoformat()}", "kind": "task", "severity": "info",
+                        "title": f"Choose a quote: {name}",
+                        "body": f"The reply-by date has passed and {quoted} supplier{'' if quoted == 1 else 's'} quoted. "
+                                "Compare them and choose one, or close the request.",
+                        "action": {"type": "team", "label": "Open Team"}, "when": _iso(due)})
+        else:
+            out.append({"key": f"rfq:{rid}:none:{due.isoformat()}", "kind": "task", "severity": "warn",
+                        "title": f"No quotes came in: {name}",
+                        "body": "The reply-by date has passed with no price. Move the date later and remind the suppliers, "
+                                "ask others, or close the request.",
+                        "action": {"type": "team", "label": "Open Team"}, "when": _iso(due)})
+    return out
+
+
 def tender_change_messages(alerts: Iterable[dict], titles: dict) -> list[dict]:
     """Alerts from deep_alerts_for_user: changes the nightly re-crawl found, forms due, requirement changes.
     Kinds already covered (clarification_changes) are left to clarification_messages."""
@@ -246,4 +278,4 @@ def _ts(v: str) -> float:
 def valid_key(key: Any) -> bool:
     k = str(key or "")
     return 0 < len(k) <= 300 and k.split(":", 1)[0] in (
-        "m", "deadline", "credits", "matches", "clar", "task", "deep", "deepref")
+        "m", "deadline", "credits", "matches", "clar", "task", "deep", "deepref", "rfq")

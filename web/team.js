@@ -271,7 +271,7 @@
     else {
       h += '<table class="tm-tbl"><thead><tr><th></th><th>Task</th><th>Assigned to</th><th>Due</th><th></th></tr></thead><tbody>' + tasks.map(function (t) {
         var tender = v.items.filter(function (i) { return i.tender_key === t.tender_key; })[0];
-        return '<tr><td><input type="checkbox" data-done="' + t.id + '"' + (t.done ? " checked" : "") + (v.canManage ? "" : " disabled") + ' aria-label="Done"></td><td' + (t.done ? ' style="text-decoration:line-through;color:#64748b"' : "") + '>' + esc(t.title) + (tender ? '<div class="tm-muted">' + esc(tender.title) + '</div>' : "") + '</td><td>' + esc(t.assignee || "—") + '</td><td>' + esc(t.due || "—") + '</td><td>' + (v.canManage ? '<button class="tm-btn" type="button" data-tkrm="' + t.id + '">✕</button>' : "") + '</td></tr>';
+        return '<tr><td><input type="checkbox" data-done="' + t.id + '"' + (t.done ? " checked" : "") + (v.canManage ? "" : " disabled") + ' aria-label="Done"></td><td' + (t.done ? ' style="text-decoration:line-through;color:#64748b"' : "") + '>' + esc(t.title) + (tender ? '<div class="tm-muted">' + esc(tender.title) + '</div>' : "") + (t.rfq_id ? '<div><button type="button" class="tm-btn tm-btn--link" data-tkrfq="' + esc(t.rfq_id) + '">Open the quote request</button></div>' : "") + '</td><td>' + esc(t.assignee || "—") + '</td><td>' + esc(t.due || "—") + '</td><td>' + (v.canManage ? '<button class="tm-btn" type="button" data-tkrm="' + t.id + '">✕</button>' : "") + '</td></tr>';
       }).join("") + "</tbody></table>";
     }
     return h;
@@ -443,8 +443,25 @@
     }
     if (!tabList.some(function (t) { return t[0] === T.tab; })) T.tab = "pipeline";
     paint(tabs, "teamTabs", { tabs: tabList, tab: T.tab }, tabsHtml);
-    Array.prototype.forEach.call(tabs.querySelectorAll(".tm-tab"), function (b) { b.addEventListener("click", function () { T.tab = b.getAttribute("data-tab"); render(); }); });
-    if (T.tab === "suppliers") window.TFTeamSuppliers.render(body);
+    Array.prototype.forEach.call(tabs.querySelectorAll(".tm-tab"), function (b) { b.addEventListener("click", function () {
+      T.tab = b.getAttribute("data-tab");
+      // Tasks are also made elsewhere (supplier follow-ups, a request for quote's reply-by date): read them again first
+      if (T.tab !== "tasks") { render(); return; }
+      var again = function () { if (T.tab === "tasks") render(); };
+      refresh().then(again, again);
+    }); });
+    if (T.tab === "suppliers") {
+      // The Suppliers tab writes its own HTML. If React drew the last tab here, give it a new, empty box: React would
+      // otherwise go on working on nodes that are gone ("removeChild" errors) and could leave this tab's HTML showing
+      // under the Tasks tab. Its late drawing stops by itself once its box is off the page.
+      if (body.dataset.react) {
+        var fresh = body.cloneNode(false);
+        delete fresh.dataset.react;
+        body.parentNode.replaceChild(fresh, body);
+        body = fresh;
+      }
+      window.TFTeamSuppliers.render(body);
+    }
     else if (rolesOn() && T.tab === "roles") window.TFTeamRoles.renderRoles(body);
     else if (rolesOn() && T.tab === "activity") window.TFTeamRoles.renderActivity(body);
     else if (rolesOn() && T.tab === "members") window.TFTeamRoles.renderMembers(body);
@@ -548,6 +565,14 @@
     });
     Array.prototype.forEach.call(body.querySelectorAll("[data-done]"), function (c) { c.addEventListener("change", function () { api("/api/team/tasks/" + c.getAttribute("data-done"), "PATCH", { done: c.checked }).then(load); }); });
     Array.prototype.forEach.call(body.querySelectorAll("[data-tkrm]"), function (b) { b.addEventListener("click", function () { api("/api/team/tasks/" + b.getAttribute("data-tkrm"), "DELETE").then(load); }); });
+    // A request for quote's "Quotes due" task (phase 4) opens that request in Suppliers › Quote requests
+    Array.prototype.forEach.call(body.querySelectorAll("[data-tkrfq]"), function (b) {
+      b.addEventListener("click", function () {
+        if (!window.TFTeamSuppliers || !window.TFTeamSuppliers.openRfq) return;
+        window.TFTeamSuppliers.openRfq(b.getAttribute("data-tkrfq"));
+        T.tab = "suppliers"; render();
+      });
+    });
   }
 
   function initials(u) {

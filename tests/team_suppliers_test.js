@@ -80,7 +80,9 @@ t("the example CSV uses headings the server reads", () => {
 t("team.js shows the tab only with the permission and hands it to team-suppliers.js", () => {
   const src = fs.readFileSync(path.join(ROOT, "web", "team.js"), "utf8");
   assert.ok(/window\.TFTeamSuppliers && can\("suppliers\.view"\)/.test(src));
-  assert.ok(src.includes('if (T.tab === "suppliers") window.TFTeamSuppliers.render(body);'));
+  assert.ok(/if \(T\.tab === "suppliers"\) \{[\s\S]{0,700}?window\.TFTeamSuppliers\.render\(body\);/.test(src));
+  assert.ok(src.includes("if (body.dataset.react) {") && src.includes("body.parentNode.replaceChild(fresh, body);"),
+    "after a React tab the Suppliers tab gets a new box, so React never works on its HTML (removeChild errors, stale Tasks)");
   assert.ok(src.includes('perm === "suppliers.manage") return isAdmin();'), "TEAM_ROLES off: only owner/admin manage");
   assert.ok(src.includes("window.TFTeamSuppliers.reset()"), "opening Team reads the list again");
   const html = fs.readFileSync(path.join(ROOT, "web", "index.html"), "utf8");

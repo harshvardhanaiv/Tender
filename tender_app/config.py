@@ -26,6 +26,9 @@ CREDIT_COST_BD_PLAYBOOK = int(os.environ.get("CREDIT_COST_BD_PLAYBOOK", "3"))
 # Growth Studio: an AI-written first draft of an outreach message. Signals, template drafts, exports
 # and campaign tracking are free. 0 makes the AI draft free too (require_credits skips a cost <= 0).
 CREDIT_COST_GROWTH_DRAFT = int(os.environ.get("CREDIT_COST_GROWTH_DRAFT", "2"))
+# Team › Suppliers: an AI first draft of a request for quote's scope, from the tender's saved Summary. Sending requests,
+# the quote page, reminders and comparing quotes are free. 0 makes the draft free too.
+CREDIT_COST_RFQ_SCOPE = int(os.environ.get("CREDIT_COST_RFQ_SCOPE", "2"))
 # Funding AI tools (one grant): eligibility check, summary, application draft, deep analysis. A saved result is shown
 # again free; "Run again" is charged. 0 makes a tool free.
 CREDIT_COST_FUNDING_ELIGIBILITY = int(os.environ.get("CREDIT_COST_FUNDING_ELIGIBILITY", "1"))

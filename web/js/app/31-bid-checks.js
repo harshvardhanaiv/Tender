@@ -823,6 +823,84 @@ function renderBidPricesCard() {
   if (!window.TFDraw || !window.TFDraw("bidPrices", card, m)) card.innerHTML = bidPricesHtml(m);
   $("btnApplyBidPrices")?.addEventListener("click", applyBidPrices);
 }
+// Team suppliers phase 4 (22 Dec 2026), "Use in bid": the quotes the team chose in Team › Suppliers › Quote requests on
+// requests linked to this tender. "Add to draft" puts the supplier's price (and any priced lines) at the end of Pricing
+// notes and names them in Team and personnel, then saves the draft as "Put prices in the draft" does. The words come from
+// the server (team_rfq.bid_texts), from the chosen quote only. Nothing is sent to anyone.
+let _supQuotes = { key: "", at: 0, data: null };
+function bidHasText(content, text) { return Boolean(text) && String(content || "").indexOf(text) >= 0; }
+function addSupplierQuoteToBid(r, texts) {
+  if (!r || !texts || !texts.pricing) return false;
+  const join = (old, add) => (String(old || "").trim() ? String(old).replace(/\s+$/, "") + "\n\n" : "") + add;
+  let changed = false;
+  if (!bidHasText(r.pricing_notes?.content, texts.mark)) {
+    r.pricing_notes = Object.assign({}, r.pricing_notes || {}, { content: join(r.pricing_notes?.content, texts.pricing) });
+    changed = true;
+  }
+  if (texts.team && !bidHasText(r.team_and_personnel?.content, texts.team)) {
+    r.team_and_personnel = Object.assign({}, r.team_and_personnel || {}, { content: join(r.team_and_personnel?.content, texts.team) });
+    changed = true;
+  }
+  return changed;
+}
+function bidSupplierQuotesHtml(d, r) {
+  const chosen = (d.chosen || []).map((c, i) => {
+    const inDraft = bidHasText(r?.pricing_notes?.content, c.texts?.mark);
+    return `<li style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--line,#eef2f7);">
+      <span style="flex:1 1 260px;"><b>${esc(c.supplier)}</b> ${esc(c.total_text)} ${esc(c.vat_label || "")}
+        <span class="bid-step-meta" style="display:block;">${esc(c.title)}${c.lead_time ? " · lead time " + esc(c.lead_time) : ""}</span></span>
+      ${inDraft ? '<span class="bid-step-meta" style="color:#166534;">✓ In the draft</span>'
+        : `<button type="button" class="btn btn--small" data-supq="${i}">Add to draft</button>`}</li>`;
+  }).join("");
+  const open = (d.open || []).map(o => `<li class="bid-step-meta">${esc(o.title)}: ${esc(o.status_label)}${o.deadline ? ", replies due " + esc(o.deadline) : ""}</li>`).join("");
+  return `<div style="font-weight:700;">Supplier quotes</div>
+    <div class="bid-step-meta">Prices your team chose in Team › Suppliers › Quote requests for this tender. "Add to draft" puts the price in Pricing notes and names the supplier in Team and personnel. Nothing is sent to anyone.</div>
+    ${chosen ? `<ul style="list-style:none;margin:6px 0 0;padding:0;">${chosen}</ul>` : '<div class="bid-step-meta" style="margin-top:6px;">No quote is chosen yet.</div>'}
+    ${open ? `<div class="bid-step-meta" style="margin-top:8px;font-weight:600;">Still waiting for quotes</div><ul style="margin:2px 0 0;padding-left:18px;">${open}</ul>` : ""}
+    <span id="bidSupQStatus" class="bid-step-meta" role="status"></span>`;
+}
+async function renderBidSupplierQuotesCard(force) {
+  const key = _bidRow ? rowKey(_bidRow) : "";
+  const old = $("bidSupQCard");
+  if (!key || !$("bidModalBody") || !(_lastProposal && _lastProposal.bid_response)) { if (old) old.remove(); return; }
+  if (force || _supQuotes.key !== key || Date.now() - _supQuotes.at > 30000) {
+    try {
+      // the title lets a tender of one's own opened from History (no id, so a key made from its title) find its requests
+      const res = await fetch("/api/bid-supplier-quotes?tender_key=" + encodeURIComponent(key) + "&title=" + encodeURIComponent(_bidRow.title || ""));
+      const d = await res.json().catch(() => ({}));
+      _supQuotes = { key, at: Date.now(), data: res.ok && d.ok ? d : null };
+    } catch (e) { _supQuotes = { key, at: Date.now(), data: null }; }
+    if (!_bidRow || rowKey(_bidRow) !== key) return;   // another tender opened meanwhile
+  }
+  const d = _supQuotes.data;
+  const card0 = $("bidSupQCard");
+  if (!d || (!(d.chosen || []).length && !(d.open || []).length)) { if (card0) card0.remove(); return; }
+  let card = card0;
+  if (!card) {
+    card = document.createElement("div");
+    card.id = "bidSupQCard";
+    card.className = "bid-step-card";
+    card.style.cssText = "padding:14px 16px;margin:12px 0;";
+    const anchor = $("bidPricesCard") || $("bidReadinessCard");
+    if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(card, anchor.nextSibling);
+    else $("bidModalBody").appendChild(card);
+  }
+  card.innerHTML = bidSupplierQuotesHtml(d, _lastProposal.bid_response);
+  card.querySelectorAll("[data-supq]").forEach(btn => btn.addEventListener("click", () => useSupplierQuote(d.chosen[+btn.dataset.supq], d.can_record)));
+}
+async function useSupplierQuote(item, canRecord) {
+  const r = _lastProposal && _lastProposal.bid_response;
+  if (!r || !item) return;
+  if (!addSupplierQuoteToBid(r, item.texts)) { const st = $("bidSupQStatus"); if (st) st.textContent = "That price is already in the draft."; return; }
+  try { if (_bidRow) await saveProposalToServer(_lastProposal, rowKey(_bidRow)); } catch (e) { /* kept on screen */ }
+  try {
+    await fetch(`/api/team/rfqs/${encodeURIComponent(item.rfq_id)}/used-in-bid`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  } catch (e) { /* the note on the request is a nicety */ }
+  showBidResult(_lastProposal, _bidRow);
+  const st = $("bidSupQStatus");
+  if (st) st.textContent = `${item.supplier}'s price is in Pricing notes, and they are named in Team and personnel. Check the wording before you submit.`;
+}
+
 // Release 13: "Things to confirm". Every [NEEDS INPUT], [CONFIRM] and other bracketed gap in the draft, in one list. Each row
 // has a box to type (or correct) the value, a button that puts it in the draft, and a button that jumps to it. Resolved
 // items drop off the list, so what is left is what stands between the draft and the buyer. The same pattern as the
@@ -1088,6 +1166,7 @@ function wireBidResultButtons() {
   try { renderBidPreview(); } catch (e) { /* preview is optional */ }
   ensureBidUiState();   // resets this bid's typed values at once, then reads the server copy
   try { renderBidPricesCard(); } catch (e) { /* the prices card is optional */ }
+  renderBidSupplierQuotesCard().catch(() => { /* the supplier quotes card is optional */ });
   try { renderBidTodosCard(); } catch (e) { /* the to-do list is optional */ }
   // The buttons, tabs, ticks and placeholder boxes are handled by page-wide listeners (30-bid-proposal.js)
   wireBidBrandChip();

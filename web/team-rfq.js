@@ -77,8 +77,36 @@
     return out;
   }
 
+  // Phase 4: the tender a request is for. tenders = [{key, title}] from the pipeline; a key no longer there still shows.
+  function tenderChoices(tenders, key, ref) {
+    var list = (tenders || []).slice();
+    if (key && !list.some(function (t) { return t.key === key; })) list.unshift({ key: key, title: ref || key });
+    return list;
+  }
+  // What the "Tender" line on a request says
+  function tenderLine(r) {
+    if (!r) return "";
+    if (r.tender_key) return (r.tender_ref || r.tender_key) + " (linked to the bid)";
+    return r.tender_ref || "";
+  }
+
+  // Phase 4 B: what the AI scope draft's failure says (402 / 403 come from the credit check, not the route)
+  function aiScopeError(d) {
+    if (d && d.code === "INSUFFICIENT_CREDITS") return "Not enough credits: the draft needs " + d.required + " and you have " + d.balance + ".";
+    if (d && d.code === "ROLE_FORBIDDEN") return "Your account can't use features that cost credits.";
+    return (d && d.error) || "The draft could not be made. You have not been charged.";
+  }
+  // Phase 4 D: "2 days before the reply-by date (Wed 13 Jan), from sam@x's email"
+  function autoRemindText(r) {
+    if (!r || !r.auto_remind_days) return "";
+    var n = r.auto_remind_days;
+    return n + " day" + (n === 1 ? "" : "s") + " before the reply-by date" + (r.auto_remind_on ? " (" + shortDay(r.auto_remind_on) + ")" : "") +
+      (r.auto_remind_by ? ", from " + r.auto_remind_by + "'s email" : "");
+  }
+
   var api = { esc: esc, longDate: longDate, shortDay: shortDay, money: money, daysLeft: daysLeft, deadlineText: deadlineText,
-              recipientLabel: recipientLabel, waiting: waiting, linesForSave: linesForSave, previewText: previewText, missingFields: missingFields };
+              recipientLabel: recipientLabel, waiting: waiting, linesForSave: linesForSave, previewText: previewText, missingFields: missingFields,
+              tenderChoices: tenderChoices, tenderLine: tenderLine, aiScopeError: aiScopeError, autoRemindText: autoRemindText };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof document === "undefined") return;
 
@@ -157,7 +185,7 @@
   // Start a new request; ids = suppliers chosen in the list, asked once it is saved
   function start(ctx, ids) {
     X = ctx;
-    R.edit = { id: null, title: "", profile: (X.data().profiles || [])[0] ? String(X.data().profiles[0].id) : "", tender_ref: "", deadline: "", site: "", scope: "",
+    R.edit = { id: null, title: "", profile: (X.data().profiles || [])[0] ? String(X.data().profiles[0].id) : "", tender_key: "", tender_ref: "", deadline: "", site: "", scope: "",
                lines: [], pre: (ids || []).slice() };
     X.go("rfqedit");
   }
@@ -215,7 +243,7 @@
   // ── New / edit ──────────────────────────────────────────────────────────────────────────────────────────────
   function editFrom(d) {
     var r = d.rfq;
-    R.edit = { id: r.id, title: r.title, profile: r.profile_id ? String(r.profile_id) : "", tender_ref: r.tender_ref, deadline: r.deadline, site: r.site,
+    R.edit = { id: r.id, title: r.title, profile: r.profile_id ? String(r.profile_id) : "", tender_key: r.tender_key || "", tender_ref: r.tender_ref, deadline: r.deadline, site: r.site,
                scope: r.scope, lines: (r.lines || []).map(function (l) { return { text: l.text, qty: l.qty, unit: l.unit }; }), pre: [] };
     X.go("rfqedit");
   }
@@ -231,9 +259,14 @@
         '<label class="ts-wide">Title<input class="tm-in" id="rqTitle" maxlength="200" value="' + esc(E.title) + '" placeholder="e.g. Scaffolding for Colchester school roof"></label>' +
         (profs.length ? '<label>On behalf of<select class="tm-sel" id="rqProf"><option value="">No company</option>' + profs.map(function (p) { return '<option value="' + p.id + '"' + (String(E.profile) === String(p.id) ? " selected" : "") + ">" + esc(p.name) + "</option>"; }).join("") + "</select></label>" : "") +
         '<label>Reply by<input class="tm-in" type="date" id="rqDeadline" value="' + esc(E.deadline || "") + '"></label>' +
-        '<label>Tender (optional)<input class="tm-in" id="rqRef" maxlength="200" value="' + esc(E.tender_ref) + '" placeholder="Tender name or reference"></label>' +
+        '<label>Tender (optional)<select class="tm-sel" id="rqTender"><option value="">Not one in my pipeline</option>' +
+          tenderChoices((R.list || {}).tenders, E.tender_key, E.tender_ref).map(function (t) { return '<option value="' + esc(t.key) + '"' + (t.key === E.tender_key ? " selected" : "") + ">" + esc(String(t.title).slice(0, 90)) + "</option>"; }).join("") +
+          "</select></label>" +
+        (E.tender_key ? '<p class="ts-sub" style="margin:0;align-self:end">When you choose a quote, its price can go straight into this tender\'s bid.</p>'
+          : '<label>Tender name or reference<input class="tm-in" id="rqRef" maxlength="200" value="' + esc(E.tender_ref) + '" placeholder="If it is not in your pipeline"></label>') +
         '<label>Site or location<input class="tm-in" id="rqSite" maxlength="300" value="' + esc(E.site) + '" placeholder="e.g. Colchester, CO4"></label>' +
         '<label class="ts-wide">What you need priced<textarea id="rqScope" rows="8" maxlength="20000" placeholder="The work, the standards to meet, access, dates, what to include and what not to.">' + esc(E.scope) + "</textarea></label>" +
+        aiScopeHtml(E, (R.list || {}).ai_scope_cost) +
       "</div>" +
       '<h3 style="margin:16px 0 6px;font-size:15px">Price lines <span class="tm-muted" style="font-weight:400;font-size:13px">(optional: suppliers price each line, so quotes compare line by line)</span></h3>' +
       '<table class="rq-lines"><thead><tr><th>Item</th><th class="rq-q">Quantity</th><th class="rq-u">Unit</th><th></th></tr></thead><tbody>' +
@@ -250,10 +283,36 @@
     var read = function () {
       var v = function (id) { var n = B.querySelector(id); return n ? n.value : null; };
       E.title = v("#rqTitle"); if (v("#rqProf") !== null) E.profile = v("#rqProf");
-      E.deadline = v("#rqDeadline"); E.tender_ref = v("#rqRef"); E.site = v("#rqSite"); E.scope = v("#rqScope");
+      E.deadline = v("#rqDeadline"); E.site = v("#rqSite"); E.scope = v("#rqScope");
+      var tk = v("#rqTender");
+      if (tk !== null && tk !== E.tender_key) {
+        var t = tenderChoices((R.list || {}).tenders, E.tender_key, E.tender_ref).filter(function (x) { return x.key === tk; })[0];
+        E.tender_key = tk; E.tender_ref = t ? t.title : "";
+      } else if (v("#rqRef") !== null) E.tender_ref = v("#rqRef");
       Array.prototype.forEach.call(B.querySelectorAll("[data-lf]"), function (n) { E.lines[+n.getAttribute("data-li")][n.getAttribute("data-lf")] = n.value; });
     };
     B.querySelector("#rqBack").addEventListener("click", function () { read(); if (E.id) openDetail(E.id); else { R.edit = null; X.go("rfqs"); } });
+    B.querySelector("#rqTender").addEventListener("change", function () { read(); drawEdit(); var s = B.querySelector("#rqTender"); if (s) s.focus(); });
+    var ai = B.querySelector("#rqAi");
+    if (ai) ai.addEventListener("click", function () {
+      read();
+      if (!String(E.title || "").trim()) { R.err = "Give the request a title first, for example \"Scaffolding for the school roof\": the draft is for that package."; drawEdit(); return; }
+      var had = String(E.scope || "").trim() || (E.lines || []).some(function (l) { return String(l.text || "").trim(); });
+      (had ? X.ask("Replace what you wrote?", "The AI draft replaces the description and the price lines in this form. Nothing is saved until you press Save.", "Replace", false)
+           : Promise.resolve(true)).then(function (yes) {
+        if (!yes || !here("rfqedit")) return;
+        E.aiBusy = true; drawEdit();
+        call("/api/team/rfqs/ai-scope", "POST", { tender_key: E.tender_key, title: E.title, site: E.site }).then(function (d) {
+          E.aiBusy = false;
+          if (d.ok) {
+            E.scope = d.scope; E.lines = (d.lines || []).map(function (l) { return { text: l.text, qty: l.qty, unit: l.unit }; }); E.aiCheck = d.check || [];
+            R.msg = "Draft added" + (d.cost ? " (" + d.cost + " credit" + (d.cost === 1 ? "" : "s") + ")" : "") + ". Read it, change what is wrong, then save.";
+            if (typeof root.refreshCredits === "function") root.refreshCredits();
+          } else R.err = aiScopeError(d);
+          if (here("rfqedit")) drawEdit();
+        });
+      });
+    });
     B.querySelector("#rqAddLine").addEventListener("click", function () {
       read();
       if (E.lines.length >= ((R.list && R.list.limits && R.list.limits.max_lines) || 50)) { R.err = "That's the most lines a request can have."; drawEdit(); return; }
@@ -267,7 +326,7 @@
       read();
       if (!String(E.title || "").trim()) { R.err = "Give the request a title."; drawEdit(); var t = B.querySelector("#rqTitle"); if (t) t.focus(); return; }
       var btn = B.querySelector("#rqSave"); btn.disabled = true; btn.setAttribute("aria-busy", "true");
-      var payload = { title: E.title, profile_id: E.profile || null, deadline: E.deadline || "", tender_ref: E.tender_ref, site: E.site, scope: E.scope, lines: linesForSave(E.lines) };
+      var payload = { title: E.title, profile_id: E.profile || null, deadline: E.deadline || "", tender_key: E.tender_key || "", tender_ref: E.tender_ref, site: E.site, scope: E.scope, lines: linesForSave(E.lines) };
       call(E.id ? "/api/team/rfqs/" + E.id : "/api/team/rfqs", E.id ? "PATCH" : "POST", payload).then(function (d) {
         if (!d.ok) { R.err = d.error || "The request could not be saved."; if (here("rfqedit")) drawEdit(); return; }
         var pre = E.pre || [];
@@ -278,6 +337,49 @@
         X.go("rfq", d.rfq.id);
       });
     });
+  }
+
+  // Phase 4 B: a first draft of the scope and price lines from the linked tender's Summary (AI, charged when it comes back)
+  function aiScopeHtml(E, cost) {
+    var price = cost > 0 ? " · " + cost + " credit" + (cost === 1 ? "" : "s") : "";
+    var h = '<div class="ts-wide rq-panel" style="margin:0">';
+    if (!E.tender_key) {
+      h += '<span class="ts-sub">Choose the tender above and AI can draft this description and the price lines from the tender\'s Summary.</span>';
+    } else {
+      h += '<div class="rq-acts"><button type="button" class="tm-btn" id="rqAi"' + (E.aiBusy ? ' disabled aria-busy="true"' : "") + ">" +
+        (E.aiBusy ? "Drafting…" : "Draft with AI from the tender's Summary" + esc(price)) + "</button>" +
+        '<span class="ts-sub">For the package in the title only. You read and edit it before saving; you are only charged when a draft comes back.</span></div>';
+    }
+    if (E.aiCheck && E.aiCheck.length) {
+      h += '<div style="margin-top:8px"><b>Check before you send</b><ul style="margin:4px 0 0 18px;padding:0">' +
+        E.aiCheck.map(function (c) { return "<li>" + esc(c) + "</li>"; }).join("") + "</ul></div>";
+    }
+    return h + "</div>";
+  }
+
+  // Phase 4 D: the automatic reminder before the reply-by date
+  function autoRemindHtml(D) {
+    var r = D.rfq, open = r.status === "draft" || r.status === "sent";
+    if (!open && !r.auto_remind_days) return "";
+    var h = '<div class="tm-card"><h3>Automatic reminder</h3>';
+    if (r.auto_remind_days) {
+      h += '<p style="margin:0 0 6px">' + (r.auto_reminded_at ? "Ran on " + esc(shortDay(r.auto_reminded_at)) + ": " + esc(r.auto_remind_note || "") :
+        "On: suppliers who haven't answered get the link again " + esc(autoRemindText(r)) + ".") + "</p>";
+    } else {
+      h += '<p class="tm-muted" style="margin:0 0 6px">Off. Switch it on and suppliers who haven\'t answered get the link again a few days before the reply-by date, without you having to remember.</p>';
+    }
+    if (!can("rfq") || !open) return h + "</div>";
+    if (!r.deadline) return h + '<p class="ts-sub" style="margin:0">Set a reply-by date first (Edit).</p></div>';
+    var M = X.mail();
+    if (!M) { X.loadMail(); return h + '<p class="tm-muted" style="margin:0">Loading your email settings…</p></div>'; }
+    var acc = (M.accounts || []).filter(function (a) { return a.verified; });
+    if (!acc.length) return h + '<p class="ts-sub" style="margin:0">Set up your email account in Connections to switch it on.</p></div>';
+    var days = (R.list && R.list.auto_remind_days) || [1, 2, 3, 5, 7];
+    return h + '<div class="tm-row"><label class="tm-muted">When <select class="tm-sel" id="rqAutoDays"><option value="0">Off</option>' +
+      days.map(function (d) { return '<option value="' + d + '"' + (r.auto_remind_days === d ? " selected" : "") + ">" + d + " day" + (d === 1 ? "" : "s") + " before</option>"; }).join("") + "</select></label>" +
+      '<label class="tm-muted">From <select class="tm-sel" id="rqAutoAcc">' + acc.map(function (a) { return '<option value="' + a.id + '"' + (r.auto_remind_account === a.id ? " selected" : "") + ">" + esc(a.from_email) + "</option>"; }).join("") + "</select></label>" +
+      '<button type="button" class="tm-btn" id="rqAutoSave">Save</button></div>' +
+      '<p class="ts-sub" style="margin:6px 0 0">It goes once, only to suppliers who haven\'t answered and weren\'t reminded in the last day, within your daily email limit. Changing the reply-by date sets it again.</p></div>';
   }
 
   // ── One request ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -304,11 +406,12 @@
     h += '<div class="tm-card"><div class="rq-meta">' +
       (r.company ? "<span><b>For:</b> " + esc(r.company) + "</span>" : "") +
       "<span><b>" + esc(r.deadline ? "Reply by:" : "") + "</b> " + esc(r.deadline ? longDate(r.deadline) : "No reply-by date") + "</span>" +
-      (r.site ? "<span><b>Site:</b> " + esc(r.site) + "</span>" : "") + (r.tender_ref ? "<span><b>Tender:</b> " + esc(r.tender_ref) + "</span>" : "") + "</div>" +
+      (r.site ? "<span><b>Site:</b> " + esc(r.site) + "</span>" : "") + (tenderLine(r) ? "<span><b>Tender:</b> " + esc(tenderLine(r)) + "</span>" : "") + "</div>" +
       (r.scope ? '<div class="rq-scope">' + esc(r.scope) + "</div>" : '<p class="tm-muted" style="margin:8px 0 0">No description yet.' + (mayEdit ? " Press Edit to add one." : "") + "</p>") +
       ((r.lines || []).length ? '<table class="tm-tbl" style="margin-top:10px"><thead><tr><th>Price line</th><th>Quantity</th><th>Unit</th></tr></thead><tbody>' +
         r.lines.map(function (l) { return "<tr><td>" + esc(l.text) + "</td><td>" + esc(l.qty) + "</td><td>" + esc(l.unit) + "</td></tr>"; }).join("") + "</tbody></table>" : "") +
       "</div>";
+    h += autoRemindHtml(D);
     // documents
     var lim = (R.list && R.list.limits) || { max_files: 10, max_file_mb: 10, accept: "" };
     h += '<div class="tm-card"><h3>Documents for suppliers</h3>' +
@@ -376,8 +479,28 @@
         h += '<div class="rq-panel">Let them know: <button type="button" class="tm-btn" id="rqTellWin">Email ' + esc(win.supplier) + "</button>" +
           (others.length ? ' <button type="button" class="tm-btn" id="rqTellOthers">Thank the other ' + (others.length === 1 ? "supplier" : others.length + " suppliers") + "</button>" : "") + "</div>";
       }
+      if (D.bid) h += bidPanelHtml(D);
     }
     return h + "</div>";
+  }
+
+  // Phase 4 "Use in bid": the chosen price goes into the tender's bid draft from its bid page (Supplier quotes card).
+  function bidPanelHtml(D) {
+    var r = D.rfq, b = D.bid, tenders = (R.list || {}).tenders || [];
+    var h = '<div class="rq-panel" id="rqBid"><b>Use in bid</b>';
+    if (r.tender_key) {
+      h += '<p style="margin:6px 0">The chosen price shows on the bid page for <b>' + esc(r.tender_ref || r.tender_key) + "</b>. Open that tender's bid and press <b>Add to draft</b> in the Supplier quotes card: it goes into Pricing notes and Team and personnel.</p>" +
+        (r.used_in_bid_at ? '<p class="rq-tone-ok" style="margin:0 0 6px">Added to the bid on ' + esc(shortDay(r.used_in_bid_at)) + (r.used_in_bid_by ? " by " + esc(r.used_in_bid_by) : "") + ".</p>" : "");
+    } else {
+      h += '<p style="margin:6px 0">Link this request to a tender in your pipeline and the price shows on that tender\'s bid page, ready to add. Or copy the words below into any bid.</p>';
+      if (can("rfq") && tenders.length) {
+        h += '<div class="tm-row" style="margin:0 0 8px"><select class="tm-sel" id="rqLinkT" aria-label="Tender to link"><option value="">Choose a tender…</option>' +
+          tenders.map(function (t) { return '<option value="' + esc(t.key) + '">' + esc(String(t.title).slice(0, 90)) + "</option>"; }).join("") +
+          '</select><button type="button" class="tm-btn" id="rqLinkGo">Link to this tender</button></div>';
+      }
+    }
+    return h + '<details><summary class="ts-sub">The words that go in the bid</summary><div class="ts-ebody" id="rqBidPricing">' + esc(b.pricing) + '</div><div class="ts-ebody" id="rqBidTeam">' + esc(b.team) + "</div></details>" +
+      '<div class="tm-row" style="margin-top:8px"><button type="button" class="tm-btn" id="rqCopyBid">Copy the words</button><span class="ts-sub" id="rqCopyMsg" role="status"></span></div></div>';
   }
 
   function manualHtml(D) {
@@ -435,6 +558,17 @@
     on("#rqSendBtn", function () { R.send = R.send || { pre: [] }; X.go("rfqsend", r.id); });
     on("#rqRemind", function () { R.remind = {}; X.loadMail(); drawDetail(); });
     on("#rqRemCancel", function () { R.remind = null; drawDetail(); });
+    on("#rqAutoSave", function (e) {
+      var days = +B.querySelector("#rqAutoDays").value, acc = B.querySelector("#rqAutoAcc").value;
+      e.currentTarget.disabled = true;
+      call("/api/team/rfqs/" + r.id + "/auto-remind", "POST", { days: days, account_id: acc }).then(function (d) {
+        if (d.ok) {
+          setDetail(d);
+          R.msg = days ? "Automatic reminder on: " + autoRemindText(d.rfq) + "." : "Automatic reminder off.";
+        } else R.err = d.error || "The reminder setting could not be saved.";
+        if (here("rfq")) drawDetail();
+      });
+    });
     on("#rqConn", function (e) { root.TFConnections.open(e.currentTarget, "mail"); });
     on("#rqRemGo", function (e) {
       var accId = B.querySelector("#rqRemAcc").value; e.currentTarget.disabled = true;
@@ -521,6 +655,22 @@
     });
     on("#rqTellOthers", function () {
       tell((D.comparison || []).filter(function (x) { return x.quote.id !== r.chosen_quote_id; }).map(function (x) { return x.team_supplier_id; }), "decline");
+    });
+    on("#rqCopyBid", function () {
+      var text = D.bid ? D.bid.pricing + "\n\n" + D.bid.team : "", msg = B.querySelector("#rqCopyMsg");
+      var done = function (ok) { if (msg) msg.textContent = ok ? "Copied. Paste it into the bid." : "Copy didn't work here: open \"The words that go in the bid\" and copy them by hand."; };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+      else done(false);
+    });
+    on("#rqLinkGo", function (e) {
+      var sel = B.querySelector("#rqLinkT"), key = sel ? sel.value : "";
+      if (!key) { if (sel) sel.focus(); return; }
+      var t = ((R.list || {}).tenders || []).filter(function (x) { return x.key === key; })[0];
+      e.currentTarget.disabled = true;
+      call("/api/team/rfqs/" + r.id, "PATCH", { tender_key: key, tender_ref: t ? t.title : "" }).then(function (d) {
+        if (d.ok) { setDetail(d); R.msg = "Linked. The chosen price now shows on that tender's bid page."; } else R.err = d.error || "It could not be linked.";
+        if (here("rfq")) drawDetail();
+      });
     });
     on("#rqManual", function () {
       var first = D.recipients.filter(function (x) { return !(x.quotes || []).length; })[0] || D.recipients[0] || (X.data().suppliers || [])[0] || {};
@@ -680,5 +830,8 @@
 
   function reset() { R.list = null; R.listBusy = false; R.detail = null; R.detailId = null; R.edit = null; R.send = null; R.remind = null; R.manual = null; }
 
-  root.TFTeamRfq = { draw: draw, start: start, open: function (ctx, id) { X = ctx; openDetail(id); }, reset: reset, _api: api };
+  // Phase 4: Team Tasks opens a request before the Suppliers tab draws (team-suppliers.js openRfq)
+  function focus(id) { if (R.detailId !== id) R.detail = null; R.detailId = id; R.remind = null; R.manual = null; }
+
+  root.TFTeamRfq = { draw: draw, start: start, open: function (ctx, id) { X = ctx; openDetail(id); }, focus: focus, reset: reset, _api: api };
 })(typeof window !== "undefined" ? window : globalThis);

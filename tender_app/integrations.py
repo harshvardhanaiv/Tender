@@ -71,7 +71,8 @@ def _fold(line: str) -> str:
 
 
 def build_ics(rows: Iterable[dict], now: Optional[datetime] = None, name: str = "Tender deadlines") -> str:
-    """All-day events for every row with a readable deadline, in a stable order. Rows are pipeline-style dicts."""
+    """All-day events for every row with a readable deadline, in a stable order. Rows are pipeline-style dicts; a row with
+    "summary" and "description" (a request for quote's reply-by date) uses them as given."""
     now = now or datetime.utcnow()
     stamp = now.strftime("%Y%m%dT%H%M%SZ")
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Civenta//Tender deadlines//EN", "CALSCALE:GREGORIAN",
@@ -86,10 +87,13 @@ def build_ics(rows: Iterable[dict], now: Optional[datetime] = None, name: str = 
             str(r.get("contracting_authority") or ""), "Stage: " + str(r.get("stage") or "watching"),
             ("Value: " + str(r["estimated_value"])) if r.get("estimated_value") else "",
             ("Portal: " + str(r["source"])) if r.get("source") else "") if x)
+        if r.get("description"):
+            desc = str(r["description"])
+        summary = str(r["summary"])[:170] if r.get("summary") else "Tender deadline: " + str(r.get("title") or key)[:150]
         lines += ["BEGIN:VEVENT", "UID:" + uid, "DTSTAMP:" + stamp,
                   "DTSTART;VALUE=DATE:" + day.strftime("%Y%m%d"),
                   "DTEND;VALUE=DATE:" + (day + timedelta(days=1)).strftime("%Y%m%d"),
-                  "SUMMARY:" + _ics_escape("Tender deadline: " + str(r.get("title") or key)[:150]),
+                  "SUMMARY:" + _ics_escape(summary),
                   "DESCRIPTION:" + _ics_escape(desc), "TRANSP:TRANSPARENT", "END:VEVENT"]
     lines.append("END:VCALENDAR")
     return "\r\n".join(_fold(l) for l in lines) + "\r\n"

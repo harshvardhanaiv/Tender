@@ -79,4 +79,61 @@ t("the supplier's page needs no sign-in and leaks nothing through the referrer o
   assert.deepStrictEqual(unsafe.filter((m) => !/max_file_mb|version|validity_days|id/.test(m)), [], unsafe.join(" "));
 });
 
+t("phase 4: the tender a request is for comes from the pipeline, and a linked one says so", () => {
+  const list = [{ key: "a:1", title: "Roof" }, { key: "b:2", title: "Floor" }];
+  assert.deepStrictEqual(rq.tenderChoices(list, "a:1", "Roof"), list);
+  assert.deepStrictEqual(rq.tenderChoices(list, "gone:9", "Old tender")[0], { key: "gone:9", title: "Old tender" }, "a tender no longer in the pipeline still shows");
+  assert.deepStrictEqual(rq.tenderChoices(null, "", ""), []);
+  assert.strictEqual(rq.tenderLine({ tender_key: "a:1", tender_ref: "Roof" }), "Roof (linked to the bid)");
+  assert.strictEqual(rq.tenderLine({ tender_key: null, tender_ref: "Paper tender" }), "Paper tender");
+  assert.strictEqual(rq.tenderLine({}), "");
+});
+
+t("phase 4: a Quotes due task opens its request, and the bid page has the Supplier quotes card", () => {
+  const team = fs.readFileSync(path.join(ROOT, "web", "team.js"), "utf8");
+  assert.ok(team.includes('data-tkrfq="') && team.includes("window.TFTeamSuppliers.openRfq(b.getAttribute(\"data-tkrfq\"))"));
+  const tsx = fs.readFileSync(path.join(ROOT, "frontend", "src", "screens", "Team.tsx"), "utf8");
+  assert.ok(tsx.includes("data-tkrfq={str(t.rfq_id)}"), "React draws the same link");
+  const sup = fs.readFileSync(path.join(ROOT, "web", "team-suppliers.js"), "utf8");
+  assert.ok(sup.includes("openRfq: openRfq") && sup.includes('if (S.view === "card" && S.openId && !sup(S.openId))'),
+    "loading the supplier list no longer sends an open quote request back to the list");
+  const rfq = fs.readFileSync(path.join(ROOT, "web", "team-rfq.js"), "utf8");
+  assert.ok(rfq.includes('id="rqTender"') && rfq.includes('id="rqBid"') && rfq.includes("focus: focus"));
+  const bid = fs.readFileSync(path.join(ROOT, "web", "js", "app", "31-bid-checks.js"), "utf8");
+  assert.ok(bid.includes("renderBidSupplierQuotesCard().catch(") && bid.includes('"/api/bid-supplier-quotes?tender_key="'));
+});
+
+t("phase 4: Add to draft appends the supplier's price once, and names them once", () => {
+  const bid = fs.readFileSync(path.join(ROOT, "web", "js", "app", "31-bid-checks.js"), "utf8");
+  const src = bid.slice(bid.indexOf("function bidHasText"), bid.indexOf("function bidSupplierQuotesHtml"));
+  const fns = new Function(src + "; return { bidHasText, addSupplierQuoteToBid };")();
+  const texts = { pricing: "Subcontract price, Roof: A quoted £10.00 excluding VAT.", team: "Subcontractor: A, for Roof.", mark: "A quoted £10.00" };
+  const r = { pricing_notes: { content: "Our rates.\n\n", pricing_table_placeholder: "x" } };
+  assert.strictEqual(fns.addSupplierQuoteToBid(r, texts), true);
+  assert.strictEqual(r.pricing_notes.content, "Our rates.\n\n" + texts.pricing);
+  assert.strictEqual(r.pricing_notes.pricing_table_placeholder, "x", "the rest of the section is kept");
+  assert.strictEqual(r.team_and_personnel.content, texts.team, "an empty section gets the line");
+  assert.strictEqual(fns.addSupplierQuoteToBid(r, texts), false, "pressing again adds nothing");
+  assert.strictEqual(fns.addSupplierQuoteToBid(null, texts), false);
+  assert.strictEqual(fns.addSupplierQuoteToBid({}, { pricing: "" }), false);
+});
+
+t("phase 4 B: the AI scope draft says plainly why it failed", () => {
+  assert.strictEqual(rq.aiScopeError({ code: "INSUFFICIENT_CREDITS", required: 2, balance: 1 }), "Not enough credits: the draft needs 2 and you have 1.");
+  assert.strictEqual(rq.aiScopeError({ error: "This tender has no Summary yet." }), "This tender has no Summary yet.");
+  assert.ok(/not been charged/.test(rq.aiScopeError({})));
+  const src = fs.readFileSync(path.join(ROOT, "web", "team-rfq.js"), "utf8");
+  assert.ok(src.includes('"/api/team/rfqs/ai-scope"') && src.includes('id="rqAi"') && src.includes("Replace what you wrote?"),
+    "asks before replacing what was typed");
+});
+
+t("phase 4 D: the automatic reminder is described in words", () => {
+  assert.strictEqual(rq.autoRemindText({ auto_remind_days: null }), "");
+  assert.strictEqual(rq.autoRemindText({ auto_remind_days: 1 }), "1 day before the reply-by date");
+  const s = rq.autoRemindText({ auto_remind_days: 2, auto_remind_on: "2027-01-13", auto_remind_by: "sam" });
+  assert.ok(s.startsWith("2 days before the reply-by date (") && s.endsWith("), from sam's email"), s);
+  const src = fs.readFileSync(path.join(ROOT, "web", "team-rfq.js"), "utf8");
+  assert.ok(src.includes('"/auto-remind"') && src.includes('id="rqAutoDays"') && src.includes("h += autoRemindHtml(D);"));
+});
+
 console.log(n + " passed");
