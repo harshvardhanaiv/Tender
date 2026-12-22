@@ -1039,6 +1039,10 @@ body.results-fullscreen .results-fullscreen-btn { background: var(--pg-ink, #0f1
 .dash-card--flash { animation: dashCardFlash 1.4s ease-out; }
 @keyframes dashCardFlash { 0%, 40% { box-shadow: 0 0 0 3px #f59e0b; } 100% { box-shadow: inset 3px 0 0 #f59e0b; } }
 @media (max-width: 640px) { .dash-nocompany__row { flex-wrap: wrap; } .dash-nocompany__pick { max-width: none; flex: 1 1 100%; } }
+/* Live test 22 Dec: the "Set ticked (1) to" company box kept its 230px width and ran out of the card on phones */
+.dash-nocompany__bulk > * { min-width: 0; max-width: 100%; }
+.dash-nocompany__bulk select { max-width: 100%; }
+@media (max-width: 640px) { .dash-nocompany__bulk select { flex: 1 1 100%; width: 100% !important; } }
 
 /* D3: the History filters are menus, so they show their arrow (the card background above wiped it) */
 body.tf-shell #historyModal .tf-filterbar select.tf-chip--select {
@@ -1113,6 +1117,15 @@ body.tf-shell .tf-masthead .tf-company-pill__v { min-width: 0; }
 @media (max-width: 420px) {
   body.tf-shell .tf-masthead .tf-masthead__right > .tf-company-pill { display: none !important; }
 }
+/* Live test 22 Dec: below 640px the button group could shrink under its buttons' width, and with flex-end they
+   spilled left over the page name ("+" on top of "Find w…"). The group now keeps its width and the page name gives
+   way; on the narrowest phones the name is dropped, since every page shows it again as its heading. */
+@media (max-width: 640px) {
+  body.tf-shell .tf-masthead .tf-masthead__right { flex: 1 0 auto; }
+}
+@media (max-width: 420px) {
+  body.tf-shell .tf-masthead > .tf-crumb { display: none; }
+}
 
 /* Phone sweep (22 Dec): things that ran past the right edge at 320-412 px wide */
 @media (max-width: 640px) {
@@ -1136,7 +1149,7 @@ body.tf-shell .tf-masthead .tf-company-pill__v { min-width: 0; }
    and easy to miss with a finger. On touch screens and phones they get a larger hit area; desktop mice are unchanged. */
 @media (pointer: coarse), (max-width: 640px) {
   body.tf-shell :is(.table, .cards-wrap) input.result-select,
-  body.tf-shell #chkSelectAllResults { width: 22px; height: 22px; }
+  body.tf-shell #chkSelectAllResults { width: 24px; height: 24px; }
   body.tf-shell :is(.table, .cards-wrap) .btn-intel-badge { display: inline-flex; align-items: center; min-height: 28px; }
   body.tf-shell :is(.table, .cards-wrap) .watchlist-btn { min-width: 32px; min-height: 32px; }
   body.tf-shell .search-progress-actions .btn-pause-search,
@@ -1144,4 +1157,17 @@ body.tf-shell .tf-masthead .tf-company-pill__v { min-width: 0; }
   body.tf-shell .active-keyword-clear { min-width: 28px; min-height: 28px; }
   body.tf-shell .stage-btn { min-height: 32px; }
   body.tf-shell .ab-card__expand-link { display: inline-flex; align-items: center; min-height: 28px; }
+  /* Live test 22 Dec: Pipeline's ✕ and "no company" tick box, Documents' tick boxes and alert ✕, Buyer intelligence's Watch */
+  body.tf-shell .dash-card__remove { min-width: 28px; min-height: 28px; }
+  body.tf-shell .dash-nocompany input[type="checkbox"],
+  body.tf-shell input.dc-pick { width: 24px; height: 24px; flex: none; }
+  body.tf-shell .doc-alert-dismiss { min-width: 32px; min-height: 32px; }
+  body.tf-shell .tf-watch { min-height: 30px; }
 }
+
+/* Live test 22 Dec: labels drawn at 9.5-10.5 px (Pipeline card company and "from", fit badges, source and count
+   pills, Buyer intelligence engagement, Answer Bank pills, the Connections flag) were hard to read; 11 px is the floor. */
+body.tf-shell #dashboardModal :is(.dash-card__company, .dash-card__from, .dash-card__source, .dash-acc__count, .fit-badge),
+body.tf-shell #buyerIntelligenceModal .fit-eng,
+body.tf-shell #abModal :is(.ab-card__cat-pill, .ab-card__profile-pill),
+body.tf-shell #connectionsModal .cx-flag { font-size: 11px !important; }

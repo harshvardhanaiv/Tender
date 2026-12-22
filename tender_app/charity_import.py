@@ -164,11 +164,15 @@ def link_suppliers(conn: Any, supplier_ids: list[int] | None = None) -> dict[str
     cur.execute(
         """
         INSERT INTO supplier_charity (supplier_id, charity_number, match_kind)
-        SELECT DISTINCT ON (s.id) s.id, c.charity_number, 'company_number'
+        SELECT s.id, c.charity_number, 'company_number'
         FROM suppliers s
-        JOIN charity_register c ON c.company_number = UPPER(TRIM(s.company_number))
+        -- only a number exactly one charity gives (22 Dec): 57 numbers are shared, mostly placeholders (00000000 by 17
+        -- charities, 01234567 by 9) or typos, and DISTINCT ON tied a supplier to whichever charity sorted first
+        JOIN (
+            SELECT MIN(charity_number) AS charity_number, company_number
+            FROM charity_register WHERE company_number IS NOT NULL GROUP BY company_number HAVING COUNT(*) = 1
+        ) c ON c.company_number = UPPER(TRIM(s.company_number))
         WHERE UPPER(TRIM(s.company_number)) ~ %s """ + scope + """
-        ORDER BY s.id, c.charity_number
         """,
         (CH_NUMBER_SQL,) + scope_params,
     )

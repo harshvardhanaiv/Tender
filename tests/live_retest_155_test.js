@@ -197,7 +197,7 @@ test("Grants ✕ asks before it stops tracking a grant", () => {
 test("Find a Tender 6.1–6.3/6.5: still-reading and 429 messages, and Retry tooltips that agree with them", () => {
   const S = require("../web/search-status.js");
   const L = "Find a Tender";
-  const reading = " It is still reading and adds what it finds here in the next 3 minutes; no need to press Retry";
+  const reading = " It is still reading and adds what it finds here in the next 3 minutes; press Retry only if nothing arrives";
   const tip = (r) => {
     const html = S.portalSummaryHtml(S.portalSummaryModel(S.portalList({ portal_results: { find_tender: { label: L, ...r } } }), { open: true }));
     const b = (html.match(/<button[^>]*data-portal-action="retry"[^>]*>/) || [""])[0];
@@ -207,12 +207,12 @@ test("Find a Tender 6.1–6.3/6.5: still-reading and 429 messages, and Retry too
   const WAIT = `${L} is limiting requests (HTTP 429). Wait a minute before you press Retry, or it refuses again.`;
   let r = tip({ status: "timeout", message: `${L} did not respond in time (waited 30 s).${reading}` });
   assert.equal(r.tip, READ);
-  assert.match(r.html, /still reading and adds what it finds here in the next 3 minutes; no need to press Retry/);
+  assert.match(r.html, /still reading and adds what it finds here in the next 3 minutes; press Retry only if nothing arrives/);
   r = tip({ status: "ok", count: 40, partial: true, message: `${L} results are from 14:05 (${L} did not respond in time just now).${reading}` });
   assert.equal(r.tip, READ);
   assert.doesNotMatch(r.html, /Retry this portal to refresh them/);
   assert.equal(tip({ status: "error", message: `${L} is rate-limiting requests (HTTP 429). Try again in a minute.` }).tip, WAIT);
-  // a 429 that ran out the time says "no need to press Retry": the tooltip no longer tells them to press it
+  // a 429 that ran out the time says "press Retry only if nothing arrives": the tooltip no longer tells them to press it
   assert.equal(tip({ status: "timeout", message: `${L} is limiting requests from this server (HTTP 429), so it could not answer in time (waited 30 s).${reading}` }).tip, READ);
 });
 

@@ -2093,6 +2093,17 @@ body.tf-shell #abModal .ab-add-btn:hover { background: var(--accent); filter: br
 :root[data-theme="dark"] body.tf-shell .ab-company__label { color: var(--slate); }
 :root[data-theme="dark"] body.tf-shell .bl-btn--muted,
 :root[data-theme="dark"] body.tf-shell .bl-btn:disabled { background: var(--surface-2); color: var(--slate); }
+/* Live test 22 Dec: light fills fixed in pages.css under text that dark mode turns near-white (1:1, invisible):
+   the Pipeline board columns (WATCHING, BIDDING...), the "no company" card, and the Documents badges */
+:root[data-theme="dark"] body.tf-shell #dashboardModal .dash-col { background: var(--surface-2) !important; }
+:root[data-theme="dark"] body.tf-shell #dashboardModal .dash-col__empty { border-color: var(--line); color: var(--slate); }
+:root[data-theme="dark"] body.tf-shell .dash-nocompany { background: var(--pg-gold-soft); border-color: #8A6A1A; color: var(--ink); }
+:root[data-theme="dark"] body.tf-shell .dash-nocompany__row { background: var(--panel); border-color: #8A6A1A; }
+:root[data-theme="dark"] body.tf-shell :is(.dash-nocompany__hint, .dash-nocompany__buyer) { color: var(--slate); }
+:root[data-theme="dark"] body.tf-shell :is(.dash-nocompany__pick, .dash-nocompany__bulk select) { background: var(--panel); color: var(--ink); border-color: var(--line); }
+:root[data-theme="dark"] body.tf-shell :is(.dc-icon, .dc-badge, .dc-status--none) { background: var(--surface-2); }
+:root[data-theme="dark"] body.tf-shell .dc-badge, :root[data-theme="dark"] body.tf-shell .dc-status--none { color: var(--ink); }
+:root[data-theme="dark"] body.tf-shell .dc-bar { background: var(--line); }
 /* One row: search, category chips (scrolling sideways when the window is narrow), then Add answer */
 body.tf-shell #abModal .ab-controls { flex-direction: row; flex-wrap: wrap; align-items: center; }
 body.tf-shell #abModal .ab-controls__row,

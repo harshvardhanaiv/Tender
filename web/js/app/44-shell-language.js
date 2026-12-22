@@ -194,6 +194,8 @@ function setLanguage(lang) {
   if (labelEl) {
     labelEl.textContent = labels[lang] || "EN";
   }
+  const names = { en: "English", fr: "Français", nl: "Nederlands" };
+  $("btnLangDropdown")?.setAttribute("aria-label", `Language: ${names[lang] || "English"}`);
   const flagEl = $("currentLangFlag");
   if (flagEl) {
     if (!window.TFDraw || !window.TFDraw("langFlag", flagEl, { lang })) flagEl.innerHTML = langFlagHtml(lang);

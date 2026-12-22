@@ -46,9 +46,9 @@ test("12.1: Find a Tender with saved rows says it is still reading", () => {
   const giveUp = src.slice(src.indexOf("def _give_up_on_portal"), src.indexOf("def _check_time_limits"));
   const staleBranch = giveUp.slice(0, giveUp.indexOf("return\n"));
   assert.match(staleBranch, /source_id == "find_tender" and FIND_TENDER_LATE_SEC > 0/);
-  assert.match(staleBranch, /no need to press Retry/);
+  assert.match(staleBranch, /press Retry only if nothing arrives/);
   const html = S.liveHtml([{ id: "find_tender", label: "Find a Tender", status: "timeout",
-    message: "Find a Tender results are from 13:14 (timed out just now). It is still reading and adds what it finds here in the next 3 minutes; no need to press Retry" }], (x) => String(x));
+    message: "Find a Tender results are from 13:14 (timed out just now). It is still reading and adds what it finds here in the next 3 minutes; press Retry only if nothing arrives" }], (x) => String(x));
   assert.match(html, /data-portal-action="retry"[^>]*title="Find a Tender is still reading and adds what it finds here by itself/);
   assert.doesNotMatch(html, /title="Pause/);
 });

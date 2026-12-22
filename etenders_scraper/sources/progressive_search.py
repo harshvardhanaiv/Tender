@@ -1197,7 +1197,7 @@ def _give_up_on_portal(job: SearchJob, sources: dict[str, dict[str, str]], sourc
             # live re-test 12.1: with saved rows for the query it said "Retry this portal", though it reads on and adds
             # what it finds by itself, as it says when there are no saved rows
             msg = (msg.replace(" Retry this portal to refresh them.", "")
-                   + f" It is still reading and adds what it finds here in the next {int(FIND_TENDER_LATE_SEC // 60)} minutes; no need to press Retry")
+                   + f" It is still reading and adds what it finds here in the next {int(FIND_TENDER_LATE_SEC // 60)} minutes; press Retry only if nothing arrives")
         job.meta.setdefault("errors", {})[source_id] = msg
         job.meta.setdefault("_portal_times", {}).setdefault(source_id, {}).setdefault("end", time.monotonic())
         _log(job, f"{source_id} TIMEOUT after {int(waited)}s ({why}); showing {len(stale[0])} saved rows")
@@ -1209,7 +1209,7 @@ def _give_up_on_portal(job: SearchJob, sources: dict[str, dict[str, str]], sourc
     hint = ". Press Retry to read further (each Retry waits longer), or narrow the keyword" if rows_now.get(source_id) else ""
     if source_id == "find_tender" and FIND_TENDER_LATE_SEC > 0:
         # v5 T5: it reads on in the background, and what it finds is added to the list by itself
-        hint = f". It is still reading and adds what it finds here in the next {int(FIND_TENDER_LATE_SEC // 60)} minutes; no need to press Retry"
+        hint = f". It is still reading and adds what it finds here in the next {int(FIND_TENDER_LATE_SEC // 60)} minutes; press Retry only if nothing arrives"
     job.meta.setdefault("errors", {})[source_id] = f"{label} {why} (waited {int(waited)} s){hint}"
     job.meta.setdefault("_portal_times", {}).setdefault(source_id, {}).setdefault("end", time.monotonic())
     _log(job, f"{source_id} TIMEOUT after {int(waited)}s ({why})")

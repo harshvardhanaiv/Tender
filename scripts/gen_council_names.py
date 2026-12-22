@@ -31,8 +31,17 @@ def main() -> None:
     ap.add_argument("--live", action="store_true", help="read the production database (read-only session) instead of the dev one")
     args = ap.parse_args()
     if args.live:
+        # Connection details come from LIVE_DB_HOST / _PORT / _NAME / _USER / _PASSWORD, never from this file.
+        import os
+
         import psycopg2
-        conn = psycopg2.connect(host="62.171.162.135", port=5440, user="postgres", password="root", dbname="postgres")
+        names = ["LIVE_DB_HOST", "LIVE_DB_PORT", "LIVE_DB_NAME", "LIVE_DB_USER", "LIVE_DB_PASSWORD"]
+        missing = [n for n in names if not os.environ.get(n)]
+        if missing:
+            sys.exit("--live needs these environment variables: " + ", ".join(missing))
+        conn = psycopg2.connect(host=os.environ["LIVE_DB_HOST"], port=int(os.environ["LIVE_DB_PORT"]),
+                                dbname=os.environ["LIVE_DB_NAME"], user=os.environ["LIVE_DB_USER"],
+                                password=os.environ["LIVE_DB_PASSWORD"])
     else:
         conn = get_db_connection()
     cur = conn.cursor()

@@ -210,6 +210,8 @@ function updateCreditDisplay() {
     btn.classList.remove("topbar-btn--loading");
     // Icon-only by default; the balance slides out on hover (see .topbar-btn__credits-label in styles.css).
     btn.title = `${state.creditBalance.toLocaleString()} credits · Plan: ${planDisplayName(state.plan)} — click to buy credits`;
+    // live test 22 Dec: on phones the word "credits" is hidden, so a screen reader heard only a number
+    btn.setAttribute("aria-label", `${state.creditBalance.toLocaleString()} credits, view plans and buy credits`);
   }
   updatePlanBadge();
 }

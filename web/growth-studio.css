@@ -526,6 +526,10 @@ body.tf-shell #growthFilterBar select.tf-chip--select { flex: none; width: auto;
 
 /* connection chips beside the tabs, and the "email is not connected" card at the top of the builder */
 .gs-tabs__conn { margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 0 0 6px 16px; flex: none; }
+/* Live test 22 Dec: at 1280px the Email / Calls / Social badges sat past the right edge of the scrolling tab bar.
+   The bar now wraps, so the badges drop to their own row (right-aligned) when the tabs leave no room. */
+.gs-tabs { flex-wrap: wrap; }
+.gs-tabs__conn { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; padding-top: 6px; }
 .gs-conn { appearance: none; display: inline-flex; align-items: center; gap: 6px; max-width: 260px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--ink); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
 .gs-conn span { overflow: hidden; text-overflow: ellipsis; color: var(--slate); }
 .gs-conn--off { border-style: dashed; }

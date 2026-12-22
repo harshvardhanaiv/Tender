@@ -208,11 +208,14 @@
         else if (p.partial) bits.push("incomplete");
         break;
       case "empty": bits.push("0 · no results"); break;
-      case "timeout":
-        bits.push(counted && (p.inTable || p.hiddenByFilters) ? `${tableText(p)} · timed out`
-          : p.count ? `${fmtInt(p.count)} shown · timed out` : "timed out");
+      case "timeout": {
+        // Live test 22 Dec: Find a Tender said "timed out" while its message said it was still reading and adding rows
+        const late = /still reading/i.test(String(p.message || "")) ? "still reading in the background" : "timed out";
+        bits.push(counted && (p.inTable || p.hiddenByFilters) ? `${tableText(p)} · ${late}`
+          : p.count ? `${fmtInt(p.count)} shown · ${late}` : late);
         if (p.savedAt) bits.push(`saved results from ${savedLabel(p.savedAt)}`);
         break;
+      }
       case "error":
         bits.push(shortReason(p.message));
         if (p.savedAt && p.count > 0) bits.push(`saved results from ${savedLabel(p.savedAt)}`);

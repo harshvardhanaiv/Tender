@@ -176,6 +176,9 @@ def init_db():
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
         """)
+        # 22 Dec: the email-setting columns were added only when someone opened email settings or the deadline job ran,
+        # but the funding deadline reminders read them too, so on a database where neither had happened they failed
+        _run_email_settings_migration(cursor)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS analyses (
                 id SERIAL PRIMARY KEY,
@@ -4333,9 +4336,13 @@ def create_app() -> Flask:
             response.headers.setdefault(
                 "Content-Security-Policy-Report-Only",
                 "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com "
-                "https://cdn.jsdelivr.net https://js.stripe.com https://www.gstatic.com https://apis.google.com"
+                "https://cdn.jsdelivr.net https://js.stripe.com https://www.gstatic.com https://apis.google.com "
+                # live test 22 Dec: Cloudflare adds its analytics beacon, and the pages load the Tabler icon font and
+                # Leaflet map styles from jsDelivr; all three were reported, and would break once the policy is enforced
+                "https://static.cloudflareinsights.com"
                 + (" " + SUPPORT_WIDGET_HOST if SUPPORT_WIDGET_HOST else "") + "; "
-                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; "
+                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; "
+                "font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; "
                 "img-src 'self' data: https:; connect-src 'self' https:; frame-src 'self' https:; "
                 "object-src 'none'; base-uri 'self'; frame-ancestors 'self'",
             )

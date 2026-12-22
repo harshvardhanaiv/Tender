@@ -168,7 +168,7 @@
         <span class="sw-btn__label">Support</span>
       </button>
       <button id="btnCredits" class="topbar-btn topbar-btn--credits topbar-btn--loading" type="button"
-        title="Credits — click to view plans">
+        title="Credits — click to view plans" aria-label="Credits, view plans">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z"/>
         </svg>
@@ -180,7 +180,7 @@
 
       <!-- Language selector dropdown -->
       <div class="topbar-dropdown" id="langDropdownWrap">
-        <button class="topbar-btn" id="btnLangDropdown" aria-haspopup="true" aria-expanded="false">
+        <button class="topbar-btn" id="btnLangDropdown" aria-haspopup="true" aria-expanded="false" aria-label="Language: English">
           <span id="currentLangFlag" class="flag-icon">
             <svg viewBox="0 0 60 30" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="60" height="30" fill="#00247D"/><path d="M0,0 L60,30 M60,0 L0,30" stroke="#FFFFFF" stroke-width="6"/><path d="M0,0 L60,30 M60,0 L0,30" stroke="#CF142B" stroke-width="2"/><path d="M30,0 V30 M0,15 H60" stroke="#FFFFFF" stroke-width="10"/><path d="M30,0 V30 M0,15 H60" stroke="#CF142B" stroke-width="6"/></svg>
           </span>
@@ -1546,7 +1546,7 @@
   <!-- Toast notification -->
   <div class="cp-toast" id="cpToast" role="status" aria-live="polite">
     <span class="cp-toast__icon">✅</span>
-    <span id="cpToastMsg">Profile saved — ready to use in bids</span>
+    <span id="cpToastMsg"></span>
   </div>
 
   <!-- Keep legacy hidden IDs so existing JS doesn't break during transition -->

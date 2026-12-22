@@ -479,7 +479,10 @@ function cpShowToast(msg, type) {
   if (icon) icon.textContent = type === "success" ? "✅" : type === "error" ? "❌" : "ℹ️";
   if (msgEl) msgEl.textContent = msg;
   toast.classList.add("show");
+  // live test 22 Dec: the faded-out toast kept its text, so screen readers still found "Profile saved" on the page
+  const shown = (cpShowToast._n = (cpShowToast._n || 0) + 1);
   setTimeout(() => toast.classList.remove("show"), 4500);
+  setTimeout(() => { if (cpShowToast._n === shown && msgEl) msgEl.textContent = ""; }, 5200);
 }
 
 function showToastError(msg) {

@@ -86,11 +86,19 @@ def test_first_page_of_every_file_comes_first():
         a.close(); b.close()
         return data
     files = [(f"T{i}.pdf", two_pages(i)) for i in range(1, 9)]
-    with tp.ocr_budget(0.9):  # time for about 8 pages: one of each file, not both pages of four files
-        tp.recognise_files(files)
-    import hashlib
-    firsts = [tp._cached((hashlib.sha1(d).hexdigest(), 1)) is not None for _, d in files]
-    assert all(firsts), firsts
+    # 22 Dec: this used a 0.9 s limit meant to fit two batches of 4 pages, but one batch (4 x 0.5 s plus drawing 4 pages
+    # at 200 dpi) alone takes more than that, so pages 5-8 were never reached and the test failed on timing, not order.
+    # It now records the order pages are recognised in, with time to read them all.
+    order = []
+    remember = tp._remember
+    tp._remember = lambda key, text: (order.append(key[1]), remember(key, text))[1]
+    try:
+        with tp.ocr_budget(30):
+            tp.recognise_files(files)
+    finally:
+        tp._remember = remember
+    assert len(order) == 16, order
+    assert order[:8] == [1] * 8 and order[8:] == [2] * 8, order
     print("ok: page 1 of every file before page 2 of any")
 
 

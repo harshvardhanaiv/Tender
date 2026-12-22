@@ -1158,6 +1158,9 @@ def test_every_preset_and_authority_type_runs_against_the_real_awards():
     c = client(USER_E)
     seen_any = False
     for spec in mr.CATEGORY_PRESETS:
+        # 52 presets, and the signals route allows RATE_LIMIT_SEARCH (30) calls a minute per user: the limit is right,
+        # the loop outgrew it (22 Dec), so each preset starts with a clean slate as the test itself does
+        reset_limits()
         cat = mr.resolve_category(preset=spec["id"])
         st, r = call(c, "get", "/api/growth/signals?" + qs(preset=spec["id"], types="renewal", days=365))
         assert st == 200, (spec["id"], r)

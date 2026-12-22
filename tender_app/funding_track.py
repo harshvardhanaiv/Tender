@@ -36,6 +36,11 @@ def ensure_schema(cur: Any) -> None:
     cur.execute("ALTER TABLE funding_saved ADD COLUMN IF NOT EXISTS notes TEXT NOT NULL DEFAULT ''")
     cur.execute("ALTER TABLE funding_saved ADD COLUMN IF NOT EXISTS remind BOOLEAN NOT NULL DEFAULT TRUE")
     cur.execute("ALTER TABLE funding_saved ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc')")
+    # the deadline reminders read these user settings; server.py adds them too, but only lazily before 22 Dec, so the
+    # funding job failed on a database where nobody had opened email settings (same names and defaults as server.py)
+    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_alerts_enabled BOOLEAN DEFAULT TRUE")
+    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS deadline_reminders_enabled BOOLEAN DEFAULT TRUE")
+    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS deadline_reminders_threshold VARCHAR(50) DEFAULT '7 days before'")
     cur.execute(
         """CREATE TABLE IF NOT EXISTS funding_digest_prefs (
                username  TEXT PRIMARY KEY,

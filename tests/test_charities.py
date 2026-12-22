@@ -30,7 +30,7 @@ def line(**kw):
 
 
 ROWS = [
-    line(registered_charity_number="990000001", charity_name="ZZ Hospice Care", charity_company_registration_number="1234567",
+    line(registered_charity_number="990000001", charity_name="ZZ Hospice Care", charity_company_registration_number="8999123",
          latest_income="2500000.00", latest_acc_fin_period_end_date="2026-03-31 00:00:00.0000000",
          charity_contact_email="Info@ZZHospice.example", charity_contact_web="www.zzhospice.example", charity_is_cio="False",
          date_of_registration="1990-05-01 00:00:00.0000000", charity_activities="Palliative care at home"),
@@ -62,7 +62,7 @@ def test_extract_is_parsed_without_quote_loss():
         recs = {r["charity_number"]: r for r in ci.iter_charities(make_zip(tmp))}
     assert sorted(recs) == [990000001, 990000002, 990000005, 990000006, 990000007], "removed, linked and nameless rows are skipped"
     a = recs[990000001]
-    assert a["company_number"] == "01234567" and a["income"] == 2500000.0 and a["year_end"] == "2026-03-31"
+    assert a["company_number"] == "08999123" and a["income"] == 2500000.0 and a["year_end"] == "2026-03-31"
     assert a["email"] == "info@zzhospice.example" and a["registered_on"] == "1990-05-01" and a["name_key"] == "ZZHOSPICECARE"
     assert recs[990000002]["name"] == 'ZZ St John\'s "Home" Trust; Friends', "quotes are text, not quoting"
     assert recs[990000002]["income"] is None and recs[990000002]["postcode"] == "LS1 1AA"
@@ -92,7 +92,9 @@ def test_database_linking():
     cur.execute("DELETE FROM suppliers WHERE company_number LIKE 'ZZCH%%' OR name LIKE 'ZZ %%'")
     ids = {}
     for key, name, cnum in [
-        ("co", "ZZ Hospice Care Limited", "01234567"),     # linked by company number although the names differ
+        ("co", "ZZ Hospice Care Limited", "08999123"),     # linked by company number although the names differ
+        # 01234567 is given by several real charities as a placeholder (22 Dec): a shared number links to none
+        ("placeholder", "ZZ Placeholder Number Ltd", "01234567"),
         ("name", "ZZ St John's Home Trust Friends", None),  # no Companies House number, exact name key, unique charity
         ("shared", "ZZ Shared Name", None),                 # two charities have this name: no link
         ("company-same-name", "ZZ Unincorporated Aid", "09876543"),  # a limited company that shares a charity's name
@@ -116,6 +118,7 @@ def test_database_linking():
         status = dict(cur.fetchall())
         assert status[ids["co"]] == "VCSE" and status[ids["name"]] == "VCSE"
         assert status[ids["shared"]] == "Non-VCSE" and status[ids["company-same-name"]] == "Non-VCSE" and status[ids["other"]] == "Non-VCSE"
+        assert status[ids["placeholder"]] == "Non-VCSE", "a company number several charities share is not a link"
         again = ci.link_suppliers(conn, supplier_ids=list(ids.values()))
         assert again["by_company_number"] == 1 and again["by_name"] == 1 and again["newly_marked_vcse"] == 0, "re-running changes nothing"
     finally:

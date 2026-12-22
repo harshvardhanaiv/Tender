@@ -121,6 +121,10 @@ class CountyPlaces:
         for n in aliases:
             self._canonical[n.lower()] = n
         self._cache: dict[str, re.Pattern[str] | None] = {}
+        self._names = sorted(set(self._canonical.values()))
+        # Live test 22 Dec: every search poll re-read the place of every row (~350,000 pattern checks, 80% of a poll's
+        # time); the same buyer names and locations come back on each poll, so the answer for a text is remembered.
+        self._named: dict[str, tuple[str, ...]] = {}
 
     def _place_regex(self, county: str) -> re.Pattern[str] | None:
         key = county.lower().strip()
@@ -138,11 +142,18 @@ class CountyPlaces:
         text = str(text or "")
         if not text.strip():
             return []
-        found = [name for name in sorted(set(self._canonical.values())) if (rx := self._place_regex(name)) and rx.search(text)]
+        hit = self._named.get(text)
+        if hit is not None:
+            return list(hit)
+        found = [name for name in self._names if (rx := self._place_regex(name)) and rx.search(text)]
         upper = text.upper()
         found += [county for code, county in _CODE_COUNTY if code in upper]
         found += [c for area, district in _POSTCODE.findall(upper) if (c := postcode_county(area, district))]
-        return list(dict.fromkeys(found))
+        result = tuple(dict.fromkeys(found))
+        if len(self._named) >= 50000:
+            self._named.clear()
+        self._named[text] = result
+        return list(result)
 
     def place_of(self, row: dict[str, Any]) -> dict[str, Any]:
         at: list[str] = []
