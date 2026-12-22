@@ -72,8 +72,11 @@ function populateHistoryCompanyFilter() {
   // each option shows its number of runs, and they add up to the "All Companies" number (10 Dec live test G.2)
   const runs = new Map();
   (state.historyItems || []).forEach(item => { const k = String(item.company || "").trim().toLowerCase(); runs.set(k, (runs.get(k) || 0) + 1); });
-  const n = (k) => ` (${runs.get(k) || 0})`;
-  let html = `<option value="all">🏢 All Companies (${(state.historyItems || []).length})</option>`;
+  // Before the first load there are no runs to count: "(0)" beside every company read as lost work (full test 22 Dec),
+  // so the numbers are left off until the list has arrived
+  const loaded = !!state.historyLoaded;
+  const n = (k) => loaded ? ` (${runs.get(k) || 0})` : "";
+  let html = `<option value="all">🏢 All Companies${loaded ? ` (${state.historyItems.length})` : ""}</option>`;
   sorted.forEach(c => {
     const isDef = (defName && c.toLowerCase() === defName.toLowerCase());
     html += `<option value="${esc(c)}">${esc(c)}${isDef ? " (Default)" : ""}${n(c.toLowerCase())}</option>`;
@@ -114,6 +117,7 @@ async function loadHistory() {
     if (!data.ok) throw new Error(data.error || "Failed to load history");
 
     state.historyItems = data.analyses || [];
+    state.historyLoaded = true;
     populateHistoryCompanyFilter();
     showAllIfNewestHidden();
     renderHistoryList();

@@ -2087,6 +2087,12 @@ body.tf-shell #abModal .ab-add-btn {
 }
 body.tf-shell #abModal .ab-add-btn:hover { background: var(--accent); filter: brightness(1.08); }
 :root[data-theme="dark"] body.tf-shell #abModal .ab-add-btn { color: #0A1521; }
+/* Full test 22 Dec: dark slate text (#334155) on the dark panels, about 1.7:1 and unreadable: an answer's preview, the
+   Company label, and the muted "Current plan" button on Billing (light text on its light grey) */
+:root[data-theme="dark"] body.tf-shell .ab-card__answer-text,
+:root[data-theme="dark"] body.tf-shell .ab-company__label { color: var(--slate); }
+:root[data-theme="dark"] body.tf-shell .bl-btn--muted,
+:root[data-theme="dark"] body.tf-shell .bl-btn:disabled { background: var(--surface-2); color: var(--slate); }
 /* One row: search, category chips (scrolling sideways when the window is narrow), then Add answer */
 body.tf-shell #abModal .ab-controls { flex-direction: row; flex-wrap: wrap; align-items: center; }
 body.tf-shell #abModal .ab-controls__row,
@@ -2541,7 +2547,7 @@ body.tf-shell #pipelineKindPills { display: inline-flex; gap: 4px; }
 
 .dash-acc__head { flex-wrap: wrap; justify-content: flex-start; gap: 6px 18px; }
 .dash-acc__part { display: inline-flex; align-items: center; gap: 6px; }
-.dash-acc__cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px 24px; }
+.dash-acc__cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 12px 24px; }
 .dash-acc__coltitle { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted, #64748b); margin-bottom: 4px; }
 .dash-acc__head > span:first-child { flex: 0 0 auto; }
 

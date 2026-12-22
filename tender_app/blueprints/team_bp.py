@@ -13,6 +13,8 @@ from tender_app import user_mailer as um
 from tender_app import team_perms as tp
 from tender_app import team_suppliers as ts
 from tender_app import team_rfq as rq
+from tender_app import team_supplier_docs as sd
+from tender_app import team_supplier_extras as sx
 from tender_app.config import CREDIT_COST_RFQ_SCOPE, MAIL_CRED_KEY
 from tender_app.metering import require_credits
 from tender_app.security import csrf_required, rate_limit
@@ -39,6 +41,8 @@ def _db():
         tp.ensure_schema(cur)
         ts.ensure_schema(cur)
         rq.ensure_schema(cur)
+        sd.ensure_schema(cur)
+        sx.ensure_schema(cur)
         if tp.enabled():
             tp.migrate_all(cur)   # every team gets its roles; nobody's access changes
         cur.execute(
@@ -978,19 +982,374 @@ def api_team_supplier_log_delete(sid, aid):
     if bad:
         return bad
     cur.execute(
-        """SELECT a.by_user, a.kind, a.mail_account_id FROM team_supplier_activity a JOIN team_suppliers s ON s.id = a.team_supplier_id
+        """SELECT a.by_user, a.kind, a.mail_account_id, a.direction FROM team_supplier_activity a JOIN team_suppliers s ON s.id = a.team_supplier_id
            WHERE a.id = %s AND a.team_supplier_id = %s AND s.team_id = %s""",
         (aid, sid, team["id"]),
     )
     row = cur.fetchone()
     if not row:
         return _fail(conn, cur, "That entry was not found.", 404)
-    if row[1] == "email" and row[2] is not None:
+    if row[1] == "email" and row[2] is not None and row[3] == "out":
         return _fail(conn, cur, "Emails sent from TenderFlow stay on the timeline.", 409)
     if row[0] != username and not _can(team, "suppliers.manage", tm.is_admin(team["role"])):
         return _fail(conn, cur, "You can only remove entries you added.", 403)
     cur.execute("DELETE FROM team_supplier_activity WHERE id = %s", (aid,))
     out = {"ok": True, "activity": ts.activity(cur, sid), "supplier": ts.get_supplier(cur, team["id"], sid)}
+    return _done(conn, cur, out)
+
+
+# ── Supplier documents with expiry dates (phase 4 extras) ────────────────────────────────────────────────────
+# Insurance and accreditations on the supplier card. Seeing them needs suppliers.view; adding, changing and removing
+# them needs suppliers.edit. A file is optional (the date alone is useful) and is always served as a download.
+def _docs_out(conn, cur, team, sid, extra=None):
+    out = {"ok": True, "docs": sd.docs_for(cur, sid, _today()), "supplier": ts.get_supplier(cur, team["id"], sid)}
+    out.update(extra or {})
+    return _done(conn, cur, out)
+
+
+def _doc_body():
+    """(fields, upload, remove_file) from a multipart form or a JSON body."""
+    if request.files or (request.content_type or "").startswith("multipart/"):
+        body = request.form.to_dict()
+        return body, request.files.get("file"), str(body.get("remove_file") or "") in ("1", "true", "yes")
+    body = request.get_json(silent=True) or {}
+    return body, None, bool(body.get("remove_file"))
+
+
+@team_bp.get("/api/team/suppliers/<int:sid>/docs")
+def api_team_supplier_docs(sid):
+    conn, cur, username, team, bad = _sup_team("view")
+    if bad:
+        return bad
+    if not ts.owned(cur, team["id"], sid):
+        return _fail(conn, cur, "Supplier not found.", 404)
+    out = {"ok": True, "docs": sd.docs_for(cur, sid, _today()),
+           "kinds": [{"key": k, "label": label, "group": g} for k, label, g in sd.KINDS], "limits": sd.LIMITS}
+    conn.commit(); cur.close(); conn.close()
+    return jsonify(out)
+
+
+@team_bp.post("/api/team/suppliers/<int:sid>/docs")
+@csrf_required
+@rate_limit(30, 60)
+def api_team_supplier_doc_add(sid):
+    conn, cur, username, team, bad = _sup_team("edit")
+    if bad:
+        return bad
+    cur.execute("SELECT name FROM team_suppliers WHERE id = %s AND team_id = %s FOR UPDATE", (sid, team["id"]))
+    row = cur.fetchone()
+    if not row:
+        return _fail(conn, cur, "Supplier not found.", 404)
+    body, up, _ = _doc_body()
+    d, problems = sd.clean_doc(body)
+    if problems:
+        return _fail(conn, cur, problems[0])
+    f, why = sd.read_upload(up)
+    if why:
+        return _fail(conn, cur, why)
+    n, total = sd.used(cur, sid)
+    if n >= sd.MAX_DOCS:
+        return _fail(conn, cur, f"A supplier can have up to {sd.MAX_DOCS} documents. Remove old ones first.", 409)
+    if f and total + len(f[2]) > sd.MAX_TOTAL_BYTES:
+        return _fail(conn, cur, f"This supplier's files together would be over {sd.MAX_TOTAL_BYTES // (1024 * 1024)} MB. "
+                                "Remove old files first.", 409)
+    did = sd.insert_doc(cur, sid, username, d, f)
+    _sup_audit(cur, team, username, "supplier.doc_added", row[0], sd.doc_name(d))
+    return _docs_out(conn, cur, team, sid, {"doc_id": did})
+
+
+@team_bp.patch("/api/team/suppliers/<int:sid>/docs/<int:did>")
+@csrf_required
+@rate_limit(60, 60)
+def api_team_supplier_doc_update(sid, did):
+    conn, cur, username, team, bad = _sup_team("edit")
+    if bad:
+        return bad
+    if not ts.owned(cur, team["id"], sid):
+        return _fail(conn, cur, "Supplier not found.", 404)
+    old = sd.get_doc(cur, sid, did, _today())
+    if not old:
+        return _fail(conn, cur, "That document was not found.", 404)
+    body, up, drop = _doc_body()
+    d, problems = sd.clean_doc(body, partial=True)
+    if not problems:
+        kind = d.get("kind", old["kind"])
+        label = d.get("label", old["label"])
+        if kind == "other" and not label:
+            problems.append("Give the document a name.")
+        issued = d.get("issued_on") if "issued_on" in d else sd._as_date(old["issued_on"])
+        expires = d.get("expires_on") if "expires_on" in d else sd._as_date(old["expires_on"])
+        if issued and expires and expires < issued and not ("issued_on" in d and "expires_on" in d):
+            problems.append("The expiry date is before the issue date.")
+    if problems:
+        return _fail(conn, cur, problems[0])
+    f, why = sd.read_upload(up)
+    if why:
+        return _fail(conn, cur, why)
+    if f:
+        _, total = sd.used(cur, sid)
+        if total - old["size"] + len(f[2]) > sd.MAX_TOTAL_BYTES:
+            return _fail(conn, cur, f"This supplier's files together would be over {sd.MAX_TOTAL_BYTES // (1024 * 1024)} MB.", 409)
+    sd.update_doc(cur, sid, did, username, d, f, drop_file=drop)
+    if "expires_on" in d and str(d["expires_on"] or "") != str(old["expires_on"] or ""):
+        cur.execute("SELECT name FROM team_suppliers WHERE id = %s", (sid,))
+        _sup_audit(cur, team, username, "supplier.doc_renewed", cur.fetchone()[0],
+                   f"{old['name']}: {d['expires_on'].isoformat() if d['expires_on'] else 'no expiry date'}")
+    return _docs_out(conn, cur, team, sid)
+
+
+@team_bp.delete("/api/team/suppliers/<int:sid>/docs/<int:did>")
+@csrf_required
+def api_team_supplier_doc_delete(sid, did):
+    conn, cur, username, team, bad = _sup_team("edit")
+    if bad:
+        return bad
+    if not ts.owned(cur, team["id"], sid):
+        return _fail(conn, cur, "Supplier not found.", 404)
+    old = sd.get_doc(cur, sid, did, _today())
+    if not old:
+        return _fail(conn, cur, "That document was not found.", 404)
+    cur.execute("DELETE FROM team_supplier_docs WHERE id = %s AND team_supplier_id = %s", (did, sid))
+    cur.execute("SELECT name FROM team_suppliers WHERE id = %s", (sid,))
+    _sup_audit(cur, team, username, "supplier.doc_removed", cur.fetchone()[0], old["name"])
+    return _docs_out(conn, cur, team, sid)
+
+
+@team_bp.get("/api/team/suppliers/<int:sid>/docs/<int:did>/file")
+def api_team_supplier_doc_file(sid, did):
+    conn, cur, username, team, bad = _sup_team("view")
+    if bad:
+        return bad
+    f = sd.file_data(cur, sid, did) if ts.owned(cur, team["id"], sid) else None
+    conn.commit(); cur.close(); conn.close()
+    if not f:
+        return _err("That file was not found.", 404)
+    return _file_response(f)
+
+
+# ── Supplier extras: ratings after a job, past awards, replies, AI call (phase 4 extras, 22 Dec 2026) ─────────
+# Ratings: seeing them needs suppliers.view; rating a job needs suppliers.contact; you change only your own rating and
+# remove your own (or anyone's with suppliers.manage). Past awards: suppliers.view, read only. Replies: the person's
+# own mailbox, suppliers.contact. AI call: suppliers.contact plus Growth Studio's own permission and every check of
+# its call route (team_supplier_extras.py and growth_bp.place_call say more).
+_IMAP_FACTORY = None                 # tests put a fake IMAP connection here; None means a real one
+
+
+def _ratings_out(cur, team, sid, extra=None):
+    rows = sx.ratings_for(cur, sid)
+    out = {"ok": True, "ratings": rows, "summary": sx.rating_summary(rows), "jobs": sx.rateable_jobs(cur, team["id"], sid),
+           "limits": sx.LIMITS, "supplier": ts.get_supplier(cur, team["id"], sid)}
+    out.update(extra or {})
+    return out
+
+
+@team_bp.get("/api/team/suppliers/<int:sid>/ratings")
+def api_team_supplier_ratings(sid):
+    conn, cur, username, team, bad = _sup_team("view")
+    if bad:
+        return bad
+    if not ts.owned(cur, team["id"], sid):
+        return _fail(conn, cur, "Supplier not found.", 404)
+    return _done(conn, cur, _ratings_out(cur, team, sid))
+
+
+def _rating_checks(cur, team, sid, username, r, not_id=0):
+    if r["rfq_id"] is not None and not sx.rfq_for_supplier(cur, team["id"], sid, r["rfq_id"]):
+        return "That quote request did not go to this supplier."
+    if sx.rating_exists(cur, sid, r["rfq_id"], username, not_id):
+        return "You have already rated this supplier for that job. Change your rating instead."
+    return None
+
+
+@team_bp.post("/api/team/suppliers/<int:sid>/ratings")
+@csrf_required
+@rate_limit(30, 60)
+def api_team_supplier_rate(sid):
+    conn, cur, username, team, bad = _sup_team("contact")
+    if bad:
+        return bad
+    cur.execute("SELECT name FROM team_suppliers WHERE id = %s AND team_id = %s", (sid, team["id"]))
+    row = cur.fetchone()
+    if not row:
+        return _fail(conn, cur, "Supplier not found.", 404)
+    r, problems = sx.clean_rating(request.get_json(silent=True) or {})
+    if problems:
+        return _fail(conn, cur, problems[0])
+    why = _rating_checks(cur, team, sid, username, r)
+    if why:
+        return _fail(conn, cur, why, 409)
+    if sx.count_ratings(cur, sid) >= sx.MAX_RATINGS:
+        return _fail(conn, cur, f"A supplier can have up to {sx.MAX_RATINGS} ratings.", 409)
+    rid = sx.insert_rating(cur, sid, username, r)
+    _sup_audit(cur, team, username, "supplier.rated", row[0], f"{sx.overall(r)} out of 5")
+    return _done(conn, cur, _ratings_out(cur, team, sid, {"id": rid}))
+
+
+@team_bp.patch("/api/team/suppliers/<int:sid>/ratings/<int:rid>")
+@csrf_required
+@rate_limit(30, 60)
+def api_team_supplier_rate_edit(sid, rid):
+    conn, cur, username, team, bad = _sup_team("contact")
+    if bad:
+        return bad
+    old = sx.get_rating(cur, sid, rid) if ts.owned(cur, team["id"], sid) else None
+    if not old:
+        return _fail(conn, cur, "That rating was not found.", 404)
+    if old["by_user"] != username:
+        return _fail(conn, cur, "You can only change your own rating.", 403)
+    r, problems = sx.clean_rating(request.get_json(silent=True) or {})
+    if problems:
+        return _fail(conn, cur, problems[0])
+    why = _rating_checks(cur, team, sid, username, r, not_id=rid)
+    if why:
+        return _fail(conn, cur, why, 409)
+    sx.update_rating(cur, rid, r)
+    return _done(conn, cur, _ratings_out(cur, team, sid))
+
+
+@team_bp.delete("/api/team/suppliers/<int:sid>/ratings/<int:rid>")
+@csrf_required
+def api_team_supplier_rate_delete(sid, rid):
+    conn, cur, username, team, bad = _sup_team("contact")
+    if bad:
+        return bad
+    old = sx.get_rating(cur, sid, rid) if ts.owned(cur, team["id"], sid) else None
+    if not old:
+        return _fail(conn, cur, "That rating was not found.", 404)
+    if old["by_user"] != username and not _can(team, "suppliers.manage", tm.is_admin(team["role"])):
+        return _fail(conn, cur, "You can only remove your own rating.", 403)
+    cur.execute("DELETE FROM team_supplier_ratings WHERE id = %s", (rid,))
+    cur.execute("SELECT name FROM team_suppliers WHERE id = %s", (sid,))
+    _sup_audit(cur, team, username, "supplier.rating_removed", cur.fetchone()[0], f"by {old['by_user']}")
+    return _done(conn, cur, _ratings_out(cur, team, sid))
+
+
+@team_bp.get("/api/team/suppliers/<int:sid>/awards")
+def api_team_supplier_awards(sid):
+    """Public contract awards this supplier won (read only)."""
+    conn, cur, username, team, bad = _sup_team("view")
+    if bad:
+        return bad
+    s = ts.get_supplier(cur, team["id"], sid)
+    if not s:
+        return _fail(conn, cur, "Supplier not found.", 404)
+    try:
+        cur.execute("SET LOCAL statement_timeout = 8000")
+        out = sx.past_awards(cur, s)
+    except Exception:   # noqa: BLE001 - slow or missing award data: say so, the card still works
+        conn.rollback()
+        return _fail(conn, cur, "Past awards could not be looked up just now. Try again in a minute.", 503)
+    out["ok"] = True
+    return _done(conn, cur, out)
+
+
+@team_bp.get("/api/team/suppliers/replies")
+def api_team_supplier_replies_status():
+    """When this person's mailbox was last checked for supplier replies."""
+    conn, cur, username, team, bad = _sup_team("view")
+    if bad:
+        return bad
+    out = {"ok": True, "available": _mail_on(), "last": sx.last_check(cur, username, team["id"]), "limits": sx.LIMITS}
+    return _done(conn, cur, out)
+
+
+@team_bp.post("/api/team/suppliers/replies/check")
+@csrf_required
+@rate_limit(6, 60)
+def api_team_supplier_replies_check():
+    """Read replies to supplier emails from the person's own mailbox (IMAP, read only) into the suppliers' timelines.
+    {"auto": true} (the Suppliers tab opening) does nothing if this person checked in the last few minutes."""
+    conn, cur, username, team, bad = _sup_team("contact")
+    if bad:
+        return bad
+    body = request.get_json(silent=True) or {}
+    if not _mail_on():
+        return _done(conn, cur, {"ok": True, "available": False, "found": 0, "checked": 0, "errors": [], "suppliers": []})
+    now = datetime.utcnow().replace(microsecond=0)
+    if body.get("auto") is True and sx.too_soon(cur, username, team["id"], now):
+        return _done(conn, cur, {"ok": True, "available": True, "skipped": True, "found": 0, "checked": 0, "errors": [],
+                                 "suppliers": [], "last": sx.last_check(cur, username, team["id"])})
+    ws = sx.watched(cur, team["id"], username, _today())
+    groups = {}
+    for w in ws:
+        groups.setdefault(w["account_id"], []).append(w)
+    added, errors = [], []
+    for acc_id, group in groups.items():
+        account = ma.get(conn, username, acc_id)
+        if not account:
+            errors.append("A mailbox you emailed suppliers from is no longer set up in Connections, so its replies can't be read.")
+            continue
+        try:
+            password = ma.password_for(account, MAIL_CRED_KEY)
+            found = sx.fetch_from(account, password, [w["address"] for w in group], min(w["since"] for w in group),
+                                  factory=_IMAP_FACTORY)
+        except um.MailError as exc:
+            errors.append(exc.message)
+            continue
+        except sx.ReplyError as exc:
+            errors.append(f"{account['from_email']}: {exc.message}")
+            continue
+        for w in group:
+            for m in sx.match(found, w):
+                if len(added) >= sx.MAX_NEW or sx.already(cur, m["sid"], m["message_id"]):
+                    continue
+                aid = ts.add_activity(cur, m["sid"], username, "email", contact_id=m["contact_id"], direction="in",
+                                      subject=m["subject"], body=m["text"], to_address=w["address"], status="received",
+                                      ref=m["message_id"], mail_account_id=acc_id)
+                if m["at"] is not None:
+                    cur.execute("UPDATE team_supplier_activity SET at = %s WHERE id = %s", (min(m["at"], now), aid))
+                added.append(m["sid"])
+    sx.note_check(cur, username, team["id"], now, len(added), "; ".join(errors))
+    out = {"ok": True, "available": True, "found": len(added), "checked": len(ws), "errors": errors,
+           "suppliers": sorted(set(added)), "last": sx.last_check(cur, username, team["id"])}
+    return _done(conn, cur, out)
+
+
+@team_bp.post("/api/team/suppliers/<int:sid>/ai-call")
+@csrf_required
+@rate_limit(10, 60)
+def api_team_supplier_ai_call(sid):
+    """Have Outreach's AI phone one of the supplier's contacts (an office landline), e.g. to chase a quote. The call is
+    made by Growth Studio's call code with all its checks; it is logged on the supplier's timeline."""
+    from tender_app.blueprints import growth_bp as gb
+    from tender_app.config import ENABLE_GROWTH_STUDIO
+    conn, cur, username, team, bad = _sup_team("contact")
+    if bad:
+        return bad
+    if not ENABLE_GROWTH_STUDIO:
+        return _fail(conn, cur, "AI calls are not switched on for this server.", 409)
+    if not _can(team, "intel.growth", True):
+        return _fail(conn, cur, tp.refusal("intel.growth", team.get("role_name", "")), 403)
+    s = ts.get_supplier(cur, team["id"], sid)
+    if not s:
+        return _fail(conn, cur, "Supplier not found.", 404)
+    if s["status"] == "blocked":
+        return _fail(conn, cur, "This supplier is marked Blocked, so it can't be called from here.", 409)
+    body = request.get_json(silent=True) or {}
+    try:
+        cid = int(body.get("contact_id"))
+    except (TypeError, ValueError):
+        cid = 0
+    c = next((x for x in s.get("contacts") or [] if x["id"] == cid), None)
+    if not c or not (c.get("phone") or "").strip():
+        return _fail(conn, cur, "Choose a contact with an office phone number.")
+    if c.get("do_not_contact"):
+        return _fail(conn, cur, "This contact asked not to be contacted.", 409)
+    goal = " ".join(str(body.get("goal") or "").split())
+    payload = {"attempt": body.get("attempt"), "number": c["phone"], "buyer": s["name"], "goal": goal,
+               "questions": body.get("questions") if isinstance(body.get("questions"), list) else [],
+               "instructions": body.get("instructions") or "", "business_line": body.get("business_line"),
+               "tps_checked": body.get("tps_checked"), "confirm": body.get("confirm")}
+    try:
+        res = gb.place_call(conn, username, payload)
+    except gb._Http as exc:   # noqa: SLF001 - the call route's own early exit, in the user's words
+        return _fail(conn, cur, exc.message, exc.status if exc.status in (400, 402, 403, 409, 422, 429, 502) else 400)
+    call = res["call"]
+    ts.add_activity(cur, sid, username, "call", contact_id=c["id"], subject="AI call through Outreach",
+                    body=goal, ref=f"outreach:{call.get('outreach_id') or call.get('id')}"[:250])
+    _sup_audit(cur, team, username, "supplier.ai_called", s["name"], call.get("number_masked") or "")
+    out = {"ok": True, "call": call, "mode": res["mode"], "activity": ts.activity(cur, sid),
+           "follow_ups": ts.follow_ups(cur, team["id"], sid), "supplier": ts.get_supplier(cur, team["id"], sid)}
     return _done(conn, cur, out)
 
 
@@ -1145,6 +1504,12 @@ def _rfq_detail(cur, team, rfq):
     out = rq.rfq_public(rfq)
     out["company"] = rq.profile_name(cur, rfq["profile_id"])
     comparison = rq.compare(rc)
+    # whether each supplier's insurance and accreditations are current, for the comparison table
+    docs = sd.summaries(cur, sorted({x["team_supplier_id"] for x in comparison if x.get("team_supplier_id")}), _today())
+    rates = sx.rating_summaries(cur, sorted({x["team_supplier_id"] for x in comparison if x.get("team_supplier_id")}))
+    for x in comparison:
+        x["docs"] = docs.get(x.get("team_supplier_id"))
+        x["ratings"] = rates.get(x.get("team_supplier_id"))
     bid = None
     if rfq["status"] == "awarded" and rfq["chosen_quote_id"]:
         q = rq.quote_owner(cur, rfq["id"], rfq["chosen_quote_id"])

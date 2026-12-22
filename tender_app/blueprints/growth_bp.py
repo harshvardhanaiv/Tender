@@ -2794,55 +2794,61 @@ def growth_voice_call_make():
     """Phone ONE number now, with Outreach's AI. Refused unless the user confirmed this call (an organisation's line,
     checked against the TPS / CTPS), the number is a UK landline and the buyer is not on the do-not-contact list."""
     body = _json_body()
-    attempt = _attempt(body)
     username = _username()
     conn = _connect()
     try:
-        suppressed = mr.canonical_buyer_key(" ".join(str(body.get("buyer") or "").split())) in _opted_out(conn, username)
-        problems, fields = och.call_problems(
-            number=body.get("number"), buyer=body.get("buyer"), goal=body.get("goal"), script_id=body.get("script_id"),
-            instructions=body.get("instructions"), questions=body.get("questions"),
-            business_line=body.get("business_line"), tps_checked=body.get("tps_checked"), suppressed=suppressed)
-        if problems:
-            raise _Http(" ".join(problems), 400)
-        if body.get("confirm") is not True:
-            raise _Http("Confirm that you want the AI to phone this number now.")
-        with conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) FROM growth_voice_calls WHERE username = %s AND created_at > NOW() - INTERVAL '24 hours'", (username,))
-            if cur.fetchone()[0] >= OUTREACH_DAILY_CALL_CAP:
-                raise _Http(f"You have made {OUTREACH_DAILY_CALL_CAP} calls in the last 24 hours. Try again later.", 429)
-            cur.execute(
-                """SELECT 1 FROM growth_voice_calls WHERE username = %s AND to_number = %s AND created_at > NOW() - INTERVAL '24 hours'
-                   AND COALESCE(status, '') NOT IN ('failed', 'no_answer', 'busy', 'voicemail') LIMIT 1""",
-                (username, fields["number"]))
-            if cur.fetchone():
-                raise _Http("This number was already called in the last 24 hours. Wait before calling it again.", 409)
-        client = _outreach_client()
-        wallet = _wallet_for_channels(client)
-        status = wallet.get("phone_status")
-        if wallet.get("phone_numbers") == 0 or (isinstance(status, dict) and "active" in status and status["active"] == 0):
-            waiting = isinstance(status, dict) and (status.get("pending", 0) or status.get("verification_pending", 0) or status.get("held", 0))
-            raise _Http("Your phone number is still being checked by Outreach (usually up to 3 days), so there is no line to call from yet."
-                        if waiting else
-                        "No phone number is connected in Outreach, so the AI has no line to call from. Add one under Connections, Calls.", 409)
-        try:
-            made = oc.call_summary(client.make_call(och.build_call_payload(fields), och.attempt_key(username, "call", attempt)))
-        except oc.OutreachError as exc:
-            raise _Http(exc.message, 502 if exc.status >= 500 or exc.code == "unreachable" else (exc.status if exc.status in (402, 403, 409, 422, 429) else 400))
-        if not made["id"]:
-            raise _Http("Outreach did not return a call id.", 502)
-        with conn.cursor() as cur:
-            cur.execute(
-                f"""INSERT INTO growth_voice_calls (username, buyer_key, buyer_name, to_number, goal, outreach_id, mode, status, checked_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW()) RETURNING {CALL_COLUMNS}""",
-                (username, mr.canonical_buyer_key(fields["buyer"]), fields["buyer"], fields["number"], fields["goal"] or None,
-                 made["id"], client.mode, made["status"] or "ringing"),
-            )
-            call = _call_public(cur.fetchone())
-        conn.commit()
-        return jsonify({"call": call, "mode": client.mode, "live_url": made["live_url"]})
+        return jsonify(place_call(conn, username, body))
     finally:
         conn.close()
+
+
+def place_call(conn, username: str, body: dict[str, Any]) -> dict[str, Any]:
+    """One AI call with every check of the route above; raises _Http. Also used by Team › Suppliers (team_bp), which
+    passes the supplier's name as the "buyer" and its own checks first."""
+    attempt = _attempt(body)
+    suppressed = mr.canonical_buyer_key(" ".join(str(body.get("buyer") or "").split())) in _opted_out(conn, username)
+    problems, fields = och.call_problems(
+        number=body.get("number"), buyer=body.get("buyer"), goal=body.get("goal"), script_id=body.get("script_id"),
+        instructions=body.get("instructions"), questions=body.get("questions"),
+        business_line=body.get("business_line"), tps_checked=body.get("tps_checked"), suppressed=suppressed)
+    if problems:
+        raise _Http(" ".join(problems), 400)
+    if body.get("confirm") is not True:
+        raise _Http("Confirm that you want the AI to phone this number now.")
+    with conn.cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM growth_voice_calls WHERE username = %s AND created_at > NOW() - INTERVAL '24 hours'", (username,))
+        if cur.fetchone()[0] >= OUTREACH_DAILY_CALL_CAP:
+            raise _Http(f"You have made {OUTREACH_DAILY_CALL_CAP} calls in the last 24 hours. Try again later.", 429)
+        cur.execute(
+            """SELECT 1 FROM growth_voice_calls WHERE username = %s AND to_number = %s AND created_at > NOW() - INTERVAL '24 hours'
+               AND COALESCE(status, '') NOT IN ('failed', 'no_answer', 'busy', 'voicemail') LIMIT 1""",
+            (username, fields["number"]))
+        if cur.fetchone():
+            raise _Http("This number was already called in the last 24 hours. Wait before calling it again.", 409)
+    client = _outreach_client()
+    wallet = _wallet_for_channels(client)
+    status = wallet.get("phone_status")
+    if wallet.get("phone_numbers") == 0 or (isinstance(status, dict) and "active" in status and status["active"] == 0):
+        waiting = isinstance(status, dict) and (status.get("pending", 0) or status.get("verification_pending", 0) or status.get("held", 0))
+        raise _Http("Your phone number is still being checked by Outreach (usually up to 3 days), so there is no line to call from yet."
+                    if waiting else
+                    "No phone number is connected in Outreach, so the AI has no line to call from. Add one under Connections, Calls.", 409)
+    try:
+        made = oc.call_summary(client.make_call(och.build_call_payload(fields), och.attempt_key(username, "call", attempt)))
+    except oc.OutreachError as exc:
+        raise _Http(exc.message, 502 if exc.status >= 500 or exc.code == "unreachable" else (exc.status if exc.status in (402, 403, 409, 422, 429) else 400))
+    if not made["id"]:
+        raise _Http("Outreach did not return a call id.", 502)
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""INSERT INTO growth_voice_calls (username, buyer_key, buyer_name, to_number, goal, outreach_id, mode, status, checked_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW()) RETURNING {CALL_COLUMNS}""",
+            (username, mr.canonical_buyer_key(fields["buyer"]), fields["buyer"], fields["number"], fields["goal"] or None,
+             made["id"], client.mode, made["status"] or "ringing"),
+        )
+        call = _call_public(cur.fetchone())
+    conn.commit()
+    return {"call": call, "mode": client.mode, "live_url": made["live_url"]}
 
 
 @growth_bp.delete("/api/growth/voice/calls/<int:cid>")

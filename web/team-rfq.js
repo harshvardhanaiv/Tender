@@ -452,6 +452,8 @@
       rows.map(function (x) {
         var q = x.quote, chosen = chosenId && chosenId === q.id;
         return '<tr class="' + (chosen ? "rq-chosen" : x.lowest ? "rq-low" : "") + '"><td><div class="ts-name">' + esc(x.supplier) + "</div>" +
+          (root.TFTeamSupDocs ? "<div>" + root.TFTeamSupDocs.docChip(x.docs, true) + "</div>" : "") +
+          (root.TFTeamSupExtras && x.ratings ? "<div>" + root.TFTeamSupExtras.ratingChip(x.ratings, true) + "</div>" : "") +
           (q.notes ? '<details><summary class="ts-sub">Notes</summary><div class="ts-ebody">' + esc(q.notes) + "</div></details>" : "") + "</td>" +
           "<td><b>" + esc(q.total_text) + "</b>" + (x.lowest ? ' <span class="ts-chip ts-near">Lowest</span>' : x.above_pct != null ? ' <span class="ts-sub">+' + x.above_pct + "%</span>" : "") +
             (q.version > 1 ? '<div class="ts-sub">Version ' + q.version + "</div>" : "") + "</td>" +
@@ -459,7 +461,8 @@
           '<td class="ts-hide-sm">' + esc(q.lead_time || "–") + "</td>" +
           '<td class="ts-hide-sm">' + (q.validity_days ? q.validity_days + " days" : "–") + "</td>" +
           '<td class="ts-hide-sm">' + esc(shortDay(q.submitted_at)) + (q.entered_by ? '<div class="ts-sub">entered by hand</div>' : "") + "</td>" +
-          "<td>" + (chosen ? "<b>Chosen</b>" + (can("award") ? ' <button type="button" class="tm-btn tm-btn--link" data-unchoose="1">Take back</button>' : "")
+          "<td>" + (chosen ? "<b>Chosen</b>" + (can("award") ? ' <button type="button" class="tm-btn tm-btn--link" data-unchoose="1">Take back</button>' : "") +
+              (can("contact") && x.team_supplier_id && root.TFTeamSupExtras ? '<div><button type="button" class="tm-btn tm-btn--link" data-rate="' + x.team_supplier_id + '">Rate this job</button></div>' : "")
             : (can("award") && !chosenId ? '<button type="button" class="tm-btn" data-choose="' + q.id + '" data-cname="' + esc(x.supplier) + '" data-ctotal="' + esc(q.total_text) + '">Choose</button>' : "")) + "</td></tr>";
       }).join("") + "</tbody></table></div>";
     if (lines.length && rows.some(function (x) { return (x.quote.line_prices || []).some(function (p) { return p; }); })) {
@@ -638,6 +641,9 @@
           });
         });
       });
+    });
+    Array.prototype.forEach.call(B.querySelectorAll("[data-rate]"), function (b) {
+      b.addEventListener("click", function () { if (root.TFTeamSupExtras) root.TFTeamSupExtras.startRating(+b.getAttribute("data-rate"), r.id); X.go("card", +b.getAttribute("data-rate")); });
     });
     on("[data-unchoose]", function () {
       call("/api/team/rfqs/" + r.id + "/choose", "POST", { quote_id: null }).then(function (d) {

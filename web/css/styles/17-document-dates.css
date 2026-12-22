@@ -296,6 +296,12 @@
   background: #eff6ff;
   border-color: #93c5fd;
 }
+/* phones: the message gets the full width and the button sits under it (the text was squeezed to a few words a line) */
+@media (max-width: 640px) {
+  .doc-alert-item { flex-wrap: wrap; }
+  .doc-alert-text { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
+  .btn-alert-edit-dates { margin-left: auto; padding: 6px 12px; font-size: 12px; }
+}
 
 /* ── Companies House Live Search Dropdown List ── */
 .ch-search-results {

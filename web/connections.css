@@ -132,7 +132,7 @@ body.tf-shell #connectionsModal .cx-hub { grid-template-columns: minmax(300px, 3
 body.tf-shell #connectionsModal .cx-hub__detail { padding: 16px 20px; border: 1px solid var(--line); background: var(--panel); border-radius: 12px; }
 body.tf-shell #connectionsModal .cx-foot { margin-top: 16px; }
 @media (max-width: 819px) {
-  body.tf-shell #connectionsModal.cx-overlay { left: 0; }
+  /* the page keeps starting beside the icon menu, which stays on screen on phones (left: 0 hid its first 48 px) */
   body.tf-shell #connectionsModal .cx-hub { grid-template-columns: minmax(0, 1fr); }
 }
 

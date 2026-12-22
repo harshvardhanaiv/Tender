@@ -70,10 +70,30 @@
     return open.find(([navId]) => navId === routeNav) || open[0] || null;
   }
 
+  // Full test 22 Dec: with a page open, Tab went on through the hidden search page behind it ("Recent searches" took focus
+  // out of sight). The search page is made inert while a page covers it, and a page that has just opened takes focus on its
+  // heading, so the next Tab is inside it. The menu and top bar stay reachable: pages sit beside them, not over them.
+  let focusedSection = null;
+  function focusSection(sectionId) {
+    const el = byId(sectionId);
+    if (!el) return;
+    setTimeout(() => {   // after the page's own opener, which may focus its search box
+      if (!isOpen(el) || el.contains(document.activeElement)) return;
+      const target = Array.from(el.querySelectorAll("h1, h2, [id$='Title']")).find((h) => h.getClientRects().length) || el;
+      if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+      try { target.focus({ preventScroll: true }); } catch (e) { /* older browsers */ }
+    }, 60);
+  }
+
   function syncActive() {
     const open = pickActive(location.pathname, (sectionId) => isOpen(byId(sectionId)));
     const activeId = open ? open[0] : "navSearch";
     document.body.classList.toggle("tf-section-open", Boolean(open));
+    const behind = document.querySelector(".tf-main > .app-layout");
+    if (behind) behind.inert = Boolean(open);
+    const openId = open ? open[1] : null;
+    if (openId && openId !== focusedSection) focusSection(openId);
+    focusedSection = openId;
     if (open) document.documentElement.classList.remove("tf-routing");   // the section the address named has opened
     document.querySelectorAll(".tf-nav").forEach((el) => {
       const active = el.id === activeId;

@@ -378,6 +378,11 @@ body.tf-shell #planningLeadsModal .planning-page > .pl-stats { grid-column: 1 / 
 body.tf-shell #planningLeadsModal .planning-page { grid-template-rows: auto auto minmax(0, 1fr); }
 body.tf-shell #planningFilterBar, body.tf-shell #planningLeadsModal .planning-workspace { grid-row: 3; }
 @media (max-width: 960px) { .pl-stats { grid-template-columns: 1fr; } }
+/* one column: the filters, then the list, each on its own row (the grid-row: 3 above put both in the same cell, one over the other) */
+@media (max-width: 960px) {
+  body.tf-shell #planningLeadsModal .planning-page { grid-template-rows: none; }
+  body.tf-shell #planningFilterBar, body.tf-shell #planningLeadsModal .planning-workspace { grid-row: auto; }
+}
 
 body.tf-shell #cpModal .cp-profile-card__stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
 body.tf-shell #cpModal .cp-profile-card__stats > div,
@@ -1107,4 +1112,36 @@ body.tf-shell .tf-masthead .tf-company-pill__v { min-width: 0; }
 /* the narrowest phones: a company pill squeezed to a few letters says nothing */
 @media (max-width: 420px) {
   body.tf-shell .tf-masthead .tf-masthead__right > .tf-company-pill { display: none !important; }
+}
+
+/* Phone sweep (22 Dec): things that ran past the right edge at 320-412 px wide */
+@media (max-width: 640px) {
+  /* Pipeline: the company box took the width of its longest company name (372 px) */
+  body.tf-shell #pipelineCompanyFilter { max-width: 100%; min-width: 0; }
+  /* any drop-down took the width of its longest option (Answer Bank's company box too): never wider than its box */
+  body.tf-shell select { max-width: 100%; }
+  /* Supplier intelligence: the page numbers go on their own row above First / Prev and Next / Last */
+  #supplierPaginationContainer > div > div:last-child { flex-wrap: wrap; justify-content: space-between; row-gap: 6px; }
+  #supplierPaginationContainer > div > div:last-child > div:nth-child(2) { order: -1; flex: 1 1 100%; justify-content: center; flex-wrap: wrap; }
+  /* Answer Bank: the title block was wider than the page */
+  .ab-header { flex-wrap: wrap; gap: 10px; padding: 16px 14px 8px; }
+  .ab-header__left { min-width: 0; flex: 1 1 auto; }
+  /* Tender search: the line under the results count ("68 weaker matches not counted  Show them") kept to one line */
+  body.tf-shell .results-total__note { white-space: normal; }
+  body.tf-shell .app-layout .tf-cardhead .results-total__sub { min-width: 0; }
+}
+
+/* Full test 22 Dec: tap targets on touch screens. Several controls on the search results were 14-16 px tall (the
+   tick boxes, "Buyer intel" / "Supplier intel", Pause / Stop / Retry, the keyword's ×), under the 24 px minimum,
+   and easy to miss with a finger. On touch screens and phones they get a larger hit area; desktop mice are unchanged. */
+@media (pointer: coarse), (max-width: 640px) {
+  body.tf-shell :is(.table, .cards-wrap) input.result-select,
+  body.tf-shell #chkSelectAllResults { width: 22px; height: 22px; }
+  body.tf-shell :is(.table, .cards-wrap) .btn-intel-badge { display: inline-flex; align-items: center; min-height: 28px; }
+  body.tf-shell :is(.table, .cards-wrap) .watchlist-btn { min-width: 32px; min-height: 32px; }
+  body.tf-shell .search-progress-actions .btn-pause-search,
+  body.tf-shell .portal-summary__action { display: inline-flex; align-items: center; min-height: 28px; padding: 0 6px !important; }
+  body.tf-shell .active-keyword-clear { min-width: 28px; min-height: 28px; }
+  body.tf-shell .stage-btn { min-height: 32px; }
+  body.tf-shell .ab-card__expand-link { display: inline-flex; align-items: center; min-height: 28px; }
 }

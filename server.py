@@ -7100,6 +7100,30 @@ Include every question, in the form's order."""
     _READ_LIST_SQL = "COALESCE(SUBSTRING(analysis_json FROM '\"documents_read\": \\[([^\\]]*)\\]'), '')"
     _READ_SQL = f"(LENGTH({_READ_LIST_SQL}) - LENGTH(REPLACE({_READ_LIST_SQL}, '\"', ''))) / 2"
     _DOC_COUNT_SQL = f"GREATEST({_UPLOADS_SQL}, {_READ_SQL})"
+    # Full test 22 Dec: counting means reading every saved file (base64) back out of the row: 33 runs held 157 MB
+    # and History / My Profile took 4-6 s on every open. A run's files only change when the row is re-saved, which
+    # changes its stored size, so the count is kept per (id, stored sizes) and only new or changed rows are counted.
+    # pg_column_size reads the stored size without unpacking the value.
+    _SIZE_SQL = "pg_column_size(files_json), pg_column_size(analysis_json)"
+    _doc_count_cache: dict[int, tuple[tuple, int]] = {}
+
+    def _doc_counts(cursor, rows) -> dict[int, int]:
+        """{analysis id: documents read} for `rows` of (id, files size, analysis size), counting only cache misses."""
+        out, missing = {}, []
+        for rid, fsize, asize in rows:
+            hit = _doc_count_cache.get(rid)
+            if hit and hit[0] == (fsize, asize):
+                out[rid] = hit[1]
+            else:
+                missing.append(rid)
+        if missing:
+            cursor.execute("SELECT id, " + _SIZE_SQL + ", " + _DOC_COUNT_SQL + " FROM analyses WHERE id = ANY(%s)", (missing,))
+            if len(_doc_count_cache) > 50000:
+                _doc_count_cache.clear()
+            for rid, fsize, asize, n in cursor.fetchall():
+                out[rid] = int(n or 0)
+                _doc_count_cache[rid] = ((fsize, asize), out[rid])
+        return out
 
     @app.get("/api/analyses")
     def get_analyses():
@@ -7108,26 +7132,29 @@ Include every question, in the form's order."""
         try:
             conn = get_db_connection()
             cursor = conn.cursor()
+            cols = "SELECT id, source, resource_id, tender_title, company, type, created_at, " + _SIZE_SQL + " FROM analyses "
             if company:
                 if company == "__none__":
                     cursor.execute(
-                        "SELECT id, source, resource_id, tender_title, company, type, created_at, " + _DOC_COUNT_SQL + " FROM analyses WHERE username = %s AND (company IS NULL OR TRIM(company) = '') ORDER BY id DESC",
+                        cols + "WHERE username = %s AND (company IS NULL OR TRIM(company) = '') ORDER BY id DESC",
                         (username,)
                     )
                 else:
                     cursor.execute(
-                        "SELECT id, source, resource_id, tender_title, company, type, created_at, " + _DOC_COUNT_SQL + " FROM analyses WHERE username = %s AND LOWER(TRIM(company)) = LOWER(%s) ORDER BY id DESC",
+                        cols + "WHERE username = %s AND LOWER(TRIM(company)) = LOWER(%s) ORDER BY id DESC",
                         (username, company)
                     )
             else:
                 cursor.execute(
-                    "SELECT id, source, resource_id, tender_title, company, type, created_at, " + _DOC_COUNT_SQL + " FROM analyses WHERE username = %s ORDER BY id DESC",
+                    cols + "WHERE username = %s ORDER BY id DESC",
                     (username,)
                 )
             rows = cursor.fetchall()
+            counts = _doc_counts(cursor, [(r[0], r[7], r[8]) for r in rows])
+            rows = [tuple(r[:7]) + (counts.get(r[0], 0),) for r in rows]
             cursor.close()
             conn.close()
-            
+
             results = []
             for row in rows:
                 results.append({

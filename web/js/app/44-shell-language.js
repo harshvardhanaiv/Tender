@@ -105,7 +105,20 @@ function translatePage() {
       el.setAttribute("title", val);
     }
   });
+  labelRailButtons();
 }
+
+// Full test 22 Dec: when the menu shows icons only (narrow windows, phones, collapsed) its labels are display:none, so
+// screen readers announced 17 buttons called just "button". Each menu button is named after its own label.
+function labelRailButtons() {
+  document.querySelectorAll(".tf-rail .tf-nav").forEach((btn) => {
+    const label = btn.querySelector(":scope > span[data-i18n]");
+    const name = label ? label.textContent.trim() : "";
+    if (name) btn.setAttribute("aria-label", name);
+  });
+}
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", labelRailButtons);
+else labelRailButtons();
 
 function translateKeyword(keyword, targetLang) {
   if (!keyword) return "";

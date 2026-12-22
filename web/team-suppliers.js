@@ -281,6 +281,7 @@
     return call("/api/team/suppliers").then(function (d) {
       if (!d.ok) { S.data = null; if (stillHere()) BODY.innerHTML = '<p class="tm-err">' + esc(d.error || "The supplier list could not load.") + "</p>"; return; }
       S.data = d;
+      if (root.TFTeamSupExtras && root.TFTeamSupExtras.autoCheck) root.TFTeamSupExtras.autoCheck(ctx());   // replies in the person's mailbox, at most every few minutes
       if (S.view === "card" && S.openId && !sup(S.openId)) { S.openId = null; S.view = "list"; }   // a quote request's id is not a supplier's
       setCount();
       if (stillHere()) draw();
@@ -304,11 +305,17 @@
              go: go, call: call, ask: ask, can: can, sup: sup, data: function () { return S.data; }, stillHere: stillHere,
              mail: function () { return S.mail; }, loadMail: loadMail, pickContact: pickContact, mergeValues: mergeValues,
              MERGE_FIELDS: MERGE_FIELDS, FIELD_LABEL: FIELD_LABEL, openCompose: openCompose,
-             unselect: function (id) { delete S.sel[id]; } };
+             unselect: function (id) { delete S.sel[id]; }, replaceSup: replaceSup,
+             me: function () { return (root.TFTeam && root.TFTeam.data && root.TFTeam.data() && root.TFTeam.data().me) || ""; },
+             redrawHistory: function (sid) { if (stillHere() && S.view === "card" && S.openId === sid) { var box = BODY.querySelector("#tsHist"); if (box) { box.outerHTML = historyHtml(sup(sid)); wireHistory(sup(sid)); } } },
+             setActivity: function (s, r, msg) { afterActivity(s, r, msg); },
+             reloadAll: function (sids) { (sids || []).forEach(function (id) { delete S.act[id]; }); load(); } };
   }
 
   function go(view, id) {
     S.view = view; S.openId = id || null; S.msg = ""; S.err = ""; S.editContact = null; S.found = null; S.log = null;
+    if (view === "card" && id && root.TFTeamSupDocs && root.TFTeamSupDocs.forget) root.TFTeamSupDocs.forget(id);   // fresh documents each time a card opens
+    if (view === "card" && id && root.TFTeamSupExtras && root.TFTeamSupExtras.forget) root.TFTeamSupExtras.forget(id);   // and fresh ratings and awards
     draw();
     if (BODY && BODY.scrollIntoView && BODY.getBoundingClientRect().top < 0) BODY.scrollIntoView({ block: "start" });
   }
@@ -398,8 +405,10 @@
             "<td>" + (c ? '<div>' + esc(c.name || c.role || c.email || c.phone || "Contact") + "</div>" : "") + reachHtml(c) + "</td>" +
             '<td class="ts-hide-sm">' + (s.last_contact ? esc(lastContactText(s.last_contact)) : '<span class="tm-muted">Never</span>') +
               (fu && fu.open ? '<div><span class="ts-chip ts-fu">Follow-up' + (fu.next_due ? " " + esc(shortDate(fu.next_due)) : "") + "</span></div>" : "") + "</td>" +
-            '<td><span class="ts-pill ts-pill--' + esc(s.status) + '">' + esc(STATUS_LABEL[s.status] || s.status) + "</span></td>" +
-            '<td class="ts-hide-sm"><span class="ts-stars" aria-label="' + (s.rating ? s.rating + " out of 5" : "Not rated") + '">' + (stars(s.rating) || '<span class="tm-muted">–</span>') + "</span></td></tr>";
+            '<td><span class="ts-pill ts-pill--' + esc(s.status) + '">' + esc(STATUS_LABEL[s.status] || s.status) + "</span>" +
+              (root.TFTeamSupDocs && s.docs && (s.docs.expired || s.docs.soon) ? "<div>" + root.TFTeamSupDocs.docChip(s.docs) + "</div>" : "") + "</td>" +
+            '<td class="ts-hide-sm"><span class="ts-stars" aria-label="' + (s.rating ? s.rating + " out of 5" : "Not rated") + '">' + (stars(s.rating) || (s.ratings ? "" : '<span class="tm-muted">–</span>')) + "</span>" +
+              (root.TFTeamSupExtras && s.ratings ? "<div>" + root.TFTeamSupExtras.ratingChip(s.ratings) + "</div>" : "") + "</td></tr>";
         }).join("") + "</tbody></table>";
     }
     h += '<section class="ts-sugg" id="tsSugg" aria-label="Suggested suppliers"></section>';
@@ -655,6 +664,7 @@
     var h = '<button type="button" class="tm-btn tm-btn--link ts-back" data-go="list">← All suppliers</button>' +
       '<div class="ts-head"><h3>' + esc(s.name) + '</h3><span class="ts-pill ts-pill--' + esc(s.status) + '">' + esc(STATUS_LABEL[s.status]) + "</span>" +
       (s.rating ? '<span class="ts-stars" aria-label="' + s.rating + ' out of 5">' + stars(s.rating) + "</span>" : "") +
+      (root.TFTeamSupExtras && s.ratings ? root.TFTeamSupExtras.ratingChip(s.ratings, true) : "") +
       (can("rfq") && root.TFTeamRfq && s.status !== "blocked" ? '<button type="button" class="tm-btn" id="tsAskQuote" style="margin-left:auto">Ask for a quote</button>' : "") + "</div>" +
       '<div id="tsMsg"></div>' + msgHtml() +
       '<div class="ts-grid"><div>' +
@@ -672,6 +682,8 @@
                   : '<button type="button" class="tm-btn" id="tsCNew">+ Add contact</button>') : "") +
         "</div>" +
         historyHtml(s) +
+        (root.TFTeamSupDocs && root.TFTeamSupDocs.cardHtml ? root.TFTeamSupDocs.cardHtml(ctx(), s) : "") +
+        (root.TFTeamSupExtras ? root.TFTeamSupExtras.ratingsHtml(ctx(), s) + root.TFTeamSupExtras.awardsHtml(ctx(), s) : "") +
         (edit && s.supplier_id && can("intel") ? '<div class="tm-card"><h3>Find contact details</h3><p class="tm-muted" style="margin:0 0 8px">Looks on the supplier\'s own website for a public email and phone number.</p>' +
           '<button type="button" class="tm-btn" id="tsFind">Find contact details</button><div id="tsFound">' + foundHtml(s) + "</div></div>" : "") +
       "</div></div>";
@@ -682,6 +694,8 @@
     if (aq) aq.addEventListener("click", function () { root.TFTeamRfq.start(ctx(), [s.id]); });
     if (edit) wireCardEdit(s);
     wireHistory(s);
+    if (root.TFTeamSupDocs && root.TFTeamSupDocs.wire) root.TFTeamSupDocs.wire(ctx(), s);
+    if (root.TFTeamSupExtras) root.TFTeamSupExtras.wireRatings(ctx(), s);
     var del = BODY.querySelector("#tsDel");
     if (del) del.addEventListener("click", function () {
       ask("Delete " + s.name + "?", "The supplier and its " + contacts.length + " contact" + (contacts.length === 1 ? "" : "s") + " are removed from your team's list for everyone. This can't be undone.", "Delete", true).then(function (yes) {
@@ -825,12 +839,17 @@
     var head = '<span class="ts-kind ts-kind--' + esc(a.kind) + '">' + esc(KIND_LABEL[a.kind] || a.kind) + "</span>" +
       (a.direction === "in" ? ' <span class="tm-muted">from them</span>' : "") +
       (a.contact_name ? " · " + esc(a.contact_name) : "") + (a.outcome ? " · " + esc(OUTCOME_LABEL[a.outcome] || a.outcome) : "") +
-      (a.status === "failed" ? ' · <span class="ts-dnc">Not sent</span>' : a.kind === "email" && a.mail_account_id ? ' <span class="tm-muted">· sent from TenderFlow</span>' : "");
-    var body = a.kind === "email" && a.mail_account_id
+      (a.status === "failed" ? ' · <span class="ts-dnc">Not sent</span>' : a.kind === "email" && a.direction === "in" && a.mail_account_id ? ' <span class="tm-muted">· reply read from ' + (a.by_user === me ? "your" : esc(a.by_user) + "'s") + " mailbox</span>"
+        : a.kind === "email" && a.mail_account_id ? ' <span class="tm-muted">· sent from TenderFlow</span>' : "");
+    var incoming = a.kind === "email" && a.direction === "in" && a.mail_account_id;
+    var body = incoming
+      ? (a.subject ? '<div class="ts-esub">' + esc(a.subject) + "</div>" : "") + (a.to_address ? '<div class="ts-sub">From ' + esc(a.to_address) + "</div>" : "") +
+        (a.body ? '<div class="ts-ebody">' + esc(a.body) + "</div>" : '<div class="ts-sub">No text in the reply (it may be only an attachment).</div>')
+      : a.kind === "email" && a.mail_account_id
       ? (a.subject ? '<div class="ts-esub">' + esc(a.subject) + "</div>" : "") + (a.to_address ? '<div class="ts-sub">To ' + esc(a.to_address) + "</div>" : "") +
         (a.body ? '<details><summary>Show the email</summary><div class="ts-ebody">' + esc(a.body) + "</div></details>" : "")
       : (a.subject ? '<div class="ts-esub">' + esc(a.subject) + "</div>" : "") + (a.body ? '<div class="ts-ebody">' + esc(a.body) + "</div>" : "");
-    var canDel = can("contact") && !(a.kind === "email" && a.mail_account_id) && (a.by_user === me || can("manage"));
+    var canDel = can("contact") && !(a.kind === "email" && a.mail_account_id && a.direction !== "in") && (a.by_user === me || can("manage"));
     return '<li class="ts-ev"><div class="ts-evh">' + head + '<span class="ts-sp"></span><span class="tm-muted">' + esc(ago(a.at)) + (who ? " · " + who : "") + "</span>" +
       (canDel ? '<button type="button" class="tm-btn tm-btn--link" data-adel="' + a.id + '" aria-label="Remove this entry">Remove</button>' : "") + "</div>" +
       body + (a.error ? '<div class="tm-err">' + esc(a.error) + "</div>" : "") + (a.task_id ? '<div class="ts-sub">Follow-up task added</div>' : "") + "</li>";
@@ -861,7 +880,9 @@
     var h = '<div class="tm-card" id="tsHist"><h3>Contact history</h3>' +
       (can("contact") ? '<div class="ts-cbtns" style="margin:0 0 10px">' +
         (hasEmail && s.status !== "blocked" ? '<button type="button" class="tm-btn tm-btn--p" id="tsHistMail">Email</button>' : "") +
-        (S.log ? "" : '<button type="button" class="tm-btn" id="tsHistLog">Log a call or note</button>') + "</div>" : "") +
+        (S.log ? "" : '<button type="button" class="tm-btn" id="tsHistLog">Log a call or note</button>') +
+        (root.TFTeamSupExtras ? root.TFTeamSupExtras.historyButtons(ctx(), s) : "") + "</div>" : "") +
+      (root.TFTeamSupExtras ? root.TFTeamSupExtras.historyPanel(ctx(), s) : "") +
       (s.status === "blocked" && can("contact") ? '<p class="tm-muted" style="margin:0 0 8px">This supplier is marked Blocked, so it can\'t be emailed from here.</p>' : "") +
       (S.log && can("contact") ? logFormHtml(s) : "");
     var fus = d ? (d.follow_ups || []).filter(function (t) { return !t.done; }) : [];
@@ -890,6 +911,7 @@
     if (!s || !BODY) return;
     var mail = BODY.querySelector("#tsHistMail");
     if (mail) mail.addEventListener("click", function () { openCompose([s.id], {}, "card"); });
+    if (root.TFTeamSupExtras) root.TFTeamSupExtras.wireHistory(ctx(), s);
     var lg = BODY.querySelector("#tsHistLog");
     if (lg) lg.addEventListener("click", function () { S.log = { kind: "call" }; drawCard(); var k = BODY.querySelector("#tsLogKind"); if (k) k.focus(); });
     var kind = BODY.querySelector("#tsLogKind");

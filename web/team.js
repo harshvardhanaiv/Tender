@@ -121,7 +121,9 @@
       "body.tf-shell .tm-page .tm-body{flex:1 1 auto;min-height:0;margin:12px 20px 16px;border:1px solid var(--line,#e2e8f0);border-radius:12px;background:var(--panel,#fff)}" +
       "body.tf-shell .tm-page .tm-x,body.tf-shell .tm-page [data-close]{display:none}" +
       "body.tf-shell .tm-page .tm-foot{background:var(--panel,#fff)}" +
-      "@media(max-width:819px){body.tf-shell .tm-ov.tm-page{left:0}body.tf-shell .tm-page .tm-body{margin:8px}}" +
+      // the icon menu stays on screen on phones too (var(--tf-rail) is its width), so the page keeps starting beside it;
+      // left:0 here put the page's first 48 px under the menu (22 Dec)
+      "@media(max-width:819px){body.tf-shell .tm-page .tm-body{margin:8px}}" +
       "@media(max-width:640px){.tm-body{padding:18px 16px}.tm-head{padding:16px}.tm-hero h3{font-size:21px}}";
     document.head.appendChild(s);
   }

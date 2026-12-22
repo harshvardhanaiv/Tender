@@ -7,6 +7,11 @@
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- Link previews (LinkedIn, WhatsApp, Slack) showed a bare address: full test 22 Dec -->
+    <meta property="og:site_name" content="TenderFlow" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="TenderFlow — UK and Irish public tenders" />
+    <meta property="og:description" content="Search UK, Irish and international public-sector tenders, track deadlines and win more bids." />
     <title>Sign in — TenderFlow</title>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
     <script>
@@ -177,14 +182,14 @@
       }
 
       @media (max-width: 960px) {
-        body.mode-signin .shell { grid-template-columns: 1fr; }
+        body.mode-signin .shell { grid-template-columns: minmax(0, 1fr); }
         .lp--signin { padding: 28px 24px 30px; gap: 20px; }
         .lp--signin .tag, .lp--signin .checks { display: none; }
         .lp--signin h1 { font-size: 32px; margin-bottom: 0; }
         .lp--signin .back { order: 5; }
         body.mode-signin .rp { padding: 28px 18px 40px; align-items: flex-start; }
         body.mode-signin .auth-card { padding: 28px 22px 24px; border-radius: 24px; }
-        body.mode-signup .shell { grid-template-columns: 1fr; padding: 0 16px 40px; }
+        body.mode-signup .shell { grid-template-columns: minmax(0, 1fr); padding: 0 16px 40px; }
         .su-nav { position: static; padding: 18px 16px; }
         .su-nav nav { gap: 18px; }
         .lp--signup { padding: 24px 8px 28px; }
@@ -274,6 +279,12 @@
       }
       @media (max-width: 480px) {
         .su-nav nav a:not(:last-child) { display: none; }
+        /* phones: the brand on one row, the portal buttons and the link wrapped below it, never wider than the screen */
+        .su-nav { flex-wrap: wrap; gap: 10px; }
+        .su-nav nav { flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; max-width: 100%; }
+        body.mode-signup .su-nav .portal-bar { margin-left: 0; flex-wrap: wrap; }
+        .portal-bar { flex-wrap: wrap; max-width: 100%; }
+        .pbtn { white-space: normal; }
         body.mode-signup .tabs button { font-size: 17px; }
       }
     </style>

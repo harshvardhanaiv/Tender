@@ -12,6 +12,8 @@ from flask import Blueprint, jsonify, request, session
 
 from tender_app import messages as mc
 from tender_app import team_rfq
+from tender_app import team_supplier_docs
+from tender_app import team_supplier_extras
 from tender_app.security import rate_limit
 
 messages_bp = Blueprint("messages", __name__)
@@ -91,6 +93,8 @@ def collect(conn, username: str) -> list[dict]:
         "WHERE t.assignee = %s AND t.done = FALSE AND t.created_by <> %s ORDER BY t.due NULLS LAST LIMIT 20",
         (username, username)), []), today)
     msgs += mc.rfq_messages(_safe(conn, lambda cur: team_rfq.due_rows(cur, username, today), []), today)
+    msgs += team_supplier_docs.notices(_safe(conn, lambda cur: team_supplier_docs.notice_rows(cur, username, today), []), today)
+    msgs += team_supplier_extras.reply_notices(_safe(conn, lambda cur: team_supplier_extras.reply_notice_rows(cur, username, today), []))
     if _deep_alerts:
         try:
             alerts, _ = _deep_alerts(username)

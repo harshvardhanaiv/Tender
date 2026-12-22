@@ -581,7 +581,30 @@ def list_suppliers(cur: Any, team_id: int, with_contacts: bool = True) -> list[d
         s["contacts"] = cons.get(s["id"], [])
         s["last_contact"] = (summ.get(s["id"]) or {}).get("last_contact")
         s["follow_ups"] = (summ.get(s["id"]) or {}).get("follow_ups")
+    docs = _doc_summaries(cur, ids)
+    rates = _rating_summaries(cur, ids)
+    for s in sups:
+        s["docs"] = docs.get(s["id"])
+        s["ratings"] = rates.get(s["id"])
     return sups
+
+
+def _doc_summaries(cur: Any, ids: list[int]) -> dict:
+    """Whether each supplier's documents are current (team_supplier_docs.summaries); {} when that table is not there."""
+    from datetime import datetime as _dt
+    from tender_app import team_supplier_docs as sd
+    if not ids:
+        return {}
+    cur.execute("SELECT to_regclass('team_supplier_docs') IS NOT NULL")
+    if not cur.fetchone()[0]:
+        return {}
+    return sd.summaries(cur, ids, _dt.utcnow().date())
+
+
+def _rating_summaries(cur: Any, ids: list[int]) -> dict:
+    """The average job rating of each supplier (team_supplier_extras.rating_summaries); {} before that table exists."""
+    from tender_app import team_supplier_extras as sx
+    return sx.rating_summaries(cur, ids)
 
 
 def get_supplier(cur: Any, team_id: int, sid: int) -> Optional[dict]:
@@ -595,6 +618,8 @@ def get_supplier(cur: Any, team_id: int, sid: int) -> Optional[dict]:
     summ = contact_summary(cur, team_id, [sid]).get(sid) or {}
     s["last_contact"] = summ.get("last_contact")
     s["follow_ups"] = summ.get("follow_ups")
+    s["docs"] = _doc_summaries(cur, [sid]).get(sid)
+    s["ratings"] = _rating_summaries(cur, [sid]).get(sid)
     return s
 
 

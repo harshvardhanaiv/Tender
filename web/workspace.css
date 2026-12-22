@@ -20,6 +20,12 @@ body.tf-shell #bidModal.modal-overlay.ws-page {
   justify-content: stretch;
   overflow: hidden;
 }
+/* The layer the page was opened from (the tender details panel, the buyer drawer) stays open under it, so Back returns
+   there. Its dark backdrop and the top edge of its card showed over the top bar and the menu around the page (22 Dec).
+   While a tender page is open the bar and the menu sit above every such layer; the page itself (10100) starts below them. */
+body.tf-shell.ws-open:not(.results-fullscreen) .tf-masthead,
+body.tf-shell.ws-open:not(.results-fullscreen) .tf-rail { z-index: 10090 !important; }
+body.tf-shell.ws-open:not(.results-fullscreen) .tf-masthead:has(.topbar-dropdown--open, [aria-expanded="true"]) { z-index: 10200 !important; }
 body.tf-shell #analyseModal.ws-page > .modal,
 body.tf-shell #bidModal.ws-page > .modal {
   max-width: none !important;
@@ -123,6 +129,19 @@ body.tf-shell #bidModal.ws-page > .modal > .bid-modal-footer {
 }
 body.tf-shell #bidModal.ws-page .bid-modal-footer__left { flex: 1 1 auto; min-width: 0; }
 body.tf-shell #bidModal.ws-page .bid-modal-footer .bid-btn-generate { padding: 11px 22px !important; font-size: 14px !important; }
+
+/* Phones (22 Dec): the bottom bar's buttons sat on one line 770 px wide, so Generate was cut off on the left; the step rows
+   ran past the right edge; the company box on Clarifications was squeezed beside its label. They now wrap. */
+@media (max-width: 640px) {
+  body.tf-shell #bidModal.ws-page > .modal > .bid-modal-footer { flex-wrap: wrap !important; gap: 8px !important; padding: 10px 12px !important; }
+  body.tf-shell #bidModal.ws-page .bid-modal-footer__actions { flex-wrap: wrap !important; width: 100%; min-width: 0; justify-content: flex-end; gap: 6px !important; }
+  body.tf-shell #bidModal.ws-page .bid-modal-footer__actions > button { white-space: normal !important; }
+  body.tf-shell #bidModal.ws-page .bid-modal-footer .bid-btn-generate { order: 9; flex: 1 1 100% !important; justify-content: center; padding: 10px 12px !important; }
+  body.tf-shell #bidModal .bid-step-header, body.tf-shell #bidModal .bid-step-header > div { min-width: 0; flex-wrap: wrap; }
+  body.tf-shell #bidModal .bid-step-summary { min-width: 0; overflow-wrap: anywhere; }
+  body.tf-shell #analyseModal .modal__company-row { flex-wrap: wrap !important; }
+  body.tf-shell #analyseModal .modal__company-row > select { flex: 1 1 100% !important; }
+}
 
 /* Extra blocks the three views add (Summary key facts, Clarifications "Ask the buyer", Deep analysis counts). */
 .ws-extra { background: var(--surface, #fff); border: 1px solid var(--border, #e2e8f0); border-radius: 12px; padding: 14px 16px; margin: 0 0 14px; box-sizing: border-box; }
