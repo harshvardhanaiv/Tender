@@ -557,7 +557,11 @@
   function supplierFields(s, prefix) {
     s = s || {};
     var ids = (s.profiles || []).map(function (p) { return String(p.id); });
-    var profs = S.data.profiles || [];
+    // only the viewer's own companies are offered; a teammate's company this supplier is already linked to stays
+    // listed (ticked) so saving the form does not drop that link
+    var profs = (S.data.profiles || []).concat((s.profiles || []).filter(function (p) {
+      return !(S.data.profiles || []).some(function (m) { return String(m.id) === String(p.id); });
+    }));
     return '<label class="ts-wide">Supplier name *<input class="tm-in" id="' + prefix + 'Name" maxlength="160" value="' + esc(s.name) + '"></label>' +
       '<label>Companies House number<input class="tm-in" id="' + prefix + 'Cnum" maxlength="12" value="' + esc(s.company_number) + '" placeholder="e.g. 01234567"></label>' +
       '<label>Website<input class="tm-in" id="' + prefix + 'Web" maxlength="300" value="' + esc(s.website) + '" placeholder="example.co.uk"></label>' +

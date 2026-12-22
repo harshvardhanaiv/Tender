@@ -604,7 +604,7 @@ def api_team_suppliers():
     conn, cur, username, team, bad = _sup_team("view")
     if bad:
         return bad
-    out = {"ok": True, "suppliers": ts.list_suppliers(cur, team["id"]), "profiles": ts.team_profiles(cur, team["id"]),
+    out = {"ok": True, "suppliers": ts.list_suppliers(cur, team["id"]), "profiles": ts.my_profiles(cur, username),
            "can": _sup_can(team), "limit": ts.MAX_SUPPLIERS, "statuses": list(ts.STATUSES)}
     conn.commit(); cur.close(); conn.close()
     return jsonify(out)
@@ -621,8 +621,9 @@ def api_team_suppliers_suggested():
     if not _can(team, "intel.suppliers", True):
         return _fail(conn, cur, tp.refusal("intel.suppliers", team.get("role_name", "")), 403)
     profiles = ts.team_profiles(cur, team["id"])
+    mine = ts.my_profiles(cur, username) or profiles  # your own company first; a member with none gets the team's first
     try:
-        pid = int(request.args.get("profile_id") or (profiles[0]["id"] if profiles else 0))
+        pid = int(request.args.get("profile_id") or (mine[0]["id"] if mine else 0))
     except (TypeError, ValueError):
         return _fail(conn, cur, "Choose a company.")
     if pid not in {p["id"] for p in profiles}:
@@ -1547,7 +1548,7 @@ def api_team_rfqs():
     conn, cur, username, team, bad = _rfq_team("view")
     if bad:
         return bad
-    out = {"ok": True, "rfqs": rq.list_rfqs(cur, team["id"]), "can": _sup_can(team), "profiles": ts.team_profiles(cur, team["id"]),
+    out = {"ok": True, "rfqs": rq.list_rfqs(cur, team["id"]), "can": _sup_can(team), "profiles": ts.my_profiles(cur, username),
            "limits": {"max_files": rq.MAX_FILES, "max_file_mb": rq.MAX_FILE_BYTES // (1024 * 1024),
                       "max_total_mb": rq.MAX_TOTAL_BYTES // (1024 * 1024), "accept": rq.FILE_ACCEPT, "max_lines": rq.MAX_LINES,
                       "max_bulk": ts.MAX_BULK},

@@ -407,6 +407,17 @@ def team_profiles(cur: Any, team_id: int) -> list[dict]:
     return [{"id": r[0], "name": r[1] or "Unnamed company", "owner": r[2]} for r in cur.fetchall()]
 
 
+def my_profiles(cur: Any, username: str) -> list[dict]:
+    """The viewer's own company profiles, as the company picker on the search page lists them (default first). The
+    Suppliers screens offer only these: listing every teammate's companies (22 Dec) showed names the user never sees
+    elsewhere, and the same company twice when two members each have a profile for it."""
+    cur.execute(
+        "SELECT id, name, username FROM company_profiles WHERE username = %s ORDER BY is_default DESC NULLS LAST, name, id",
+        (username,),
+    )
+    return [{"id": r[0], "name": r[1] or "Unnamed company", "owner": r[2]} for r in cur.fetchall()]
+
+
 def find_duplicate(cur: Any, team_id: int, name: str, company_number: str = "", not_id: int = 0) -> Optional[dict]:
     """A supplier already in the team list with the same Companies House number, or the same name."""
     if company_number:

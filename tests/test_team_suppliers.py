@@ -211,6 +211,9 @@ def run_api():
                                                                  "rfq": True, "award": True}, d
         assert [p["id"] for p in d["profiles"]] == [own_profile], "only the team's company profiles"
         assert v.get("/api/team/suppliers").get_json()["can"]["edit"] is False
+        # 22 Dec: the company lists show only your own profiles, as the search page does, not every teammate's
+        assert v.get("/api/team/suppliers").get_json()["profiles"] == [], "a member sees only their own companies"
+        assert v.get("/api/team/rfqs").get_json()["profiles"] == []
         assert o.get("/api/team").get_json()["supplier_count"] == 0
 
         # a viewer can't add; a member can, with a contact
