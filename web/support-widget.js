@@ -75,17 +75,36 @@
 
   function panelOpen() { return Boolean(panel && !panel.hidden); }
 
+  function opener() { return document.getElementById("btnSupport") || document.getElementById("btnSupportFloat"); }
+
   function closePanel() {
-    if (!panel) return;
+    if (!panel || panel.hidden) return;
     panel.hidden = true;
-    var btn = document.getElementById("btnSupport");
-    if (btn) btn.setAttribute("aria-expanded", "false");
+    var btn = opener();
+    if (btn) {
+      btn.setAttribute("aria-expanded", "false");
+      // live test 23 Dec: keyboard users were left nowhere after closing; go back to the button that opened it
+      if (btn.offsetParent !== null) { try { btn.focus(); } catch (e) { /* ignore */ } }
+    }
   }
+
+  // The portal's own ✕ (inside the frame) sends {type: "AIV_SUPPORT_WIDGET_CLOSE"}; live test 23 Dec: nothing listened, so
+  // it did nothing. Only that message, only from our frame and only from the support host, closes the panel.
+  function isCloseMessage(data) {
+    if (typeof data === "string") { try { data = JSON.parse(data); } catch (e) { return false; } }
+    return Boolean(data && typeof data === "object" && data.type === "AIV_SUPPORT_WIDGET_CLOSE");
+  }
+  function hostOrigin() { try { return new URL(host).origin; } catch (e) { return ""; } }
+  window.addEventListener("message", function (e) {
+    if (!frame || e.source !== frame.contentWindow || !panelOpen()) return;
+    if (!host || e.origin !== hostOrigin()) return;
+    if (isCloseMessage(e.data)) closePanel();
+  });
 
   function openPanel() {
     buildPanel();
     panel.hidden = false;
-    var btn = document.getElementById("btnSupport");
+    var btn = opener();
     if (btn) btn.setAttribute("aria-expanded", "true");
     // the page in the frame keeps its own place between opens; a new address only once the old one has run out
     if (frame.src && Date.now() < tokenUntil) return;
