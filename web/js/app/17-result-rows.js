@@ -384,21 +384,89 @@ function sourceBadgeEl(row) {
 // The words a profile uses most, as one-click searches for the empty start page (re-test T8). Pure: no request is made until one is clicked.
 // Words from the company's legal details, not from what it sells ("registered" came from "registered company": re-test 4 T8)
 // The last words are ordinary words of a description ("construction, include, essex" was offered to a heating firm)
-const NOT_SOLD_WORDS = new Set(["registered", "registration", "limited", "company", "incorporated", "england", "wales", "scotland", "ireland", "number", "address", "office", "private", "public", "director", "directors", "include", "includes", "including", "based", "cover", "covers", "covering", "within", "across", "around", "approximately", "miles", "ideally", "further", "other", "their", "which", "would", "initially", "preferred", "types"]);
-function suggestedSearchTerms(meta, limit = 4) {
+const NOT_SOLD_WORDS = new Set(["registered", "registration", "limited", "company", "incorporated", "england", "wales", "scotland", "ireland", "number", "address", "office", "private", "public", "director", "directors", "include", "includes", "including", "based", "cover", "covers", "covering", "within", "across", "around", "approximately", "miles", "ideally", "further", "other", "their", "which", "would", "initially", "preferred", "types", "fictional", "demo", "contact", "reference"]);
+// Words that make a two-word phrase vague rather than a trade ("real time", "small businesses", "strong focus"). Tender
+// words such as business, services, support and data are allowed in a phrase, though not alone: "business intelligence",
+// "support services" and "data analytics" are what buyers write in tender titles (22 Dec: AIVHUB LTD was offered
+// "intelligence, analytics, organisations, platforms" because single words were counted and "business" was a stopword).
+const PHRASE_JUNK = new Set(("the a an and or of for to in on with by from our we are is will be this that these those its it "
+  + "their as at all any each both such also via under into other more most well highly very new based including include "
+  + "includes across various wide range small large medium sized strong real time value needs unique client clients customer "
+  + "customers user users team teams years year company companies organisation organisations enterprise enterprises businesses "
+  + "founded headquartered located mission product products flagship solution solutions option options focus commitment quality "
+  + "global growing demand competitive advantage decision decisions making driven informed further continue continues ensure "
+  + "ensuring help helping allowing enable enables enabling empowering provide provides providing offer offers offering offerings "
+  + "designed built used ease cost effective pricing minimal operational efficiency insights actionable raw powerful friendly "
+  + "comprehensive advanced modern robust seamless seamlessly existing separate agreements personalised rapid agile lean "
+  + "regulatory preferences different diverse sources volumes capable flexible scalable standalone intuitive expanded enhanced "
+  + "roadmap space positioned particularly seeking leverage leverages leveraging key leading trusted dedicated experienced "
+  + "professional high level levels first latest best full end various typical using delivering contractor contractors "
+  + "installer installers contracts manager managers approx staff homes capability capabilities supports operates serves handles places").split(/\s+/));
+function suggestedSearchTerms(meta, limit = 5) {
   if (!meta) return [];
-  const counts = new Map();
   const clean = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ");
-  // the company's own name is not something it sells ("aivhub" was the first suggestion for AIVHUB LTD, re-test 3 T8)
-  const ownName = new Set(clean(meta._name).split(/\s+/).filter(Boolean));
-  // where the company works is the county filter's job, not a search word
-  const places = new Set(typeof UK_COUNTIES !== "undefined" && Array.isArray(UK_COUNTIES)
-    ? UK_COUNTIES.flatMap((c) => clean(typeof c === "object" ? c.name : c).split(/\s+/)) : []);
-  for (const w of clean(meta._text).split(/\s+/)) {
-    if (w.length < 5 || STOPWORDS.has(w) || ownName.has(w) || NOT_SOLD_WORDS.has(w) || places.has(w) || /^\d+$/.test(w)) continue;
-    counts.set(w, (counts.get(w) || 0) + 1);
+  // contact people, staff, references, turnover, addresses and web/email details are not what the company sells
+  // ("Contact: Diana Solworth. Reference SOL-7X1." gave "diana solworth"; "Key Personnel: Caroline Corrigan, Bid Manager")
+  let text = String(meta._text || "")
+    .replace(/\b(key personnel|personnel|contact|reference|ref|tel|telephone|phone|email|e-mail|address|registered office|turnover)\b\s*[:\-]?[^.\n]*/gi, " . ")
+    .replace(/\S+@\S+|https?:\/\/\S+|www\.\S+/gi, " ")
+    .replace(/\bdemo data\b/gi, " ")
+    // brackets hold abbreviations and product names ("(BI)", "AIV (Active Intelligence Visualization)")
+    .replace(/\([^)]*\)/g, " , ")
+    // a hyphenated word ("self-service", "real-time") is one idea: it neither starts nor ends a phrase
+    .replace(/\b[A-Za-z]+(?:-[A-Za-z]+)+\b/g, " , ");
+  // the company's own name is not something it sells ("aivhub" was the first suggestion for AIVHUB LTD, re-test 3 T8),
+  // but a trade in the name is ("scaffolding" for KML Scaffolding Ltd). The name itself is taken out, then a word of it
+  // counts as a brand only when the description never writes it in small letters.
+  const name = String(meta._name || "").trim();
+  const bare = name.replace(/\s+(ltd|limited|plc|llp|group|uk)\.?$/i, "").replace(/\s+(ltd|limited|plc|llp|group|uk)\.?$/i, "");
+  for (const n of [name, bare]) {
+    if (n.length >= 3) text = text.split(new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi")).join(" , ");
   }
-  return [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0].length - a[0].length).slice(0, limit).map(([w]) => w);
+  const ownName = new Set(clean(name).split(/\s+/).filter((w) => w && !new RegExp(`\\b${w}\\b`).test(text)));
+  // where the company works is the county filter's job, not a search word; nor is its street or town
+  const places = new Set((typeof UK_COUNTIES !== "undefined" && Array.isArray(UK_COUNTIES)
+    ? UK_COUNTIES.flatMap((c) => clean(typeof c === "object" ? c.name : c).split(/\s+/)) : [])
+    .concat(clean([meta.addr1, meta.addr2, meta.city, meta.county, meta.cov_city, meta.postcode].join(" ")).split(/\s+/))
+    .filter(Boolean));
+  const notHere = (w) => !w || ownName.has(w) || NOT_SOLD_WORDS.has(w) || places.has(w) || /^\d+$/.test(w);
+  const okWord = (w) => w.length >= 5 && !STOPWORDS.has(w) && !PHRASE_JUNK.has(w) && !notHere(w);
+  // phrases never run across a full stop, comma or bracket: split the text there first
+  const parts = text.split(/[.,;:!?()\[\]\n]+/).map((p) => clean(p).split(/\s+/).filter(Boolean));
+  const single = new Map(), pairs = new Map();
+  let at = 0;
+  for (const words of parts) {
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i]; at++;
+      if (okWord(w)) single.set(w, (single.get(w) || 0) + 1);
+      const v = words[i + 1];
+      if (!v || w.length < 3 || v.length < 3 || PHRASE_JUNK.has(w) || PHRASE_JUNK.has(v) || notHere(w) || notHere(v)) continue;
+      if (STOPWORDS.has(w) && STOPWORDS.has(v)) continue;   // "support services" alone says nothing a buyer searches for
+      const key = `${w} ${v}`;
+      const p = pairs.get(key) || { n: 0, first: at };
+      p.n++; pairs.set(key, p);
+    }
+  }
+  const weight = (key) => key.split(" ").reduce((s, w) => s + (single.get(w) || 0), 0);
+  const byUse = (a, b) => b[1].n - a[1].n || weight(b[0]) - weight(a[0]) || a[1].first - b[1].first;
+  const all = [...pairs.entries()].sort(byUse);
+  // a phrase written twice is clearly what the company does; in a long description a phrase used once may be a passing
+  // remark, so those only fill up the list after the repeated ones, ranked by how much the profile uses their words
+  let out = all.filter(([, p]) => p.n >= 2).map(([k]) => k);
+  if (out.length < limit) out = out.concat(all.filter(([, p]) => p.n < 2).map(([k]) => k));
+  // one word stands alone only when no chosen phrase already holds it
+  const inPhrase = new Set(out.slice(0, limit).flatMap((k) => k.split(" ")));
+  const words = [...single.entries()].filter(([w]) => !inPhrase.has(w)).sort((a, b) => b[1] - a[1] || b[0].length - a[0].length).map(([w]) => w);
+  let picked = out.slice(0, limit);
+  if (picked.length < limit) picked = picked.concat(words.slice(0, limit - picked.length));
+  // a profile with almost no description: the words of its chosen sector
+  if (picked.length < 2 && meta.business_type && typeof NACE_KEYWORDS !== "undefined" && NACE_KEYWORDS[meta.business_type]) {
+    for (const kw of NACE_KEYWORDS[meta.business_type]) {
+      const k = kw.trim();
+      if (k.length >= 3 && !picked.includes(k) && picked.length < limit) picked.push(k);
+    }
+  }
+  return picked;
 }
 
 document.addEventListener("click", (e) => {
