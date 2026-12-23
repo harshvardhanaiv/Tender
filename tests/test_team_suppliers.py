@@ -196,6 +196,15 @@ def run_api():
             for u, r in ((MEMBER, "member"), (VIEWER, "viewer")):
                 cur.execute("INSERT INTO team_members (username, team_id, role) VALUES (%s, %s, %s)", (u, team_id, r))
         conn.commit()
+        # live test 23 Dec: notes, ratings and documents show a member's own name, not their login email
+        with conn.cursor() as cur:
+            cur.execute("UPDATE users SET display_name = %s WHERE username = %s", (f"QA Member {RUN}", MEMBER))
+            cur.execute("UPDATE users SET display_name = %s WHERE username = %s", (f"QA Outsider {RUN}", OUTSIDER))
+            cur.execute("UPDATE users SET display_name = '' WHERE username = %s", (OWNER,))
+        conn.commit()
+        names = o.get("/api/team").get_json()["names"]
+        assert names.get(MEMBER) == f"QA Member {RUN}", names
+        assert OWNER not in names and OUTSIDER not in names, "only members who set a name; never people outside the team"
         assert x.post("/api/team", json={"name": f"QA other {RUN}"}, headers=H).status_code == 200
         with conn.cursor() as cur:
             cur.execute("SELECT team_id FROM team_members WHERE username = %s", (OUTSIDER,))

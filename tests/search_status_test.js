@@ -137,6 +137,9 @@ test("chipText says what happened in a few words", () => {
   assert.equal(chip("ok", { count: 4, partial: true }), "4 · incomplete");
   assert.equal(chip("ok", { count: 6, stored: 4 }), "6 · +4 saved earlier");
   assert.equal(chip("empty"), "0 · no results");
+  assert.equal(chip("empty", { droppedDuplicate: 14, stored: 45 }), "14 found, all already listed · +45 saved earlier",
+    "a portal whose answer was all already listed did not have no results (live test 23 Dec, eTenders NI)");
+  assert.equal(chip("empty", { stored: 3 }), "nothing new · +3 saved earlier");
   assert.equal(chip("timeout"), "timed out");
   assert.equal(chip("timeout", { count: 5 }), "5 shown · timed out");
   assert.equal(chip("error", { message: "Find a Tender is rate-limiting requests (HTTP 429)." }), "rate-limited");

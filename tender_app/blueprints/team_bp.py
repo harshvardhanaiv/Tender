@@ -187,6 +187,21 @@ def _members_detail(cur, team_id):
              "custom": int(r[5] or 0) > 0, "credits_month": int(r[6] or 0)} for r in cur.fetchall()]
 
 
+def _member_names(cur, team_id):
+    """{username: display name} for the team's members who have set a name, so notes, ratings and documents show
+    "Added by Jane Smith" rather than the login email (live test 23 Dec). Members without a name are left out."""
+    try:
+        cur.execute(
+            """SELECT u.username, u.display_name FROM users u JOIN team_members m ON m.username = u.username
+               WHERE m.team_id = %s AND COALESCE(TRIM(u.display_name), '') <> ''""",
+            (team_id,),
+        )
+        return {r[0]: r[1].strip() for r in cur.fetchall()}
+    except Exception:
+        cur.connection.rollback()
+        return {}
+
+
 @team_bp.get("/api/team")
 def api_team():
     username = _user()
@@ -216,6 +231,7 @@ def api_team():
         out["invites"] = _my_invites(cur, username)
     if team:
         out["supplier_count"] = ts.count(cur, team["id"])
+        out["names"] = _member_names(cur, team["id"])
         if out.get("tasks"):
             # phase 4: a request for quote's "Quotes due" task opens that request
             cur.execute("SELECT id, rfq_id FROM team_tasks WHERE team_id = %s AND rfq_id IS NOT NULL", (team["id"],))

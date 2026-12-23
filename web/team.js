@@ -400,6 +400,8 @@
   window.TFTeam = {
     api: api, esc: esc, ask: ask, load: load, refresh: refresh, note: note,
     data: function () { return T.data; },
+    // The name a member set for themselves, else their login (live test 23 Dec: notes and ratings showed the email)
+    who: function (username) { var n = T.data && T.data.names; return (n && username && n[username]) || username || ""; },
     can: function (perm) { return can(perm); },
     tab: function () { return T.tab; },
     body: function () { return ov && ov.querySelector(".tm-body"); },

@@ -13,6 +13,8 @@
 
   // ── Pure helpers (tested in Node) ───────────────────────────────────────────────────────────────────────────
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  // The member's own name when they set one, else their login (live test 23 Dec)
+  function who(u) { return root.TFTeam && root.TFTeam.who ? root.TFTeam.who(u) : (u || ""); }
 
   function digits(num) { return String(num || "").replace(/\D/g, ""); }
 
@@ -268,13 +270,23 @@
   function render(body) {
     BODY = body;
     css();
-    if (!body._tsWired) { body._tsWired = true; body.addEventListener("click", onReachClick); }
+    if (!body._tsWired) { body._tsWired = true; body.addEventListener("click", onReachClick); body.addEventListener("click", clearOldMessages, true); }
     if (!S.data) {
       body.innerHTML = '<p class="tm-muted">Loading suppliers…</p>';
       load();
       return;
     }
     draw();
+  }
+
+  // A supplier's card has several parts (details, history, documents, ratings), each with its own "Saved" line. Live test
+  // 23 Dec: "Saved to the history." stayed on screen next to "Rating saved.". Any button press on the card now clears the
+  // lines already shown; the button's own handler then shows its new message. Runs before that handler (capture phase).
+  function clearOldMessages(e) {
+    if (S.view !== "card" || !e.target || !e.target.closest || !e.target.closest("button")) return;
+    S.msg = ""; S.err = "";
+    ["TFTeamSupExtras", "TFTeamSupDocs"].forEach(function (m) { if (root[m] && root[m].clearMessages) root[m].clearMessages(); });
+    Array.prototype.forEach.call(BODY.querySelectorAll('.tm-ok[role="status"], .tm-err[role="alert"]'), function (el) { el.remove(); });
   }
 
   function load() {
@@ -682,7 +694,7 @@
           (edit ? '<div class="ts-form">' + supplierFields(s, "tsE") + '</div><div data-dup-box></div><div class="tm-row" style="margin-top:10px"><button type="button" class="tm-btn tm-btn--p" id="tsSaveSup">Save details</button></div>'
                 : detailsReadOnly(s)) +
         "</div>" +
-        '<p class="tm-muted">Added by ' + esc(s.created_by) + (s.source === "intel" ? " from Supplier intelligence" : s.source === "import" ? " from a CSV import" : "") +
+        '<p class="tm-muted">Added by ' + esc(who(s.created_by)) + (s.source === "intel" ? " from Supplier intelligence" : s.source === "import" ? " from a CSV import" : "") +
           (s.updated_at ? " · last changed " + esc(String(s.updated_at).slice(0, 10)) + (s.updated_by ? " by " + esc(s.updated_by) : "") : "") + "</p>" +
         (can("manage") ? '<button type="button" class="tm-btn tm-btn--danger" style="color:#fff" id="tsDel">Delete supplier</button>' : "") +
       "</div><div>" +
@@ -708,7 +720,9 @@
     if (root.TFTeamSupExtras) root.TFTeamSupExtras.wireRatings(ctx(), s);
     var del = BODY.querySelector("#tsDel");
     if (del) del.addEventListener("click", function () {
-      ask("Delete " + s.name + "?", "The supplier and its " + contacts.length + " contact" + (contacts.length === 1 ? "" : "s") + " are removed from your team's list for everyone. This can't be undone.", "Delete", true).then(function (yes) {
+      // Live test 23 Dec: the text named only the contacts, but the database also deletes the rest (ON DELETE CASCADE).
+      ask("Delete " + s.name + "?", "The supplier is removed from your team's list for everyone, with its " + contacts.length + " contact" + (contacts.length === 1 ? "" : "s") +
+        ", contact history, documents and job ratings, and its quotes on your quote requests. This can't be undone.", "Delete", true).then(function (yes) {
         if (!yes) return;
         call("/api/team/suppliers/" + s.id, "DELETE").then(function (r) {
           if (!r.ok) { S.err = r.error || "Could not delete it."; return redrawMsg(); }
@@ -845,11 +859,11 @@
   }
 
   function entryHtml(a, me) {
-    var who = a.by_user ? esc(a.by_user) : "";
+    var by = a.by_user ? esc(who(a.by_user)) : "";
     var head = '<span class="ts-kind ts-kind--' + esc(a.kind) + '">' + esc(KIND_LABEL[a.kind] || a.kind) + "</span>" +
       (a.direction === "in" ? ' <span class="tm-muted">from them</span>' : "") +
       (a.contact_name ? " · " + esc(a.contact_name) : "") + (a.outcome ? " · " + esc(OUTCOME_LABEL[a.outcome] || a.outcome) : "") +
-      (a.status === "failed" ? ' · <span class="ts-dnc">Not sent</span>' : a.kind === "email" && a.direction === "in" && a.mail_account_id ? ' <span class="tm-muted">· reply read from ' + (a.by_user === me ? "your" : esc(a.by_user) + "'s") + " mailbox</span>"
+      (a.status === "failed" ? ' · <span class="ts-dnc">Not sent</span>' : a.kind === "email" && a.direction === "in" && a.mail_account_id ? ' <span class="tm-muted">· reply read from ' + (a.by_user === me ? "your" : esc(who(a.by_user)) + "'s") + " mailbox</span>"
         : a.kind === "email" && a.mail_account_id ? ' <span class="tm-muted">· sent from TenderFlow</span>' : "");
     var incoming = a.kind === "email" && a.direction === "in" && a.mail_account_id;
     var body = incoming
@@ -860,7 +874,7 @@
         (a.body ? '<details><summary>Show the email</summary><div class="ts-ebody">' + esc(a.body) + "</div></details>" : "")
       : (a.subject ? '<div class="ts-esub">' + esc(a.subject) + "</div>" : "") + (a.body ? '<div class="ts-ebody">' + esc(a.body) + "</div>" : "");
     var canDel = can("contact") && !(a.kind === "email" && a.mail_account_id && a.direction !== "in") && (a.by_user === me || can("manage"));
-    return '<li class="ts-ev"><div class="ts-evh">' + head + '<span class="ts-sp"></span><span class="tm-muted">' + esc(ago(a.at)) + (who ? " · " + who : "") + "</span>" +
+    return '<li class="ts-ev"><div class="ts-evh">' + head + '<span class="ts-sp"></span><span class="tm-muted">' + esc(ago(a.at)) + (by ? " · " + by : "") + "</span>" +
       (canDel ? '<button type="button" class="tm-btn tm-btn--link" data-adel="' + a.id + '" aria-label="Remove this entry">Remove</button>' : "") + "</div>" +
       body + (a.error ? '<div class="tm-err">' + esc(a.error) + "</div>" : "") + (a.task_id ? '<div class="ts-sub">Follow-up task added</div>' : "") + "</li>";
   }

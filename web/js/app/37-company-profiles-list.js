@@ -86,6 +86,12 @@ function populateCompanyProfileDropdown() {
       });
     }
 
+    // a line keeps "Add new profile" apart from the companies, as on the search picker (live test 23 Dec)
+    if (state.companyProfiles && state.companyProfiles.length) {
+      const sep = document.createElement("option");
+      sep.disabled = true; sep.textContent = "──────────";
+      select.appendChild(sep);
+    }
     // Add "+ Add new profile..." option
     const addOpt = document.createElement("option");
     addOpt.value = "__add_new__";

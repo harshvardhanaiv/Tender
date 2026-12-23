@@ -6,6 +6,8 @@
   "use strict";
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  // The member's own name when they set one, else their login (live test 23 Dec)
+  function who(u) { return root.TFTeam && root.TFTeam.who ? root.TFTeam.who(u) : (u || ""); }
 
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   function ymd(iso) {
@@ -76,6 +78,8 @@
 
   // ── Browser ──────────────────────────────────────────────────────────────────────────────────────────────────
   var D = {};          // supplier id -> { busy, data: {docs, kinds, limits}, err, msg, edit: null | "new" | id, saving }
+  // Called by team-suppliers.js when another button on the card is pressed, so an old "Document added." does not come back.
+  api.clearMessages = function () { Object.keys(D).forEach(function (k) { D[k].msg = ""; D[k].err = ""; }); };
 
   function css() {
     if (document.getElementById("sdStyle")) return;
@@ -122,7 +126,7 @@
       '<div class="sd-meta">' + esc(meta) + "</div>" +
       (d.has_file ? '<div class="sd-meta"><a href="/api/team/suppliers/' + s.id + "/docs/" + d.id + '/file" download>' + esc(d.filename) + "</a> (" + esc(d.size_text) + ")</div>" : '<div class="sd-meta">No file attached</div>') +
       (d.notes ? '<div class="sd-meta">' + esc(d.notes) + "</div>" : "") +
-      '<div class="sd-meta">Added by ' + esc(d.created_by) + (d.updated_by && d.updated_by !== d.created_by ? ", last changed by " + esc(d.updated_by) : "") + "</div></div>" +
+      '<div class="sd-meta">Added by ' + esc(who(d.created_by)) + (d.updated_by && d.updated_by !== d.created_by ? ", last changed by " + esc(who(d.updated_by)) : "") + "</div></div>" +
       (edit ? '<div class="sd-btns"><button type="button" class="tm-btn" data-sdedit="' + d.id + '">Edit</button><button type="button" class="tm-btn" data-sddel="' + d.id + '">Remove</button></div>' : "") +
       "</li>";
   }

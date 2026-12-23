@@ -207,7 +207,12 @@
         if (p.partial && /results are from/i.test(String(p.message || ""))) bits.push(p.savedAt ? `saved copy from ${savedLabel(p.savedAt)} (portal did not answer)` : "saved copy (portal did not answer)");
         else if (p.partial) bits.push("incomplete");
         break;
-      case "empty": bits.push("0 · no results"); break;
+      case "empty":
+        // Live test 23 Dec: eTenders NI found 14 tenders, all already listed from saved results, and said "no results"
+        if (p.droppedDuplicate > 0) bits.push(`${fmtInt(p.droppedDuplicate)} found, all already listed`);
+        else if (p.stored > 0) bits.push("nothing new");
+        else bits.push("0 · no results");
+        break;
       case "timeout": {
         // Live test 22 Dec: Find a Tender said "timed out" while its message said it was still reading and adding rows
         const late = /still reading/i.test(String(p.message || "")) ? "still reading in the background" : "timed out";

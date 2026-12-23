@@ -5,6 +5,8 @@
   "use strict";
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  // The member's own name when they set one, else their login (live test 23 Dec)
+  function who(u) { return root.TFTeam && root.TFTeam.who ? root.TFTeam.who(u) : (u || ""); }
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   function dayText(iso) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || "")); return m ? +m[3] + " " + MONTHS[+m[2] - 1] + " " + m[1] : ""; }
 
@@ -86,6 +88,8 @@
   var R = {};      // supplier id -> ratings { busy, data, err, msg, edit: null | "new" | id, draft }
   var A = {};      // supplier id -> past awards { busy, data, err }
   var H = { busy: false, msg: "", err: "", forSid: null, call: null, autoDone: false, last: null };
+  // Called by team-suppliers.js when another button on the card is pressed, so an old "Rating saved." does not come back.
+  api.clearMessages = function () { Object.keys(R).forEach(function (k) { R[k].msg = ""; R[k].err = ""; }); H.msg = ""; H.err = ""; };
 
   function css() {
     if (document.getElementById("sxStyle")) return;
@@ -169,7 +173,7 @@
           (mine && X.can("contact") ? '<button type="button" class="tm-btn tm-btn--link" data-sxedit="' + r.id + '">Change</button>' : "") +
           (canDel ? '<button type="button" class="tm-btn tm-btn--link" data-sxdel="' + r.id + '">Remove</button>' : "") + "</div>" +
           scoresHtml(r) + (r.comment ? '<div class="ts-ebody">' + esc(r.comment) + "</div>" : "") +
-          '<div class="sx-meta">' + esc(r.by_user) + " · " + esc(dayText(r.created_at)) + "</div></li>";
+          '<div class="sx-meta">' + esc(who(r.by_user)) + " · " + esc(dayText(r.created_at)) + "</div></li>";
       }).join("") + "</ul>";
     } else if (st.edit !== "new") {
       h += '<p class="tm-muted" style="margin-top:0">No ratings yet. After a job, rate the quality, price, timeliness and communication so the team knows who to use next time.</p>';
