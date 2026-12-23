@@ -114,7 +114,8 @@ function labelRailButtons() {
   document.querySelectorAll(".tf-rail .tf-nav").forEach((btn) => {
     const label = btn.querySelector(":scope > span[data-i18n]");
     const name = label ? label.textContent.trim() : "";
-    if (name) btn.setAttribute("aria-label", name);
+    // a number shown on the button (Pipeline: tenders closing within 7 days) is part of its name
+    if (name) btn.setAttribute("aria-label", btn.dataset.ariaExtra ? `${name}, ${btn.dataset.ariaExtra}` : name);
   });
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", labelRailButtons);

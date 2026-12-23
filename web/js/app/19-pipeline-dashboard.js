@@ -136,7 +136,40 @@ function updatePipelineKindCounts() {
   });
 }
 
+// 23 Dec: tenders you are watching or bidding for that close within 7 days, as a number on the Pipeline menu button, so a
+// deadline is seen without opening the Pipeline. Submitted, won and lost tenders, and closed ones, are not counted.
+function pipelineDueSoonCount(items, now = Date.now()) {
+  return (items || []).filter((p) => {
+    if (!p || !["watching", "bidding"].includes(p.stage || "watching")) return false;
+    const d = dashDaysLeft(p.submission_deadline, now);
+    return d !== null && d >= 0 && d <= 7;
+  }).length;
+}
+function updatePipelineDueBadge() {
+  const btn = $("btnDashboard");
+  if (!btn) return;
+  const n = pipelineDueSoonCount(Object.values(state.pipeline || {}));
+  let badge = btn.querySelector(".tf-nav__due");
+  if (!n) {
+    if (badge) badge.remove();
+    delete btn.dataset.ariaExtra;
+  } else {
+    if (!badge) {
+      badge = document.createElement("span");
+      badge.className = "tf-nav__due";
+      badge.setAttribute("aria-hidden", "true");
+      btn.appendChild(badge);
+    }
+    badge.textContent = n > 99 ? "99+" : String(n);
+    btn.dataset.ariaExtra = `${n} closing within 7 days`;
+    btn.title = `Pipeline: ${n} tender${n === 1 ? "" : "s"} you are watching or bidding for close${n === 1 ? "s" : ""} within 7 days`;
+  }
+  if (typeof labelRailButtons === "function") labelRailButtons();
+}
+if (typeof setInterval === "function" && typeof document !== "undefined") setInterval(() => { try { updatePipelineDueBadge(); } catch (e) { /* badge only */ } }, 30 * 60 * 1000);
+
 function renderPipelineBoard() {
+  try { updatePipelineDueBadge(); } catch (e) { /* the badge must never stop the board */ }
   const body = $("dashboardBody");
   if (!body) return;
   // Built when the Pipeline is opened, not behind another page (/buyers used to render it off-screen, re-test 3 BN4).
@@ -542,3 +575,10 @@ async function confirmPipelineRemove(key) {
     ? window.showConfirm(msg, "Remove from pipeline", { okText: "Remove", cancelText: "Keep it", danger: true })
     : window.confirm(msg);
 }
+
+// "Add deadlines to my calendar" in the Pipeline header opens Integrations, where the private calendar link is made
+document.addEventListener("click", (e) => {
+  if (!(e.target.closest && e.target.closest("#btnPipelineCalendar"))) return;
+  if (typeof closeDashboard === "function") closeDashboard();
+  $("btnIntegrations")?.click();
+});

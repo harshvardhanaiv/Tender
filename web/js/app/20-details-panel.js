@@ -172,7 +172,7 @@ function fitPanelViewHtml(m) {
         </div>
         <div class="fit-card__info-block">
           <div class="fit-card__title">★ AI deep score</div>
-          <div class="fit-card__desc">Full spec analysis · 1 credit used</div>
+          <div class="fit-card__desc">Full spec analysis · ${typeof creditCostText === "function" && creditCostText("fit_score") ? creditCostText("fit_score") : "1 credit"} used</div>
         </div>
       </div>`;
 
@@ -197,7 +197,7 @@ function fitPanelViewHtml(m) {
         </div>
         <div class="fit-card__info-block">
           <div class="fit-card__title" id="fitDeepLoading">✨ Calculating AI deep score…</div>
-          <div class="fit-card__desc">Using advanced LLM analysis · 1 credit</div>
+          <div class="fit-card__desc">Using advanced LLM analysis · ${typeof creditCostText === "function" && creditCostText("fit_score") ? creditCostText("fit_score") : "1 credit"}</div>
         </div>
       </div>`;
   } else if (m.left === "closed") {
@@ -213,7 +213,7 @@ function fitPanelViewHtml(m) {
       <div class="fit-card fit-card--deep">
         <div class="fit-card__info-block">
           <div class="fit-card__title">AI deep score</div>
-          <button type="button" class="btn btn-sm" data-run-deep-fit="1">Run AI deep score · 1 credit</button>
+          <button type="button" class="btn btn-sm" data-run-deep-fit="1">Run AI deep score · ${typeof creditCostText === "function" && creditCostText("fit_score") ? creditCostText("fit_score") : "1 credit"}</button>
         </div>
       </div>`;
   }

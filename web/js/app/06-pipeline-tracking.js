@@ -24,6 +24,7 @@ async function loadPipeline() {
     for (const item of (data.items || [])) {
       state.pipeline[item.tender_key] = item;
     }
+    try { updatePipelineDueBadge(); } catch (e) { /* badge only */ }
     loadDeepAlerts();
   } catch {/* ignore */ }
 }

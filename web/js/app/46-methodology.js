@@ -108,6 +108,8 @@ function methStudioModel() {
   }
   return {
     busy: _methBusy,
+    // what a new diagram costs, shown on the Generate button and the framework cards (23 Dec)
+    cost: (typeof creditCostText === "function" && creditCostText("methodology")) || "2 credits",
     frameworks: _METH_FRAMEWORKS.map(fw => ({ id: fw.id, label: fw.label, sub: fw.sub, svg: fw.svg, selected: chosen === fw.id, aiPick: aiRec === fw.id })),
     styles: _METH_STYLES.map(vs => ({ id: vs.id, label: vs.label, active: _activeVisualStyle === vs.id })),
     output,
@@ -130,7 +132,7 @@ function methOutputHtml(o) {
     </div>`;
 }
 function methStudioHtml(m) {
-  const frameworkCards = m.frameworks.map(fw => `<button type="button" class="meth-fw-btn${fw.selected ? ' meth-selected' : ''}" data-fw="${fw.id}" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:14px 6px 12px;border-radius:12px;cursor:pointer;font-family:inherit;border:2px solid ${fw.selected ? '#6366f1' : '#e2e8f0'};background:${fw.selected ? '#f5f3ff' : '#fff'};flex:1;position:relative;transition:border-color 0.15s,background 0.15s;min-height:90px;">
+  const frameworkCards = m.frameworks.map(fw => `<button type="button" class="meth-fw-btn${fw.selected ? ' meth-selected' : ''}" data-fw="${fw.id}" title="${fw.selected ? "The diagram shown" : `Draws this diagram with AI (${esc(m.cost)})`}" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:14px 6px 12px;border-radius:12px;cursor:pointer;font-family:inherit;border:2px solid ${fw.selected ? '#6366f1' : '#e2e8f0'};background:${fw.selected ? '#f5f3ff' : '#fff'};flex:1;position:relative;transition:border-color 0.15s,background 0.15s;min-height:90px;">
       ${fw.aiPick ? `<span style="position:absolute;top:5px;right:5px;background:#6366f1;color:#fff;font-size:8px;font-weight:800;padding:2px 6px;border-radius:20px;letter-spacing:0.03em;">AI</span>` : ''}
       <span style="display:contents">${fw.svg}</span>
       <span style="font-weight:700;color:${fw.selected ? '#4f46e5' : '#1e293b'};font-size:11px;margin-top:2px;">${esc(fw.label)}</span>
@@ -152,7 +154,7 @@ function methStudioHtml(m) {
           <div style="display:flex;gap:8px;flex-wrap:wrap;">${stylePills}</div>
         </div>
         <div style="display:flex;align-items:center;gap:14px;">
-          <button type="button" id="btnMethGenerate"${m.busy ? ' disabled' : ''} style="display:flex;align-items:center;gap:7px;padding:10px 22px;border:1.5px solid #d1d5db;border-radius:10px;background:#fff;font-size:13px;font-weight:700;color:#111827;cursor:pointer;transition:background 0.15s,border-color 0.15s;">${m.busy ? '⏳ Generating…' : '✨ Generate diagram'}</button>
+          <button type="button" id="btnMethGenerate"${m.busy ? ' disabled' : ''} style="display:flex;align-items:center;gap:7px;padding:10px 22px;border:1.5px solid #d1d5db;border-radius:10px;background:#fff;font-size:13px;font-weight:700;color:#111827;cursor:pointer;transition:background 0.15s,border-color 0.15s;">${m.busy ? '⏳ Generating…' : `✨ Generate diagram (${esc(m.cost)})`}</button>
           <span style="font-size:11px;color:#9ca3af;">Regenerate keeps your methodology type locked, only refreshes content.</span>
         </div>
         <div id="methDiagramOutput" style="margin-top:18px;">${methOutputHtml(m.output)}</div>

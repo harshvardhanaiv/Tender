@@ -22,6 +22,10 @@ function populateFitProfileSelect() {
       opt.textContent = p.is_default ? `${p.name} (Default)` : p.name;
       s.appendChild(opt);
     }
+    // a line keeps "Add new profile" apart from the companies, so it does not read as one of them
+    const sep = document.createElement("option");
+    sep.disabled = true; sep.textContent = "──────────";
+    s.appendChild(sep);
     const addOpt = document.createElement("option");
     addOpt.value = "__add_new__";
     addOpt.textContent = "＋ Add new profile...";
@@ -40,6 +44,12 @@ function populateFitProfileSelect() {
     if (state.profilesLoaded) state.activeProfileId = "";
     selects.forEach(s => s.value = "");
   }
+  // 23 Dec: "Select Company Profile" sat in the list as a choice while a company was always chosen; it is offered only
+  // while none is
+  selects.forEach((s) => {
+    const blank = typeof s.querySelector === "function" ? s.querySelector('option[value=""]') : null;
+    if (blank && hasProfiles && s.value) blank.remove();
+  });
   updateProfileSelectHighlight();
 }
 

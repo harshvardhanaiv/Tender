@@ -172,7 +172,7 @@ function _ensureEnrichModal() {
           background:linear-gradient(135deg,#ede9fe,#f5f3ff); border-radius:8px;
           padding:10px 14px; margin-bottom:16px; font-size:12px; color:#6d28d9;
           border:1px solid #ddd6fe;
-        "><strong>3 credits</strong> will be deducted for this enrichment.</div>
+        "><strong>${typeof creditCostText === "function" && creditCostText("enrich") ? creditCostText("enrich") : "3 credits"}</strong> will be deducted for this enrichment.</div>
         <label style="display:block; font-size:12px; font-weight:700; color:#374151; margin-bottom:6px;">
           Enrichment Instructions <span style="color:#6b7280; font-weight:400;">(optional)</span>
         </label>

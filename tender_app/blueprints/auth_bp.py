@@ -156,7 +156,9 @@ def api_me():
     from tender_app.credits import get_balance
     from tender_app.billing import get_billing_status
     from tender_app.config import (LOW_CREDIT_THRESHOLD, ADMIN_EMAILS, CREDIT_COST_PROPOSAL, CREDIT_COST_AI_DOWNLOAD,
-                                   CREDIT_COST_ANALYSE, CREDIT_COST_ANALYSE_NOTICE, CREDIT_COST_SUMMARY)
+                                   CREDIT_COST_ANALYSE, CREDIT_COST_ANALYSE_NOTICE, CREDIT_COST_SUMMARY,
+                                   CREDIT_COST_GANTT, CREDIT_COST_METHODOLOGY, CREDIT_COST_ENRICH, CREDIT_COST_FIT_SCORE,
+                                   CREDIT_COST_DEEP_ANALYSIS)
 
     conn = _get_db()
     try:
@@ -187,7 +189,11 @@ def api_me():
         # What the bid actions cost, so the buttons can say so before credits are spent (fix plan R6).
         "costs": {"proposal": CREDIT_COST_PROPOSAL, "download": CREDIT_COST_AI_DOWNLOAD,
                   "analyse": CREDIT_COST_ANALYSE, "analyse_notice": CREDIT_COST_ANALYSE_NOTICE,
-                  "summary": CREDIT_COST_SUMMARY},
+                  "summary": CREDIT_COST_SUMMARY,
+                  # 23 Dec: the Gantt and methodology buttons charged without saying so; enrich and the AI deep score
+                  # had their prices typed into the page
+                  "gantt": CREDIT_COST_GANTT, "methodology": CREDIT_COST_METHODOLOGY, "enrich": CREDIT_COST_ENRICH,
+                  "fit_score": CREDIT_COST_FIT_SCORE, "deep_analysis": CREDIT_COST_DEEP_ANALYSIS},
         "plan": billing.get("plan", "free"),
         "subscription_status": billing.get("status", "trialing"),
         "has_stripe_customer": billing.get("has_stripe_customer", False),

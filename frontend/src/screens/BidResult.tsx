@@ -308,8 +308,8 @@ function Draftpage({ m }: { m: any }) {
             {m.method ? (
               <Section s={m.method} boxStyle="max-height: 200px; margin-bottom: 12px; font-size: 12px; line-height: 1.5; background: #fafaf9; white-space: pre-wrap;"
                 extra={<>
-                  <button ref={keepOut} id="btnBuildGantt" className="btn btn--small" style={css("padding: 4px 10px; font-size: 11px; border-radius: 6px; font-weight: 700; background-color: #0f766e; color:#fff; border:none; cursor:pointer;")}>📊 Build Gantt</button>
-                  <button ref={keepOut} id="btnMethodologyStudio" className="btn btn--small" style={css("padding: 4px 10px; font-size: 11px; border-radius: 6px; font-weight: 700; background-color: #b45309; color:#fff; border:none; cursor:pointer;")}>🖼️ Methodology Studio</button>
+                  <button ref={keepOut} id="btnBuildGantt" className="btn btn--small" style={css("padding: 4px 10px; font-size: 11px; border-radius: 6px; font-weight: 700; background-color: #0f766e; color:#fff; border:none; cursor:pointer;")} title="Draws a project timeline from the bid with AI. Not charged if it fails.">📊 Build Gantt ({m.extraCosts?.gantt ?? ""})</button>
+                  <button ref={keepOut} id="btnMethodologyStudio" className="btn btn--small" style={css("padding: 4px 10px; font-size: 11px; border-radius: 6px; font-weight: 700; background-color: #b45309; color:#fff; border:none; cursor:pointer;")} title="Opens the studio and draws a methodology diagram with AI. Each new diagram uses credits.">🖼️ Methodology Studio ({m.extraCosts?.methodology ?? ""})</button>
                 </>}
                 after={<>
                   <div ref={keepOut} id="methodologyStudioPanel" style={css("display:none; margin-bottom:16px;")} />

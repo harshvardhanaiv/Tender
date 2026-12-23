@@ -1171,3 +1171,19 @@ body.tf-shell #dashboardModal :is(.dash-card__company, .dash-card__from, .dash-c
 body.tf-shell #buyerIntelligenceModal .fit-eng,
 body.tf-shell #abModal :is(.ab-card__cat-pill, .ab-card__profile-pill),
 body.tf-shell #connectionsModal .cx-flag { font-size: 11px !important; }
+
+/* 23 Dec: Pipeline menu button: how many watched or bid tenders close within 7 days */
+body.tf-shell .tf-rail .tf-nav { position: relative; }
+.tf-nav__due { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: #c2410c; color: #fff;
+  font-size: 11px; font-weight: 700; line-height: 20px; text-align: center; flex: 0 0 auto; }
+body.tf-rail-collapsed .tf-rail .tf-nav__due { position: absolute; top: 2px; right: 4px; margin: 0; }
+/* the icon-only menu (under 1024 px) hides every span in a menu button: the count must stay */
+.tf-nav > span.tf-nav__due { display: inline-block; }
+@media (max-width: 1024px) { body.tf-shell .tf-rail .tf-nav > span.tf-nav__due { display: inline-block; position: absolute; top: 2px; right: 4px; margin: 0; } }
+@media (max-width: 900px) { body.tf-shell .tf-rail .tf-nav__due { position: absolute; top: 2px; right: 4px; margin: 0; min-width: 17px; height: 17px; line-height: 17px; font-size: 10px; padding: 0 4px; } }
+.pg-cal-link { margin-top: 6px; padding: 0; border: 0; background: none; color: var(--primary, #2563eb); font-size: 12.5px; font-weight: 600; cursor: pointer; text-decoration: underline; min-height: 24px; }
+:root[data-theme="dark"] .pg-cal-link { color: #93c5fd; }
+.aiv-modal-body { position: relative; }
+.aiv-newtab { position: absolute; left: 12px; bottom: 12px; z-index: 2; padding: 6px 12px; border-radius: 8px; background: rgba(15, 23, 42, .82);
+  color: #fff !important; font-size: 12.5px; font-weight: 600; text-decoration: none; min-height: 24px; }
+.aiv-newtab:hover, .aiv-newtab:focus-visible { background: #0f172a; text-decoration: underline; }

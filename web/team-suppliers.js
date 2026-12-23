@@ -384,9 +384,15 @@
         (can("manage") ? '<button type="button" class="tm-btn" data-go="import">Import CSV</button>' : "") +
         (can("manage") && d.suppliers.length ? '<a class="tm-btn" href="/api/team/suppliers/export.csv" download>Export CSV</a>' : "") +
       "</div></div>" + msgHtml();
+    // 23 Dec: an empty list led with a paragraph and kept the ready-made suggestions at the bottom of the page; with
+    // nothing to show yet, the suggestions come first, under one line
+    var suggFirst = !d.suppliers.length && can("edit") && can("intel") && (d.profiles || []).length > 0;
     if (!d.suppliers.length) {
-      h += '<div class="ts-empty"><h3>No suppliers yet</h3><p class="tm-muted">Keep the subcontractors and suppliers your team works with in one list, with who to call or email at each.' +
-        (can("edit") ? " Add one by hand, pick them from Supplier intelligence, import a CSV, or start from the suggestions below." : " Ask a team member who can edit the list to add them.") + "</p></div>";
+      h += suggFirst
+        ? '<div class="ts-empty ts-empty--short"><h3>Start your supplier list</h3><p class="tm-muted">Add suppliers that won public contracts for your kind of work with one click below, or add one by hand, from Supplier intelligence or from a CSV.</p></div>' +
+          '<section class="ts-sugg" id="tsSugg" aria-label="Suggested suppliers"></section>'
+        : '<div class="ts-empty"><h3>No suppliers yet</h3><p class="tm-muted">Keep the subcontractors and suppliers your team works with in one list, with who to call or email at each.' +
+          (can("edit") ? " Add one by hand, pick them from Supplier intelligence, or import a CSV." : " Ask a team member who can edit the list to add them.") + "</p></div>";
     } else if (!rows.length) {
       h += '<p class="tm-muted">No supplier matches these filters. <button type="button" class="tm-btn tm-btn--link" id="tsClear">Clear filters</button></p>';
     } else {
@@ -411,7 +417,7 @@
               (root.TFTeamSupExtras && s.ratings ? "<div>" + root.TFTeamSupExtras.ratingChip(s.ratings) + "</div>" : "") + "</td></tr>";
         }).join("") + "</tbody></table>";
     }
-    h += '<section class="ts-sugg" id="tsSugg" aria-label="Suggested suppliers"></section>';
+    if (!suggFirst) h += '<section class="ts-sugg" id="tsSugg" aria-label="Suggested suppliers"></section>';
     BODY.innerHTML = h;
     drawSugg();
     var q = BODY.querySelector("#tsQ");

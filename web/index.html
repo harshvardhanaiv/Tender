@@ -1612,6 +1612,8 @@
           <div class="pg-crumb"><span>Find work</span><i>/</i><b>Pipeline</b></div>
           <h2 data-i18n="nav_pipeline" class="modal__title" id="dashboardTitle">Pipeline</h2>
           <p class="modal__subtitle" id="dashboardSubtitle">Tenders you are tracking, grouped by bid stage</p>
+          <!-- 23 Dec: the calendar feed lived only under Integrations; the deadlines are here, so the way to get them into a calendar is too -->
+          <button type="button" class="pg-cal-link" id="btnPipelineCalendar" title="Subscribe to your Pipeline deadlines in Google, Outlook or Apple Calendar">📅 Add deadlines to my calendar</button>
         </div>
         <div class="dashboard-header-right">
           <button type="button" id="btnExpandPipeline" aria-label="Toggle full screen" title="Expand to fullscreen for better view" style="background: var(--surface, #ffffff); border: 1px solid var(--border, #cbd5e1); border-radius: 8px; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--text, #334155); transition: all 0.15s ease;" onmouseover="this.style.background='var(--surface-3, #f1f5f9)'; this.style.borderColor='var(--primary, #2563eb)'" onmouseout="if(!window._pipelineIsExpanded){this.style.background='var(--surface, #ffffff)'; this.style.borderColor='var(--border, #cbd5e1)'}">

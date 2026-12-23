@@ -141,6 +141,9 @@ function bidResultModel(p, row, ui) {
     questions: (r.itt_question_responses || []).map((q, i) => ({ ...box("itt_question_" + i, q.response), number: str(q.question_number),
       question: str(q.question_text), wc: wordCountModel(q.response, q) })),
     method: section("technical_methodology", "⚙️ Technical Methodology", "Methodology"),
+    // what the Gantt and Methodology Studio buttons under it cost (23 Dec: they charged without saying so)
+    extraCosts: { gantt: (typeof creditCostText === "function" && creditCostText("gantt")) || "2 credits",
+      methodology: (typeof creditCostText === "function" && creditCostText("methodology")) || "2 credits" },
     social: section("social_value", "🌱 Social Value Commitments", "Social Value"),
     pricing: r.pricing_notes?.content ? { ...box("pricing_notes", r.pricing_notes.content), wc: wordCountModel(r.pricing_notes?.content) } : null,
     clarNotes: qObj.strategic_notes ? str(qObj.strategic_notes) : "",
@@ -430,8 +433,8 @@ function bidResultViewHtml(m, slots = true) {
             ` : ""}
 
             ${m.method ? bidSectionHtml(m.method, slots, `
-                  <button id="btnBuildGantt" class="btn btn--small" style="padding: 4px 10px; font-size: 11px; border-radius: 6px; font-weight: 700; background-color: #0f766e; color:#fff; border:none; cursor:pointer;">📊 Build Gantt</button>
-                  <button id="btnMethodologyStudio" class="btn btn--small" style="padding: 4px 10px; font-size: 11px; border-radius: 6px; font-weight: 700; background-color: #b45309; color:#fff; border:none; cursor:pointer;">🖼️ Methodology Studio</button>`,
+                  <button id="btnBuildGantt" class="btn btn--small" style="padding: 4px 10px; font-size: 11px; border-radius: 6px; font-weight: 700; background-color: #0f766e; color:#fff; border:none; cursor:pointer;" title="Draws a project timeline from the bid with AI. Not charged if it fails.">📊 Build Gantt (${esc(m.extraCosts?.gantt)})</button>
+                  <button id="btnMethodologyStudio" class="btn btn--small" style="padding: 4px 10px; font-size: 11px; border-radius: 6px; font-weight: 700; background-color: #b45309; color:#fff; border:none; cursor:pointer;" title="Opens the studio and draws a methodology diagram with AI. Each new diagram uses credits.">🖼️ Methodology Studio (${esc(m.extraCosts?.methodology)})</button>`,
                 "max-height: 200px; margin-bottom: 12px; font-size: 12px; line-height: 1.5; background: #fafaf9; white-space: pre-wrap;", `
               <div id="methodologyStudioPanel" style="display:none; margin-bottom:16px;"></div>
               <div id="ganttPanel" style="display:none; margin-bottom:20px;"></div>`) : ""}

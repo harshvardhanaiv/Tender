@@ -20,6 +20,18 @@ async function openAivDashboard() {
     if (!res.ok || !data.ok) throw new Error("embed-url " + res.status);
     if (!data.url) return show("The AIV dashboard is not set up on this server.", false);
     iframe.setAttribute("src", data.url);
+    // 23 Dec: some browsers block the dashboard inside a frame and show a blank page, which the page cannot detect
+    // (the frame still reports "loaded"), so a link opens it on its own in a new tab
+    const body = iframe.parentElement;
+    if (body && !body.querySelector(".aiv-newtab")) {
+      const a = document.createElement("a");
+      a.className = "aiv-newtab";
+      a.href = data.url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.textContent = "Blank? Open in a new tab ↗";
+      body.appendChild(a);
+    }
   } catch {
     show("The dashboard could not be loaded. Close it and try again.", false);
   }

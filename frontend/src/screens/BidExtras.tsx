@@ -322,6 +322,7 @@ export function MethStudio(m: any) {
         <div style={css("display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:16px;")}>
           {(m.frameworks as any[]).map((fw) => (
             <button key={fw.id} type="button" className={`meth-fw-btn${fw.selected ? " meth-selected" : ""}`} data-fw={fw.id}
+              title={fw.selected ? "The diagram shown" : `Draws this diagram with AI (${m.cost ?? ""})`}
               style={css(`display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:14px 6px 12px;border-radius:12px;cursor:pointer;font-family:inherit;border:2px solid ${fw.selected ? "#6366f1" : "#e2e8f0"};background:${fw.selected ? "#f5f3ff" : "#fff"};flex:1;position:relative;transition:border-color 0.15s,background 0.15s;min-height:90px;`)}>
               {fw.aiPick ? <span style={css("position:absolute;top:5px;right:5px;background:#6366f1;color:#fff;font-size:8px;font-weight:800;padding:2px 6px;border-radius:20px;letter-spacing:0.03em;")}>AI</span> : null}
               <span style={css("display:contents")} dangerouslySetInnerHTML={{ __html: fw.svg }} />
@@ -342,7 +343,7 @@ export function MethStudio(m: any) {
         <div style={css("display:flex;align-items:center;gap:14px;")}>
           <button type="button" id="btnMethGenerate" disabled={m.busy}
             style={css("display:flex;align-items:center;gap:7px;padding:10px 22px;border:1.5px solid #d1d5db;border-radius:10px;background:#fff;font-size:13px;font-weight:700;color:#111827;cursor:pointer;transition:background 0.15s,border-color 0.15s;")}>
-            {m.busy ? "⏳ Generating…" : "✨ Generate diagram"}
+            {m.busy ? "⏳ Generating…" : `✨ Generate diagram (${m.cost ?? ""})`}
           </button>
           <span style={css("font-size:11px;color:#9ca3af;")}>Regenerate keeps your methodology type locked, only refreshes content.</span>
         </div>
