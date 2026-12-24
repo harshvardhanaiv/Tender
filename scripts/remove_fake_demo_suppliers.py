@@ -103,6 +103,9 @@ WHERE a.source_portal = 'Find a Tender'
 
 def connect(live: bool):
     if live:
+        if not os.environ.get("LIVE_DB_PASSWORD") and sys.stdin.isatty():
+            import getpass  # typed at the prompt, never stored
+            os.environ["LIVE_DB_PASSWORD"] = getpass.getpass("Live database password: ")
         names = ["LIVE_DB_HOST", "LIVE_DB_PORT", "LIVE_DB_NAME", "LIVE_DB_USER", "LIVE_DB_PASSWORD"]
         missing = [n for n in names if not os.environ.get(n)]
         if missing:

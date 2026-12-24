@@ -165,7 +165,8 @@
               allTrades: allTrades, splitList: splitList, stars: stars, CSV_TEMPLATE: CSV_TEMPLATE,
               suggestKey: suggestKey, suggestReason: suggestReason, addWord: addWord,
               MERGE_FIELDS: MERGE_FIELDS, firstName: firstName, mergeValues: mergeValues, fillTemplate: fillTemplate,
-              pickContact: pickContact, ago: ago, lastContactText: lastContactText, shortDate: shortDate, addDays: addDays };
+              pickContact: pickContact, ago: ago, lastContactText: lastContactText, shortDate: shortDate, addDays: addDays,
+              mergeIntelResults: mergeIntelResults };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof document === "undefined") return;
 
@@ -1172,6 +1173,24 @@
   function refreshPreview() { var p = BODY.querySelector("#tsCPrev"); if (p) p.innerHTML = previewHtml(); }
 
   // ── Add from Supplier intelligence ─────────────────────────────────────────────────────────────────────────
+  // byName: /api/suppliers/search, byTrade: /api/team/suppliers/by-trade. Name matches come first (someone typing a name
+  // wants that company); then the suppliers that won work of that trade, each once (same id or company number).
+  function mergeIntelResults(byName, byTrade) {
+    var nameOk = byName && byName.ok, tradeOk = byTrade && byTrade.ok;
+    if (!nameOk && !tradeOk) return { ok: false, error: (byName && byName.error) || (byTrade && byTrade.error) || "The search did not work just now." };
+    var out = [], ids = {}, nums = {};
+    var add = function (r, why) {
+      var cnum = r.company_number && r.company_number !== "Not available" ? String(r.company_number) : "";
+      if ((r.id && ids[r.id]) || (cnum && nums[cnum])) return;
+      if (r.id) ids[r.id] = 1;
+      if (cnum) nums[cnum] = 1;
+      out.push(Object.assign({}, r, { why: why }));
+    };
+    (nameOk ? byName.suppliers || [] : []).forEach(function (r) { add(r, "name"); });
+    (tradeOk ? byTrade.suppliers || [] : []).forEach(function (r) { add(r, "trade"); });
+    return { ok: true, results: out.slice(0, 40) };
+  }
+
   function drawIntel() {
     var I = S.intel, inList = {};
     (S.data.suppliers || []).forEach(function (s) { if (s.supplier_id) inList[s.supplier_id] = s.id; if (s.company_number) inList["c" + s.company_number] = s.id; });
@@ -1191,7 +1210,9 @@
         I.results.map(function (r, i) {
           var cnum = r.company_number && r.company_number !== "Not available" ? r.company_number : "";
           var have = inList[r.id] || (cnum && inList["c" + cnum]);
-          return "<tr><td><div class=\"ts-name\">" + esc(r.name) + '</div><div class="ts-sub">' + esc(cnum ? "No. " + cnum : "No Companies House number") + "</div></td>" +
+          var won = r.why === "trade" && r.example
+            ? '<div class="ts-sub">' + (+r.matching_awards || 0) + " matching contract" + (+r.matching_awards === 1 ? "" : "s") + ", e.g. " + esc(r.example) + "</div>" : "";
+          return "<tr><td><div class=\"ts-name\">" + esc(r.name) + '</div><div class="ts-sub">' + esc(cnum ? "No. " + cnum : "No Companies House number") + "</div>" + won + "</td>" +
             '<td class="ts-hide-sm">' + esc(r.region || "") + "</td>" +
             "<td>" + esc([r.email, r.phone].filter(Boolean).join(" · ") || "None on record") + "</td>" +
             '<td class="ts-hide-sm">' + (+r.total_awards || 0) + "</td>" +
@@ -1205,9 +1226,17 @@
       I.q = q.value.trim();
       if (!I.q) { q.focus(); return; }
       I.busy = true; I.error = ""; drawIntel();
-      call("/api/suppliers/search?fast=1&per_page=25&q=" + encodeURIComponent(I.q)).then(function (r) {
+      var asked = I.q;
+      // Names and numbers from Supplier intelligence, and the trade from the work suppliers won (live test 23 Dec: the text
+      // promises "by name, trade or Companies House number", but "data analytics" found 1 company by its name).
+      Promise.all([
+        call("/api/suppliers/search?fast=1&per_page=25&q=" + encodeURIComponent(asked)),
+        call("/api/team/suppliers/by-trade?q=" + encodeURIComponent(asked))
+      ]).then(function (both) {
+        if (asked !== I.q) return;   // a newer search is on its way
         I.busy = false;
-        if (r.ok) I.results = r.suppliers || []; else { I.results = null; I.error = r.error || "The search did not work just now."; }
+        var merged = mergeIntelResults(both[0], both[1]);
+        if (merged.ok) I.results = merged.results; else { I.results = null; I.error = merged.error; }
         if (stillHere() && S.view === "intel") drawIntel();
       });
     };

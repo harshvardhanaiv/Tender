@@ -17,6 +17,8 @@ import csv
 import io
 import json
 import re
+import threading
+import time
 from typing import Any, Optional
 
 STATUSES = ("new", "approved", "preferred", "blocked")
@@ -337,6 +339,7 @@ def ensure_schema(cur: Any) -> None:
                updated_at TIMESTAMP NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc'))"""
     )
     cur.execute("CREATE INDEX IF NOT EXISTS team_suppliers_team ON team_suppliers (team_id, name_key)")
+    ensure_suggest_cache(cur)   # suggested suppliers kept for a day (see _award_matches)
     cur.execute(
         """CREATE TABLE IF NOT EXISTS team_supplier_profiles (
                team_supplier_id INTEGER NOT NULL REFERENCES team_suppliers(id) ON DELETE CASCADE,
@@ -858,15 +861,134 @@ def _house_number(raw: Any) -> str:
 _SUGGEST_CACHE: dict = {}
 _SUGGEST_TTL = 600.0
 
+def plausible_sme(flag: Any, total_value: Any, total_awards: Any) -> bool:
+    """The source's SME flag, unless the firm has far too much public work for a small or medium business: the same test
+    Supplier intelligence applies (live test 23 Dec: Experian, Boxxe with 526 contracts and Dun & Bradstreet showed "SME")."""
+    if (str(flag or "")).upper() != "SME":
+        return False
+    try:
+        from tender_app.blueprints.suppliers_bp import _implausible_sme
+    except Exception:   # the same limits, if the blueprint cannot be loaded here
+        return not (float(total_value or 0) > 50_000_000 or int(total_awards or 0) >= 150)
+    return not _implausible_sme(total_value, total_awards)
 
-def _award_matches(cur: Any, words: list[str], limit: int = 300) -> list[dict]:
+
+# The award scan below reads every award: 2.5 s on a warm local database, 8.6 s on live (live test 23 Dec), because the
+# 10-minute memory cache lived in one worker, so most visits paid for it. A trigram index was tried and was slower (most
+# words match tens of thousands of awards). Instead each answer is also kept in the database for a day, for every worker
+# and across restarts; an answer older than six hours is served at once and rebuilt in the background, and the companies
+# of every team are warmed after start (start_suggestion_warmup). Awards arrive daily, so a day-old answer is fine.
+SUGGEST_KEEP_S = 24 * 3600
+SUGGEST_REFRESH_S = 6 * 3600
+SUGGEST_ROWS = 300
+_refreshing: set = set()
+_refresh_lock = threading.Lock()
+
+
+def ensure_suggest_cache(cur: Any) -> None:
+    cur.execute("""CREATE TABLE IF NOT EXISTS supplier_suggest_cache (
+                       words_key VARCHAR(400) PRIMARY KEY,
+                       rows_json TEXT NOT NULL,
+                       built_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+
+
+def _words_key(words: list[str]) -> str:
+    return "|".join(words)[:400]
+
+
+def _cache_read(cur: Any, key: str) -> Optional[tuple[list[dict], float]]:
+    """(rows, age in seconds) kept for these words, or None. Never breaks the caller's transaction."""
+    try:
+        cur.execute("SAVEPOINT suggest_cache")
+        cur.execute("SELECT rows_json, EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - built_at)) FROM supplier_suggest_cache "
+                    "WHERE words_key = %s", (key,))
+        row = cur.fetchone()
+        cur.execute("RELEASE SAVEPOINT suggest_cache")
+    except Exception:
+        cur.execute("ROLLBACK TO SAVEPOINT suggest_cache")
+        return None
+    if not row:
+        return None
+    try:
+        rows = json.loads(row[0])
+    except (TypeError, ValueError):
+        return None
+    return (rows, float(row[1] or 0)) if isinstance(rows, list) else None
+
+
+def _cache_write(cur: Any, key: str, rows: list[dict]) -> None:
+    """Keep the answer (the caller commits). A missing table is made once; any failure only costs the cache."""
+    for attempt in (1, 2):
+        try:
+            cur.execute("SAVEPOINT suggest_cache")
+            if attempt == 2:
+                ensure_suggest_cache(cur)
+            cur.execute("""INSERT INTO supplier_suggest_cache (words_key, rows_json, built_at) VALUES (%s, %s, CURRENT_TIMESTAMP)
+                           ON CONFLICT (words_key) DO UPDATE SET rows_json = EXCLUDED.rows_json, built_at = CURRENT_TIMESTAMP""",
+                        (key, json.dumps(rows)))
+            cur.execute("RELEASE SAVEPOINT suggest_cache")
+            return
+        except Exception:
+            cur.execute("ROLLBACK TO SAVEPOINT suggest_cache")
+
+
+def _remember(key: str, rows: list[dict]) -> None:
+    if len(_SUGGEST_CACHE) > 200:
+        _SUGGEST_CACHE.clear()
+    _SUGGEST_CACHE[key] = (time.time(), [dict(r) for r in rows])
+
+
+def _refresh_in_background(words: list[str]) -> None:
+    """Rebuild one stale answer on its own connection; at most one rebuild per set of words at a time."""
+    key = _words_key(words)
+    with _refresh_lock:
+        if key in _refreshing:
+            return
+        _refreshing.add(key)
+
+    def run() -> None:
+        try:
+            from tender_app.db import get_db_connection
+            conn = get_db_connection()
+            try:
+                cur = conn.cursor()
+                rows = _award_matches_query(cur, words)
+                _cache_write(cur, key, rows)
+                conn.commit()
+                _remember(key, rows)
+            finally:
+                conn.close()
+        except Exception as ex:   # the stale answer stays in use
+            print(f"[suggest] background refresh failed for {key!r}: {ex}")
+        finally:
+            with _refresh_lock:
+                _refreshing.discard(key)
+
+    threading.Thread(target=run, daemon=True, name="SuggestRefresh").start()
+
+
+def _award_matches(cur: Any, words: list[str], limit: int = SUGGEST_ROWS, background: bool = True) -> list[dict]:
     """Suppliers whose award titles or CPV descriptions hold any of the words: which words, how many awards, and how
-    many of those match two or more words. Kept for 10 minutes per set of words (the scan takes a few seconds)."""
-    import time
-    key = tuple(words)
+    many of those match two or more words. From memory (10 minutes), else the database (a day), else the scan.
+    background=False rebuilds a stale answer now instead of on another thread (the warm-up, which runs on its own)."""
+    key = _words_key(words)
     hit = _SUGGEST_CACHE.get(key)
     if hit and time.time() - hit[0] < _SUGGEST_TTL:
-        return [dict(r) for r in hit[1]]
+        return [dict(r) for r in hit[1][:limit]]
+    stored = _cache_read(cur, key)
+    if stored and stored[1] < SUGGEST_KEEP_S and not (not background and stored[1] > SUGGEST_REFRESH_S):
+        rows = stored[0]
+        if stored[1] > SUGGEST_REFRESH_S:
+            _refresh_in_background(words)
+    else:
+        rows = _award_matches_query(cur, words)
+        _cache_write(cur, key, rows)
+    _remember(key, rows)
+    return [dict(r) for r in rows[:limit]]
+
+
+def _award_matches_query(cur: Any, words: list[str]) -> list[dict]:
+    """The scan itself: every award's title and CPV description against the words, best first (SUGGEST_ROWS rows)."""
     # The LIKE finds candidates quickly; the regular expression then checks each word starts a word. An award counts
     # as strong when it matches two of the words, one of them among the company's top two (with a single word: any).
     pats = [word_pattern(w) for w in words]
@@ -886,7 +1008,7 @@ def _award_matches(cur: Any, words: list[str], limit: int = 300) -> list[dict]:
                   FROM a WHERE txt LIKE ANY(%s) AND txt ~ ANY(%s) GROUP BY supplier_id
                  ORDER BY 3 DESC, 2 DESC LIMIT 3000)
             SELECT s.id, s.name, s.company_number, s.region, s.email, s.phone, s.website, s.sme_status,
-                   coalesce(st.total_awards, 0), h.*
+                   coalesce(st.total_awards, 0), coalesce(st.total_value, 0), h.*
               FROM h JOIN suppliers s ON s.id = h.supplier_id
               LEFT JOIN supplier_stats st ON st.supplier_id = s.id
              WHERE coalesce(st.listable, true) AND NOT coalesce(st.group_large, false)""",
@@ -894,20 +1016,56 @@ def _award_matches(cur: Any, words: list[str], limit: int = 300) -> list[dict]:
     )
     rows = []
     for r in cur.fetchall():
-        sid, name, cnum, region, email, phone, website, sme, total = r[:9]
-        n, strong, example, latest = r[10], r[11], r[12], r[13]
-        matched = [w for w, f in zip(words, r[14:]) if f]
+        sid, name, cnum, region, email, phone, website, sme, total, total_value = r[:10]
+        n, strong, example, latest = r[11], r[12], r[13], r[14]
+        matched = [w for w, f in zip(words, r[15:]) if f]
         rows.append({"supplier_id": sid, "name": name, "company_number": _house_number(cnum), "region": region or "",
                      "email": clean_email(email), "phone": clean_phone(phone), "website": clean_url(website),
-                     "sme": (sme or "").upper() == "SME", "awards": int(n or 0), "strong": int(strong or 0),
+                     "sme": plausible_sme(sme, total_value, total), "awards": int(n or 0), "strong": int(strong or 0),
                      "total_awards": int(total or 0), "example": one_line(example, 160), "latest": (latest or "")[:10],
                      "matched": matched})
     rows.sort(key=lambda x: -suggestion_score(x))
-    rows = rows[:limit]
-    if len(_SUGGEST_CACHE) > 200:
-        _SUGGEST_CACHE.clear()
-    _SUGGEST_CACHE[key] = (time.time(), [dict(r) for r in rows])
-    return rows
+    return rows[:SUGGEST_ROWS]
+
+
+def warm_suggestions_once(get_connection: Any, max_profiles: int = 200, pause_s: float = 1.0) -> int:
+    """Build (or rebuild when older than six hours) the suggestions of every company profile of a team member, one at a
+    time, so the first person to open the Suppliers tab is answered from the cache. Returns how many word sets it checked."""
+    conn = get_connection()
+    done: set = set()
+    try:
+        cur = conn.cursor()
+        cur.execute("""SELECT p.profile_text, p.meta_json FROM company_profiles p
+                        WHERE p.username IN (SELECT username FROM team_members) ORDER BY p.id LIMIT %s""", (max_profiles,))
+        profiles = cur.fetchall()
+        for text, meta_raw in profiles:
+            words = suggest_words(text or "", profile_meta(meta_raw))
+            key = _words_key(words)
+            if not words or key in done:
+                continue
+            done.add(key)
+            _SUGGEST_CACHE.pop(key, None)   # look at the database's copy, not this worker's memory
+            _award_matches(cur, words, background=False)
+            conn.commit()
+            time.sleep(pause_s)
+    finally:
+        conn.close()
+    return len(done)
+
+
+def start_suggestion_warmup(get_connection: Any, first_delay_s: float = 240.0, every_s: float = 4 * 3600) -> None:
+    """warm_suggestions_once now (after the start-up rush) and every few hours, on a background thread."""
+    def loop() -> None:
+        time.sleep(first_delay_s)
+        while True:
+            try:
+                n = warm_suggestions_once(get_connection)
+                print(f"[suggest] warmed suggestions for {n} sets of words")
+            except Exception as ex:
+                print(f"[suggest] warm-up failed: {ex}")
+            time.sleep(every_s)
+
+    threading.Thread(target=loop, daemon=True, name="SuggestWarm").start()
 
 
 def suggest_for_profile(cur: Any, team_id: int, profile_id: int, words: Optional[list[str]] = None,
@@ -954,6 +1112,42 @@ def suggest_for_profile(cur: Any, team_id: int, profile_id: int, words: Optional
         if len(picked) >= limit:
             break
     out["suggestions"] = picked
+    return out
+
+
+TRADE_SEARCH_LIMIT = 25
+
+
+def trade_words(q: str) -> list[str]:
+    """The words of a typed search that can describe a trade ("data analytics" -> data, analytics). Filler words such as
+    "services" or "and" are dropped unless nothing else is left; a company number or a single short word gives none."""
+    from tender_app.growth_studio import STOPWORDS
+    text = str(q or "").strip()
+    if not text or re.fullmatch(r"[A-Za-z]{0,2}\d[\d ]*", text):   # 01234567, SC123456: a company number, not a trade
+        return []
+    words = clean_words(re.split(r"\s+", text))
+    useful = [w for w in words if w not in STOPWORDS and w not in SUGGEST_STOPWORDS]
+    return useful or words
+
+
+def trade_search(cur: Any, q: str, limit: int = TRADE_SEARCH_LIMIT) -> list[dict]:
+    """Suppliers that won public contracts for the work typed ("scaffolding", "data analytics"), best match first: the
+    same matching and ranking as the suggestions, for the "Add from Supplier intelligence" box, whose text says it
+    searches by trade (live test 23 Dec: "data analytics" found 1 company by name)."""
+    words = trade_words(q)
+    if not words:
+        return []
+    out, seen = [], set()
+    for r in rank_suggestions(_award_matches(cur, words)):
+        key = name_key(r["name"])
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"id": r["supplier_id"], "name": r["name"], "company_number": r["company_number"], "region": r["region"],
+                    "email": r["email"], "phone": r["phone"], "total_awards": r["total_awards"] or r["awards"],
+                    "matching_awards": r["awards"], "example": r["example"], "matched": r["matched"], "sme": r["sme"]})
+        if len(out) >= limit:
+            break
     return out
 
 

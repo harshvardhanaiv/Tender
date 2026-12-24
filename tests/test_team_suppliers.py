@@ -5,6 +5,7 @@ it (suppliers.view / .edit / .manage), duplicates, the team boundary, CSV import
 intelligence, and the new permissions reaching teams that already had roles exactly once. Phase 2 (run_contact_api):
 emails from a member's own mailbox through a fake mail server, do-not-contact and Blocked never emailed, the daily limit,
 the call/note log, follow-up tasks and the timeline."""
+import json
 import os
 import sys
 import time
@@ -119,6 +120,16 @@ def test_suggest():
             {"name": "Near", "awards": 10, "strong": 10, "total_awards": 10, "matched": ["a"], "region": "UKJ - South East"}]
     ranked = ts.rank_suggestions(near, "South East")
     assert [r["name"] for r in ranked] == ["Near", "Far"] and ranked[0]["near"] is True
+    # live test 23 Dec: the source's SME flag on a firm with hundreds of contracts or huge value is not believed
+    assert ts.plausible_sme("SME", 2_000_000, 12) is True
+    assert ts.plausible_sme("SME", 2_000_000, 526) is False, "Boxxe: 526 contracts"
+    assert ts.plausible_sme("SME", 80_000_000, 20) is False, "too much public contract value"
+    assert ts.plausible_sme("Non-SME", 1, 1) is False and ts.plausible_sme(None, 0, 0) is False
+    # the trade half of "Add from Supplier intelligence": words of a trade, never a company number
+    assert ts.trade_words("data analytics") == ["data", "analytics"]
+    assert ts.trade_words("Scaffolding services") == ["scaffolding"], "filler words dropped"
+    assert ts.trade_words("services") == ["services"], "kept when nothing else is left"
+    assert ts.trade_words("01234567") == [] and ts.trade_words("SC123456") == [] and ts.trade_words("  ") == []
 
 
 def test_contact_pure():
@@ -355,6 +366,46 @@ def run_api():
         assert x.get(f"/api/team/suppliers/suggested?profile_id={own_profile}").status_code == 404
         assert v.get("/api/team/suppliers/suggested?profile_id=abc").status_code == 400
         assert v.get("/api/team/suppliers/suggested").get_json()["profile"]["id"] == own_profile, "the first company by default"
+
+        # search by trade (live test 23 Dec: "data analytics" found 1 company by its name)
+        r = v.get("/api/team/suppliers/by-trade?q=scaffolding+services")
+        d = r.get_json()
+        assert r.status_code == 200 and d["ok"] and d["words"] == ["scaffolding"], d
+        assert len(d["suppliers"]) <= ts.TRADE_SEARCH_LIMIT
+        for g in d["suppliers"]:
+            assert g["id"] and g["name"] and g["matched"] == ["scaffolding"] and g["matching_awards"] >= 1, g
+            assert isinstance(g["sme"], bool) and "score" not in g
+        assert len({ts.name_key(g["name"]) for g in d["suppliers"]}) == len(d["suppliers"]), "each company once"
+        if not d["suppliers"]:
+            print("  (no award matches scaffolding in this database: by-trade only checked for shape)")
+        d = v.get("/api/team/suppliers/by-trade?q=01234567").get_json()
+        assert d["ok"] and d["words"] == [] and d["suppliers"] == [], "a company number is not a trade"
+        assert v.get("/api/team/suppliers/by-trade").get_json()["suppliers"] == []
+        # public Supplier intelligence data, not the team's: someone in another team gets the same answer
+        assert x.get("/api/team/suppliers/by-trade?q=scaffolding").get_json()["words"] == ["scaffolding"]
+
+        # the suggestions' scan is kept in the database for a day, for every worker (live test 23 Dec: 8.6 s each time)
+        words = ["scaffolding"]
+        key = ts._words_key(words)
+        marker = [{"supplier_id": -1, "name": "CACHED MARKER", "awards": 1, "strong": 1, "matched": words}]
+        with conn.cursor() as cur:
+            ts._SUGGEST_CACHE.clear()
+            ts._award_matches(cur, words)
+            cur.execute("SELECT count(*) FROM supplier_suggest_cache WHERE words_key = %s", (key,))
+            assert cur.fetchone()[0] == 1, "the answer is kept"
+            cur.execute("UPDATE supplier_suggest_cache SET rows_json = %s, built_at = CURRENT_TIMESTAMP WHERE words_key = %s",
+                        (json.dumps(marker), key))
+            ts._SUGGEST_CACHE.clear()
+            assert ts._award_matches(cur, words)[0]["name"] == "CACHED MARKER", "another worker reads the kept answer"
+            cur.execute("UPDATE supplier_suggest_cache SET built_at = CURRENT_TIMESTAMP - INTERVAL '7 hours' WHERE words_key = %s", (key,))
+            ts._SUGGEST_CACHE.clear()
+            assert ts._award_matches(cur, words, background=False)[0]["name"] != "CACHED MARKER", "the warm-up rebuilds a stale answer"
+            cur.execute("UPDATE supplier_suggest_cache SET rows_json = %s, built_at = CURRENT_TIMESTAMP - INTERVAL '2 days' WHERE words_key = %s",
+                        (json.dumps(marker), key))
+            ts._SUGGEST_CACHE.clear()
+            assert ts._award_matches(cur, words)[0]["name"] != "CACHED MARKER", "an answer older than a day is not used"
+        conn.commit()
+        ts._SUGGEST_CACHE.clear()
 
         run_contact_api(conn, o, m, v, x, team_id, own_profile)
 

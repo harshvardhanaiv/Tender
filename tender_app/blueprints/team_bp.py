@@ -650,6 +650,23 @@ def api_team_suppliers_suggested():
     return jsonify(dict({"ok": True}, **out))
 
 
+@team_bp.get("/api/team/suppliers/by-trade")
+@rate_limit(30, 60)
+def api_team_suppliers_by_trade():
+    """Suppliers that won public contracts for the work typed in ?q= (the trade half of "Add from Supplier
+    intelligence"; the name half is /api/suppliers/search). Needs the Supplier intelligence permission."""
+    conn, cur, username, team, bad = _sup_team("view")
+    if bad:
+        return bad
+    if not _can(team, "intel.suppliers", True):
+        return _fail(conn, cur, tp.refusal("intel.suppliers", team.get("role_name", "")), 403)
+    q = (request.args.get("q") or "").strip()[:100]
+    words = ts.trade_words(q)
+    results = ts.trade_search(cur, q) if words else []
+    conn.commit(); cur.close(); conn.close()
+    return jsonify({"ok": True, "query": q, "words": words, "suppliers": results})
+
+
 @team_bp.get("/api/team/suppliers/<int:sid>")
 def api_team_supplier_get(sid):
     conn, cur, username, team, bad = _sup_team("view")

@@ -4463,6 +4463,11 @@ def create_app() -> Flask:
         except Exception as _wm_err:
             print("Warning: Could not start the supplier search warm-up:", _wm_err)
         try:
+            from tender_app.team_suppliers import start_suggestion_warmup
+            start_suggestion_warmup(get_db_connection)   # Team > Suppliers suggestions answered from the cache (live test 23 Dec: 8.6 s)
+        except Exception as _sw_err:
+            print("Warning: Could not start the supplier suggestions warm-up:", _sw_err)
+        try:
             from tender_app.tender_index import start_scheduler as start_pcs_index
             start_pcs_index(get_db_connection)
         except Exception as _ix_err:

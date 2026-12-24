@@ -292,7 +292,8 @@
       Array.prototype.forEach.call(B.querySelectorAll("[data-lf]"), function (n) { E.lines[+n.getAttribute("data-li")][n.getAttribute("data-lf")] = n.value; });
     };
     B.querySelector("#rqBack").addEventListener("click", function () { read(); if (E.id) openDetail(E.id); else { R.edit = null; X.go("rfqs"); } });
-    B.querySelector("#rqTender").addEventListener("change", function () { read(); drawEdit(); var s = B.querySelector("#rqTender"); if (s) s.focus(); });
+    // Picking a tender fills an empty title with its name (live test 23 Dec: the title stayed blank); a typed title is kept.
+    B.querySelector("#rqTender").addEventListener("change", function () { read(); if (E.tender_key && !String(E.title || "").trim()) E.title = String(E.tender_ref || "").slice(0, 200); drawEdit(); var s = B.querySelector("#rqTender"); if (s) s.focus(); });
     var ai = B.querySelector("#rqAi");
     if (ai) ai.addEventListener("click", function () {
       read();

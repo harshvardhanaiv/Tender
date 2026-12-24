@@ -313,7 +313,7 @@
     return '<div class="tm-box"' + (v.page ? ' role="region"' : ' role="dialog" aria-modal="true"') + ' aria-label="' + esc(v.title) + '"><div class="tm-head"><span class="tm-hicon">' +
       (v.title === "Integrations" ? ICON.calAdd : ICON.users) + '</span><div class="tm-htext"><h2>' + esc(v.title) + '</h2><small>' + esc(v.sub || "") + '</small></div>' +
       '<button class="tm-x" type="button" aria-label="Close">×</button></div><div class="tm-tabs" hidden></div><div class="tm-body"></div>' +
-      '<div class="tm-foot"><span class="tm-muted">Changes are saved as you make them.</span><button class="tm-btn" type="button" data-close>Close</button></div></div>';
+      '<div class="tm-foot"><span class="tm-muted">Changes in lists save straight away. On a form, press its Save button.</span><button class="tm-btn" type="button" data-close>Close</button></div></div>';
   }
   // v: { title, message, okLabel, danger } — the in-panel confirm() / alert()
   function askHtml(v) {

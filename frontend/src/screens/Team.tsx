@@ -286,7 +286,7 @@ export function TeamFrame({ title, sub, page }: { title: string; sub: string; pa
       </div>
       <div className="tm-tabs" hidden ref={keepOut}></div>
       <div className="tm-body" ref={keepOut}></div>
-      <div className="tm-foot"><span className="tm-muted">Changes are saved as you make them.</span><button className="tm-btn" type="button" data-close="">Close</button></div>
+      <div className="tm-foot"><span className="tm-muted">Changes in lists save straight away. On a form, press its Save button.</span><button className="tm-btn" type="button" data-close="">Close</button></div>
     </div>
   );
 }
