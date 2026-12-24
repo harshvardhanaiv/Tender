@@ -399,11 +399,14 @@ def run_api():
             assert ts._award_matches(cur, words)[0]["name"] == "CACHED MARKER", "another worker reads the kept answer"
             cur.execute("UPDATE supplier_suggest_cache SET built_at = CURRENT_TIMESTAMP - INTERVAL '7 hours' WHERE words_key = %s", (key,))
             ts._SUGGEST_CACHE.clear()
-            assert ts._award_matches(cur, words, background=False)[0]["name"] != "CACHED MARKER", "the warm-up rebuilds a stale answer"
+            # CI's database has no awards, so a rebuilt answer can be empty: only the marker must be gone
+            names = [g["name"] for g in ts._award_matches(cur, words, background=False)]
+            assert "CACHED MARKER" not in names, "the warm-up rebuilds a stale answer"
             cur.execute("UPDATE supplier_suggest_cache SET rows_json = %s, built_at = CURRENT_TIMESTAMP - INTERVAL '2 days' WHERE words_key = %s",
                         (json.dumps(marker), key))
             ts._SUGGEST_CACHE.clear()
-            assert ts._award_matches(cur, words)[0]["name"] != "CACHED MARKER", "an answer older than a day is not used"
+            names = [g["name"] for g in ts._award_matches(cur, words)]
+            assert "CACHED MARKER" not in names, "an answer older than a day is not used"
         conn.commit()
         ts._SUGGEST_CACHE.clear()
 
