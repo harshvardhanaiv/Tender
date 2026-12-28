@@ -55,12 +55,16 @@ def record_decision_score(get_conn: Callable[[], Any], username: str, source: st
                 return False
             pid, ptext, pmeta = prof
             key = tender_key(source, resource_id, title)
-            cur.execute("SELECT reasons_json FROM fit_scores WHERE username=%s AND tender_key=%s AND profile_id=%s", (username, key, pid))
+            cur.execute("SELECT reasons_json, score FROM fit_scores WHERE username=%s AND tender_key=%s AND profile_id=%s", (username, key, pid))
             old = cur.fetchone()
             try:
                 obj = json.loads(old[0] or "{}") if old else {}
             except Exception:
                 obj = {}
+            # what the fit check said before, so the page can say why the number changed (72 became 25 without a word, 28 Dec)
+            if old and not obj.get("from_decision"):
+                same = obj.get("profile_hash") in (None, profile_hash(ptext, pmeta))
+                obj["was"] = int(old[1]) if same and old[1] is not None else None
             obj.update({
                 "summary": str(decision.get("summary") or obj.get("summary") or ""),
                 "gaps": [str(g) for g in (decision.get("capability_gaps") or obj.get("gaps") or [])][:4],
@@ -85,6 +89,11 @@ def record_decision_score(get_conn: Callable[[], Any], username: str, source: st
     except Exception as exc:  # noqa: BLE001 - a score that cannot be stored must never break the feature that produced it
         print(f"[fit_sync] could not store the decision score: {type(exc).__name__}: {exc}", flush=True)
         return False
+
+
+def score_basis(obj: dict) -> dict:
+    """For the page: whether the score is the bid check's, and what the fit check had said before."""
+    return {"basis": "bid", "was": obj.get("was")} if obj.get("from_decision") else {}
 
 
 def decision_score(get_conn: Callable[[], Any], username: str, key: str, profile_id, phash: str) -> int | None:

@@ -265,7 +265,7 @@
       items.forEach(function (it) {
         var k = esc(it.tender_key);
         h += '<tr><td><b>' + esc(it.title || it.tender_key) + '</b><div class="tm-muted">' + esc(it.contracting_authority || "") + (it.source ? " · " + esc(it.source) : "") + ' · shared by ' + esc(it.added_by) + '</div></td>' +
-          '<td>' + esc(it.submission_deadline || "—") + '</td>' +
+          '<td>' + esc(timeText(it.submission_deadline) || "—") + (deadlinePassed(it) ? '<div class="tm-late">Deadline passed</div>' : "") + '</td>' +
           '<td><select class="tm-sel" data-stage="' + k + '"' + (v.canUpdate ? "" : " disabled") + '>' + STAGES.map(function (s) { return '<option' + (s === it.stage ? " selected" : "") + '>' + s + '</option>'; }).join("") + '</select></td>' +
           '<td><select class="tm-sel" data-assign="' + k + '"' + (v.canUpdate ? "" : " disabled") + '>' + memberOptions(v.members, it.assignee, true) + '</select></td>' +
           '<td style="white-space:nowrap"><button class="tm-btn" type="button" data-cm="' + k + '">Comments (' + (it.comment_count || 0) + ')</button>' +
@@ -277,7 +277,7 @@
     return h;
   }
   function commentsHtml(v) {
-    var list = v.comments.map(function (c) { return '<p><b>' + esc(c.username) + '</b> <span class="tm-muted">' + esc(String(c.created_at || "").slice(0, 16).replace("T", " ")) + '</span><br>' + esc(c.body) + '</p>'; }).join("") || '<p class="tm-muted">No comments yet.</p>';
+    var list = v.comments.map(function (c) { return '<p><b>' + esc(c.username) + '</b> <span class="tm-muted">' + esc(timeText(c.created_at)) + '</span><br>' + esc(c.body) + '</p>'; }).join("") || '<p class="tm-muted">No comments yet.</p>';
     return list + (v.canComment ? '<div class="tm-row" style="margin:6px 0 0"><input class="tm-in" maxlength="1000" placeholder="Add a comment" data-cmin><button class="tm-btn tm-btn--p" type="button" data-cmgo>Post</button></div>' : "");
   }
   // "2026-12-23" as "23 Dec 2026", the style of the rest of the app
@@ -285,6 +285,13 @@
     var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(ymd || ""));
     return m ? +m[3] + " " + ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m[2] - 1] + " " + m[1] : String(ymd || "—");
   }
+  // "2026-12-23T12:20" as "23 Dec 2026, 12:20"; a date alone, or one in another form, as dueText gives it
+  function timeText(at) {
+    var m = /^\d{4}-\d{2}-\d{2}[T ](\d{2}:\d{2})/.exec(String(at || ""));
+    return at ? dueText(at) + (m && m[1] !== "00:00" ? ", " + m[1] : "") : "";
+  }
+  // A shared tender that was not sent in before its last day went by
+  function deadlinePassed(it) { return !/^(submitted|won|lost)$/.test(it.stage || "") && !!overdue({ due: it.submission_deadline }); }
   // How late a task is: { days: 5, text: "5 days overdue" }, or null when it is done, has no date or is not late yet
   function overdue(t, now) {
     var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String((t && t.due) || ""));

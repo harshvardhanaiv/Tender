@@ -191,7 +191,7 @@ function bidPreflight(row, uploads, pastedText, wbTitles, confirmedRecently, cos
   // A No-bid verdict or a notice with nothing to submit: say so first and make "Generate" a deliberate choice.
   const noBid = Boolean(fitCheck && fitCheck.verdict === "No-bid");
   const preMarket = Boolean(fitCheck && fitCheck.notice_kind === "pre_market");
-  const message = (noBid ? "The fit check advises NOT to bid for this.\n\n" : "") + "Before we write your bid:\n\n"
+  const message = (noBid ? "The fit check advises NOT to bid for this.\n\n" : "") + (fitCheck && fitCheck.replaced ? fitCheck.replaced + "\n\n" : "") + "Before we write your bid:\n\n"
     + [...warnings, ...info].map(w => "• " + w).join("\n\n")
     + (noBid ? `\n\nGenerate anyway? This uses ${cost}${dlCost}, and the advice stays: do not bid unless you add a partner.`
               : `\n\nGenerate now? This uses ${cost}${dlCost}.`);
@@ -298,7 +298,9 @@ async function fetchBidCheck(row, profileId, text, opts) {
       setNoticeKind(row, data.decision.notice_kind);
       const d = data.decision;   // the newest AI check is the score every page shows (S1)
       if (d.fit_score != null && typeof saveAiFit === "function") {
-        saveAiFit(rowKey(row), profileId, { score: Number(d.fit_score), band: fitBandFor(Number(d.fit_score)), reasons: [], gaps: (d.capability_gaps || []).slice(0, 6), suggestions: [], summary: d.summary || "" });
+        saveAiFit(rowKey(row), profileId, { basis: "bid", score: Number(d.fit_score), band: fitBandFor(Number(d.fit_score)), reasons: [], gaps: (d.capability_gaps || []).slice(0, 6), suggestions: [], summary: d.summary || "" });
+        const kept = aiFitStore()[`${profileId}|${rowKey(row)}`];
+        d.replaced = fitReplacedText(Number(d.fit_score), kept && kept.was);
       }
     }
     return (data && data.decision) || null;

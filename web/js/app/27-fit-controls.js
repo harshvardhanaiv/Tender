@@ -369,7 +369,7 @@ $("thFit")?.addEventListener("click", () => {
 initCollapsiblePanels();
 // Load company profiles and pipeline in parallel with user identity resolution.
 // loadCurrentUser() also fetches saved + recent searches from server after username is set.
-Promise.all([loadCompanyProfiles(), loadPipeline(), loadCurrentUser()]).then(() => {
+Promise.all([loadCompanyProfiles(), loadPipeline(), loadCurrentUser().finally(() => _accountPrefsDone())]).then(() => {
   // A company picked earlier in this visit (before a reload) is applied everywhere once the account and the company
   // list are both in, as picking it does (History, Documents and Answer Bank filters, distances), without the toast.
   // Not when a link named another company.

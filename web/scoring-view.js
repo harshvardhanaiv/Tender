@@ -169,7 +169,7 @@
     c.notMet.forEach((m) => out.push(`Pass/fail requirement not met: ${m.requirement}${m.note ? ` (${m.note})` : ""}. A fail here usually excludes the bid before it is scored.`));
     const b = breakdown(d.criteria);
     b.rows.filter((r) => r.rating === "none").sort((x, y) => y.share - x.share).slice(0, 4)
-      .forEach((r) => out.push(`No evidence for "${r.criterion}"${b.weighted || b.rows.length > 1 ? ` (${pct(r.share)} of the marks)` : ""}${r.evidence && !/^none/i.test(r.evidence) ? `: ${r.evidence}` : ""}.`));
+      .forEach((r) => out.push(`No evidence for "${r.criterion}"${b.weighted ? ` (${pct(r.share)} of the marks)` : b.rows.length > 1 ? ` (one of ${b.rows.length} things asked for; the buyer gives no marks)` : ""}${r.evidence && !/^none/i.test(r.evidence) ? `: ${r.evidence}` : ""}.`));
     if (c.unclear.length) {
       out.push(`${c.unclear.length} pass/fail requirement${c.unclear.length === 1 ? " is" : "s are"} not shown in your company data: ${c.unclear.slice(0, 3).map((m) => m.requirement).join("; ")}${c.unclear.length > 3 ? "; …" : ""}.`);
     }
@@ -194,7 +194,7 @@
     }
     const c = compliance(d.mandatory);
     if (c.total) lines.push(`Pass/fail: ${c.met.length} met, ${c.unclear.length} not shown, ${c.notMet.length} not met.`);
-    lines.push("As a guide: 65 or more = bid, 35 to 64 = bid with a partner, under 35 = do not bid. A pass/fail requirement not met is a no-bid whatever the score.");
+    lines.push("As a guide: 65 or more = bid, 35 to 64 = bid with a partner, under 35 = do not bid. From 45 it is a bid when you prove a good part of the work and no main part is missing. A pass/fail requirement not met, or a main requirement with no evidence, is never a plain bid.");
     return lines;
   }
 
@@ -241,6 +241,7 @@
     const t = tone(scoreOf(d), d.verdict);
     return `<div class="sv-advice sv-advice--${t}">
       <div class="sv-advice__head"><span class="sv-advice__verdict">${d.verdict === "No-bid" ? "Advice: do not bid" : "Advice: " + esc(d.verdict)}</span>${badge(d, { large: true })}</div>
+      ${d.replaced ? `<p style="margin:6px 0 0;font-size:12.5px">${esc(d.replaced)}</p>` : ""}
       ${why.length ? `<div class="sv-advice__why"><strong>Why</strong><ul>${why.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div>` : ""}
       ${lines.length ? `<details class="sv-advice__how"><summary>How the score was worked out</summary><ul>${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></details>` : ""}
     </div>`;
@@ -348,7 +349,7 @@
     const approxNote = m.rows.some((r) => r.weight.includes("≈") || (r.inParent || "").includes("≈"))
       ? " ≈ marks a sub-criterion whose weight is not stated: its main criterion's weight is shared equally." : "";
     if (rated) {
-      const li = (r, good) => ({ crit: r.criterion, share: pct(r.share), text: good
+      const li = (r, good) => ({ crit: r.criterion, share: pct(r.share) + (b.weighted ? " of the marks" : ", an equal share"), text: good
         ? (r.rating === "strong" ? "you can show direct evidence, so expect most of these marks" : "related evidence only; add a case study to lift it")
         : (r.rating === "none" ? `nothing in your data, so up to ${pts(r.lost)} marks are at risk` : `partial evidence, about ${pts(r.lost)} marks at risk`) });
       m.sw = { strongest: b.strongest.map((r) => li(r, true)), weakest: b.weakest.map((r) => li(r, false)) };
@@ -411,7 +412,7 @@
       ${m.rows.map(rowHtml).join("")}</tbody></table>`;
     let sw = "";
     if (m.sw) {
-      const li = (x) => `<li><strong>${esc(x.crit)}</strong><span class="sv-muted">&nbsp;(${x.share} of the marks)</span>: ${x.text}</li>`;
+      const li = (x) => `<li><strong>${esc(x.crit)}</strong><span class="sv-muted">&nbsp;(${x.share})</span>: ${x.text}</li>`;
       sw = `<div class="sv-sw">
         <div class="sv-sw__col sv-sw__col--good"><div class="sv-sw__t">Strongest</div>${m.sw.strongest.length ? `<ul>${m.sw.strongest.map(li).join("")}</ul>` : `<p class="sv-muted">No criterion has evidence in your company data yet.</p>`}</div>
         <div class="sv-sw__col sv-sw__col--bad"><div class="sv-sw__t">Weakest (most marks at risk)</div>${m.sw.weakest.length ? `<ul>${m.sw.weakest.map(li).join("")}</ul>` : `<p class="sv-muted">Nothing: every criterion has strong evidence.</p>`}</div></div>`;

@@ -29,6 +29,14 @@ def test_registered_as_a_uk_portal():
     assert "yortender" in UK_IE_SOURCE_IDS, "county filter would drop every YORtender row"
 
 
+def test_removed_from_searches():
+    from etenders_scraper.sources.progressive_search import _sources_for_scope
+    assert "yortender" not in _sources_for_scope("all") and len(_sources_for_scope("all")) == len(SOURCES) - 1
+    assert list(_sources_for_scope("find_tender,yortender")) == ["find_tender"]
+    page = (Path(__file__).resolve().parent.parent / "web/js/app/08-portals-countries.js").read_text(encoding="utf-8")
+    assert 'PORTALS_PAUSED = new Set(["yortender"])' in page, "the page and the server hide the same portals"
+
+
 def test_rows_are_parsed():
     rows = ctm._parse_rows(ROW, "https://yortender.eu-supply.com")
     assert len(rows) == 1, rows
@@ -51,9 +59,32 @@ def test_duplicates_are_dropped_and_labelled():
     assert [r["resource_id"] for r in out] == ["1", "2"] and out[0]["source"] == "yortender"
 
 
+def test_a_bot_check_is_named():
+    class Resp:
+        status_code, text, headers = 202, "<html><script>challenge()</script></html>", {"x-amzn-waf-action": "challenge"}
+        def raise_for_status(self): pass
+    class Session:
+        headers: dict = {}
+        def get(self, *a, **k): return Resp()
+    real, ctm.requests.Session = ctm.requests.Session, Session
+    try:
+        ctm.search_eu_supply_ctm(keyword="a", site_root="https://x", branding="B", source_id="yortender", source_label="YORtender")
+        raise AssertionError("no error")
+    except RuntimeError as exc:
+        assert "not answering automated searches" in str(exc), exc
+    finally:
+        ctm.requests.Session = real
+
+
 def test_live_keyword_search():
     from etenders_scraper.sources import search_single_source
-    rows, _ = search_single_source("zzzzqq", "yortender")
+    try:
+        rows, _ = search_single_source("zzzzqq", "yortender")
+    except RuntimeError as exc:
+        if "not answering automated searches" not in str(exc):
+            raise
+        print("skip test_live_keyword_search: the portal's bot check stops this network (the live server is not stopped)")
+        return
     assert rows == []
     rows, _ = search_single_source("a", "yortender")
     assert rows and all(r["source"] == "yortender" and r["resource_id"] for r in rows)

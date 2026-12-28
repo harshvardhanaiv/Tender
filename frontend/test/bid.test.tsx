@@ -20,7 +20,7 @@ const SV: any = require(path.join(here, "..", "..", "web", "scoring-view.js"));
 const FNS = ["esc", "applyPlaceholders", "renderFormattedMarkdownHtml", "_inlineMarkdown", "_previewMarkdown", "bidAnswerWords",
   "bidBrandChipHtml", "_todoPillText", "collectBidTodos", "isStandardDeclaration", "_todoSections", "hasFinancialQuestion", "bidDecisionCardHtml",
   "keyPeopleCardHtml", "deadlineBannerModel", "deadlineBannerViewHtml", "isDeadlinePassed", "parseDate", "_calendarDate",
-  "submissionDeadlineText", "creditCostText", "renderProposal", "wordCountModel", "wordCountViewHtml", "bidResultModel",
+  "submissionDeadlineText", "contractValueText", "checklistFlagText", "creditCostText", "renderProposal", "wordCountModel", "wordCountViewHtml", "bidResultModel",
   "bidResultViewHtml", "bidDlBtnHtml", "bidStageHeadHtml", "bidDraftBoxHtml", "bidSectionHtml"];
 const CONSTS = ["_TODO_RE", "_FIN_Q_RE", "BID_TABS", "BID_SECTIONS", "BID_HEAD_BTN", "BID_SAVE_BTN", "BID_ENRICH_BTN", "BID_DRAFT_STYLE"];
 const grab = (re: RegExp, n: string) => {

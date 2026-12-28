@@ -12,6 +12,7 @@ from tender_app.search_terms import clean_text, split_terms
 from . import find_tender
 from .bravo_search import search_bravo_first_page
 from .registry import (
+    PAUSED_SOURCES,
     SOURCES,
     _fetch_ie_batch,
     _fetch_ni_portal,
@@ -307,12 +308,12 @@ def _log(job: SearchJob, message: str) -> None:
 
 def _sources_for_scope(scope: str) -> dict[str, dict[str, str]]:
     if scope == "all":
-        return SOURCES
+        return {sid: cfg for sid, cfg in SOURCES.items() if sid not in PAUSED_SOURCES}
     # Support comma-separated list of portal IDs
     ids = [s.strip() for s in scope.split(",") if s.strip()]
     if len(ids) == 1:
         return {ids[0]: SOURCES[ids[0]]} if ids[0] in SOURCES else {}
-    return {sid: SOURCES[sid] for sid in ids if sid in SOURCES}
+    return {sid: SOURCES[sid] for sid in ids if sid in SOURCES and sid not in PAUSED_SOURCES}
 
 
 def _fetch_source_first_page(

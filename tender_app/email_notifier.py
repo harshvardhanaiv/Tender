@@ -523,10 +523,11 @@ def find_best_fit_tenders_for_user(
     # 3. Live Search: Search preferred portals concurrently using user's actual keywords
     from concurrent.futures import ThreadPoolExecutor, as_completed
     from etenders_scraper.sources import SOURCES, search_single_source
+    from etenders_scraper.sources.registry import PAUSED_SOURCES
 
-    all_source_ids = [s for s in SOURCES.keys() if s != "etenders_ni"]
+    all_source_ids = [s for s in SOURCES.keys() if s != "etenders_ni" and s not in PAUSED_SOURCES]
     if preferred_portals:
-        target_portals = [p for p in preferred_portals if p in SOURCES]
+        target_portals = [p for p in preferred_portals if p in SOURCES and p not in PAUSED_SOURCES]
         if not target_portals:
             target_portals = all_source_ids
     else:

@@ -78,8 +78,9 @@ function FitLeft({ m }: { m: any }) {
           <div className="fit-card__band-label">{s(m.deep.label)}</div>
         </div>
         <div className="fit-card__info-block">
-          <div className="fit-card__title">★ AI fit check</div>
-          <div className="fit-card__desc">Read against your company profile · 1 credit used</div>
+          <div className="fit-card__title">{s(m.deep.title)}</div>
+          <div className="fit-card__desc">{m.deep.desc ? s(m.deep.desc) : "Read against your company profile · 1 credit used"}</div>
+          {m.deep.note ? <div className="fit-card__desc">{s(m.deep.note)}</div> : null}
         </div>
       </div>
     );

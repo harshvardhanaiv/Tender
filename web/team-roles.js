@@ -596,6 +596,7 @@
     "supplier.doc_removed": "removed a document from", "supplier.rated": "rated", "supplier.rating_removed": "removed a rating of",
     "supplier.ai_called": "used the AI agent to call", "suppliers.imported": "imported", "suppliers.emailed": "emailed",
     "rfq.created": "created the quote request", "rfq.sent": "sent the quote request", "rfq.deleted": "deleted the quote request",
+    "rfq.closed": "closed the quote request", "rfq.open": "reopened the quote request",
     "rfq.auto_remind": "changed the automatic reminder for", "rfq.auto_reminded": "sent the automatic reminder for",
     "rfq.chosen": "chose a quote for", "rfq.unchosen": "took back the chosen quote for", "rfq.used_in_bid": "used the chosen quote in the bid for"
   };
@@ -608,6 +609,11 @@
     if (a.action === "supplier.added") return { manual: "Added by hand", intel: "From Supplier intelligence", import: "From a CSV file", csv: "From a CSV file", intelligence: "From Supplier intelligence" }[d] || d;
     if (a.action === "supplier.do_not_contact") return d === "on" ? "Do not contact: on" : "Do not contact: off";
     return d;
+  }
+  // "2026-12-23T12:20:05Z" as "23 Dec 2026, 12:20", the style of the rest of the app
+  function timeText(at) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2})/.exec(String(at || ""));
+    return m ? +m[3] + " " + ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m[2] - 1] + " " + m[1] + (m[4] === "00:00" ? "" : ", " + m[4]) : String(at || "");
   }
   function renderActivity(body) {
     addStyle();
@@ -624,7 +630,7 @@
   function activityHtml(v) {
     var rows = v.activity.map(function (a) {
       var self = /^(invite\.accepted|member\.left|team\.created|invite\.declined)$/.test(a.action);
-      return '<tr><td class="tm-muted" style="white-space:nowrap">' + esc(String(a.at).slice(0, 16).replace("T", " ")) + '</td><td><b>' + esc(a.actor) + '</b> ' + esc(actionText(a.action)) +
+      return '<tr><td class="tm-muted" style="white-space:nowrap">' + esc(timeText(a.at)) + '</td><td><b>' + esc(a.actor) + '</b> ' + esc(actionText(a.action)) +
         (self ? "" : ' <b>' + esc(actTarget(a)) + '</b>') + (a.detail ? '<div class="tm-muted">' + esc(actDetail(a)) + '</div>' : "") + '</td></tr>';
     }).join("");
     return '<div class="tm-row"><select id="actWho" class="tm-sel"><option value="">Everyone</option>' + v.members.map(function (m) {

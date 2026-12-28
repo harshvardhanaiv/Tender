@@ -73,7 +73,7 @@ function Row({ r, rated }: { r: any; rated: boolean }) {
 }
 
 function SwItem({ x }: { x: any }) {
-  return <li><strong>{s(x.crit)}</strong><span className="sv-muted">{`\u00a0(${s(x.share)} of the marks)`}</span>{": " + s(x.text)}</li>;
+  return <li><strong>{s(x.crit)}</strong><span className="sv-muted">{`\u00a0(${s(x.share)})`}</span>{": " + s(x.text)}</li>;
 }
 
 /** ScoringView.sectionViewHtml(m) */

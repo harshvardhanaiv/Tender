@@ -314,7 +314,17 @@ rr = client.post("/api/bid-check", headers={"X-CSRF-Token": "t"}, json=bc_body)
 ok(rr.status_code == 200 and rr.get_json()["decision"]["verdict"] == "No-bid" and rr.get_json()["decision"]["fit_score"] == 0, f"bid check works ({rr.status_code} {rr.data[:200]})")
 ok(any("Only the public notice is available" in x for x in PROMPTS) and CHARGES == [], "notice-only prompt, no credits charged")
 rr = client.post("/api/bid-check", headers={"X-CSRF-Token": "t"}, json=bc_body)
-ok(rr.get_json().get("cached") is True and sum("should bid for this tender" in x for x in PROMPTS) == 1, "second check served from cache")
+ok(rr.get_json().get("cached") is True and sum("should bid for this tender" in x for x in PROMPTS) == 3, "second check served from cache")
+
+# 28 Dec: a changed notice gets new advice; the short copy in a search row does not
+_n = lambda: sum("should bid for this tender" in x for x in PROMPTS)
+_bc = lambda text: client.post("/api/bid-check", headers={"X-CSRF-Token": "t"}, json={**bc_body, "tender": {**bc_body["tender"], "description": text}}).get_json()
+_full = bc_body["tender"]["description"]
+ok(_bc(_full[:210] + "...")["cached"] is True and _bc("Print services.")["cached"] is True and _n() == 3, "a shortened copy is the same notice")
+DECISION["value"] = {**DECISION["value"], "criteria": [{"criterion": "Print", "weight": 100, "rating": "strong"}]}
+_new = _bc(_full.replace("Litho and digital print", "Website design and hosting"))
+ok(_new["cached"] is False and _new["decision"]["fit_score"] == 100 and _n() == 6, f"a changed notice is judged again ({_new})")
+ok(_bc("Print services.")["decision"]["fit_score"] == 100, "the newest advice stands for a row too short to compare")
 
 thin = client.post("/api/bid-check", headers={"X-CSRF-Token": "t"}, json={"tender": {"source": "zz_none", "resource_id": "T-1", "title": "X",
                     "description": "UK Contracts Finder public notice #ocds-1."}, "profile_id": 1})

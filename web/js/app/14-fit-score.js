@@ -67,19 +67,67 @@ function getActiveProfileMeta() {
   return { ...meta, _text: p.profile_text || "", _name: p.name || "" };
 }
 
-function profileKeywords(meta) {
-  const text = `${meta._text || ""} ${meta._name || ""}`.toLowerCase();
-  const words = text
-    .replace(/[^a-z0-9\s]/g, " ")
-    .split(/\s+/)
-    .filter((w) => w.length >= 4 && !STOPWORDS.has(w));
-  const set = new Set(words);
-  // Add NACE sector keywords for the chosen business type
-  const sector = meta.business_type;
-  if (sector && NACE_KEYWORDS[sector]) {
-    for (const kw of NACE_KEYWORDS[sector]) set.add(kw.trim());
+// Words that say nothing about what a company does. On live (28 Dec) a roofing job was a "Good fit · 100" for a data analytics
+// company because its description shared "january", "through", "user" and "ease" with the company profile.
+const FIT_GENERIC = new Set(("january february march april june july august september october november december active dual through "
+  + "programme programmes program programs green park market markets internal external ensure seek seeks looking able must should "
+  + "where when while there here they them than then only over between during before after about against because being been have "
+  + "does make made take please open total main part parts area areas community local national regional site sites place people "
+  + "person staff member members work working worked required require requires range type level order note notes date dates week "
+  + "month months day days year years new start current future previous interest apply application applications available access "
+  + "complete completed full free good best sector sectors specialist specialists specialising specialised developed development "
+  + "platform platforms serving among presence handle related without self features grade tools sizes "
+  + "group groups council councils authority authorities client clients customer customers public private north south east west "
+  + "team teams quality standard standards approach operates operating based across every users user organisation organisations "
+  + "existing integrated integration mission core also email website telephone phone").split(" "));
+// Sector words found in almost every notice
+const FIT_VAGUE_SECTOR = new Set(["it", "information", "communication", "works", "support services", "research", "technical", "analysis", "government", "care"]);
+
+// A word without its ending, so "roofing", "roofer" and "roofs" are one word. Used on both sides, so it need not be a real word.
+function fitStem(word) {
+  let w = word.replace(/ies$/, "y");
+  for (const end of [/s$/, /(ing|er|ed)$/, /(ing|er|ed)$/, /e$/]) {
+    const cut = w.replace(end, "");
+    if (cut.length >= 4) w = cut;
   }
-  return set;
+  return w;
+}
+function fitWords(text) {
+  return String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+}
+// The text as " stem stem stem ", so a word or a phrase is only found whole ("ease" is not in "please" or "lease")
+function fitHaystack(text) {
+  return ` ${fitWords(text).map(fitStem).join(" ")} `;
+}
+
+// The company's own words: stem -> { word, main }. main: a word of its sector or name, or one its description uses twice (any, when it is short).
+let _profileWords = { of: "", words: new Map() };
+function profileKeywords(meta) {
+  const id = JSON.stringify([meta._name, meta._text, meta.business_type, meta.city, meta.county]);
+  if (_profileWords.of === id) return _profileWords.words;
+  // people, addresses and references are not what the company sells
+  const text = String(meta._text || "")
+    .replace(/\b(key personnel|personnel|contact|reference|tel|telephone|phone|email|address|registered office|turnover)\b\s*[:\-]?[^.\n]*/gi, " ")
+    .replace(/\S+@\S+|https?:\/\/\S+|www\.\S+/gi, " ");
+  const lists = [STOPWORDS, FIT_GENERIC];
+  if (typeof PHRASE_JUNK !== "undefined") lists.push(PHRASE_JUNK, NOT_SOLD_WORDS);
+  const places = new Set(fitWords([meta.city, meta.county, meta.cov_city, meta.cov_region].join(" ")));
+  const name = fitWords(meta._name);
+  const words = new Map(), seen = new Map();
+  for (const w of [...name, ...fitWords(text)]) {
+    if (w.length < 4 || /\d/.test(w) || places.has(w) || lists.some((l) => l.has(w))) continue;
+    const stem = fitStem(w), n = (seen.get(stem) || 0) + 1;
+    seen.set(stem, n);
+    words.set(stem, { word: words.get(stem)?.word || w, main: n >= 2 || name.includes(w) });
+  }
+  // a short description names each trade once: all of it counts
+  if (words.size <= 15) for (const w of words.values()) w.main = true;
+  for (const kw of NACE_KEYWORDS[meta.business_type] || []) {
+    const clean = kw.trim();
+    if (!FIT_VAGUE_SECTOR.has(clean)) words.set(fitWords(clean).map(fitStem).join(" "), { word: clean, main: true });
+  }
+  _profileWords = { of: id, words };
+  return words;
 }
 
 // One set of fit bands for the whole app (the AI deep score is asked for the same ones): 80+ strong, 50-79 possible, below 50 weak.
@@ -132,17 +180,19 @@ function computeQuickFit(row, meta) {
   const gaps = [];
 
   const cpvText = `${row.cpv_codes || ""} ${row.cpv_codes_text || ""} ${row.cpv_description || ""}`;
-  const hay = `${row.title || ""} ${row.description || ""} ${row.contracting_authority || ""} ${cpvText}`.toLowerCase();
+  const hay = fitHaystack(`${row.title || ""} ${row.description || ""} ${row.contracting_authority || ""} ${cpvText}`);
+  const titleHay = fitHaystack(row.title || row.tender_title || row.name);
 
   // 1) Sector / capability keyword & CPV overlap (0–45)
   const kws = profileKeywords(meta);
-  let hits = 0;
+  let hits = 0, titleHits = 0, mainHits = 0;
   const matched = [];
-  for (const kw of kws) {
-    if (kw && hay.includes(kw)) {
-      hits++;
-      if (matched.length < 4) matched.push(kw);
-    }
+  for (const [stem, kw] of kws) {
+    if (!hay.includes(` ${stem} `)) continue;
+    hits++;
+    if (kw.main) mainHits++;
+    if (kw.main && titleHay.includes(` ${stem} `)) { titleHits++; matched.unshift(kw.word); }
+    else matched.push(kw.word);
   }
   const profileCpvs = String(meta.cpv_codes || meta.cpv || "")
     .split(/[\s,;]+/)
@@ -161,8 +211,10 @@ function computeQuickFit(row, meta) {
   } else if (cpvHits > 0) {
     kwScore = Math.min(45, cpvHits * 15);
   }
+  // the title names what is being bought: the company's own trade in it counts for more than a word further down
+  if (titleHits) kwScore = Math.min(45, kwScore + titleHits * 20);
   if (cpvHits >= 1) reasons.push("Matches your CPV sector codes");
-  if (hits >= 1) reasons.push(`Matches your focus: ${matched.join(", ")}`);
+  if (hits >= 1) reasons.push(`Matches your focus: ${matched.slice(0, 4).join(", ")}`);
   else if (cpvHits === 0) gaps.push("No obvious sector/keyword or CPV overlap with your profile");
 
   // 2) Geography (0–20)
@@ -225,6 +277,11 @@ function computeQuickFit(row, meta) {
   if ((kws.size > 0 || profileCpvs.length > 0) && hits === 0 && cpvHits === 0) {
     score = Math.min(score, inTitle === true ? 45 : 25);
   }
+  // Shared words in the description only, none of the company's trade in the title and no CPV match: never a good fit
+  else if (kws.size > 0 && titleHits === 0 && cpvHits === 0) {
+    score = Math.min(score, mainHits >= 2 ? 65 : 45);
+    gaps.push("The title does not name your kind of work");
+  }
   score = Math.max(0, Math.min(100, score));
   const band = fitBandFor(score);
   return { score, band, reasons: reasons.slice(0, 4), gaps: gaps.slice(0, 4), tier: "quick" };
@@ -247,7 +304,12 @@ function aiFitStore() {
 function saveAiFit(key, profileId, fit) {
   if (!key || !profileId || !fit || !Number.isFinite(Number(fit.score))) return;
   const map = aiFitStore();
-  map[`${profileId}|${key}`] = { ...fit, tier: "deep", at: Date.now() };
+  const before = map[`${profileId}|${key}`];
+  // the bid check's score takes the place of the fit check's: keep what that one said, so the page can say why it changed
+  // (a copy without reasons and actions is a bid check's from before "basis" was kept: its number was not the fit check's)
+  const was = fit.basis !== "bid" || !before ? null : before.basis === "bid" ? before.was
+    : (before.reasons || []).length || (before.suggestions || []).length ? before.score : null;
+  map[`${profileId}|${key}`] = { ...fit, ...(fit.basis === "bid" ? { was: was ?? fit.was ?? null } : {}), tier: "deep", at: Date.now() };
   const keys = Object.keys(map);
   if (keys.length > AI_FIT_MAX) keys.sort((a, b) => (map[a].at || 0) - (map[b].at || 0)).slice(0, keys.length - AI_FIT_MAX).forEach((k) => delete map[k]);
   lsSet(AI_FIT_KEY, map);
@@ -262,7 +324,7 @@ function mergeSavedFits(map, scores) {
     if (mine && (mine.at || 0) >= s.at) continue;
     if (s.stale) { if (mine) { delete map[id]; changed = true; } continue; }
     if (!Number.isFinite(Number(s.score))) continue;
-    map[id] = { score: Number(s.score), band: s.band, reasons: s.reasons || [], gaps: s.gaps || [], suggestions: s.suggestions || [], summary: s.summary || "", tier: "deep", at: s.at };
+    map[id] = { score: Number(s.score), band: s.band, reasons: s.reasons || [], gaps: s.gaps || [], suggestions: s.suggestions || [], summary: s.summary || "", ...(s.basis ? { basis: s.basis, was: s.was ?? null } : {}), tier: "deep", at: s.at };
     changed = true;
   }
   return changed;
@@ -284,6 +346,11 @@ async function loadSavedFits() {
     renderRows();
     if (typeof renderPipelineBoard === "function") renderPipelineBoard();
   } catch { _savedFitsFor = null; /* this browser's own copy is shown; asked again the next time the companies load */ }
+}
+// "72 became 25": said wherever the bid check's score is shown in place of the fit check's
+function fitReplacedText(score, was) {
+  if (was == null || Number(was) === Number(score)) return "";
+  return `The AI fit check gave ${was} before. That compared the notice with your company as a whole; the bid check rates your evidence for each thing the buyer asks for, so ${score} is now the score shown for this tender.`;
 }
 // The AI score of a tender for the company chosen now, or null
 function aiFitOf(key) {
@@ -311,7 +378,11 @@ function getQuickFit(row) {
   const quick = computeQuickFit(row, meta);
   // The first score of a search is kept (the list, its order and the details page all show the same number), so it is
   // only kept once the row is one of the results: before that the title could not be judged.
-  if (asked && !isSearchResult(row)) return quick;
+  // A tracked tender opened from the Pipeline is kept as well, so its card shows the number its details show.
+  if (asked && !isSearchResult(row)) {
+    if (state.pipeline?.[key]) state.fitCache[key] = { ...(state.fitCache[key] || {}), quick, quickFor: null };
+    return quick;
+  }
   state.fitCache[key] = { ...(state.fitCache[key] || {}), quick, quickFor: asked };
   return quick;
 }

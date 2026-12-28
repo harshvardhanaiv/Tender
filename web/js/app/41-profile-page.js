@@ -3743,10 +3743,10 @@ window.addEventListener("tf:react-screens", () => {
 // What a buyer's tag means and its colours.
 function buyerTagModel(t) {
   t = String(t ?? "");
-  if (t.includes("Renewal")) return { text: t, bg: "rgba(217,119,6,0.1)", color: "#d97706", title: "Contract expiring within 180 days — prime target for proactive early engagement before recompete tenders are published" };
-  if (t.includes("Open")) return { text: t, bg: "rgba(16,185,129,0.1)", color: "#10b981", title: "Low repeat-supplier rate (<35%) across awards — buyer actively awards contracts to new and challenger suppliers" };
-  if (t.includes("Near")) return { text: t, bg: "rgba(13,148,136,0.1)", color: "#0d9488", title: "Located close to your company operational territory" };
-  return { text: t, bg: "rgba(37,99,235,0.08)", color: "var(--primary,#2563eb)", title: t.includes("Buys what you sell") ? "Its past contracts are in the trades your company profile and tracked tenders are in" : "" };
+  if (t.includes("Renewal")) return { text: t, bg: "rgba(217,119,6,0.1)", color: "var(--tone-amber,#92400e)", title: "Contract expiring within 180 days — prime target for proactive early engagement before recompete tenders are published" };
+  if (t.includes("Open")) return { text: t, bg: "rgba(16,185,129,0.1)", color: "var(--tone-green,#065f46)", title: "Low repeat-supplier rate (<35%) across awards — buyer actively awards contracts to new and challenger suppliers" };
+  if (t.includes("Near")) return { text: t, bg: "rgba(13,148,136,0.1)", color: "var(--tone-teal,#115e59)", title: "Located close to your company operational territory" };
+  return { text: t, bg: "rgba(37,99,235,0.08)", color: "var(--tone-blue,#1e40af)", title: t.includes("Buys what you sell") ? "Its past contracts are in the trades your company profile and tracked tenders are in" : "" };
 }
 
 // The opportunity feed as a plain model: the buyer cards, or the empty state. React (src/screens/Intelligence.tsx) and
@@ -3761,7 +3761,7 @@ function buyerFeedModel(data, search) {
     watch: watchModel("buyer", c.authority_name, c.authority_name, "buyer_intelligence"),
     tags: (c.category_tags || []).map(buyerTagModel),
     dist: c.distance_km != null && c.distance_km < 9999 ? { approx: !!c.distance_approximate, miles: kmToMiles(c.distance_km) } : null,
-    matchColor: c.match_score >= 80 ? "#10b981" : (c.match_score >= 65 ? "#2563eb" : "#d97706"),
+    matchColor: c.match_score >= 80 ? "#047857" : (c.match_score >= 65 ? "#2563eb" : "#b45309"),
     fit: { match_score: c.match_score, fit_factors: c.fit_factors || [], engagement: c.engagement || null, why_seeing_this: c.why_seeing_this || "" },
     spend: fmtBuyerMoney(c.total_spend || 0), contracts: c.total_contracts || 0, repeat: String(c.repeat_supplier_display ?? ""),
     renewal: c.next_renewal_date !== "None scheduled" ? String(ukDay(c.next_renewal_date)) : "None scheduled",
@@ -3787,7 +3787,7 @@ function buyerFeedHtml(m) {
   return m.cards.map((c) => {
     const tagsHtml = c.tags.map((t) => `<span title="${escapeHtml(t.title)}" style="background:${t.bg}; color:${t.color}; font-size:10px; font-weight:700; padding:2px 7px; border-radius:10px; cursor:help;">${escapeHtml(t.text)}</span>`).join(" ");
     const distPillHtml = c.dist
-      ? `<span style="background:rgba(37,99,235,0.08); color:var(--primary,#2563eb); font-size:10px; font-weight:700; padding:2px 7px; border-radius:10px; display:inline-flex; align-items:center; gap:2px; cursor:help;" title="${c.dist.approx ? "Estimated travel distance from your location to this authority" : "Calculated from the authority recorded address"}"><i class="ti ti-map-pin" style="font-size:10px;"></i>${c.dist.approx ? "~" : ""}${c.dist.miles} mi away${c.dist.approx ? " (approx.)" : ""}</span>`
+      ? `<span style="background:rgba(37,99,235,0.08); color:var(--tone-blue,#1e40af); font-size:10px; font-weight:700; padding:2px 7px; border-radius:10px; display:inline-flex; align-items:center; gap:2px; cursor:help;" title="${c.dist.approx ? "Estimated travel distance from your location to this authority" : "Calculated from the authority recorded address"}"><i class="ti ti-map-pin" style="font-size:10px;"></i>${c.dist.approx ? "~" : ""}${c.dist.miles} mi away${c.dist.approx ? " (approx.)" : ""}</span>`
       : "";
     return `
       <div class="feed-card" style="background:var(--surface,#fff); border:1px solid var(--border,#e2e8f0); border-radius:8px; padding:14px; transition:all 0.15s ease; box-shadow:0 1px 2px rgba(0,0,0,0.03);">
@@ -3819,11 +3819,11 @@ function buyerFeedHtml(m) {
           </div>
           <div title="Proportion of contracts re-awarded to previous incumbent vendors. A lower percentage (&lt;35%) indicates strong openness to new/challenger vendors." style="cursor:help;">
             <span style="color:var(--muted); font-weight:600;">Repeat Supplier Rate</span>
-            <div style="font-weight:800; color:var(--primary); font-size:12px; margin-top:2px;">${escapeHtml(c.repeat)}</div>
+            <div style="font-weight:800; color:var(--text); font-size:12px; margin-top:2px;">${escapeHtml(c.repeat)}</div>
           </div>
           <div title="Expected contract expiration date for this buyer's upcoming recompete opportunity" style="cursor:help;">
             <span style="color:var(--muted); font-weight:600;">Next Renewal</span>
-            <div style="font-weight:800; color:#d97706; font-size:12px; margin-top:2px;">${escapeHtml(c.renewal)}</div>
+            <div style="font-weight:800; color:var(--tone-amber,#92400e); font-size:12px; margin-top:2px;">${escapeHtml(c.renewal)}</div>
           </div>
         </div>
 
@@ -4050,7 +4050,7 @@ function renderBuyerMap(cards) {
   points.forEach(c => {
     const lat = c.latitude, lon = c.longitude;
     bounds.push([lat, lon]);
-    const bubbleColor = c.match_score >= 80 ? "#10b981" : (c.match_score >= 65 ? "#2563eb" : "#d97706");
+    const bubbleColor = c.match_score >= 80 ? "#047857" : (c.match_score >= 65 ? "#2563eb" : "#b45309");
     const icon = L.divIcon({
       className: "buyer-map-pin",
       html: `

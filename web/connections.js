@@ -1329,7 +1329,11 @@
       if (model.view === "calls" && model.numbers.status !== "loading") loadNumbers(true);
     });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && model.open) { e.stopPropagation(); close(); }
+      if (e.key !== "Escape" || !model.open) return;
+      // Messages or another page lying over this one takes the key
+      if (document.querySelector("#messageCenterPanel:not([hidden]), #customTenderModal:not(.hidden), #pricingModal:not(.hidden)")) return;
+      e.stopPropagation();
+      close();
     }, true);
     // any button marked data-open-connections (Growth Studio panels, the Email settings) opens this window
     document.addEventListener("click", (e) => {

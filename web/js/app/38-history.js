@@ -217,6 +217,22 @@ function submissionDeadlineText(sd) {
   return [date, time].filter(Boolean).join(" ") + (zone ? ` (${zone})` : "");
 }
 
+// "NOT STATED (NOT STATED)" for a value the notice leaves out (live, 28 Dec)
+function contractValueText(cv) {
+  const clean = (v) => {
+    const t = String(v == null ? "" : v).trim();
+    return /^(not stated|not specified|null|n\/?a|unknown|—|-)$/i.test(t) ? "" : t;
+  };
+  const value = clean(cv && cv.estimated), currency = clean(cv && cv.currency);
+  return value ? value + (currency ? ` (${currency})` : "") : "Not stated";
+}
+// A checklist item's kind in words: "PLACEHOLDER_NEEDED" was shown as it is stored (live, 28 Dec). As flag_label() in plain_words.py.
+function checklistFlagText(flag) {
+  const raw = String(flag == null ? "" : flag).trim();
+  const known = { MANDATORY: "Mandatory", SCORED: "Scored", DESIRABLE: "Desirable", SIGN_REQUIRED: "Signature needed", PLACEHOLDER_NEEDED: "You supply this" }[raw.toUpperCase()];
+  return known || (raw.includes("_") ? raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase().replace(/_/g, " ") : raw);
+}
+
 // Runs of the same tender (same source, id and kind) in History: newest first, with the earlier runs under it (re-test 3 HS3).
 function groupHistoryRuns(items) {
   const groups = [];

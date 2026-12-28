@@ -386,6 +386,9 @@ function initAll() {
         state._resumeOnLoad = true;
         // the results saved in this browser are read from storage first, so they show at once
         if (typeof SearchCache !== "undefined" && SearchCache.ready) await Promise.race([SearchCache.ready, new Promise((r) => setTimeout(r, 1500))]);
+        // the account's own countries and portals first, or a link searched only the default ones
+        await Promise.race([accountPrefsReady, new Promise((r) => setTimeout(r, 6000))]);
+        if (String(state.q || "").trim() !== String(qVal).trim()) return;   // the reader has typed another search meanwhile
         if (typeof search === "function") search();
         // The tab buttons and ticks are redrawn by later start-up code; show the link's own tab (a mode=all link opened on Opportunities).
         syncStatusFilterUI();

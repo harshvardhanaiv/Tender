@@ -145,7 +145,7 @@ export function BuyerFeed(m: Feed) {
                   <span key={j} title={s(t.title)} style={css(`background:${t.bg}; color:${t.color}; font-size:10px; font-weight:700; padding:2px 7px; border-radius:10px; cursor:help;`)}>{s(t.text)}</span>
                 ))}
                 {c.dist ? (
-                  <span style={css("background:rgba(37,99,235,0.08); color:var(--primary,#2563eb); font-size:10px; font-weight:700; padding:2px 7px; border-radius:10px; display:inline-flex; align-items:center; gap:2px; cursor:help;")}
+                  <span style={css("background:rgba(37,99,235,0.08); color:var(--tone-blue,#1e40af); font-size:10px; font-weight:700; padding:2px 7px; border-radius:10px; display:inline-flex; align-items:center; gap:2px; cursor:help;")}
                     title={c.dist.approx ? "Estimated travel distance from your location to this authority" : "Calculated from the authority recorded address"}>
                     <i className="ti ti-map-pin" style={css("font-size:10px;")} />{`${c.dist.approx ? "~" : ""}${c.dist.miles} mi away${c.dist.approx ? " (approx.)" : ""}`}
                   </span>
@@ -168,11 +168,11 @@ export function BuyerFeed(m: Feed) {
             </div>
             <div title="Proportion of contracts re-awarded to previous incumbent vendors. A lower percentage (<35%) indicates strong openness to new/challenger vendors." style={css("cursor:help;")}>
               <span style={STAT_LABEL}>Repeat Supplier Rate</span>
-              <div style={css("font-weight:800; color:var(--primary); font-size:12px; margin-top:2px;")}>{s(c.repeat)}</div>
+              <div style={css("font-weight:800; color:var(--text); font-size:12px; margin-top:2px;")}>{s(c.repeat)}</div>
             </div>
             <div title="Expected contract expiration date for this buyer's upcoming recompete opportunity" style={css("cursor:help;")}>
               <span style={STAT_LABEL}>Next Renewal</span>
-              <div style={css("font-weight:800; color:#d97706; font-size:12px; margin-top:2px;")}>{s(c.renewal)}</div>
+              <div style={css("font-weight:800; color:var(--tone-amber,#92400e); font-size:12px; margin-top:2px;")}>{s(c.renewal)}</div>
             </div>
           </div>
 

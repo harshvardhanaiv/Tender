@@ -1,5 +1,5 @@
-// Portals taken out of the list for now. YORtender sits behind an AWS bot check that only a browser can pass (2026-11), so every
-// search of it failed. Delete its id here to put it back: its entry below, the server's source and the county lists are untouched.
+// Portals taken out of the list. YORtender: removed at the owner's request, 28 Dec 2026 (its bot check stops some networks; the live
+// server was still answered that day). To put one back, delete its id here and in PAUSED_SOURCES (etenders_scraper/sources/registry.py).
 const PORTALS_PAUSED = new Set(["yortender"]);
 const PORTALS = [
   // Ireland

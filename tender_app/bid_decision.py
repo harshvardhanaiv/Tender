@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
 from tender_app.bid_writer import _as_pct
@@ -186,10 +187,18 @@ Rules:
   building maintenance or catering).
 - criteria: each scored criterion or question once, at the most detailed level the buyer gives, with its weight.
   Do not also list totals or parent groups (if Q1-Q6 carry the quality marks, do not add "Quality 70%").
+  When the buyer names no real criteria (none, only a heading such as "Award criteria", "Quality" or "Price", or "see the
+  procurement documents"), list instead the 4 to 6 main pieces of work or abilities the tender asks for, in the order the
+  tender gives them, each a few words long, with weight null. Small parts of a job (edge protection, making good, a
+  guarantee, dates) belong to the main piece they are part of: do not list them on their own.
 - mandatory: pass/fail requirements about the bidder (eligibility, registrations, accreditations, insurance,
   financial thresholds). Documents the bidder has to complete are not requirements here.
-- rating: "strong" = direct evidence of this kind of work; "partial" = related evidence or a policy only;
-  "none" = nothing in the data.
+- rating, decided for each criterion on its own from the data, the same way every time: "strong" = the data states that the
+  company does this work or sells this product or service; "partial" = the data states something close to it (the same skill
+  with another system, material, setting or kind of client; a part of it; or a policy only), so connecting to finance systems
+  is "partial" for connecting to till systems; "none" = the data states no such skill. "Works in many sectors" is not evidence
+  of anything. Say in
+  "evidence" what supports it, in a few words without quotation marks.
 - mandatory status: "met" only with evidence in the data; "not evidenced" when the data is silent; "not met" when
   the data shows the company cannot meet it (wrong line of work, below a threshold).
 - Distance: where the company's base and the buyer's sites are both stated and the distance is over about 30 miles or
@@ -199,12 +208,11 @@ Rules:
   (e.g. "owns no print production equipment"). They will be written into the bid as gaps, never invented.
 
 Return ONLY valid JSON with no markdown fences:
-{{"verdict": "Bid | Bid with partner | No-bid",
-  "summary": "2-3 plain sentences: the recommendation and the main reasons",
-  "criteria": [{{"criterion": "the buyer's criterion name", "weight": "number or null", "rating": "strong | partial | none", "evidence": "what in the company data supports it, or 'none found'"}}],
+{{"criteria": [{{"criterion": "the buyer's criterion name", "weight": "number or null", "rating": "strong | partial | none", "evidence": "what in the company data supports it, or 'none found'"}}],
   "mandatory": [{{"requirement": "short wording", "status": "met | not evidenced | not met", "note": "short"}}],
   "capability_gaps": ["each gap in plain words"],
-  "partner_for": ["work a partner or subcontractor would have to cover, if bidding with a partner is the way in"]}}"""
+  "partner_for": ["work a partner or subcontractor would have to cover, if bidding with a partner is the way in"],
+  "summary": "2-3 plain sentences: what the company can show for this work and what it cannot. Do not say whether to bid: that is worked out from the ratings"}}"""
 
 
 def _weight(v: Any) -> float | None:
@@ -212,9 +220,44 @@ def _weight(v: Any) -> float | None:
     return p if p is not None and p > 0 else None
 
 
+# A heading, not something a company can be rated on: "Award criteria" alone scored 0 or 50 by chance (28 Dec)
+_HEADING = re.compile(r"\W*(?:the )?(?:(?:award|evaluation|selection|scoring|quality|technical|tender) )*(?:criteri(?:a|on)|quality|technical)\W*", re.I)
+
+
+def verdict_for(fit: int | None, unmet: int, has_partner_route: bool, core_gap: bool = False, proven: bool = False) -> str:
+    """The advice, always the same for the same evidence (the scoring view explains these limits to the user):
+    65 or more = bid, 35 to 64 = bid with a partner, under 35 = do not bid. From 45 it is a bid when the company proves a main
+    part of the work and no main part is without evidence: a partner would have nothing to do (a school roofer on a school
+    roof). A pass/fail requirement not met, or a main part with no evidence, is never a plain bid."""
+    if fit is None:
+        return "No-bid" if unmet else "Bid with partner"
+    if fit < 35 or (unmet and not has_partner_route):
+        return "No-bid"
+    return "Bid" if (fit >= 65 or (fit >= 45 and proven)) and not unmet and not core_gap else "Bid with partner"
+
+
+_PRICE_WORDS = {"price", "prices", "pricing", "cost", "costs", "commercial", "fee", "fees"}
+_PRICE_FILLER = {"the", "and", "of", "or", "total", "tender", "tendered", "overall", "lowest", "score", "evaluation", "submission",
+                 "offer", "schedule", "criteria", "criterion", "proposal", "envelope", "whole", "life"}
+
+
+def is_price(name: str) -> bool:
+    """"Price", "Commercial submission", "Total cost": marked on the figure, not on what the company can show."""
+    words = set(re.findall(r"[a-z]+", str(name or "").lower()))
+    return bool(words & _PRICE_WORDS) and words <= _PRICE_WORDS | _PRICE_FILLER
+
+
+def core_gaps(crit: list[dict]) -> list[str]:
+    """The criteria worth a fifth of the marks or more (price aside) that nothing in the company data supports."""
+    total = sum(c["weight"] or 0 for c in crit)
+    return [c["criterion"] for c in crit if c["rating"] == "none" and not is_price(c["criterion"])
+            and ((c["weight"] or 0) / total if total else 1 / len(crit)) >= 0.2]
+
+
 def normalise_decision(raw: Any, warnings: list[dict], closed: bool) -> dict | None:
-    """Clean the model's answer, score fit from the criteria ratings (weighted when weights are given) and keep the
-    verdict consistent with the evidence: an unmet mandatory requirement or a very low fit is never a plain "Bid"."""
+    """Clean the model's answer, score fit from the criteria ratings (weighted when weights are given) and work the
+    verdict out from that score and the pass/fail requirements. A verdict the model gives itself is not used: the same
+    score came back as "No-bid" and as "Bid with partner" (28 Dec)."""
     if not isinstance(raw, dict):
         return None
     crit = []
@@ -225,6 +268,11 @@ def normalise_decision(raw: Any, warnings: list[dict], closed: bool) -> dict | N
         crit.append({"criterion": str(c["criterion"]).strip()[:160], "weight": _weight(c.get("weight")),
                      "rating": rating if rating in _RATING else "none",
                      "evidence": str(c.get("evidence") or "").strip()[:300]})
+    for c in crit:
+        if is_price(c["criterion"]):   # neither for nor against: read as "strong" one time and "none" the next
+            c["rating"], c["evidence"] = "partial", "Marked on the price you give, not on your company's evidence"
+    named = [c for c in crit if not _HEADING.fullmatch(c["criterion"])]
+    crit = named or crit
     mand = []
     for m in raw.get("mandatory") or []:
         if not isinstance(m, dict) or not str(m.get("requirement") or "").strip():
@@ -244,18 +292,19 @@ def normalise_decision(raw: Any, warnings: list[dict], closed: bool) -> dict | N
         else:
             fit = round(100 * sum(_RATING[c["rating"]] for c in crit) / len(crit))
 
-    said = str(raw.get("verdict") or "").strip().lower()
-    verdict = next((v for v in VERDICTS if v.lower() == said), None)
-    if verdict is None:
-        verdict = "Bid" if (fit or 0) >= 65 else "Bid with partner" if (fit or 0) >= 35 else "No-bid"
-    reasons = []
+    if fit is None and not mand and not gaps:
+        return None   # nothing was judged: no advice rather than a guess
     unmet = [m for m in mand if m["status"] == "not met"]
-    if unmet and verdict == "Bid":
-        verdict = "Bid with partner" if partner else "No-bid"
+    total = sum(c["weight"] or 0 for c in crit)
+    core = core_gaps(crit)
+    strong_share = sum(((c["weight"] or 0) / total if total else 1 / len(crit)) for c in crit if c["rating"] == "strong")
+    args = {"has_partner_route": bool(partner), "proven": strong_share >= 0.25}
+    verdict = verdict_for(fit, len(unmet), core_gap=bool(core), **args)
+    reasons = []   # said only where the score alone would have given better advice
+    if verdict != verdict_for(fit, 0, core_gap=bool(core), **args):
         reasons.append(f"{len(unmet)} mandatory requirement(s) not met")
-    if fit is not None and fit < 35 and verdict == "Bid":
-        verdict = "Bid with partner" if partner else "No-bid"
-        reasons.append(f"fit is {fit}/100 on the evidence")
+    if core and verdict != "No-bid" and verdict != verdict_for(fit, len(unmet), **args):
+        reasons.append("nothing in your company data shows " + "; ".join(core))
     return {
         "verdict": verdict,
         "fit_score": fit,
@@ -270,14 +319,48 @@ def normalise_decision(raw: Any, warnings: list[dict], closed: bool) -> dict | N
     }
 
 
+READINGS = 3
+
+
 def assess_bid(call: Callable[[str, str, int], str], prompt: str, warnings: list[dict], closed: bool) -> dict | None:
-    """One AI call -> the normalised decision, or None if the call fails (drafting carries on without it)."""
-    try:
-        value, _ = parse_llm_json_checked(
-            call("You are a candid UK public-sector bid manager. Return ONLY valid JSON.", prompt, 2500))
-    except Exception:  # noqa: BLE001 - advice is optional; never block the draft on it
+    """The normalised decision, or None if every reading fails (drafting carries on without it).
+
+    Asked three times at once, and the reading with the middle score is used: one borderline rating read differently
+    must not change the advice (28 Dec: the same tender and company gave 0, 50, 0 and 50)."""
+    def read(_: int) -> dict | None:
+        try:
+            value, cut = parse_llm_json_checked(
+                call("You are a candid UK public-sector bid manager. Return ONLY valid JSON.", prompt, 3500))
+        except Exception:  # noqa: BLE001 - advice is optional; never block the draft on it
+            return None
+        # A reply that broke off after its first line ("Price: strong") is not advice: it scored 100
+        return None if cut else normalise_decision(value, warnings, closed)
+
+    with ThreadPoolExecutor(READINGS) as pool:
+        got = [d for d in pool.map(read, range(READINGS)) if d]
+    if not got:
         return None
-    return normalise_decision(value, warnings, closed)
+    # the lower middle of two; readings without a score only when there is nothing else
+    scored = sorted((d for d in got if d["fit_score"] is not None), key=lambda d: (d["fit_score"], -VERDICTS.index(d["verdict"])))
+    return scored[(len(scored) - 1) // 2] if scored else got[0]
+
+
+def same_notice(judged: str, now: str) -> bool:
+    """Whether a notice still says what was judged. A search row holds a shortened copy of the text the details page has, so
+    the start of the other counts as the same; text added after a finished sentence is the buyer's change."""
+    def words(s: str) -> str:
+        s = re.sub(r"<[^>]+>|&[a-z#0-9]+;", " ", str(s or ""))
+        return " ".join(re.findall(r"\w+", s.lower()))
+    a, b = words(judged), words(now)
+    if a == b or a.startswith(b):
+        return True
+    cut_short = not re.search(r"[.!?:;)]\s*$", re.sub(r"<[^>]+>", " ", str(judged or ""))) or str(judged).rstrip().endswith("...")
+    return cut_short and b.startswith(a)
+
+
+def kept_reading(readings: list[dict], now: str) -> dict | None:
+    """The newest kept advice that was given on this wording of the notice."""
+    return next((r for r in reversed(readings) if same_notice(r.get("text", ""), now)), None)
 
 
 def capability_note(decision: dict | None) -> str:
@@ -287,6 +370,13 @@ def capability_note(decision: dict | None) -> str:
     if not decision:
         return ""
     lines = []
+    shown = [c for c in decision.get("criteria") or [] if isinstance(c, dict) and c.get("rating") in ("strong", "partial")
+             and str(c.get("evidence") or "").strip() and not re.match(r"none\b", str(c["evidence"]).strip(), re.I)]
+    if shown:
+        # Live AI run, 28 Dec: an analytics bid never named the company's own analytics product, only "we will build"
+        lines.append("WHAT THE COMPANY CAN SHOW (internal ratings; do not quote them):")
+        lines += [f"- {c.get('criterion')}: {c['evidence']}" for c in shown[:8]]
+        lines.append("Build the answers on this evidence, with the bidder's own product or service by name (rule 20).")
     if decision.get("capability_gaps"):
         lines.append("CAPABILITY GAPS (the company data does not evidence these):")
         lines += [f"- {g}" for g in decision["capability_gaps"]]
@@ -296,7 +386,7 @@ def capability_note(decision: dict | None) -> str:
                      "subcontractor, written as [CONFIRM: partner or subcontractor name and role]) or "
                      "[NEEDS INPUT: <the exact evidence the bidder must add>]. If the buyer asks a direct yes/no question "
                      "about it, answer only with [CONFIRM: <the statement the bidder must check>]. Never offer an "
-                     "unrelated product or service of the bidder as if it met the requirement, and do not mention those "
+                     "unrelated product or service of the bidder as if it met the requirement, and do not mention unrelated "
                      "products at all: the buyer reads this, so no sentences like 'we will not present our software'. "
                      "Mark each gap once, in the answer it belongs to, not in every answer.")
     if decision.get("partner_for"):

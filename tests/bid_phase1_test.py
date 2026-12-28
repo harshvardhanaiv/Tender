@@ -395,7 +395,7 @@ raw = {"verdict": "Bid", "summary": "x", "criteria": [{"criterion": "Print", "we
        "mandatory": [{"requirement": "Print plant", "status": "not met"}], "capability_gaps": ["no presses"],
        "partner_for": ["print production"]}
 d = bd.normalise_decision(raw, w, False)
-ok(d["fit_score"] == 40 and d["verdict"] == "Bid with partner" and d["adjusted_because"], f"unmet mandatory + partner -> Bid with partner ({d})")
+ok(d["fit_score"] == 40 and d["verdict"] == "Bid with partner" and d["mandatory"][0]["status"] == "not met", f"unmet mandatory + partner -> Bid with partner ({d})")
 ok(bd.normalise_decision(dict(raw, partner_for=[]), w, False)["verdict"] == "No-bid", "no partner route -> No-bid")
 ok(bd.normalise_decision({"verdict": "maybe", "criteria": [{"criterion": "A", "rating": "strong"}]}, [], False)["verdict"] == "Bid",
    "unknown verdict falls back to the fit score")

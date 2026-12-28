@@ -272,7 +272,7 @@
   /* The reason as HTML: the portal's name in bold. Its tooltip is the same line without the bold. */
   function reasonLineHtml(r, e) { return `<b>${e(r.name)}</b>${r.sep}${e(r.rest)}`; }
 
-  /* Portals that answer automated searches with a bot check (YORtender sits behind AWS WAF since late 2026): the page to search by hand. */
+  /* Portals that may answer an automated search with a bot check (YORtender does to some networks, not to the live server): the page to search by hand. */
   const OWN_SITE = { yortender: "https://yortender.eu-supply.com/ctm/Supplier/PublicTenders?B=YORTENDER" };
 
   /* A portal that needs the reader's attention: it failed, timed out, was stopped, or answered only in part. */

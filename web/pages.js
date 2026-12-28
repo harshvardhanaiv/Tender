@@ -251,7 +251,17 @@
     }
     ["input", "change"].forEach((ev) => $("ctInDeadline").addEventListener(ev, deadlineHint));
     $("ctCancel").addEventListener("click", close);
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !isHidden(modal) && !document.querySelector(".modal-overlay:not(.hidden):not(#customTenderModal)[style*='z-index']")) close(); });
+    // Esc closes this form and nothing else. Another page (Team, Connections) can be open underneath with an Esc of its own, so
+    // this hears the key first; something drawn over the form (a message, a list, the support panel) keeps Esc for itself.
+    window.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || isHidden(modal) || !isOnTop()) return;
+      if (document.querySelector(".tf-popover:not(.hidden), #supportPanel:not([hidden]), #messageCenterPanel:not([hidden])")) return;
+      if (document.activeElement && document.activeElement.getAttribute("aria-expanded") === "true") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      close();
+    }, true);
+    function isOnTop() { const el = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2); return !el || modal.contains(el); }
     // a sidebar click leaves this page
     document.querySelectorAll(".tf-nav").forEach((n) => n.addEventListener("click", close, true));
 

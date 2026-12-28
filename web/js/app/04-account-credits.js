@@ -86,6 +86,9 @@ async function loadCurrentUser() {
     renderManageCountriesList("");
     if (typeof updateUkCountyFilterVisibility === "function") updateUkCountyFilterVisibility();
     syncNativeScope();
+    _accountPrefsDone();
+    // a search that did not wait for the account (typed at once, or a slow answer) is asked again of the portals it missed
+    if (typeof rerunIfSearchWidened === "function") rerunIfSearchWidened();
 
     // Sync scope dropdown label and hint with restored/default scope
     if (typeof updateScopeLabelAndHint === "function") {

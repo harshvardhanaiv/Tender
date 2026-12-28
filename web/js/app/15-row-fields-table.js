@@ -52,6 +52,16 @@ const MATCH_ROLES = {
 const MATCH_ORDER_NONE = 5; // a row with no known match: after the matches, before the open lists
 
 // S9: a list or framework that stays open for years ("3322 days" sat among real deadlines): more than two years to go
+function deadlineSortTime(row) {
+  const raw = String(row.submission_deadline || "").trim();
+  const d = parseDate(raw) || parseDate(raw.split(/[ T,]/)[0]) || parseDate(row.deadline_date);
+  if (d) {
+    // a date without a time is open until the end of that day
+    return d.getHours() || d.getMinutes() ? d.getTime() : d.getTime() + 864e5 - 1;
+  }
+  return typeof row.days_until_deadline === "number" ? Date.now() + row.days_until_deadline * 864e5 : null;
+}
+
 function isOpenList(row) {
   if (!row) return false;
   let days = row.days_until_deadline;
@@ -277,7 +287,7 @@ const TABLE_COLUMNS = {
     { id: "value", label: "Value", labelKey: "th_value", width: "100px", className: "col-value", type: "value", sortable: true },
     { id: "procedure", label: "Procedure", labelKey: "th_procedure", width: "110px", className: "col-procedure", type: "procedure" },
     { id: "published", label: "Published", labelKey: "th_published", width: "96px", className: "col-published", type: "published", sortable: true },
-    { id: "days", label: "Deadline", labelKey: "th_days_left", width: "90px", className: "col-days", type: "days" },
+    { id: "days", label: "Deadline", labelKey: "th_days_left", width: "90px", className: "col-days", type: "days", sortable: true },
     { id: "status", label: "Status", labelKey: "th_status", width: "90px", className: "col-status", type: "status" },
     { id: "track", label: "Track", labelKey: "th_pipeline", width: "90px", className: "col-track", type: "track" },
   ],
@@ -361,6 +371,7 @@ function sortHeaderBase(colId, scope, label) {
     : colId === "supplier" ? "Awarded Supplier"
     : colId === "authority" ? (scope === "all" ? t("th_authority") : "Buyer / Authority")
     : colId === "published" ? t("th_published")
+    : colId === "days" ? t("th_days_left")
     : label;
 }
 
@@ -530,6 +541,10 @@ function handleTableColumnSort(colId) {
       state.sort = state.sort === "published_desc" ? "published_asc"
         : state.sort === "published_asc" ? null
         : "published_desc";
+    } else if (colId === "days") {
+      state.sort = state.sort === "days_asc" ? "days_desc"
+        : state.sort === "days_desc" ? null
+        : "days_asc";
     }
 
     renderRows();

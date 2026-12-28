@@ -56,6 +56,33 @@ JUNK_PATH = (
     "/sitehelp", "/membership", "/redirect", "/contact", "/accessibility", "/websitepolicies",
     "/helpandresources", "/download.aspx",
 )
+# A portal's own pages (feedback, privacy, contact, API help) and TED's front page: links in the footer of every notice,
+# listed as this tender's "portals" on live (28 Dec). A login or register page stays: a bidder may need it.
+_CHROME_PATH = re.compile(r"/(?:provide-feedback|feedback|contact(?:-?us)?|privacy(?:-(?:policy|notice))?|cookies?(?:-policy)?|"
+                          r"accessibility(?:-statement)?|terms(?:-(?:and-conditions|of-use))?|about-?us|developer|api|data-and-api|"
+                          r"apidocumentation)(?=[/?.]|$)", re.I)
+_CHROME_LABEL = re.compile(r"^\s*(?:data and api|api|developer\w*|privacy(?: policy| notice)?|cookies?(?: policy)?|"
+                           r"accessibility(?: statement)?|(?:provide |give )?feedback|contact(?: us)?|terms (?:and|&) conditions|help)\s*$", re.I)
+
+
+def is_portal_chrome(url: str, label: str = "") -> bool:
+    p = urllib.parse.urlparse(str(url or ""))
+    host = p.netloc.lower()
+    if not any(h in host for h in PORTAL_HOSTS):
+        return False
+    if host.endswith("ted.europa.eu") and re.fullmatch(r"/?(?:[a-z]{2}/?)?", p.path):
+        return True
+    return bool(_CHROME_PATH.search(p.path))
+
+
+def drop_portal_chrome(result: dict[str, Any]) -> dict[str, Any]:
+    """The crawl without the portal's own pages; also for a crawl saved before this rule."""
+    items = result.get("action_items")
+    if not isinstance(items, list):
+        return result
+    return {**result, "action_items": [a for a in items if not (a.get("type") == "portal" and is_portal_chrome(a.get("url", ""), a.get("label", "")))]}
+
+
 ACTION_WORDS = re.compile(
     r"\b(submit|submission|return|respond|response|complete|apply|application|register|registration|"
     r"express(?:ion)? of interest|questionnaire|form|quote|quotation|tender portal|upload|deadline|"
@@ -118,7 +145,7 @@ def _classify(url: str, label: str = "") -> str:
     if "google.com" in host and "/forms" not in p.path.lower():
         return "skip"
     if any(h in host for h in PORTAL_HOSTS):
-        return "portal"
+        return "skip" if is_portal_chrome(url, label) else "portal"
     return "other"
 
 
@@ -253,7 +280,7 @@ def _relevant_subpage(url: str, label: str, primary_host: str) -> bool:
     path = p.path.lower()
     if host != primary_host:
         return False
-    if any(j in path for j in JUNK_PATH):
+    if any(j in path for j in JUNK_PATH) or _CHROME_LABEL.search(label or "") or is_portal_chrome(url, label):
         return False
     if path.endswith(DOC_EXTS):
         return False

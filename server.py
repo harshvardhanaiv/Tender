@@ -132,7 +132,7 @@ from etenders_scraper.sources.progressive_search import (
     job_snapshot,
     start_progressive_search,
 )
-from etenders_scraper.sources.registry import UK_IE_SOURCE_IDS
+from etenders_scraper.sources.registry import PAUSED_SOURCES, UK_IE_SOURCE_IDS
 
 
 
@@ -1983,7 +1983,8 @@ def _run_deep_scrape(source: str, resource_id: str, refresh: bool = False, progr
     if not refresh:
         saved = _deep_saved_get("", f"{source}:{resource_id}", "crawl", max_age_hours=6)
         if saved:
-            return {**saved, "cached": True}
+            from tender_app.deep_scrape import drop_portal_chrome
+            return {**drop_portal_chrome(saved), "cached": True}
     from tender_app.deep_scrape import deep_scrape_tender
 
     try:
@@ -5279,7 +5280,7 @@ def create_app() -> Flask:
                         "label": cfg["label"],
                         "url": source_public_url(cfg),
                     }
-                    for sid, cfg in SOURCES.items()
+                    for sid, cfg in SOURCES.items() if sid not in PAUSED_SOURCES
                 ]
 
             }
@@ -5383,6 +5384,7 @@ def create_app() -> Flask:
                         "gaps": reasons_obj.get("gaps", []),
                         "suggestions": reasons_obj.get("suggestions", []),
                         "summary": reasons_obj.get("summary", ""),
+                        **({"basis": "bid", "was": reasons_obj.get("was")} if reasons_obj.get("from_decision") else {}),
                     })
             except LookupError as e:
                 print("fit-score cache skipped:", e)
@@ -5456,7 +5458,9 @@ def create_app() -> Flask:
         # One score per tender: a bid-check / draft decision already made for this tender and profile text stands.
         from tender_app import fit_sync as _fit_sync
         _kept = _fit_sync.decision_score(get_db_connection, username, tender_key, profile_id, profile_hash)
+        _bid_basis = {}
         if _kept is not None:
+            _bid_basis = {"from_decision": True, "was": score}   # the page says why this is not the fit check's own number
             score = _kept
         band = "strong" if score >= 80 else "possible" if score >= 50 else "weak"
         reasons = [str(r) for r in (parsed.get("reasons") or [])][:4]
@@ -5465,7 +5469,7 @@ def create_app() -> Flask:
         summary = str(parsed.get("summary", ""))
 
         # 4) Persist cache
-        reasons_json = json.dumps({"reasons": reasons, "gaps": gaps, "suggestions": suggestions, "summary": summary, "profile_hash": profile_hash})
+        reasons_json = json.dumps({"reasons": reasons, "gaps": gaps, "suggestions": suggestions, "summary": summary, "profile_hash": profile_hash, **_bid_basis})
         try:
             conn = get_db_connection()
             cur = conn.cursor()
@@ -5492,6 +5496,7 @@ def create_app() -> Flask:
             "gaps": gaps,
             "suggestions": suggestions,
             "summary": summary,
+            **_fit_sync.score_basis(_bid_basis),
         })
 
     COUNTY_ALIASES_MAP = {
@@ -6448,9 +6453,9 @@ def create_app() -> Flask:
     def api_bid_check():
         """Bid / no-bid advice from the notice and the company profile, before any credits are spent (fix plan M16:
         "Before drafting, Civenta should score fit and show a short verdict"). One AI call, no credits, cached for
-        6 hours per tender and profile, 20 an hour per user. The full check runs again on the documents during
+        14 days per tender, wording of the notice, profile and evidence, 20 an hour per user. The full check runs again on the documents during
         generation."""
-        from tender_app.bid_decision import decision_prompt, assess_bid
+        from tender_app.bid_decision import decision_prompt, assess_bid, kept_reading
         username = session.get("username") or ""
         body = request.get_json(silent=True) or {}
         t = body.get("tender") if isinstance(body.get("tender"), dict) else {}
@@ -6464,11 +6469,21 @@ def create_app() -> Flask:
         key = (username, str(t.get("source") or ""), str(t.get("resource_id") or t.get("title") or "")[:200], str(profile_id),
                hashlib.sha1(own_text.encode("utf-8", "ignore")).hexdigest() if own_text else "",
                hashlib.sha1(bidder_text.encode("utf-8", "ignore")).hexdigest(), _bp.get("docs_key", ""))
-        hit = _BID_CHECK_CACHE.get(key)
-        if hit and time.time() - hit[0] < 6 * 3600:
-            return jsonify({"ok": True, "decision": hit[1], "basis": "notice", "cached": True})
+        # Kept in the database too: in memory only, a restart or the other server process gave the same company new advice
+        # on the same tender. "3" is the version of the rules in bid_decision.py: raise it when they change.
+        _keep_days = 14
+        _keep_as = (f"{key[1]}:{key[2]}"[:300], "bidcheck3:" + hashlib.sha1(json.dumps(key).encode("utf-8")).hexdigest()[:24])
         if not bidder_text:
             return jsonify({"ok": False, "error": "Select a company profile first."}), 400
+        hit = _BID_CHECK_CACHE.get(key)
+        _saved = hit[1] if hit else (_deep_saved_get(username, *_keep_as, max_age_hours=_keep_days * 24) or {}).get("readings")
+        readings = [r for r in _saved or [] if isinstance(r, dict) and time.time() - float(r.get("at") or 0) < _keep_days * 86400]
+
+        def _reuse(r):
+            return jsonify({"ok": True, "decision": r["decision"], "basis": "notice", "cached": True})
+
+        def _thin(text):
+            return len(text.strip()) < 200 or bool(re.search(r"public (?:procurement )?notice #", text, re.I))
         # A stand-in or a one-line notice is not enough to judge fit: say so rather than advise "No-bid" on nothing
         # (the EEF check said "no usable scope" because a stand-in description had replaced the real one).
         desc = own_text if len(own_text) >= 200 else str(t.get("description") or "")
@@ -6476,7 +6491,10 @@ def create_app() -> Flask:
             t = {**t, "title": None if re.match(r"analy[sz]ing ", str(t.get("title") or ""), re.I) else t.get("title"),
                  "contracting_authority": None if re.match(r"analy[sz]ing ", str(t.get("contracting_authority") or ""), re.I)
                  else t.get("contracting_authority")}
-        if len(desc.strip()) < 200 or re.search(r"public (?:procurement )?notice #", desc, re.I):
+        if _thin(desc):
+            # The row alone cannot show whether the buyer changed the notice: the notice itself is read again once a day.
+            if readings and time.time() - float(readings[-1].get("seen") or readings[-1]["at"]) < 86400:
+                return _reuse(readings[-1])
             try:
                 stored = _get_tender_details_dict(str(t.get("source") or ""), str(t.get("resource_id") or "")) or {}
                 if not stored.get("_stub") and len(str(stored.get("description") or "")) > len(desc):
@@ -6484,9 +6502,18 @@ def create_app() -> Flask:
                     t = {**t, **{k: v for k, v in stored.items() if v and k in ("title", "contracting_authority", "cpv_codes")}}
             except Exception:
                 pass
-        if len(desc.strip()) < 200 or re.search(r"public (?:procurement )?notice #", desc, re.I):
+        if _thin(desc):
+            if readings:   # the portal did not answer: the advice given on the full notice stands
+                return _reuse(readings[-1])
             return jsonify({"ok": True, "decision": None, "basis": "notice",
                             "note": "The notice has too little detail to judge fit. The full check runs on the documents while drafting."})
+        # The buyer changed the notice since: new advice, not the one given on the old wording.
+        _same = kept_reading(readings, desc)
+        if _same:
+            if time.time() - float(_same.get("seen") or _same["at"]) > 86400:
+                _same["seen"] = time.time()
+                _BID_CHECK_CACHE[key] = (time.time(), readings)
+            return _reuse(_same)
         t = {**t, "description": desc}
         notice = {
             "tender_title": t.get("title"),
@@ -6500,7 +6527,7 @@ def create_app() -> Flask:
         api_key = key_ if (provider != "deepseek" or key_) else DEEPSEEK_API_KEY
 
         def _call(system, user, max_tokens):
-            return call_chat_api(system=system, user=user, max_tokens=max_tokens, temperature=0.2,
+            return call_chat_api(system=system, user=user, max_tokens=max_tokens, temperature=0.0,
                                  response_format_json=True, provider=provider, api_key=api_key, model=model)
 
         prompt = decision_prompt(notice, company=company or "the company",
@@ -6532,7 +6559,9 @@ def create_app() -> Flask:
         from tender_app.notice_kind import is_pre_market
         decision["notice_kind"] = "pre_market" if is_pre_market(
             desc, fields=(t.get("title"), t.get("procedure"), t.get("notice_type"))) else "tender"
-        _BID_CHECK_CACHE[key] = (time.time(), decision)
+        readings = [*readings, {"at": time.time(), "text": desc[:12000], "decision": decision}][-4:]
+        _BID_CHECK_CACHE[key] = (time.time(), readings)
+        _deep_saved_put(username, *_keep_as, {"readings": readings})
         if t.get("source") and (t.get("resource_id") or t.get("title")):
             from tender_app import fit_sync as _fit_sync
             _fit_sync.record_decision_score(get_db_connection, username, str(t.get("source")), str(t.get("resource_id") or ""),
@@ -6573,9 +6602,13 @@ def create_app() -> Flask:
             "You are a senior public-procurement analyst. You read the COMPLETE crawled text of one tender and "
             "produce a briefing whose purpose is that the bidder misses nothing that decides whether their bid "
             "is valid. Use only the supplied text. Never invent dates, links, requirements or values; write "
-            "'Not stated' when the text does not say. Always say where each important item came from."
+            "'Not stated' when the text does not say. Always say where each important item came from. "
+            "Write for a bidder, in plain words: never show field names (submission_deadline), 'null' or the word 'crawled'; "
+            "a source is 'the notice', 'the notice description' or the document's name. Give a consequence only when the text "
+            "supports it. Leave out the portal's own support, privacy and feedback pages."
         )
-        user = f"""TENDER: {body.get('title') or ''}
+        user = f"""TODAY: {datetime.now():%d %B %Y}. Dates before today are in the past: never call them future or doubtful because of the year.
+TENDER: {body.get('title') or ''}
 BIDDER (for relevance flags only): {company or 'not selected'}
 {bidder_ctx[:3000] if bidder_ctx else ''}
 
@@ -6607,6 +6640,8 @@ Every form or portal link in the list above must appear in how_to_respond or mus
             if isinstance(exc, AIServiceError):
                 return jsonify({"ok": False, "error": str(exc)}), exc.status_code
             return jsonify({"ok": False, "error": str(exc)}), 500
+        from tender_app.plain_words import plain_words
+        ai, coverage = plain_words(ai), plain_words(coverage)
         _deep_saved_put(username, f"{source}:{resource_id}", "briefing", {"analysis": ai, "coverage": coverage})
         return jsonify({"ok": True, "analysis": ai, "coverage": coverage})
 
@@ -6747,7 +6782,8 @@ Include every question, in the form's order."""
             conn.close()
         except Exception as e:
             print("deep saved forms read failed:", e)
-        return jsonify({"ok": True, "briefing": _deep_saved_get(username, tk, "briefing"), "forms": forms})
+        from tender_app.plain_words import plain_words   # briefings saved before 28 Dec too
+        return jsonify({"ok": True, "briefing": plain_words(_deep_saved_get(username, tk, "briefing")), "forms": forms})
 
     @app.post("/api/tender-deep-saved-form")
     def api_tender_deep_saved_form():
@@ -9251,6 +9287,7 @@ Good clarification questions:
 - Do NOT ask about evaluation weightings, deadlines or lots when the dissection already states them
 - Do NOT ask about topics the tender does not involve (e.g. software, encryption or ISO 27001 for a building or care contract)
 - Do NOT ask questions that reveal bid strategy or look unprepared
+- Write every field for a bidder in plain words: never show a JSON field name (bid_addressee), "null" or "NOT STATED"; name the part of the notice instead
 - Use CRITICAL only for a gap that could make the bid non-compliant or unpriceable; most questions are HIGH or MEDIUM
 - If the dissection or a note says the deadline has passed, return no questions and say so in strategic_notes
 
@@ -10603,7 +10640,9 @@ Return ONLY this JSON structure:
                 if _shown_fit and _shown_fit.get("fit_score") is not None and _shown_fit.get("verdict"):
                     bid_decision = _shown_fit
                 else:
-                    bid_decision = assess_bid(_ai_call, decision_prompt(
+                    bid_decision = assess_bid(lambda system, user, max_tokens: call_chat_api(
+                        system=system, user=user, max_tokens=max_tokens, temperature=0.0, response_format_json=True,
+                        provider=_ai_provider, api_key=_writer_key, model=_ai_model), decision_prompt(
                         stage1_result, company=bid_company, company_data=company_structured_data,
                         company_context=company_ctx_short, answer_bank=answer_bank_short,
                         warnings=passed_stages, closed=tender_closed), passed_stages, tender_closed)
@@ -11072,13 +11111,14 @@ Return ONLY valid JSON with no markdown fences:
                     print("Proposal: deadline not kept:", _e)
 
                 # Complete payload
+                from tender_app.plain_words import plain_words as _plain_words
                 proposal_data = {
                     "company": company,
                     "bid_company": bid_company,
-                    "dissection": stage1_result,
-                    "checklist": stage2_result,
+                    "dissection": _plain_words(stage1_result),
+                    "checklist": _plain_words(stage2_result),
                     "bid_response": stage3_result,
-                    "clarifications": stage4_result,
+                    "clarifications": _plain_words(stage4_result),
                     "gantt": gantt_result,
                     "qa_report": qa_report,
                     "questionnaire_mode": q_mode,
@@ -12718,6 +12758,8 @@ Return ONLY valid JSON with no markdown fences:
                     type_color = "B91C1C"
                 elif "SCORED" in str(type_flag).upper():
                     type_color = "4338CA"
+                from tender_app.plain_words import flag_label
+                type_flag = flag_label(type_flag)
 
                 xml_content.append('      <w:tr>')
                 
@@ -13208,15 +13250,17 @@ Return ONLY valid JSON with no markdown fences:
         xml_content.append('    </w:p>')
 
         # Meta info
+        from tender_app.plain_words import stated
+        _cv, _sd = d.get("contract_value") or {}, d.get("submission_deadline") or {}
         meta_items = [
             ("Tender Opportunity:", title),
             ("Contracting Authority:", authority),
             ("Date of Dissection:", date_str),
             ("Official Reference:", d.get("tender_reference", "—")),
             ("Procurement Type:", d.get("procurement_type", "—")),
-            ("Estimated Value:", f"{d.get('contract_value', {}).get('estimated', '—')} {d.get('contract_value', {}).get('currency', '')}"),
+            ("Estimated Value:", stated(_cv.get("estimated"), extra=_cv.get("currency"))),
             ("Contract Duration:", d.get("contract_duration", "—")),
-            ("Submission Deadline:", f"{d.get('submission_deadline', {}).get('date', '')} {d.get('submission_deadline', {}).get('time', '')} ({d.get('submission_deadline', {}).get('timezone', '')})")
+            ("Submission Deadline:", stated(_sd.get("date"), _sd.get("time"), extra=_sd.get("timezone")))
         ]
         for label, val in meta_items:
             xml_content.append('    <w:p>')
@@ -13419,6 +13463,8 @@ Return ONLY valid JSON with no markdown fences:
                 type_color = "000000"
                 if "MANDATORY" in str(type_flag).upper() or "SIGN" in str(type_flag).upper():
                     type_color = "B91C1C"
+                from tender_app.plain_words import flag_label
+                type_flag = flag_label(type_flag)
 
                 xml_content.append('      <w:tr>')
                 

@@ -3,7 +3,7 @@
 // the data, keeps the picked role, tab and unsaved ticks, opens the dialogs and adds its listeners after each draw.
 import { Fragment } from "react";
 import { keepOut } from "./foreign";
-import { initials } from "./Team";
+import { initials, timeText } from "./Team";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const str = (v: unknown) => (v == null ? "" : String(v));
@@ -206,6 +206,7 @@ const ACTION: Record<string, string> = {
   "supplier.doc_removed": "removed a document from", "supplier.rated": "rated", "supplier.rating_removed": "removed a rating of",
   "supplier.ai_called": "used the AI agent to call", "suppliers.imported": "imported", "suppliers.emailed": "emailed",
   "rfq.created": "created the quote request", "rfq.sent": "sent the quote request", "rfq.deleted": "deleted the quote request",
+  "rfq.closed": "closed the quote request", "rfq.open": "reopened the quote request",
   "rfq.auto_remind": "changed the automatic reminder for", "rfq.auto_reminded": "sent the automatic reminder for",
   "rfq.chosen": "chose a quote for", "rfq.unchosen": "took back the chosen quote for", "rfq.used_in_bid": "used the chosen quote in the bid for",
 };
@@ -239,7 +240,7 @@ export function TeamActivity({ members, actUser, activity }: ActivityView) {
             const self = /^(invite\.accepted|member\.left|team\.created|invite\.declined)$/.test(a.action);
             return (
               <tr key={n}>
-                <td className="tm-muted" style={{ whiteSpace: "nowrap" }}>{String(a.at).slice(0, 16).replace("T", " ")}</td>
+                <td className="tm-muted" style={{ whiteSpace: "nowrap" }}>{timeText(a.at)}</td>
                 <td><b>{str(a.actor)}</b>{" " + actionText(a.action)}{self ? null : <>{" "}<b>{actTarget(a)}</b></>}{a.detail ? <div className="tm-muted">{actDetail(a)}</div> : null}</td>
               </tr>
             );

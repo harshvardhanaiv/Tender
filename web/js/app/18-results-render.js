@@ -477,9 +477,9 @@ function updateViewToggle() {
   $("btnColumns")?.closest(".tf-columns")?.classList.toggle("hidden", state.view === "card" || getActiveTableScope() !== "all");
 }
 
-// S2 (28 Dec): a phone always shows cards (a table chosen on the computer showed only the portal and the score there). The
+// S2 (28 Dec): a phone or an upright tablet always shows cards (a table chosen on the computer showed only the portal and the score there). The
 // saved choice is not touched: it is kept aside and comes back when the window is wide again.
-var PHONE_VIEW = "(max-width: 699px)";
+var PHONE_VIEW = "(max-width: 820px)";
 var _wideView = null;
 function onPhoneView() { return typeof window.matchMedia === "function" && window.matchMedia(PHONE_VIEW).matches; }
 function applyPhoneView() {

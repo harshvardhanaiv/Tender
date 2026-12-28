@@ -290,6 +290,11 @@ function savePrefsToServer(prefs, immediate = false) {
   }, 600);
 }
 
+// Done once the account's countries and portals are known (or could not be read). A search that starts from a link waits for it:
+// before that only the default countries were searched, and Ireland was left out (live test 28 Dec, L2).
+let _accountPrefsDone;
+const accountPrefsReady = new Promise((done) => { _accountPrefsDone = done; });
+
 async function loadPrefsFromServer() {
   try {
     const res = await fetch("/api/user-prefs");

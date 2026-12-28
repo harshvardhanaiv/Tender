@@ -109,7 +109,7 @@ function bidResultModel(p, row, ui) {
       ["Official Reference", d.tender_reference || row.resource_id || "—"],
       ["Contracting Authority", d.contracting_authority || row.contracting_authority || "—"],
       ["Procurement Type", d.procurement_type || row.procurement_type || "—"],
-      ["Contract Value (Estimated)", `${str(d.contract_value?.estimated || "—")} (${str(d.contract_value?.currency || "")})`],
+      ["Contract Value (Estimated)", contractValueText(d.contract_value)],
       ["Duration", d.contract_duration || "—"],
       ["Submission Deadline", p.deadline_display || submissionDeadlineText(d.submission_deadline)],
     ].map(([k, v]) => [k, str(v)]),
@@ -122,7 +122,7 @@ function bidResultModel(p, row, ui) {
       const flag = String(item.status_flag || "").toUpperCase();
       const id = str(item.id);
       return { id, category: str(item.category), name: str(item.item_name), action: str(item.action_required), notes: item.notes ? str(item.notes) : "",
-        flag: str(item.status_flag), badge: flag.includes("MANDATORY") || flag.includes("SIGN") ? "priority-badge--critical" : "priority-badge--soon",
+        flag: checklistFlagText(item.status_flag), badge: flag.includes("MANDATORY") || flag.includes("SIGN") ? "priority-badge--critical" : "priority-badge--soon",
         ref: str(item.tender_reference || "—"), done: Boolean(u.done && u.done[id]) };
     }),
     mixup: mixups.length ? { detail: str(mixIssue ? mixIssue.detail : "Check the parts marked NEEDS INPUT before you send it.") } : null,

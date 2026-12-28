@@ -731,6 +731,14 @@ function _filteredAndSortedRows() {
       if (ab === "not available") return -1;
       return state.sort === "authority_asc" ? aa.localeCompare(ab) : ab.localeCompare(aa);
     }
+    if (state.sort === "days_asc" || state.sort === "days_desc") {
+      const da = deadlineSortTime(a), db = deadlineSortTime(b), now = Date.now();
+      // open tenders first, then those that have closed, then those with no date, whichever way it is sorted
+      const group = (x) => (x === null ? 2 : x < now ? 1 : 0);
+      if (group(da) !== group(db)) return group(da) - group(db);
+      if (da === null) return 0;
+      return state.sort === "days_asc" ? da - db : db - da;
+    }
     if (state.sort === "published_asc" || state.sort === "published_desc") {
       const da = parseDate(a.date_published)?.getTime() ?? -1;
       const db = parseDate(b.date_published)?.getTime() ?? -1;

@@ -21,6 +21,14 @@ function dueText(ymd: unknown): string {
   return m ? `${+m[3]} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+m[2] - 1]} ${m[1]}` : str(ymd || "—");
 }
 
+/** "2026-12-23T12:20" as "23 Dec 2026, 12:20" (team.js timeText) */
+export function timeText(at: unknown): string {
+  const m = /^\d{4}-\d{2}-\d{2}[T ](\d{2}:\d{2})/.exec(str(at));
+  return at ? dueText(at) + (m && m[1] !== "00:00" ? ", " + m[1] : "") : "";
+}
+/** A shared tender that was not sent in before its last day went by (team.js deadlinePassed) */
+const deadlinePassed = (it: Item) => !/^(submitted|won|lost)$/.test(str(it.stage || "")) && !!overdue({ due: it.submission_deadline } as Task);
+
 /** How late a task is, or null (team.js overdue) */
 function overdue(t: Task): { days: number; text: string } | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(str(t.due));
@@ -161,7 +169,7 @@ export function TeamPipeline(v: PipelineView) {
               return [
                 <tr key={"r" + i}>
                   <td><b>{str(it.title || it.tender_key)}</b><div className="tm-muted">{`${str(it.contracting_authority || "")}${it.source ? " · " + it.source : ""} · shared by ${str(it.added_by)}`}</div></td>
-                  <td>{str(it.submission_deadline || "—")}</td>
+                  <td>{timeText(it.submission_deadline) || "—"}{deadlinePassed(it) ? <div className="tm-late">Deadline passed</div> : null}</td>
                   <td><select className="tm-sel" data-stage={k} disabled={!v.canUpdate} defaultValue={stage}>{STAGES.map((s) => <option key={s}>{s}</option>)}</select></td>
                   <td><select className="tm-sel" data-assign={k} disabled={!v.canUpdate} defaultValue={memberValue(v.members, it.assignee)}><MemberOptions members={v.members} sel={it.assignee} withNone /></select></td>
                   <td style={{ whiteSpace: "nowrap" }}>
@@ -183,7 +191,7 @@ export function TeamComments({ comments, canComment }: { comments: Comment[]; ca
   return (
     <>
       {comments.length ? comments.map((c, i) => (
-        <p key={i}><b>{str(c.username)}</b> <span className="tm-muted">{String(c.created_at || "").slice(0, 16).replace("T", " ")}</span><br />{str(c.body)}</p>
+        <p key={i}><b>{str(c.username)}</b> <span className="tm-muted">{timeText(c.created_at)}</span><br />{str(c.body)}</p>
       )) : <p className="tm-muted">No comments yet.</p>}
       {canComment ? (
         <div className="tm-row" style={{ margin: "6px 0 0" }}>

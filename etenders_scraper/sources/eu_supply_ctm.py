@@ -38,9 +38,9 @@ def search_eu_supply_ctm(
         resp.raise_for_status()
         form = _form_defaults(resp.text)
         if not form:
-            # A 202 with an empty body is the portal's bot check answering instead of its search page. Say so plainly;
-            # nothing here tries to get past it.
-            if resp.status_code == 202 and not resp.text.strip():
+            # The portal's bot check answering instead of its search page (202, empty or with a script to run). Some networks
+            # get it and others do not. Say so plainly; nothing here tries to get past it.
+            if resp.status_code == 202 or resp.headers.get("x-amzn-waf-action"):
                 raise RuntimeError("the portal is not answering automated searches right now (its own access check replied instead of the search page)")
             raise RuntimeError("the portal did not return its search page")
         form["SearchFilter.PagingInfo.PageSize"] = str(_PAGE_SIZE)

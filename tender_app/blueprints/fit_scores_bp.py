@@ -43,6 +43,7 @@ def saved_scores(cur, username: str) -> list[dict]:
             out.append({**row, "stale": True})
             continue
         out.append({**row, "score": score, "band": fit_sync.band_for(score), "summary": str(obj.get("summary") or ""),
+                    **fit_sync.score_basis(obj),
                     **{k: [str(x) for x in obj.get(k) or []][:4] for k in ("reasons", "gaps", "suggestions")}})
     return out
 

@@ -148,6 +148,10 @@ SOURCES: dict[str, dict[str, str]] = {
     },
 }
 
+# Not searched by "all portals" or by e-mail alerts. The entry stays in SOURCES, so tenders already saved from it keep their
+# name and details. Keep in step with PORTALS_PAUSED in web/js/app/08-portals-countries.js.
+PAUSED_SOURCES = frozenset({"yortender"})
+
 # Portals whose notices are UK / Ireland tenders -- the only ones the county filter can place.
 # Any portal missing from here has ALL of its rows removed whenever a county is selected, so a
 # new UK portal must be added here (this is how ProContract and GCA vanished from England-only
@@ -556,7 +560,7 @@ def search_all_sources(keyword: str) -> tuple[list[dict[str, Any]], dict[str, An
     # Portals run in parallel; total wait ≈ slowest portal (usually Scotland), not sum.
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = {
-            pool.submit(_run, sid, cfg): sid for sid, cfg in SOURCES.items()
+            pool.submit(_run, sid, cfg): sid for sid, cfg in SOURCES.items() if sid not in PAUSED_SOURCES
         }
         for fut in as_completed(futures, timeout=900):
             sid = futures[fut]

@@ -2530,8 +2530,11 @@ i.planning-pin__key { display: inline-block; width: 10px; height: 10px; border-r
 .fit-pop__band--strong { color: #047857; } .fit-pop__band--fair { color: #1d4ed8; } .fit-pop__band--weak { color: #b45309; }
 .fit-pop__note { color: var(--muted, #64748b); }
 .fit-pop__eng { margin-top: 4px; padding-top: 8px; border-top: 1px dashed var(--border, #cbd5e1); }
+/* small tags and figures on the Buyer cards: 4.5:1 on both themes */
+:root { --tone-amber: #92400e; --tone-green: #065f46; --tone-teal: #115e59; --tone-blue: #1e40af; }
+:root[data-theme="dark"] { --tone-amber: #fbbf24; --tone-green: #6ee7b7; --tone-teal: #5eead4; --tone-blue: #93c5fd; }
 .fit-why { margin-bottom: 8px; padding: 6px 9px; border: 1px dashed var(--border, #cbd5e1); border-radius: 6px; font-size: 11px; }
-.fit-why__head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 700; color: var(--primary, #2563eb); }
+.fit-why__head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 700; color: var(--text, #0f172a); }
 .fit-why__list { margin: 4px 0 0; padding-left: 16px; color: var(--text, #334155); }
 .fit-eng { font-size: 10px; font-weight: 700; padding: 1px 7px; border-radius: 999px; cursor: help; }
 .fit-eng--high { background: #ecfdf5; color: #047857; } .fit-eng--medium { background: #eff6ff; color: #1d4ed8; } .fit-eng--low { background: #fffbeb; color: #b45309; }
