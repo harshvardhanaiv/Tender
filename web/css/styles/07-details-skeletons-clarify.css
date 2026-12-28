@@ -21,8 +21,8 @@
   cursor: pointer;
 }
 .btn--expand:hover {
-  background: var(--primary-2);
-  color: #fff;
+  background: var(--accent-fill, var(--primary-2));
+  color: var(--accent-ink, #fff);
 }
 
 /* ── Expand Details Modal ───────────────────────────────────────────────── */
@@ -225,8 +225,8 @@
 }
 .pill.active,
 .pill--active {
-  background: var(--primary, #2563eb) !important;
-  color: #ffffff !important;
+  background: var(--accent-fill, var(--primary, #2563eb)) !important;
+  color: var(--accent-ink, #fff) !important;
   border-color: var(--primary, #2563eb) !important;
   box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35) !important;
   font-weight: 700 !important;

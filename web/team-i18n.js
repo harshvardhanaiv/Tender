@@ -76,13 +76,23 @@
     [/^Won (\d+) public contracts? matching (.+)$/, "$1 marchés publics remportés : $2", "$1 overheidsopdrachten gewonnen: $2"], [/^For example: (.+)$/, "Par exemple : $1", "Bijvoorbeeld: $1"], [/^Do not contact: on$/, "Ne pas contacter : oui", "Niet benaderen: aan"], [/^Do not contact: off$/, "Ne pas contacter : non", "Niet benaderen: uit"]
   ];
   var EXTRA = { Quote: ["Devis", "Offerte"], Note: ["Note", "Notitie"] };
+  // the supplier, quote and set-up forms: team-i18n-forms.js
+  var more = typeof module === "object" && module.exports ? require("./team-i18n-forms.js") : root.TFTeamFormWords;
+  if (more) { W = W.concat(more.words); P = P.concat(more.lines); }
+  var MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+  var MONTHS_IN = [["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."], ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"]];
+  var DAYS = "Mon Tues Wednes Thurs Fri Satur Sun".split(" ");
+  var DAYS_IN = ["lundi mardi mercredi jeudi vendredi samedi dimanche".split(" "), "maandag dinsdag woensdag donderdag vrijdag zaterdag zondag".split(" ")];
   var IDX = { fr: 1, nl: 2 }, MAP = {};
   W.forEach(function (w) { if (!MAP[w[0]]) MAP[w[0]] = w; });
 
   function phrase(text, lang) {
     var n = IDX[lang], core = String(text).replace(/\s+/g, " ").trim();
     if (!n || !core) return text;
+    if (core.indexOf("· ") === 0) return text.replace(core.slice(2), function (rest) { return phrase(rest, lang); });
     var out = MAP[core] && MAP[core][n];
+    var day = !out && /^(?:(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day )?(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?:uary|ruary|ch|il|e|y|ust|tember|ober|ember)?( \d{4})?$/.exec(core);
+    if (day) out = (day[1] ? DAYS_IN[n - 1][DAYS.indexOf(day[1])] + " " : "") + day[2] + " " + MONTHS_IN[n - 1][MONTHS.indexOf(day[3])] + (day[4] || "");
     if (!out) for (var i = 0; i < P.length && !out; i++) {
       var m = P[i][0].exec(core);
       if (m) out = P[i][n].replace(/\$(\d)|\{(\d)\}/g, function (all, keep, tr) {
@@ -90,6 +100,8 @@
         return EXTRA[m[tr]] ? EXTRA[m[tr]][n - 1] : phrase(m[tr], lang);
       });
     }
+    // "No. 01234567 · Essex": each part on its own
+    if (!out && core.indexOf(" · ") > 0) { var parts = core.split(" · "), said = parts.map(function (x) { return phrase(x, lang); }); if (said.join() !== parts.join()) out = said.join(" · "); }
     return out ? /^\s*/.exec(text)[0] + out + /\s*$/.exec(text)[0] : text;
   }
   if (typeof module === "object" && module.exports) { module.exports = { phrase: phrase, words: W }; return; }
@@ -105,6 +117,7 @@
   function textNode(n) {
     var el = n.parentElement;
     if (!el || /^(STYLE|SCRIPT|TEXTAREA)$/.test(el.tagName)) return;
+    if (el.closest(".ts-ebody,.rq-scope,.ts-name")) return;   // a message, a scope or a supplier's name is the team's own text
     // an option without a value sends its text to the server; bold names and typed notes are data
     if (el.tagName === "OPTION" && !el.hasAttribute("value")) return;
     swap(n, "text", n.nodeValue, function (v) { n.nodeValue = v; });

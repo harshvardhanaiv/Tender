@@ -43,13 +43,18 @@ function applyColorPreview(color) {
   const cleanHex = color.toUpperCase();
   selectedProfileColor = cleanHex;
   
-  const hoverHex = adjustColorBrightness(cleanHex, -12);
   const rgb = hexToRgb(cleanHex);
+  // readable shades of the picked colour: a fill for buttons with its text colour, and one for links and titles (index.html)
+  const own = window.tfAccentColours(rgbToHex(rgb.r, rgb.g, rgb.b), document.documentElement.getAttribute("data-theme") === "dark");
+  const hoverHex = adjustColorBrightness(own.text, -12);
+  const gradient = `linear-gradient(135deg, ${own.fill} 0%, ${own.fillHover} 100%)`;
 
   const root = document.documentElement;
-  root.style.setProperty("--user-accent", cleanHex);
-  root.style.setProperty("--profile-accent", cleanHex);
-  root.style.setProperty("--primary", cleanHex);
+  root.style.setProperty("--user-accent", own.text);
+  root.style.setProperty("--profile-accent", own.text);
+  root.style.setProperty("--primary", own.text);
+  root.style.setProperty("--accent-fill", own.fill);
+  root.style.setProperty("--accent-ink", own.ink);
   root.style.setProperty("--user-accent-hover", hoverHex);
   root.style.setProperty("--primary-hover", hoverHex);
   root.style.setProperty("--primary-2", hoverHex);
@@ -62,7 +67,7 @@ function applyColorPreview(color) {
     root.style.setProperty("--primary-light", softRgba);
     root.style.setProperty("--primary-bg", softRgba);
     root.style.setProperty("--row-hover", `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.05)`);
-    root.style.setProperty("--accent-grad", `linear-gradient(135deg, ${cleanHex} 0%, ${hoverHex} 100%)`);
+    root.style.setProperty("--accent-grad", gradient);
   }
 
   // ── Update SVG logo gradient stops directly (CSS vars don't work in SVG stop-color in all browsers) ──
@@ -73,16 +78,15 @@ function applyColorPreview(color) {
 
   // ── Plan badge: the Solo badge takes the accent colour (styles.css reads these); Teams and Free keep their own ──
   if (rgb) {
-    root.style.setProperty("--plan-badge-bg", `linear-gradient(135deg, ${cleanHex} 0%, ${hoverHex} 100%)`);
+    root.style.setProperty("--plan-badge-bg", gradient);
     root.style.setProperty("--plan-badge-shadow", `0 2px 6px rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.3)`);
   }
 
   // ── New shell (pages.css) reads --pg-gold, not --primary: the selected colour drives it, the default lavender included ──
   if (rgb) {
-    const lum = (0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b) / 255;
-    root.style.setProperty("--pg-gold", cleanHex);
+    root.style.setProperty("--pg-gold", own.fill);
     root.style.setProperty("--pg-gold-soft", `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.16)`);
-    root.style.setProperty("--pg-gold-ink", lum > 0.6 ? "#1A1304" : "#FFFFFF");
+    root.style.setProperty("--pg-gold-ink", own.ink);
     root.style.setProperty("--pg-glow", `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.28)`);
   } else {
     ["--pg-gold", "--pg-gold-soft", "--pg-gold-ink", "--pg-glow"].forEach(p => root.style.removeProperty(p));
@@ -90,14 +94,14 @@ function applyColorPreview(color) {
 
   // ── Active nav/filter highlight ──
   document.querySelectorAll(".pill.active, .topbar-btn--active, .filter-chip--active").forEach(el => {
-    el.style.background = cleanHex;
-    el.style.borderColor = cleanHex;
-    el.style.color = "#fff";
+    el.style.background = own.fill;
+    el.style.borderColor = own.fill;
+    el.style.color = own.ink;
   });
 
   // ── Tender Titles (Table & Cards): dynamic text color ──
   document.querySelectorAll(".td--title .link, .td--title a, .col-title .link, .result-card__title").forEach(el => {
-    el.style.setProperty("color", cleanHex, "important");
+    el.style.setProperty("color", own.text, "important");
   });
 
   // ── Profile section title border (left bar) ──
@@ -157,6 +161,11 @@ function rememberBootAccent(hex) {
   } catch (e) { /* storage blocked: the page just paints the default first */ }
 }
 
+// Links in a picked colour are darker on the light theme than on the dark one; with the default colour nothing changes.
+function refreshAccentForTheme() {
+  if (document.documentElement.style.getPropertyValue("--primary")) applyColorPreview(selectedProfileColor);
+}
+
 function resetDefaultThemeColor() {
   savedProfileColor = DEFAULT_ACCENT_COLOR;
   selectedProfileColor = DEFAULT_ACCENT_COLOR;
@@ -172,11 +181,15 @@ function resetDefaultThemeColor() {
   root.style.removeProperty("--primary-light");
   root.style.removeProperty("--primary-bg");
   root.style.removeProperty("--row-hover");
-  root.style.removeProperty("--accent-grad");
   // The new shell (pages.css) defaults to gold; the default colour is lavender, so set it here too
-  root.style.setProperty("--pg-gold", DEFAULT_ACCENT_COLOR);
+  // (its readable shade: white on the lavender itself was 3.6:1)
+  const own = window.tfAccentColours(DEFAULT_ACCENT_COLOR, false);
+  root.style.setProperty("--pg-gold", own.fill);
+  root.style.setProperty("--accent-fill", own.fill);
+  root.style.setProperty("--accent-ink", own.ink);
+  root.style.setProperty("--accent-grad", `linear-gradient(135deg, ${own.fill} 0%, ${own.fillHover} 100%)`);
   root.style.setProperty("--pg-gold-soft", "rgba(142, 124, 195, 0.16)");
-  root.style.setProperty("--pg-gold-ink", "#FFFFFF");
+  root.style.setProperty("--pg-gold-ink", own.ink);
   root.style.setProperty("--pg-glow", "rgba(142, 124, 195, 0.28)");
   rememberBootAccent("");
 

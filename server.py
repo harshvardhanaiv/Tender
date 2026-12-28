@@ -4533,6 +4533,8 @@ def create_app() -> Flask:
     app.register_blueprint(init_support_blueprint(get_db_connection))
     from tender_app.blueprints.pipeline_dates_bp import init_pipeline_dates_blueprint
     app.register_blueprint(init_pipeline_dates_blueprint(get_db_connection))
+    from tender_app.blueprints.fit_scores_bp import init_fit_scores_blueprint
+    app.register_blueprint(init_fit_scores_blueprint(get_db_connection))
     if ENABLE_BUYER_WORKSPACE:
         app.register_blueprint(init_market_radar_blueprint(get_db_connection))
         app.register_blueprint(init_market_engagement_blueprint(get_db_connection))

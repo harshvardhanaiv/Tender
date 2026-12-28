@@ -60,6 +60,7 @@ async function loadCurrentUser() {
       sessionStorage.setItem("tf_csrf", _csrfToken);
     }
     state.username = data.username || "";
+    if (typeof loadSavedFits === "function") loadSavedFits();   // the companies can load before the name is known, or after
     if (window.TFLocation) { window.TFLocation.configure({ storageKey: () => storageKey("last_location") }); window.TFLocation.init(); }
     if (window.RecentViews) window.RecentViews.configure({ storageKey: () => storageKey("recent_views") });
     state.email = data.email || "";

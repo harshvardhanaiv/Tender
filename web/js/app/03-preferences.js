@@ -173,6 +173,7 @@ function initTheme() {
   const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
   const theme = saved || (prefersDark ? "dark" : "light");
   document.documentElement.setAttribute("data-theme", theme);
+  if (typeof refreshAccentForTheme === "function") refreshAccentForTheme();
   const label = $("themeLabel");
   if (label) label.textContent = theme === "dark" ? "Light mode" : "Dark mode";
 }
@@ -181,6 +182,7 @@ function toggleTheme() {
   const current = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
   const next = current === "dark" ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", next);
+  if (typeof refreshAccentForTheme === "function") refreshAccentForTheme();
   localStorage.setItem(storageKey(LS_THEME), next);
   const label = $("themeLabel");
   if (label) label.textContent = next === "dark" ? "Light mode" : "Dark mode";

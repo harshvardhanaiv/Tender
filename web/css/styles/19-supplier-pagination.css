@@ -254,8 +254,8 @@
 }
 
 .pg-btn--active {
-  background: var(--primary, #ec4899) !important;
-  color: #ffffff !important;
+  background: var(--accent-fill, var(--primary, #ec4899)) !important;
+  color: var(--accent-ink, #fff) !important;
   font-weight: 600;
   box-shadow: 0 2px 6px rgba(236, 72, 153, 0.35);
 }

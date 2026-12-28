@@ -460,8 +460,8 @@
 }
 .ab-cat-picker__opt--active {
   border-color: var(--primary, #3b82f6) !important;
-  background: var(--primary, #3b82f6) !important;
-  color: #fff !important;
+  background: var(--accent-fill, var(--primary, #3b82f6)) !important;
+  color: var(--accent-ink, #fff) !important;
   box-shadow: 0 2px 8px rgba(59, 130, 246, 0.3);
 }
 .ab-cat-picker__opt--new {
@@ -523,8 +523,8 @@
   padding: 8px 20px;
   border-radius: 8px;
   border: none;
-  background: var(--primary, #3b82f6);
-  color: #fff;
+  background: var(--accent-fill, var(--primary, #3b82f6));
+  color: var(--accent-ink, #fff);
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;

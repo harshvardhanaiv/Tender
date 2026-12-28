@@ -482,9 +482,9 @@
 }
 
 .profile-country-card.active .profile-country-card__toggle {
-  background: var(--primary, #2563eb);
+  background: var(--accent-fill, var(--primary, #2563eb));
   border-color: var(--primary, #2563eb);
-  color: #ffffff;
+  color: var(--accent-ink, #fff);
 }
 
 .profile-country-card__toggle svg {

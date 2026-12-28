@@ -40,6 +40,7 @@ async function loadCompanyProfiles() {
     // The first answer (or failure) ends the "Loading your companies…" state; redraw the start screen if it is showing.
     if (!state.profilesLoaded) {
       state.profilesLoaded = true;
+      if (typeof loadSavedFits === "function") loadSavedFits();
       try {
         if (typeof updateFiltersPanelSummary === "function") updateFiltersPanelSummary();
         if (!String(state.q || "").trim() && !(state.rows || []).length && typeof renderRows === "function") renderRows();

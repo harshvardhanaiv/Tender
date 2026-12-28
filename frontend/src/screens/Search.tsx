@@ -374,7 +374,7 @@ type List = { view: string; cols: number; items: any[]; empty: any };
 
 /** resultsListHtml() for the table body. No fresh key: ticking a row or opening it redraws only what changed. */
 export function SearchRows({ cols, items, empty }: List) {
-  if (empty) return <tr><td colSpan={12}><EmptyState e={empty} /></td></tr>;
+  if (empty) return <tr><td colSpan={cols}><EmptyState e={empty} /></td></tr>;
   const keys = rowKeys(items);
   return <>{items.map((it, i) => it.group ? <GroupHeader key={keys[i]} g={it.group} cols={cols} card={false} /> : <ResultRow key={keys[i]} m={it.row} />)}</>;
 }

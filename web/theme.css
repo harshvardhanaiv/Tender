@@ -354,8 +354,8 @@ body.tf-shell .tf-seg .rm-pill {
 }
 body.tf-shell .tf-seg .rm-pill + .rm-pill { border-left: 1px solid var(--line); }
 body.tf-shell .tf-seg .rm-pill:hover { color: var(--ink); }
-body.tf-shell .tf-seg .rm-pill.active { background: var(--accent); color: #FFFFFF; font-weight: 600; }
-:root[data-theme="dark"] body.tf-shell .tf-seg .rm-pill.active { color: #0A1521; }
+body.tf-shell .tf-seg .rm-pill.active { background: var(--accent-fill, var(--accent)); color: var(--accent-ink, #fff); font-weight: 600; }
+:root[data-theme="dark"] body.tf-shell .tf-seg .rm-pill.active { color: var(--accent-ink, #0A1521); }
 
 /* Keyword box: one field with the search-scope selector at its end */
 body.tf-shell .tf-keyword {
@@ -1242,9 +1242,9 @@ body.tf-shell .btn--run-bid:hover:not(:disabled),
 body.tf-shell .btn--analyse-run:hover:not(:disabled),
 body.tf-shell .btn--portal-link:hover:not(:disabled) {
   border-color: var(--accent) !important;
-  background: var(--accent) !important;
+  background: var(--accent-fill, var(--accent)) !important;
   box-shadow: none !important;
-  color: #FFFFFF !important;
+  color: var(--accent-ink, #fff) !important;
   transform: none !important;
 }
 body.tf-shell .btn--primary:hover:not(:disabled),
@@ -1258,7 +1258,7 @@ body.tf-shell .btn--portal-link:hover:not(:disabled) { filter: brightness(1.08);
 :root[data-theme="dark"] body.tf-shell .ab-btn--primary,
 :root[data-theme="dark"] body.tf-shell .btn--run-bid,
 :root[data-theme="dark"] body.tf-shell .btn--analyse-run,
-:root[data-theme="dark"] body.tf-shell .btn--portal-link { color: #0A1521 !important; }
+:root[data-theme="dark"] body.tf-shell .btn--portal-link { color: var(--accent-ink, #0A1521) !important; }
 
 /* Tinted legacy buttons become the neutral secondary button */
 body.tf-shell .btn--secondary,
@@ -1899,10 +1899,10 @@ body.tf-shell :is(#supplierIntelligenceModal, #buyerIntelligenceModal, #buyerPro
 body.tf-shell #supplierIntelligenceModal #btnGenerateBDPlaybook,
 body.tf-shell #supplierIntelligenceModal #btnGenerateBDPlaybook:hover {
   border-color: var(--accent) !important;
-  background: var(--accent) !important;
-  color: #FFFFFF !important;
+  background: var(--accent-fill, var(--accent)) !important;
+  color: var(--accent-ink, #fff) !important;
 }
-:root[data-theme="dark"] body.tf-shell #supplierIntelligenceModal #btnGenerateBDPlaybook { color: #0A1521 !important; }
+:root[data-theme="dark"] body.tf-shell #supplierIntelligenceModal #btnGenerateBDPlaybook { color: var(--accent-ink, #0A1521) !important; }
 body.tf-shell :is(#supplierIntelligenceModal, #buyerIntelligenceModal, #buyerProfileDrawerModal, #supplierSummaryModal, #bdPlaybookModal) div[style*="linear-gradient"] {
   border: 1px solid color-mix(in srgb, var(--teal) 30%, var(--line)) !important;
   background: var(--teal-soft) !important;
@@ -2080,13 +2080,13 @@ body.tf-shell #abModal .ab-add-btn {
   padding: 0 12px;
   border: 1px solid var(--accent);
   border-radius: 2px;
-  background: var(--accent);
-  color: #FFFFFF;
+  background: var(--accent-fill, var(--accent));
+  color: var(--accent-ink, #fff);
   font-size: 12.5px;
   font-weight: 600;
 }
 body.tf-shell #abModal .ab-add-btn:hover { background: var(--accent); filter: brightness(1.08); }
-:root[data-theme="dark"] body.tf-shell #abModal .ab-add-btn { color: #0A1521; }
+:root[data-theme="dark"] body.tf-shell #abModal .ab-add-btn { color: var(--accent-ink, #0A1521); }
 /* Full test 22 Dec: dark slate text (#334155) on the dark panels, about 1.7:1 and unreadable: an answer's preview, the
    Company label, and the muted "Current plan" button on Billing (light text on its light grey) */
 :root[data-theme="dark"] body.tf-shell .ab-card__answer-text,
@@ -2283,8 +2283,8 @@ body.tf-shell #planningFilterBar select.tf-chip--select { flex: none; width: aut
 }
 .planning-link:hover { border-color: var(--mute); }
 .planning-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.planning-link--primary { border-color: var(--accent); background: var(--accent); color: #FFFFFF; }
-:root[data-theme="dark"] .planning-link--primary { color: #0A1521; }
+.planning-link--primary { border-color: var(--accent); background: var(--accent-fill, var(--accent)); color: var(--accent-ink, #fff); }
+:root[data-theme="dark"] .planning-link--primary { color: var(--accent-ink, #0A1521); }
 
 .planning-section { margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--line); background: var(--panel); }
 .planning-section h4 { margin: 0 0 10px; color: var(--mute); font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
@@ -2413,8 +2413,8 @@ body.tf-shell .table-wrap td > .empty-state {
 .planning-viewtoggle { margin-left: auto; display: inline-flex; border: 1px solid var(--line); border-radius: 15px; overflow: hidden; background: var(--paper); flex: none; }
 .planning-viewtoggle__btn { border: 0; background: none; padding: 0 12px; height: 26px; font-size: 12px; font-weight: 500; color: var(--slate); cursor: pointer; }
 .planning-viewtoggle__btn + .planning-viewtoggle__btn { border-left: 1px solid var(--line); }
-.planning-viewtoggle__btn.is-active { background: var(--accent); color: #FFFFFF; font-weight: 600; }
-:root[data-theme="dark"] .planning-viewtoggle__btn.is-active { color: #0A1521; }
+.planning-viewtoggle__btn.is-active { background: var(--accent-fill, var(--accent)); color: var(--accent-ink, #fff); font-weight: 600; }
+:root[data-theme="dark"] .planning-viewtoggle__btn.is-active { color: var(--accent-ink, #0A1521); }
 .planning-viewtoggle__btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .planning-mapcard { flex: 1; min-width: 0; min-height: 0; position: relative; border: 1px solid var(--line); background: var(--panel-2); overflow: hidden; }
@@ -2422,8 +2422,8 @@ body.tf-shell .table-wrap td > .empty-state {
 .planning-map { position: absolute; inset: 0; z-index: 0; }
 .planning-map__status { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 500; max-width: calc(100% - 100px); padding: 5px 12px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 1px 4px rgba(0,0,0,.15); font-size: 12px; color: var(--ink); text-align: center; pointer-events: none; }
 .planning-map__status:empty { display: none; }
-.planning-map__area { position: absolute; top: 46px; left: 50%; transform: translateX(-50%); z-index: 500; padding: 6px 14px; border-radius: 16px; border: 0; background: var(--accent); color: #FFFFFF; font-size: 12.5px; font-weight: 600; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
-:root[data-theme="dark"] .planning-map__area { color: #0A1521; }
+.planning-map__area { position: absolute; top: 46px; left: 50%; transform: translateX(-50%); z-index: 500; padding: 6px 14px; border-radius: 16px; border: 0; background: var(--accent-fill, var(--accent)); color: var(--accent-ink, #fff); font-size: 12.5px; font-weight: 600; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+:root[data-theme="dark"] .planning-map__area { color: var(--accent-ink, #0A1521); }
 .planning-map__area.hidden { display: none; }
 .planning-map__legend { position: absolute; left: 10px; bottom: 22px; z-index: 500; display: flex; flex-direction: column; gap: 3px; padding: 7px 10px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); font-size: 11.5px; color: var(--ink); box-shadow: 0 1px 4px rgba(0,0,0,.15); }
 .planning-map__legend span { display: flex; align-items: center; gap: 6px; }

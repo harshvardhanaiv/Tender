@@ -20,7 +20,7 @@
   white-space: nowrap;
   transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
-.track-btn:hover { background: var(--primary-2); color: #fff; border-color: var(--primary-2); }
+.track-btn:hover { background: var(--accent-fill, var(--primary-2)); color: var(--accent-ink, #fff); border-color: var(--primary-2); }
 .track-btn--active {
   background: var(--stage-bg);
   color: var(--stage-fg);
@@ -100,8 +100,8 @@
   transition: all 0.15s ease;
 }
 .track-panel__view-pipeline:hover {
-  background: var(--primary, #3b82f6);
-  color: #ffffff;
+  background: var(--accent-fill, var(--primary, #3b82f6));
+  color: var(--accent-ink, #fff);
   border-color: var(--primary, #3b82f6);
 }
 .dash-card--highlighted {

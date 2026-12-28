@@ -110,8 +110,8 @@
   transition: all 0.2s;
 }
 .btn--dialog.btn--primary {
-  background: var(--primary);
-  color: #fff;
+  background: var(--accent-fill, var(--primary));
+  color: var(--accent-ink, #fff);
 }
 .btn--dialog.btn--primary:hover {
   background: var(--primary-hover);
@@ -528,8 +528,8 @@
   transform: translateX(-50%);
   font-size: 10px;
   font-weight: 600;
-  color: #fff;
-  background: var(--primary);
+  color: var(--accent-ink, #fff);
+  background: var(--accent-fill, var(--primary));
   padding: 3px 7px;
   border-radius: 4px;
   white-space: nowrap;

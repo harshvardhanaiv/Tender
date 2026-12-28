@@ -98,8 +98,8 @@
 }
 .btn--save-search-active,
 .btn--save-search.active {
-  background: var(--user-accent, #4f46e5) !important;
-  color: #ffffff !important;
+  background: var(--accent-fill, var(--user-accent, #4f46e5)) !important;
+  color: var(--accent-ink, #fff) !important;
   border-color: var(--user-accent-hover, #4338ca) !important;
   box-shadow: 0 2px 8px var(--user-accent-glow, rgba(79, 70, 229, 0.25));
 }

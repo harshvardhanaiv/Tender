@@ -108,8 +108,8 @@
 }
 
 .btn-intel-badge--buyer:hover {
-  background: var(--primary, #2563eb) !important;
-  color: #ffffff !important;
+  background: var(--accent-fill, var(--primary, #2563eb)) !important;
+  color: var(--accent-ink, #fff) !important;
   border-color: var(--primary, #2563eb) !important;
   box-shadow: 0 2px 5px rgba(37, 99, 235, 0.25);
   transform: translateY(-1px);
@@ -197,7 +197,7 @@
 
 /* ── Answer Bank: attention flags and the document checklist ──────────────────────────────── */
 .ab-add-btn--ghost { background: var(--surface, #fff); color: var(--text, #334155); border: 1px solid var(--border, #cbd5e1); }
-.ab-add-btn--on { background: var(--primary, #2563eb); color: #fff; border-color: var(--primary, #2563eb); }
+.ab-add-btn--on { background: var(--accent-fill, var(--primary, #2563eb)); color: var(--accent-ink, #fff); border-color: var(--primary, #2563eb); }
 .ab-attention { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; padding: 8px 12px; border-radius: 8px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: 12.5px; }
 .ab-attention__btn { border: 1px solid currentColor; background: none; border-radius: 6px; padding: 2px 9px; font: inherit; font-size: 12px; font-weight: 600; color: var(--primary, #2563eb); cursor: pointer; white-space: nowrap; }
 .ab-card__flag { font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: #fffbeb; color: #b45309; border: 1px solid #fde68a; cursor: help; }
@@ -260,7 +260,7 @@
   .sub-invite__actions .btn { flex: 1 1 auto; }
 }
 .pill__count { display: inline-block; min-width: 18px; margin-left: 4px; padding: 0 5px; border-radius: 999px; background: var(--surface-2, #f1f5f9); color: var(--muted, #475569); font-size: 11px; font-weight: 700; line-height: 17px; text-align: center; }
-.pill.active .pill__count { background: var(--primary, #2563eb); color: #fff; }
+.pill.active .pill__count { background: var(--accent-fill, var(--primary, #2563eb)); color: var(--accent-ink, #fff); }
 
 /* History: earlier runs of the same tender sit under its newest entry (re-test 3 HS3) */
 .history-card__runs { border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); border-radius: 10px; font-size: 11px; padding: 1px 8px; cursor: pointer; }
@@ -365,8 +365,8 @@
   max-width: calc(100% - 24px);
   padding: 6px 12px;
   border-radius: 999px;
-  background: var(--primary, #2563eb);
-  color: #fff;
+  background: var(--accent-fill, var(--primary, #2563eb));
+  color: var(--accent-ink, #fff);
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;

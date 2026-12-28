@@ -207,8 +207,8 @@
   border-color: var(--border);
 }
 [data-theme="dark"] .pill.active {
-  background: var(--primary);
-  color: #fff;
+  background: var(--accent-fill, var(--primary));
+  color: var(--accent-ink, #fff);
   border-color: var(--primary);
 }
 [data-theme="dark"] .pill:hover:not(.active) {
@@ -251,12 +251,12 @@
 [data-theme="dark"] .btn--primary {
   background: var(--accent-grad);
   border-color: transparent;
-  color: #ffffff !important;
+  color: var(--accent-ink, #fff) !important;
 }
 [data-theme="dark"] .btn--primary:hover:not(:disabled) {
   background: var(--accent-grad);
   border-color: transparent;
-  color: #ffffff !important;
+  color: var(--accent-ink, #fff) !important;
 }
 [data-theme="dark"] .panel__bar {
   background: var(--surface-2);
@@ -698,7 +698,7 @@ body {
   height: 36px;
   border-radius: 50%;
   background: var(--accent-grad, linear-gradient(135deg, var(--user-accent, #4f46e5) 0%, var(--user-accent-hover, #4338ca) 100%));
-  color: #ffffff;
+  color: var(--accent-ink, #fff);
   font-family: var(--font-display), sans-serif;
   font-size: 14.5px;
   font-weight: 700;
@@ -784,8 +784,8 @@ body {
   color: #cbd5e1;
 }
 .topbar-dropdown__profile-badge--upgrade {
-  background: var(--accent, #8B85FF);
-  color: #FFFFFF;
+  background: var(--accent-fill, var(--accent, #8B85FF));
+  color: var(--accent-ink, #fff);
   cursor: pointer;
   border: none;
 }

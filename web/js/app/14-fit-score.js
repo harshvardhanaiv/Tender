@@ -235,9 +235,9 @@ function fitWord(band) {
   return band === "strong" ? "Good fit" : band === "possible" ? "Possible" : "Poor fit";
 }
 
-// AI scores are kept in this browser for each company and tender, so the score that was paid for is the one every page shows,
-// also after a reload (they lived only until the page was closed, and the rough keyword score came back).
-const AI_FIT_KEY = "tf_ai_fit", AI_FIT_MAX = 150;
+// AI scores are kept for each company and tender, so the score that was paid for is the one every page shows. The account has
+// them all (loadSavedFits); this browser's copy is there at once after a reload.
+const AI_FIT_KEY = "tf_ai_fit", AI_FIT_MAX = 300;
 let _aiFit = null; // { user, map } as read from the browser
 function aiFitStore() {
   const user = state.username || "";
@@ -252,6 +252,38 @@ function saveAiFit(key, profileId, fit) {
   if (keys.length > AI_FIT_MAX) keys.sort((a, b) => (map[a].at || 0) - (map[b].at || 0)).slice(0, keys.length - AI_FIT_MAX).forEach((k) => delete map[k]);
   lsSet(AI_FIT_KEY, map);
   if (String(profileId) === String(state.activeProfileId || "")) state.fitCache[key] = { ...(state.fitCache[key] || {}), deep: map[`${profileId}|${key}`] };
+}
+// The account's own scores into this browser's copy: the newer one of a pair stays; one made before the company profile was
+// changed goes. Returns whether anything changed.
+function mergeSavedFits(map, scores) {
+  let changed = false;
+  for (const s of scores || []) {
+    const id = `${s.profile_id}|${s.key}`, mine = map[id];
+    if (mine && (mine.at || 0) >= s.at) continue;
+    if (s.stale) { if (mine) { delete map[id]; changed = true; } continue; }
+    if (!Number.isFinite(Number(s.score))) continue;
+    map[id] = { score: Number(s.score), band: s.band, reasons: s.reasons || [], gaps: s.gaps || [], suggestions: s.suggestions || [], summary: s.summary || "", tier: "deep", at: s.at };
+    changed = true;
+  }
+  return changed;
+}
+let _savedFitsFor = null;   // the user whose scores were asked for
+async function loadSavedFits() {
+  const user = state.username || "";
+  if (!user || _savedFitsFor === user) return;
+  _savedFitsFor = user;
+  try {
+    const res = await fetch("/api/fit-scores");
+    if (!res.ok) throw new Error(String(res.status));
+    const data = await res.json();
+    if ((state.username || "") !== user) return;
+    const map = aiFitStore();
+    if (!mergeSavedFits(map, data.scores)) return;
+    lsSet(AI_FIT_KEY, map);
+    state.fitCache = {};
+    renderRows();
+    if (typeof renderPipelineBoard === "function") renderPipelineBoard();
+  } catch { _savedFitsFor = null; /* this browser's own copy is shown; asked again the next time the companies load */ }
 }
 // The AI score of a tender for the company chosen now, or null
 function aiFitOf(key) {

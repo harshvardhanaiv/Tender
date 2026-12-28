@@ -152,8 +152,8 @@
   transition: all 0.2s;
 }
 .btn-history-view:hover {
-  background: var(--primary);
-  color: #fff;
+  background: var(--accent-fill, var(--primary));
+  color: var(--accent-ink, #fff);
   border-color: var(--primary);
 }
 .btn-history-delete {

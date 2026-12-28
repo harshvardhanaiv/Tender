@@ -128,7 +128,7 @@
   box-shadow: 0 4px 14px var(--user-accent-glow, rgba(79, 70, 229, 0.25));
   cursor: pointer;
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  color: #ffffff !important;
+  color: var(--accent-ink, #fff) !important;
 }
 
 .profile-btn-save-global,
@@ -441,8 +441,8 @@
 }
 
 .btn-adjust-credits:hover {
-  background: var(--primary);
-  color: #fff;
+  background: var(--accent-fill, var(--primary));
+  color: var(--accent-ink, #fff);
   border-color: var(--primary);
 }
 

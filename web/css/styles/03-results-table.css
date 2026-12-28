@@ -217,7 +217,7 @@
 .btn--primary {
   background: var(--accent-grad);
   border-color: transparent;
-  color: #ffffff !important;
+  color: var(--accent-ink, #fff) !important;
   box-shadow: 0 4px 12px rgba(99, 102, 241, 0.15);
 }
 .btn--primary:hover:not(:disabled) {

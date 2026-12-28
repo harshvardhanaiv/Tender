@@ -22,25 +22,41 @@
        only applies the saved colour once the account has loaded, so a reload flashed gold first. */
     (function () {
       try {
+        /* The colours made from the one the user picked (also used by 40-profile-settings.js). White on the default lavender
+           was 3.6:1 (28 Dec); small text needs 4.5:1. So the fill under white text is darkened until it is readable, a light
+           colour keeps its own shade and gets dark text, and text in the colour is darkened on the light theme only. */
+        window.tfAccentColours = function (hex, dark) {
+          var n = parseInt(hex.slice(1), 16), rgb = [n >> 16 & 255, n >> 8 & 255, n & 255];
+          var lin = function (v) { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+          var onWhite = function (c) { return 1.05 / (0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]) + 0.05); };
+          var toHex = function (c) { return "#" + c.map(function (v) { return v.toString(16).padStart(2, "0"); }).join("").toUpperCase(); };
+          var deep = rgb, k = 1;
+          while (onWhite(deep) < 4.6 && k > 0) { k -= 0.02; deep = rgb.map(function (v) { return Math.round(v * k); }); }
+          var light = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255 > 0.6;
+          var fill = light ? rgb : deep;
+          return { fill: toHex(fill), fillHover: toHex(fill.map(function (v) { return Math.round(v * 0.88); })), ink: light ? "#1A1304" : "#FFFFFF", text: dark ? toHex(rgb) : toHex(deep) };
+        };
         var hex = localStorage.getItem("tf_boot_accent") || "";
         var m = /^#?([0-9a-f]{6})$/i.exec(hex);
         var c = m ? "#" + m[1].toUpperCase() : "#8E7CC3";
         var n = parseInt(c.slice(1), 16), r = n >> 16 & 255, g = n >> 8 & 255, b = n & 255;
         var rgb = r + ", " + g + ", " + b;
         var st = document.documentElement.style;
-        st.setProperty("--pg-gold", c);
+        var own = window.tfAccentColours(c, document.documentElement.getAttribute("data-theme") === "dark");
+        c = own.text;
+        st.setProperty("--pg-gold", own.fill);
+        st.setProperty("--accent-fill", own.fill);
+        st.setProperty("--accent-ink", own.ink);
         st.setProperty("--pg-gold-soft", "rgba(" + rgb + ", 0.16)");
-        st.setProperty("--pg-gold-ink", (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.6 ? "#1A1304" : "#FFFFFF");
+        st.setProperty("--pg-gold-ink", own.ink);
         st.setProperty("--pg-glow", "rgba(" + rgb + ", 0.28)");
-        if (!m) return;
-        var d = function (v) { return Math.max(0, Math.min(255, Math.round(v * 0.88)));  };
-        var hov = "#" + [d(r), d(g), d(b)].map(function (v) { return v.toString(16).padStart(2, "0"); }).join("").toUpperCase();
+        if (!m) { st.setProperty("--accent-grad", "linear-gradient(135deg, " + own.fill + " 0%, " + own.fillHover + " 100%)"); return; }
+        var hov = window.tfAccentColours(c, true).fillHover, grad = "linear-gradient(135deg, " + own.fill + " 0%, " + own.fillHover + " 100%)";
         [["--user-accent", c], ["--profile-accent", c], ["--primary", c], ["--user-accent-hover", hov],
          ["--primary-hover", hov], ["--primary-2", hov], ["--user-accent-soft", "rgba(" + rgb + ", 0.12)"],
          ["--user-accent-glow", "rgba(" + rgb + ", 0.28)"], ["--primary-light", "rgba(" + rgb + ", 0.12)"],
          ["--primary-bg", "rgba(" + rgb + ", 0.12)"], ["--row-hover", "rgba(" + rgb + ", 0.05)"],
-         ["--accent-grad", "linear-gradient(135deg, " + c + " 0%, " + hov + " 100%)"],
-         ["--plan-badge-bg", "linear-gradient(135deg, " + c + " 0%, " + hov + " 100%)"],
+         ["--accent-grad", grad], ["--plan-badge-bg", grad],
          ["--plan-badge-shadow", "0 2px 6px rgba(" + rgb + ", 0.3)"]].forEach(function (p) { st.setProperty(p[0], p[1]); });
       } catch (e) { /* ignore */ }
     })();
@@ -788,8 +804,8 @@
       <div id="docStatusRow" class="modal__doc-status hidden"></div>
       <div class="modal__actions-row" style="display: flex; gap: 10px;">
         <button id="btnRunAnalysis" class="btn btn--primary btn--analyse-run">🔍 Run Clarification Analysis</button>
-        <button id="btnReRunSummary" class="btn btn--secondary btn--analyse-run hidden" style="background: var(--primary); color: #fff; border: none; padding: 10px 18px; border-radius: 8px; font-weight: 600; cursor: pointer;">🔄 Re-run Summary</button>
-        <button id="btnReRunAnalysis" class="btn btn--secondary btn--analyse-run hidden" style="background: var(--primary); color: #fff; border: none; padding: 10px 18px; border-radius: 8px; font-weight: 600; cursor: pointer;">🔄 Re-run Analysis</button>
+        <button id="btnReRunSummary" class="btn btn--secondary btn--analyse-run hidden" style="background: var(--accent-fill, var(--primary, #2563eb)); color: var(--accent-ink, #fff); border: none; padding: 10px 18px; border-radius: 8px; font-weight: 600; cursor: pointer;">🔄 Re-run Summary</button>
+        <button id="btnReRunAnalysis" class="btn btn--secondary btn--analyse-run hidden" style="background: var(--accent-fill, var(--primary, #2563eb)); color: var(--accent-ink, #fff); border: none; padding: 10px 18px; border-radius: 8px; font-weight: 600; cursor: pointer;">🔄 Re-run Analysis</button>
       </div>
       <div id="modalBody" class="modal__body">
         <p class="modal-placeholder">Click Run Clarification Analysis — documents will be fetched automatically from the portal.</p>
@@ -3095,7 +3111,7 @@
                 <!-- Filter Chips & Sort Controls -->
                 <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 14px;">
                   <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;" id="feedCategoryChips">
-                    <button type="button" class="buyer-chip active" data-chip="all" title="Shows all recommended buyers ranked by match score, calculated from sector keywords, location proximity, upcoming renewals, and supplier openness." style="padding: 4px 10px; border-radius: 14px; font-size: 11px; font-weight: 600; border: 1px solid var(--primary, #2563eb); background: var(--primary, #2563eb); color: #fff; cursor: pointer;">All Recommendations</button>
+                    <button type="button" class="buyer-chip active" data-chip="all" title="Shows all recommended buyers ranked by match score, calculated from sector keywords, location proximity, upcoming renewals, and supplier openness." style="padding: 4px 10px; border-radius: 14px; font-size: 11px; font-weight: 600; border: 1px solid var(--primary, #2563eb); background: var(--accent-fill, var(--primary, #2563eb)); color: var(--accent-ink, #fff); cursor: pointer;">All Recommendations</button>
                     <button type="button" class="buyer-chip" data-chip="renewals" title="Filters for buyers with high-value contracts expiring within the next 6 months (180 days) — ideal for proactive re-compete positioning before public tenders are published." style="padding: 4px 10px; border-radius: 14px; font-size: 11px; font-weight: 600; border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); cursor: pointer;">📅 Renewals Due</button>
                     <button type="button" class="buyer-chip" data-chip="similar" title="Shows buyers whose past contracts are in the CPV codes your company profile and tracked tenders are in." style="padding: 4px 10px; border-radius: 14px; font-size: 11px; font-weight: 600; border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); cursor: pointer;">🎯 Buys what you sell</button>
                     <button type="button" class="buyer-chip" data-chip="open_to_new" title="Filters for buyers with low supplier repeat rates (&lt;35%), indicating they actively award contracts to new and challenger suppliers rather than always sticking with incumbents." style="padding: 4px 10px; border-radius: 14px; font-size: 11px; font-weight: 600; border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); cursor: pointer;">🔓 Open to New</button>
@@ -3532,7 +3548,8 @@
   <script src="/shell.js?v=10"></script>
   <script src="/search-filters.js?v=20"></script>
   <script src="/getting-started.js?v=3"></script>
-  <script src="/team-i18n.js?v=1"></script>
+  <script src="/team-i18n-forms.js?v=1"></script>
+  <script src="/team-i18n.js?v=2"></script>
   <script src="/team.js?v=18"></script>
   <script src="/team-roles.js?v=7"></script>
   <script src="/team-supplier-docs.js?v=1"></script>

@@ -254,7 +254,7 @@ function matchGroupHeaderHtml(g, cols, isCard) {
 
 function resultsListHtml(m) {
   const isCard = m.view === "card";
-  if (m.empty) return isCard ? emptyStateHtml(m.empty) : `<tr><td colspan="12">${emptyStateHtml(m.empty)}</td></tr>`;
+  if (m.empty) return isCard ? emptyStateHtml(m.empty) : `<tr><td colspan="${m.cols}">${emptyStateHtml(m.empty)}</td></tr>`;
   return m.items.map((it) => it.group ? matchGroupHeaderHtml(it.group, m.cols, isCard)
     : isCard ? resultCardHtml(it.row) : resultRowHtml(it.row)).join("");
 }
