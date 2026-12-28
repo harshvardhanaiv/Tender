@@ -119,10 +119,10 @@ function bidPreflight(row, uploads, pastedText, wbTitles, confirmedRecently, cos
       warnings.unshift("This is a notice, not a tender: there is nothing to submit yet. The only thing it asks is usually to register for a briefing. The draft will be a short registration response, and clarification questions are left for the briefing.");
     }
   } else if (ex.deep && Number.isFinite(Number(ex.deep.score))) {
-    // The notice check did not come back, but this tender already has an AI deep score: show that fit line.
+    // The notice check did not come back, but this tender already has an AI fit check: show that fit line.
     const sc = Number(ex.deep.score);
     const why = String(ex.deep.summary || ex.deep.verdict || ex.deep.reason || "").trim();
-    (sc >= 60 ? info : warnings).unshift(`Fit from your AI deep score: ${sc}/100.${why ? " " + why.slice(0, 260) : ""} The full check runs again on the documents while drafting.`);
+    (sc >= 60 ? info : warnings).unshift(`Fit from your AI fit check: ${sc}/100.${why ? " " + why.slice(0, 260) : ""} The full check runs again on the documents while drafting.`);
   }
   (ex.stepsOff || []).forEach(w => warnings.push(w));
   // R1: a heavily weighted financial question needs the bidder's own numbers. Ask before credits are spent.
@@ -296,6 +296,10 @@ async function fetchBidCheck(row, profileId, text, opts) {
       // the Summary shows the newest check too, not one from before the documents changed
       if (body) lsSet(bidCheckKey(row, profileId, ""), { at: Date.now(), decision: data.decision });
       setNoticeKind(row, data.decision.notice_kind);
+      const d = data.decision;   // the newest AI check is the score every page shows (S1)
+      if (d.fit_score != null && typeof saveAiFit === "function") {
+        saveAiFit(rowKey(row), profileId, { score: Number(d.fit_score), band: fitBandFor(Number(d.fit_score)), reasons: [], gaps: (d.capability_gaps || []).slice(0, 6), suggestions: [], summary: d.summary || "" });
+      }
     }
     return (data && data.decision) || null;
   } catch (e) {
@@ -589,13 +593,18 @@ function analyseCostTitle() {
 // Colchester review 6.1: every button that spends credits says how many, whatever text it is given later
 // (the Summary and Bid response buttons are relabelled in many places: "Generating…", "Re-run Summary" ...).
 const COSTED_BUTTONS = { btnSummary: "summary", btnReRunSummary: "summary", btnRunBidAssistant: "proposal", btnReRunBidAssistant: "proposal" };
+// "Generate bid – 10 credits" (S8); the text alone while the prices are not known
+function withCost(text, kind) {
+  const cost = creditCostText(kind);
+  return cost ? `${text} – ${cost}` : text;
+}
 function labelCostedButton(b) {
   const cost = creditCostText(COSTED_BUTTONS[b.id]);
   const text = b.textContent || "";
   if (!cost || /credit|\(free\)/.test(text) || /Generating|Checking|…|\.\.\./.test(text) || !text.trim()) return;
-  // N10 (9 Dec evening): each Word or PDF download of the bid costs extra; say so before generating, not only in the dialog
+  // N10 (9 Dec evening): each Word or PDF download of the bid costs extra: said in the button's tip and in the dialog
   const dl = COSTED_BUTTONS[b.id] === "proposal" ? creditCostText("download").replace(/ credits?$/, "") : "";
-  b.textContent = `${text.trim()} (${cost}${dl ? ` + ${dl} per download` : ""})`;
+  b.textContent = withCost(text.trim(), COSTED_BUTTONS[b.id]);
   b.title = `Uses ${cost}${dl ? `, and ${creditCostText("download")} for each Word or PDF download` : ""}. Not charged if the run fails, or when a saved result is shown again.`;
 }
 function watchCostedButtons() {
@@ -918,6 +927,13 @@ function _todoSections(r) {
   });
   return out;
 }
+// S7: the statements every tender asks for (no collusion, no conflict of interest, the offer stays valid ...). Anything that
+// names a certificate, insurance, a partner, a person, a new date or a choice is not one of them: it has to be checked by hand.
+function isStandardDeclaration(text) {
+  const s = String(text || "");
+  if (/certificat|accredit|\bISO\b|insur|partner|sub-?contract|\bname|whether|revised|new date|check|clarification|not stated|partially|except|turnover|£|TUPE/i.test(s)) return false;
+  return /exclusion ground|collu|conflicts? of interest|inducement|brib|corrupt|canvass|complete and accurate|accurate and complete|true and (accurate|correct)|authority to (submit|sign|bind)|authori[sz]ed to (submit|sign)|(tender|offer|bid)[^.]{0,30}(remains?|is) valid|terms and conditions|modern slavery|insolven|bankrupt|submitted in (en\b|english)|submitted electronically|eligible to bid/i.test(s);
+}
 function collectBidTodos(p) {
   const r = p && p.bid_response;
   const byTag = new Map();
@@ -928,7 +944,7 @@ function collectBidTodos(p) {
         const past = /^\[CONFIRM:\s*(.+?)\s*-\s*from a past bid\]$/i.exec(tag);
         const conf = /^\[CONFIRM\s*:?\s*(.*?)\]$/i.exec(tag);
         const need = /^\[NEEDS INPUT\s*:?\s*(.*?)\]$/i.exec(tag);
-        const kind = past ? "past" : conf ? "confirm" : need ? "input" : "other";
+        const kind = past ? "past" : conf ? (isStandardDeclaration(conf[1]) ? "declare" : "confirm") : need ? "input" : "other";
         const value = past ? past[1] : conf ? conf[1] : "";
         const hint = past ? past[1] : conf ? conf[1] : need ? need[1] : tag.replace(/^\[|\]$/g, "");
         it = { tag, kind, value, hint: hint || tag.replace(/^\[|\]$/g, ""), sections: [], count: 0 };
@@ -938,7 +954,7 @@ function collectBidTodos(p) {
       if (!it.sections.includes(sec.label)) it.sections.push(sec.label);
     });
   });
-  const order = { input: 0, confirm: 1, past: 2, other: 3 };
+  const order = { input: 0, confirm: 1, past: 2, other: 3, declare: 4 };
   return [...byTag.values()].sort((a, b) => order[a.kind] - order[b.kind]);
 }
 function resolveBidTodoText(p, tag, value) {
@@ -951,8 +967,11 @@ function resolveBidTodoText(p, tag, value) {
   (r.itt_question_responses || []).forEach(q => { if (q) q.response = swap(q.response); });
   return n;
 }
-const _TODO_KIND = { input: "Needs input", confirm: "Confirm", past: "From a past bid", other: "Check" };
-function _todoPillText(n) { return n ? `⚠ ${n} to confirm` : "✓ Nothing to confirm"; }
+const _TODO_KIND = { input: "Needs input", confirm: "Confirm", past: "From a past bid", other: "Check", declare: "Standard declaration" };
+function _todoPillText(items) {
+  const n = items.length, need = items.filter(it => it.kind === "input").length;
+  return n ? `⚠ ${n} to confirm${need ? ` · ${need} need${need === 1 ? "s" : ""} your input` : ""}` : "✓ Nothing to confirm";
+}
 function _scrollToTodoCard() {
   const c = $("bidTodoCard");
   if (!c) return;
@@ -1002,25 +1021,35 @@ async function ensureBidUiState() {
 // confirmed in one go. bidTodosHtml draws it; React too (frontend/src/screens/BidTodos.tsx). Page-wide listeners below
 // handle typing, Put in draft / Confirm, Show in draft and Confirm all, reading row i from the card's _items.
 const BID_TODOS_SHOWN = 20;
+// S7: "31 things to confirm" was mostly routine statements. Three groups: what only the user can supply, what to check, and
+// the standard declarations, which can be confirmed together after reading them.
 function bidTodosModel(items, drafts) {
   drafts = drafts || {};
-  const kinds = ["input", "confirm", "past", "other"].map(k => [k, items.filter(it => it.kind === k).length]).filter(x => x[1]);
+  const row = (it, i) => ({
+    i, tag: String(it.tag), kind: it.kind, label: _TODO_KIND[it.kind], hint: String(it.hint),
+    where: it.sections.join(", "), places: it.count > 1 ? it.count : 0,
+    text: String(drafts[it.tag] != null ? drafts[it.tag] : it.value),
+    placeholder: it.kind === "input" ? "Enter response" : "Correct it here if needed",
+    put: it.value ? "Confirm" : "Put in draft",
+  });
+  const rows = items.map(row);
+  const s = (n) => (n === 1 ? "" : "s");
+  const groups = [
+    ["input", (r) => r.kind === "input", (n) => `${n} need${n === 1 ? "s" : ""} your input`],
+    ["check", (r) => ["confirm", "past", "other"].includes(r.kind), (n) => `${n} to check`],
+    ["declare", (r) => r.kind === "declare", (n) => `${n} standard declaration${s(n)}`],
+  ].map(([id, is, title]) => { const own = rows.filter(is); return { id, title: title(own.length), rows: own }; }).filter((g) => g.rows.length);
+  groups.forEach((g, i) => { g.open = i === 0; });   // the first group that has something is open, the others are one click away
   return {
     count: items.length,
-    summary: kinds.map(([k, n]) => `${n} ${_TODO_KIND[k].toLowerCase()}`).join(" · "),
     past: items.filter(it => it.kind === "past" && it.value).length,
+    declare: items.filter(it => it.kind === "declare" && it.value).length,
     shown: BID_TODOS_SHOWN,
-    rows: items.map((it, i) => ({
-      i, tag: String(it.tag), kind: it.kind, label: _TODO_KIND[it.kind], hint: String(it.hint),
-      where: it.sections.join(", "), places: it.count > 1 ? it.count : 0,
-      text: String(drafts[it.tag] != null ? drafts[it.tag] : it.value),
-      placeholder: it.kind === "input" ? "Enter response" : "Correct it here if needed",
-      put: it.value ? "Confirm" : "Put in draft",
-    })),
+    groups,
   };
 }
 function bidTodosHtml(m) {
-  const rowList = m.rows.map(r => `<li class="bid-todo" data-i="${r.i}">
+  const rowHtml = r => `<li class="bid-todo" data-i="${r.i}">
       <div class="bid-todo__head"><span class="bid-todo__kind bid-todo__kind--${r.kind}">${r.label}</span>
         <span class="bid-todo__hint">${esc(r.hint)}</span></div>
       <div class="bid-todo__meta">In: ${esc(r.where)}${r.places ? ` · ${r.places} places` : ""}</div>
@@ -1028,14 +1057,15 @@ function bidTodosHtml(m) {
         <input type="text" class="bid-todo__in" value="${esc(r.text)}" placeholder="${r.placeholder}" aria-label="Value for ${esc(r.hint)}" />
         <button type="button" class="btn btn--small bid-todo__put">${r.put}</button>
         <button type="button" class="btn btn--small bid-todo__go">Show in draft</button>
-      </div></li>`);
-  const listHtml = rowList.length > m.shown
-    ? `<ul class="bid-todo-list">${rowList.slice(0, m.shown).join("")}</ul><details class="bid-todo-more"><summary>Show ${rowList.length - m.shown} more</summary><ul class="bid-todo-list">${rowList.slice(m.shown).join("")}</ul></details>`
-    : `<ul class="bid-todo-list">${rowList.join("")}</ul>`;
+      </div></li>`;
+  const listHtml = rows => rows.length > m.shown
+    ? `<ul class="bid-todo-list">${rows.slice(0, m.shown).map(rowHtml).join("")}</ul><details class="bid-todo-more"><summary>Show ${rows.length - m.shown} more</summary><ul class="bid-todo-list">${rows.slice(m.shown).map(rowHtml).join("")}</ul></details>`
+    : `<ul class="bid-todo-list">${rows.map(rowHtml).join("")}</ul>`;
+  const allBtn = g => g.id === "check" && m.past > 1 ? `<button type="button" class="btn btn--small" id="btnTodoConfirmPast" style="margin:6px 0;">Confirm all ${m.past} from past bids</button>`
+    : g.id === "declare" && m.declare > 1 ? `<button type="button" class="btn btn--small" id="btnTodoConfirmDeclarations" style="margin:6px 0;">Confirm all ${m.declare} declarations</button>` : "";
   return `<div style="font-weight:700;">Things to confirm <span class="bid-todo__count" id="bidTodoCount">${m.count ? `${m.count} left` : "all done"}</span></div>
-    <div class="bid-step-meta">${m.count ? `${m.summary}. Each fact is listed once: type or check it and put it in the draft, and it fills every place it is asked and drops off this list. Free, nothing is charged.` : "No gaps are left in the draft. Re-check the readiness score before you submit."}</div>
-    ${m.past > 1 ? `<button type="button" class="btn btn--small" id="btnTodoConfirmPast" style="margin:6px 0;">Confirm all ${m.past} from past bids</button>` : ""}
-    ${m.count ? listHtml : ""}`;
+    <div class="bid-step-meta">${m.count ? "Each fact is listed once: type or check it and put it in the draft, and it fills every place it is asked and drops off this list. Free, nothing is charged." : "No gaps are left in the draft. Re-check the readiness score before you submit."}</div>
+    ${m.groups.map(g => `<details class="bid-todo-group" data-group="${g.id}"${g.open ? " open" : ""}><summary>${g.title}</summary>${allBtn(g)}${listHtml(g.rows)}</details>`).join("")}`;
 }
 function renderBidTodosCard() {
   const old = $("bidTodoCard");
@@ -1055,7 +1085,7 @@ function renderBidTodosCard() {
   if (!(typeof window.TFDraw === "function" && window.TFDraw("bidTodos", card, m))) card.innerHTML = bidTodosHtml(m);
   card._items = items;
   const pill = $("bidTodoPill");
-  if (pill) pill.textContent = _todoPillText(items.length);
+  if (pill) pill.textContent = _todoPillText(items);
 }
 function _showTodoInDraft(tag) {
   document.querySelector('.bid-tab-btn[data-tab="tab-response"]')?.click();
@@ -1088,6 +1118,26 @@ document.addEventListener("click", async (e) => {
   try { if (_bidRow) await saveProposalToServer(_lastProposal, rowKey(_bidRow)); } catch (err) { /* kept on screen */ }
   if ($("bidReadinessCard")?.open) loadReadiness(false);
   _showToast(`${past.length} values from past bids confirmed`, "success");
+});
+// S7: the standard declarations together. They are statements the company makes to the buyer, so they are listed once more to
+// be read before they go in; one that is not true is corrected or left open in its own row.
+document.addEventListener("click", async (e) => {
+  if (!(e.target && e.target.closest && e.target.closest("#btnTodoConfirmDeclarations"))) return;
+  const card = $("bidTodoCard");
+  const all = ((card && card._items) || []).filter(it => it.kind === "declare" && it.value);
+  const text = it => String(_todoDrafts[it.tag] != null ? _todoDrafts[it.tag] : it.value);
+  if (!all.length) return;
+  const ok = await window.showConfirm(`Your company declares each of these to the buyer. Read them, and confirm only if every one is true:\n\n${all.map(it => "• " + text(it)).join("\n")}`,
+    "Confirm the standard declarations", { okText: `All ${all.length} are true`, cancelText: "Not yet", danger: false });
+  if (!ok || !_lastProposal) return;
+  let n = 0;
+  all.forEach(it => { n += resolveBidTodoText(_lastProposal, it.tag, text(it)); delete _todoDrafts[it.tag]; });
+  if (!n) return;
+  pushBidUiState({ todo_drafts: _todoDrafts });
+  showBidResult(_lastProposal, _bidRow);
+  try { if (_bidRow) await saveProposalToServer(_lastProposal, rowKey(_bidRow)); } catch (err) { /* kept on screen */ }
+  if ($("bidReadinessCard")?.open) loadReadiness(false);
+  _showToast(`${all.length} declarations confirmed`, "success");
 });
 document.addEventListener("click", async (e) => {
   const btn = e.target && e.target.closest ? e.target.closest("#bidTodoCard .bid-todo__put, #bidTodoCard .bid-todo__go") : null;

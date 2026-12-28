@@ -219,6 +219,12 @@
             </svg>
             <span>Buyer workspace</span>
           </a>
+          <button id="btnProfile" class="topbar-dropdown__item" role="menuitem" type="button" title="My Profile">
+          <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg><span data-i18n="menu_profile">My Profile</span>
+        </button>
+          <button id="navBilling" class="topbar-dropdown__item" role="menuitem" type="button" title="Billing &amp; credits" data-i18n-title="nav_billing">
+          <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="1"/><path d="M3 10h18M7 15h4"/></svg><span data-i18n="nav_billing">Billing &amp; credits</span>
+        </button>
           <button class="topbar-dropdown__item" id="btnThemeToggle" type="button" aria-label="Toggle dark mode"
             role="menuitem">
             <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -245,6 +251,14 @@
       </div>
     </div>
   </header>
+
+  <!-- Phones: the four places used most, always in reach; More opens the full menu (28 Dec, S15) -->
+  <nav class="tf-tabbar" id="tfTabbar" aria-label="Quick menu">
+    <button type="button" data-tab-nav="navSearch" title="Tender search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><span data-i18n="tab_search">Search</span></button>
+    <button type="button" data-tab-nav="btnDashboard" title="Pipeline: the tenders you are tracking"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h10M4 19h6"/></svg><span data-i18n="nav_pipeline">Pipeline</span></button>
+    <button type="button" data-tab-nav="btnTeam" title="Team: tasks, suppliers and roles"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.2 2.7-5.5 6-5.5s6 2.3 6 5.5"/><circle cx="17.5" cy="9" r="2.5"/></svg><span data-i18n="nav_team">Team</span></button>
+    <button type="button" id="btnTabMore" aria-expanded="false" title="All pages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span data-i18n="tab_more">More</span></button>
+  </nav>
 
   <div class="tf-body">
     <nav class="tf-rail" aria-label="Main">
@@ -306,20 +320,14 @@
         </button>
 
         <div class="tf-rail__group"><span class="tf-rail__group-text" data-i18n="group_account">Account</span></div>
-        <button id="btnProfile" class="tf-nav" type="button" title="My Profile">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg><span data-i18n="menu_profile">My Profile</span>
-        </button>
-        <button id="btnConnectionsNav" class="tf-nav" type="button" title="Connected apps">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0V8zM12 17v4"/></svg><span data-i18n="nav_connected_apps">Connected apps</span>
+        <button id="btnConnectionsNav" class="tf-nav" type="button" title="Connections: email, social and phone accounts, your calendar, exports and CRM">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0V8zM12 17v4"/></svg><span data-i18n="nav_connected_apps">Connections</span>
         </button>
         <a id="navAdmin" class="tf-nav hidden" href="/admin.html" style="text-decoration:none" title="Admin: accounts and plans">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg><span>Admin</span>
         </a>
-        <button id="btnIntegrations" class="tf-nav" type="button" title="Integrations: calendar, CSV export and CRM webhook">
+        <button id="btnIntegrations" class="tf-nav tf-nav--merged" type="button" tabindex="-1" aria-hidden="true" title="Integrations: calendar, CSV export and CRM webhook">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span data-i18n="nav_integrations">Integrations</span>
-        </button>
-        <button id="navBilling" class="tf-nav" type="button" title="Billing &amp; credits" data-i18n-title="nav_billing">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="1"/><path d="M3 10h18M7 15h4"/></svg><span data-i18n="nav_billing">Billing &amp; credits</span>
         </button>
       </div>
     </nav>
@@ -607,6 +615,15 @@
               <button id="btnViewTable" class="view-toggle__btn active" title="Table view" aria-label="Table view" data-i18n="label_view_table">Table</button>
               <button id="btnViewCard" class="view-toggle__btn" title="Card view" aria-label="Card view" data-i18n="label_view_cards">Cards</button>
             </div>
+            <div class="results-export tf-columns">
+              <button type="button" id="btnColumns" class="btn btn--small btn--secondary" aria-haspopup="true" aria-expanded="false" aria-controls="columnsMenu" title="Choose which columns the table shows">Columns</button>
+              <div id="columnsMenu" class="results-export__menu tf-columns__menu hidden" role="group" aria-label="More columns">
+                <label><input type="checkbox" data-col-toggle="source" /> Source</label>
+                <label><input type="checkbox" data-col-toggle="procedure" /> Procedure</label>
+                <label><input type="checkbox" data-col-toggle="published" /> Published</label>
+                <label><input type="checkbox" data-col-toggle="status" /> Status</label>
+              </div>
+            </div>
             <button type="button" id="btnResultsFullscreen" class="btn btn--small btn--secondary results-fullscreen-btn" aria-pressed="false" title="Show the results on the whole screen (Esc to leave)" data-i18n="btn_full_screen">⛶ Full screen</button>
             <div class="results-export">
               <button type="button" id="btnExportResults" class="btn btn--small btn--secondary" aria-haspopup="true" aria-expanded="false" title="Download these tenders as a spreadsheet, with the link to each notice" data-i18n="btn_export">⬇ Export</button>
@@ -646,7 +663,6 @@
                 <col class="col-watchlist" style="width: 32px;" />
                 <col class="col-source" style="width: 130px;" />
                 <col class="col-fit" style="width: 104px;" />
-                <col class="col-ai-score" style="width: 76px;" />
                 <col class="col-title" style="width: 320px;" />
                 <col class="col-authority" style="width: 210px;" />
                 <col class="col-value" style="width: 100px;" />
@@ -661,7 +677,6 @@
                   <th class="col-watchlist" data-col="watchlist"></th>
                   <th class="col-source" data-col="source"><span data-i18n="th_source">Source</span></th>
                   <th id="thFit" class="col-fit th--sortable" data-col="fit" title="Click to sort by fit score"><span class="fit-sort-label">FIT ↕</span></th>
-                  <th class="col-ai-score" data-col="ai_score"><span>Keyword Score</span></th>
                   <th class="col-title" data-col="title"><span data-i18n="th_title">Title</span></th>
                   <th class="col-authority" data-col="authority"><span data-i18n="th_authority">Authority</span></th>
                   <th id="thValue" class="col-value th--sortable" data-col="value" title="Click to sort by value"><span class="sort-label" data-i18n="th_value">Value ↕</span></th>
@@ -1066,7 +1081,7 @@
         </div>
         <div class="bid-modal-footer__actions">
           <button id="btnBidPlan" class="bid-btn-pause" title="Free. Reads the tender documents and lists the files you must prepare and what each one has to meet.">🗺 Bid plan</button>
-          <button id="btnRunBidAssistant" class="bid-btn-generate">Generate response</button>
+          <button id="btnRunBidAssistant" class="bid-btn-generate">Generate bid</button>
           <button id="btnReRunBidAssistant" class="bid-btn-generate hidden">🔄 Re-run response</button>
           <button id="btnPauseBidAssistant" class="bid-btn-pause" disabled>
             <span class="pause-icon">⏸</span> Pause
@@ -1082,7 +1097,7 @@
         <div class="bid-modal-placeholder-card" style="padding: 24px; text-align: center; background: var(--surface-2, #f8fafc); border: 1px dashed var(--border, #cbd5e1); border-radius: 12px; margin-top: 12px;">
           <div style="font-size: 32px; margin-bottom: 8px;">📝</div>
           <div style="font-size: 12.5px; color: var(--muted, #64748b); max-width: 480px; margin: 0 auto; line-height: 1.5;">
-            Click <strong>Generate Bid Response</strong> to compile the checklist and draft proposal covering letter.
+            Click <strong>Generate bid</strong> to compile the checklist and draft proposal covering letter.
           </div>
         </div>
       </div>
@@ -1860,7 +1875,7 @@
   </div>
 
   <div id="lowCreditBanner" class="low-credit-banner hidden" role="alert">
-    <span>Low credit balance — top up to keep searching and generating bids.</span>
+    <span>Your credits are running low. Searching stays free; AI summaries, bids and downloads use credits.</span>
     <button type="button" id="btnCreditsBanner" class="btn btn--small btn--primary">Buy credits</button>
     <button type="button" id="btnDismissLowCredit" class="btn btn--small">Dismiss</button>
   </div>
@@ -2319,10 +2334,10 @@
               <label class="pg-field"><span>Tender title</span><input type="text" id="ctInTitle" maxlength="300" placeholder="e.g. Digital records management service" autocomplete="off"></label>
               <div class="pg-row">
                 <label class="pg-field"><span>Buyer</span><input type="text" id="ctInBuyer" maxlength="200" placeholder="e.g. Sample Council" autocomplete="off"></label>
-                <label class="pg-field"><span>Submission deadline</span><input type="date" id="ctInDeadline"></label>
+                <label class="pg-field"><span>Submission deadline</span><input type="date" id="ctInDeadline" aria-describedby="ctDeadlineHint"><small class="ct-hint ct-hint--warn" id="ctDeadlineHint" role="status" hidden>This date has already passed. Check it before you continue.</small></label>
               </div>
               <div class="pg-row">
-                <label class="pg-field"><span>Estimated value (GBP)</span><input type="number" id="ctInValue" min="0" step="1" inputmode="numeric" placeholder="e.g. 250000"></label>
+                <label class="pg-field"><span>Estimated value (GBP)</span><input type="text" id="ctInValue" maxlength="30" autocomplete="off" placeholder="e.g. 250000 or 250k"></label>
                 <label class="pg-field"><span>Link to notice (optional)</span><input type="url" id="ctInLink" placeholder="https://"></label>
               </div>
               <p class="ct-error" id="ctError" role="alert" hidden></p>
@@ -2337,6 +2352,7 @@
                 <span>PDF, Word, Excel or text, up to 5 MB each. Drop them here or click to choose.</span>
                 <input type="file" id="ctFiles" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.md" hidden>
               </label>
+              <p class="ct-error" id="ctFileError" role="alert" hidden></p>
               <ul class="ct-files" id="ctFileList"></ul>
               <label class="pg-field"><span>Or paste tender details (optional)</span><textarea id="ctInText" rows="5" placeholder="Paste the requirements, scope or invitation text"></textarea></label>
               <div class="pg-actions pg-actions--split"><button type="button" class="pg-btn" data-ct-next="1" data-tip="Go back to the previous step.">Back</button><button type="button" class="pg-btn pg-btn--gold" data-ct-next="3">Continue</button></div>
@@ -2397,7 +2413,7 @@
       <div id="supplierFilterBar" class="tf-filterbar tf-filterbar--page">
         <label class="tf-search">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
-          <input type="text" id="txtSupplierSearch" placeholder="Supplier name, company number, buyer, tender title or region" aria-label="Search suppliers" autocomplete="off" />
+          <input type="text" id="txtSupplierSearch" placeholder="Company name, number or region, or a trade such as scaffolding" aria-label="Search suppliers" autocomplete="off" />
         </label>
         <div class="tf-chip-wrap">
           <button type="button" id="chipSupplierDates" class="tf-chip" aria-haspopup="dialog" aria-expanded="false" aria-controls="popSupplierDates"><span class="tf-chip__text">Awarded any time</span><span class="tf-chip__car" aria-hidden="true">▾</span></button>
@@ -3071,7 +3087,7 @@
               <div class="buyer-feed__body">
                 <!-- Result count and how the feed is personalised -->
                 <div class="buyer-caption">
-                  <strong id="feedMatchBadge" title="Total public sector buyers matching your current filters">0 matching buyers</strong>
+                  <strong id="feedMatchBadge" title="Total public sector buyers matching your current filters">Loading buyers…</strong>
                   <span id="personalizationBannerText" title="Active company profile used for sector keyword matching and location proximity">Personalised for your company profile</span>
                   <span id="tierBadge" class="profile-header__scope" title="Tier 1 matches won bids in Pipeline; Tier 2 matches trade and sector keywords declared in your Company Profile">Tier 2 Profile Match</span>
                 </div>
@@ -3081,7 +3097,7 @@
                   <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;" id="feedCategoryChips">
                     <button type="button" class="buyer-chip active" data-chip="all" title="Shows all recommended buyers ranked by match score, calculated from sector keywords, location proximity, upcoming renewals, and supplier openness." style="padding: 4px 10px; border-radius: 14px; font-size: 11px; font-weight: 600; border: 1px solid var(--primary, #2563eb); background: var(--primary, #2563eb); color: #fff; cursor: pointer;">All Recommendations</button>
                     <button type="button" class="buyer-chip" data-chip="renewals" title="Filters for buyers with high-value contracts expiring within the next 6 months (180 days) — ideal for proactive re-compete positioning before public tenders are published." style="padding: 4px 10px; border-radius: 14px; font-size: 11px; font-weight: 600; border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); cursor: pointer;">📅 Renewals Due</button>
-                    <button type="button" class="buyer-chip" data-chip="similar" title="Filters for buyers procuring in the exact CPV codes and sectors where your company has already won tenders in your Pipeline." style="padding: 4px 10px; border-radius: 14px; font-size: 11px; font-weight: 600; border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); cursor: pointer;">🎯 Similar to Wins</button>
+                    <button type="button" class="buyer-chip" data-chip="similar" title="Shows buyers whose past contracts are in the CPV codes your company profile and tracked tenders are in." style="padding: 4px 10px; border-radius: 14px; font-size: 11px; font-weight: 600; border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); cursor: pointer;">🎯 Buys what you sell</button>
                     <button type="button" class="buyer-chip" data-chip="open_to_new" title="Filters for buyers with low supplier repeat rates (&lt;35%), indicating they actively award contracts to new and challenger suppliers rather than always sticking with incumbents." style="padding: 4px 10px; border-radius: 14px; font-size: 11px; font-weight: 600; border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); cursor: pointer;">🔓 Open to New</button>
                     <button type="button" class="buyer-chip" data-chip="near_you" title="Filters for buying authorities located within your local operational radius (within 25–50 miles of your company location)." style="padding: 4px 10px; border-radius: 14px; font-size: 11px; font-weight: 600; border: 1px solid var(--border, #cbd5e1); background: var(--surface, #fff); color: var(--text, #334155); cursor: pointer;">📍 Near You</button>
                   </div>
@@ -3516,6 +3532,7 @@
   <script src="/shell.js?v=10"></script>
   <script src="/search-filters.js?v=20"></script>
   <script src="/getting-started.js?v=3"></script>
+  <script src="/team-i18n.js?v=1"></script>
   <script src="/team.js?v=18"></script>
   <script src="/team-roles.js?v=7"></script>
   <script src="/team-supplier-docs.js?v=1"></script>

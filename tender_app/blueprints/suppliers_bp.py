@@ -717,6 +717,11 @@ def _order_clause(opts: dict | None, exact_q: str | None, q_key: str, value: str
     return f"{tiers}{base}, s.id", params
 
 
+def _could_be_a_trade(q: str | None) -> bool:
+    """Words such as "scaffolding" can be looked up in what suppliers won (S12); nothing, or a company number, cannot."""
+    return bool(re.search(r"[A-Za-z]{3}", q or ""))
+
+
 def _did_you_mean(cursor, conn, q_key: str) -> dict | None:
     """The closest supplier name to a query that matched nothing ("sercco" -> Serco), by trigram similarity of the name keys."""
     if len(q_key) < 4:
@@ -1234,6 +1239,9 @@ def _search_suppliers_uncached():
             "approximate": approximate,
             "sort": sort,
             "buyers": buyers,
+            # S12: words that could be a trade can be looked up in what suppliers won; a company number cannot
+            "widened": bool(q) and widen_match,
+            "can_widen": _could_be_a_trade(q) and not widen_match,
             "did_you_mean": _did_you_mean(cursor, conn, opts["q_key"]) if (q and total_count == 0 and opts["q_key"] and not buyers) else None,
             "attribution": OGL_V3_ATTRIBUTION,
         })
@@ -1815,8 +1823,19 @@ def get_supplier_detail(identifier: str):
         conn.close()
 
 
+def _supplier_name(conn) -> str:
+    """The supplier a charge is for, as Credit history names it."""
+    identifier = str((request.view_args or {}).get("identifier") or "")
+    if not identifier.isdigit():
+        return identifier
+    cur = conn.cursor()
+    _execute(cur, conn, "SELECT name FROM suppliers WHERE id = ? OR company_number = ? LIMIT 1;", (int(identifier), identifier))
+    row = cur.fetchone()
+    return (row["name"] if isinstance(row, dict) else row[0]) if row else ""
+
+
 @suppliers_bp.route("/api/suppliers/<identifier>/summary", methods=["GET"])
-@require_credits(CREDIT_COST_SUPPLIER_SUMMARY, "supplier_summary", lambda: _get_connection())
+@require_credits(CREDIT_COST_SUPPLIER_SUMMARY, "supplier_summary", lambda: _get_connection(), ref=_supplier_name)
 def get_supplier_executive_summary(identifier: str):
     """Generate structured AI Executive Summary and extract key supplier & contract information."""
     conn = _get_connection()
@@ -2588,7 +2607,7 @@ def _sanitize_playbook_output(pb: dict[str, Any], sup: dict[str, Any], target_aw
 
 
 @suppliers_bp.route("/api/suppliers/<identifier>/bd-playbook", methods=["GET", "POST"])
-@require_credits(CREDIT_COST_BD_PLAYBOOK, "bd_playbook", lambda: _get_connection())
+@require_credits(CREDIT_COST_BD_PLAYBOOK, "bd_playbook", lambda: _get_connection(), ref=_supplier_name)
 def generate_bd_playbook(identifier: str):
     """Generate research-backed 10-section Business Development Playbook for targeting a public sector contract winner."""
     req_body = request.get_json(silent=True) if (request.is_json and request.data) else {}

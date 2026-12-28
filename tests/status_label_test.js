@@ -132,7 +132,9 @@ test("re-test 3 PL1: Pipeline reads portal dates day first", () => {
   assert.equal(ctx.dashDaysLeft("01/11/2026 12:00:00", now), 2);
   assert.equal(ctx.dashDaysLeft("12/01/2027", now) > 60, true, "12 January 2027 is months away");
   assert.equal(ctx.dashDaysLeft("2026-11-05T12:00:00", now), 6);
-  assert.equal(ctx.dashDaysLeft("30/10/2026 17:00", now), 1, "a deadline later today is not closed");
+  assert.equal(ctx.dashDaysLeft("30/10/2026 17:00", now), 0, "a deadline later today is today, not closed");
+  assert.equal(ctx.dashDaysLeft("30/10/2026 09:00", now), -1, "a time that went by today is closed");
+  assert.equal(ctx.dashDaysLeft("29/11/2026 12:00", now), ctx.dashDaysLeft("2026-11-29", now), "the same day counts the same with or without a time");
   assert.equal(ctx.dashDaysLeft("", now), null);
   assert.equal(ctx.dashDaysLeft("not a date", now), null);
 });

@@ -51,7 +51,7 @@ function List({ items, children }: { items: any[]; children: (x: any, i: number)
   return items.length ? <ul style={css(UL)}>{items.map(children)}</ul> : <span style={css("color:#64748b")}>Not stated</span>;
 }
 function Src({ s }: { s: string }) {
-  return s ? <>{" "}<span style={css("color:#94a3b8;font-size:11px")}>({s})</span></> : null;
+  return s ? <>{" "}<span style={css("color:var(--mute,#64748b);font-size:11px")}>({s})</span></> : null;
 }
 function BSec({ title, children }: { title: ReactNode; children: ReactNode }) {
   return <div style={css("margin-bottom:12px")}><div style={css("font-weight:700;font-size:13px;color:#1e293b;margin-bottom:4px")}>{title}</div>{children}</div>;
@@ -134,7 +134,7 @@ function FormOut({ o }: { o: any }) {
           {a.options ? <div style={css("font-size:11px;color:#64748b")}>Options: {a.options}</div> : null}
           {a.needs ? <div style={css("color:#b45309;margin-top:3px")}>⚠️ Needs your input: {a.note}</div> : null}
           <KeptText className="deep-ans" data-form={o.fi} data-i={i} rows={3} style={css("width:100%;margin-top:4px;font-size:13px")} value={a.answer} />
-          <div style={css("font-size:11px;color:#94a3b8;margin-top:2px")}>
+          <div style={css("font-size:11px;color:var(--mute,#64748b);margin-top:2px")}>
             {a.source ? "Based on: " + a.source + " · " : ""}{act("copy", i, a.copy)} · {act("redraft", i, a.redraft)} · {act("bank", i, a.bank)}
           </div>
         </div>
@@ -187,7 +187,7 @@ function Overview({ r, ready }: { r: any; ready: any }) {
           <strong>⚠ The {c.clar ? "clarification" : "submission"} date is given as more than one value.</strong> Confirm the right one with the buyer:{" "}
           <ul style={css("margin:4px 0 0;padding-left:18px")}>
             {c.dates.map((x: any, j: number) => (
-              <li key={j}>{x.date} {x.url ? <Link url={x.url} text={x.foundIn} /> : <span style={css("color:#94a3b8")}>({x.foundIn})</span>}</li>
+              <li key={j}>{x.date} {x.url ? <Link url={x.url} text={x.foundIn} /> : <span style={css("color:var(--mute,#64748b)")}>({x.foundIn})</span>}</li>
             ))}
           </ul>
         </div>
@@ -239,7 +239,7 @@ function Dates({ r }: { r: any }) {
         <Sec title="📌 What the buyer asks bidders to do">
           <ul style={css(UL)}>
             {r.instructions.map((x: any, i: number) => (
-              <li key={i} style={css("margin-bottom:4px")}>{x.text}{" "}<span style={css("color:#94a3b8;font-size:11px")}>(<SrcLink name={x.foundIn} url={x.url} />)</span></li>
+              <li key={i} style={css("margin-bottom:4px")}>{x.text}{" "}<span style={css("color:var(--mute,#64748b);font-size:11px")}>(<SrcLink name={x.foundIn} url={x.url} />)</span></li>
             ))}
           </ul>
         </Sec>
@@ -309,7 +309,7 @@ function Questions({ items }: { items: any[] | null }) {
       {items.length ? items.map((c: any) => (
         <div key={c.id} style={css(`border:1px solid ${c.flag ? "#f59e0b" : "#e2e8f0"};border-radius:8px;padding:8px 10px;margin-bottom:8px;background:${c.flag ? "#fffbeb" : "#fff"}`)}>
           <div style={css("display:flex;gap:8px;justify-content:space-between")}>
-            <div><strong>Q:</strong> {c.question}{" "}<span style={css("font-size:11px;color:#94a3b8")}>asked {c.askedAt}</span></div>
+            <div><strong>Q:</strong> {c.question}{" "}<span style={css("font-size:11px;color:var(--mute,#64748b)")}>asked {c.askedAt}</span></div>
             <a href="#" data-clar-del={c.id} style={css("font-size:11px;color:#b91c1c")}>Delete</a>
           </div>
           <KeptText data-clar-answer={c.id} rows={2} style={css("width:100%;margin-top:4px;font-size:13px")} placeholder="Paste the buyer's answer when it arrives" value={c.answer} />

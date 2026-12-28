@@ -590,8 +590,25 @@
     "team.created": "created the team", "member.added": "added", "member.removed": "removed", "member.left": "left the team",
     "member.role": "changed the role of", "member.permissions": "changed the permissions of", "role.created": "created the role",
     "role.changed": "changed the role", "role.deleted": "deleted the role", "invite.sent": "invited", "invite.resent": "resent the invitation to",
-    "invite.cancelled": "cancelled the invitation to", "invite.accepted": "joined the team", "invite.declined": "declined the invitation"
+    "invite.cancelled": "cancelled the invitation to", "invite.accepted": "joined the team", "invite.declined": "declined the invitation",
+    "supplier.added": "added the supplier", "supplier.deleted": "deleted the supplier", "supplier.status": "changed the status of",
+    "supplier.do_not_contact": "changed \"do not contact\" for", "supplier.doc_added": "added a document for", "supplier.doc_renewed": "renewed a document for",
+    "supplier.doc_removed": "removed a document from", "supplier.rated": "rated", "supplier.rating_removed": "removed a rating of",
+    "supplier.ai_called": "used the AI agent to call", "suppliers.imported": "imported", "suppliers.emailed": "emailed",
+    "rfq.created": "created the quote request", "rfq.sent": "sent the quote request", "rfq.deleted": "deleted the quote request",
+    "rfq.auto_remind": "changed the automatic reminder for", "rfq.auto_reminded": "sent the automatic reminder for",
+    "rfq.chosen": "chose a quote for", "rfq.unchosen": "took back the chosen quote for", "rfq.used_in_bid": "used the chosen quote in the bid for"
   };
+  // A code this page has no words for is still shown as words ("supplier.merged" -> "supplier merged"); older entries kept
+  // only the supplier's number, which means nothing to the reader.
+  function actionText(a) { return ACTION[a] || String(a || "").replace(/[._]/g, " "); }
+  function actTarget(a) { return /^supplier\./.test(a.action) && /^\d+$/.test(String(a.target || "")) ? "a supplier" : a.target; }
+  function actDetail(a) {
+    var d = String(a.detail || "");
+    if (a.action === "supplier.added") return { manual: "Added by hand", intel: "From Supplier intelligence", import: "From a CSV file", csv: "From a CSV file", intelligence: "From Supplier intelligence" }[d] || d;
+    if (a.action === "supplier.do_not_contact") return d === "on" ? "Do not contact: on" : "Do not contact: off";
+    return d;
+  }
   function renderActivity(body) {
     addStyle();
     TT().note(body, "loading", "Loading…");
@@ -607,8 +624,8 @@
   function activityHtml(v) {
     var rows = v.activity.map(function (a) {
       var self = /^(invite\.accepted|member\.left|team\.created|invite\.declined)$/.test(a.action);
-      return '<tr><td class="tm-muted" style="white-space:nowrap">' + esc(String(a.at).slice(0, 16).replace("T", " ")) + '</td><td><b>' + esc(a.actor) + '</b> ' + esc(ACTION[a.action] || a.action) +
-        (self ? "" : ' <b>' + esc(a.target) + '</b>') + (a.detail ? '<div class="tm-muted">' + esc(a.detail) + '</div>' : "") + '</td></tr>';
+      return '<tr><td class="tm-muted" style="white-space:nowrap">' + esc(String(a.at).slice(0, 16).replace("T", " ")) + '</td><td><b>' + esc(a.actor) + '</b> ' + esc(actionText(a.action)) +
+        (self ? "" : ' <b>' + esc(actTarget(a)) + '</b>') + (a.detail ? '<div class="tm-muted">' + esc(actDetail(a)) + '</div>' : "") + '</td></tr>';
     }).join("");
     return '<div class="tm-row"><select id="actWho" class="tm-sel"><option value="">Everyone</option>' + v.members.map(function (m) {
       return '<option value="' + esc(m.username) + '"' + (m.username === v.actUser ? " selected" : "") + '>' + esc(m.username) + '</option>';

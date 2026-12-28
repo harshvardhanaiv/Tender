@@ -56,14 +56,14 @@ function detailsHeroModel(row) {
     if (zone && !(row && (row.deadline_source === "documents" || row.deadline_source === "user"))) timing = "Ends " + zone;
     else if (/\d{1,2}:\d{2}/.test(String(dl))) timing += " (time zone not stated in the notice)";
   }
-  // The quick score only counts keyword overlap with the profile, so it is labelled as such: "Strong fit · 96" on a
-  // print tender for a data company read as capability advice (fix plan M16). The AI fit check keeps the "fit" words.
+  // The keyword match only counts shared words, so it says so: "Strong fit · 96" on a print tender for a data company read
+  // as capability advice (fix plan M16). The AI fit check takes its place as soon as there is one (S1).
   let fit = "Not scored";
   if (fitActive()) {
-    const deep = (state.fitCache[rowKey(row)] || {}).deep;
+    const deep = aiFitOf(rowKey(row));
     const q = getQuickFit(row);
-    if (deep) fit = (deep.band === "strong" ? "Strong fit" : deep.band === "possible" ? "Possible fit" : "Weak fit") + " · " + deep.score;
-    else if (q) fit = "Keyword match · " + q.score;
+    if (deep) fit = fitWord(deep.band) + " · " + deep.score;
+    else if (q) fit = "Keyword match (rough guide) · " + q.score;
   }
   // A1: the same tender on another portal, and a later deadline there.
   const linked = Array.isArray(row && row.linked_notices) ? row.linked_notices : [];
@@ -108,8 +108,7 @@ function fitPanelModel(row) {
 
   const key = rowKey(row);
   const quick = getQuickFit(row);
-  const cached = state.fitCache[key];
-  const deep = cached?.deep || null;
+  const deep = aiFitOf(key);
 
   const m = {
     off: false,
@@ -119,14 +118,13 @@ function fitPanelModel(row) {
   if (deep) {
     const deepBand = deep.band;
     m.left = "deep";
-    m.deep = { score: String(deep.score), band: String(deepBand), label: deepBand === "strong" ? "Strong fit" : deepBand === "possible" ? "Possible fit" : "Weak fit" };
+    m.deep = { score: String(deep.score), band: String(deepBand), label: fitWord(deepBand) };
+    m.quick = null;   // one score: the AI check replaces the keyword match
     if (quick && quick.score >= 50 && deep.score < 50) {
       const gapsText = deep.gaps && deep.gaps.length > 0
         ? deep.gaps.slice(0, 2).map(g => g.toLowerCase()).join(" and ")
         : "location mismatch and requirement gaps";
       m.banner = { warning: true, gaps: gapsText };
-    } else {
-      m.banner = { warning: false, gaps: "" };
     }
   } else if (state.fitLoading && state.fitLoading[key]) {
     m.left = "loading";
@@ -171,22 +169,16 @@ function fitPanelViewHtml(m) {
           <div class="fit-card__band-label">${m.deep.label}</div>
         </div>
         <div class="fit-card__info-block">
-          <div class="fit-card__title">★ AI deep score</div>
-          <div class="fit-card__desc">Full spec analysis · ${typeof creditCostText === "function" && creditCostText("fit_score") ? creditCostText("fit_score") : "1 credit"} used</div>
+          <div class="fit-card__title">★ AI fit check</div>
+          <div class="fit-card__desc">Read against your company profile · ${typeof creditCostText === "function" && creditCostText("fit_score") ? creditCostText("fit_score") : "1 credit"} used</div>
         </div>
       </div>`;
 
-    if (m.banner.warning) {
+    if (m.banner && m.banner.warning) {
       bannerHtml = `
         <div class="fit-explain-banner fit-explain-banner--warning">
           <span class="fit-explain-banner__icon">⚠️</span>
-          <span class="fit-explain-banner__text">Quick score was high because keywords matched, but the AI deep score found critical gaps — ${esc(m.banner.gaps)}. The AI deep score is more reliable.</span>
-        </div>`;
-    } else {
-      bannerHtml = `
-        <div class="fit-explain-banner fit-explain-banner--info">
-          <span class="fit-explain-banner__icon">💡</span>
-          <span class="fit-explain-banner__text">The AI deep score performs a full-specification analysis and is more reliable than the quick keyword estimate.</span>
+          <span class="fit-explain-banner__text">The keyword match was higher because the words matched, but the AI check found gaps — ${esc(m.banner.gaps)}.</span>
         </div>`;
     }
   } else if (m.left === "loading") {
@@ -196,15 +188,15 @@ function fitPanelViewHtml(m) {
           <div class="fit-card__spinner"></div>
         </div>
         <div class="fit-card__info-block">
-          <div class="fit-card__title" id="fitDeepLoading">✨ Calculating AI deep score…</div>
-          <div class="fit-card__desc">Using advanced LLM analysis · ${typeof creditCostText === "function" && creditCostText("fit_score") ? creditCostText("fit_score") : "1 credit"}</div>
+          <div class="fit-card__title" id="fitDeepLoading">✨ Checking the fit with AI…</div>
+          <div class="fit-card__desc">Reading the notice against your company profile · ${typeof creditCostText === "function" && creditCostText("fit_score") ? creditCostText("fit_score") : "1 credit"}</div>
         </div>
       </div>`;
   } else if (m.left === "closed") {
     leftHtml = `
       <div class="fit-card fit-card--deep">
         <div class="fit-card__info-block">
-          <div class="fit-card__title">AI deep score</div>
+          <div class="fit-card__title">AI fit check</div>
           <div class="fit-card__desc">Not available: this notice is closed or awarded · no credit used</div>
         </div>
       </div>`;
@@ -212,23 +204,24 @@ function fitPanelViewHtml(m) {
     leftHtml = `
       <div class="fit-card fit-card--deep">
         <div class="fit-card__info-block">
-          <div class="fit-card__title">AI deep score</div>
-          <button type="button" class="btn btn-sm" data-run-deep-fit="1">Run AI deep score · ${typeof creditCostText === "function" && creditCostText("fit_score") ? creditCostText("fit_score") : "1 credit"}</button>
+          <div class="fit-card__title">AI fit check</div>
+          <button type="button" class="btn btn-sm" data-run-deep-fit="1">Run AI fit check · ${typeof creditCostText === "function" && creditCostText("fit_score") ? creditCostText("fit_score") : "1 credit"}</button>
         </div>
       </div>`;
   }
 
-  const rightHtml = `
+  const rightHtml = !m.quick ? "" : `
+        <div class="fit-cards-separator"></div>
     <div class="fit-card fit-card--quick fit-card--${esc(m.quick.band)}">
       <div class="fit-card__score-block">
         <div class="fit-card__score-row">
           <span class="fit-card__num">${esc(m.quick.score)}</span>
         </div>
-        <div class="fit-card__band-label">Quick fit</div>
+        <div class="fit-card__band-label">Rough guide</div>
       </div>
       <div class="fit-card__info-block">
         <div class="fit-card__title">Keyword match</div>
-        <div class="fit-card__desc">Fast estimate · no credit</div>
+        <div class="fit-card__desc">Counts the words you share · no credit</div>
       </div>
     </div>`;
 
@@ -244,7 +237,6 @@ function fitPanelViewHtml(m) {
     <div class="fit-panel-opt-c" id="fitPanel">
       <div class="fit-cards-row">
         ${leftHtml}
-        <div class="fit-cards-separator"></div>
         ${rightHtml}
       </div>
       ${bannerHtml}
@@ -257,12 +249,13 @@ async function loadDeepFit(row, detail) {
   if (!fitActive()) return;
   const key = rowKey(row);
   // Already have a deep score for this tender+profile in memory
-  if (state.fitCache[key]?.deep) {
+  if (aiFitOf(key)) {
     refreshFitPanel(row);
     return;
   }
   state.fitLoading = { ...(state.fitLoading || {}), [key]: true };
   if (state.activeKey === key) refreshFitPanel(row);
+  const askedFor = state.activeProfileId;   // the company may be changed while the answer is on its way
   try {
     const res = await fetch("/api/fit-score", {
       method: "POST",
@@ -284,13 +277,13 @@ async function loadDeepFit(row, detail) {
     });
     if (!res.ok) {
       const l = $("fitDeepLoading");
-      if (l) l.textContent = "AI deep score unavailable — showing quick estimate.";
+      if (l) l.textContent = "The AI fit check did not work. The keyword match is shown.";
       return;
     }
     const data = await res.json();
     if (!data.ok) {
       const l = $("fitDeepLoading");
-      if (l) l.textContent = "AI deep score unavailable — showing quick estimate.";
+      if (l) l.textContent = "The AI fit check did not work. The keyword match is shown.";
       return;
     }
     refreshCredits();
@@ -303,14 +296,14 @@ async function loadDeepFit(row, detail) {
       summary: data.summary || "",
       tier: "deep",
     };
-    state.fitCache[key] = { ...(state.fitCache[key] || {}), deep };
+    saveAiFit(key, askedFor, deep);
     // Only refresh the panel if this tender is still the active one
     if (state.activeKey === key) refreshFitPanel(row);
     renderRows();
   } catch {
     const loaders = document.querySelectorAll("#fitDeepLoading");
     loaders.forEach(l => {
-      l.textContent = "AI deep score unavailable — showing quick estimate.";
+      l.textContent = "The AI fit check did not work. The keyword match is shown.";
     });
   } finally {
     state.fitLoading = { ...(state.fitLoading || {}), [key]: false };

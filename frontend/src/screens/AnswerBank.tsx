@@ -103,7 +103,7 @@ export function AnswerBankList(v: List) {
           ? "Add pre-written answers to common tender questions. The AI will use them verbatim when drafting bid responses."
           : "Try a different category or add an answer."}</div>
         {v.isEmpty ? <button type="button" className="ab-btn ab-btn--primary" id="abEmptyNewBtn"
-          style={{ background: "#2563eb", color: "#fff", border: "none", borderRadius: "6px", padding: "6px 12px", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}>＋ Add your first answer</button> : null}
+          style={{ background: "var(--pg-gold)", color: "var(--pg-gold-ink)", border: "none", borderRadius: "6px", padding: "6px 12px", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}>＋ Add your first answer</button> : null}
       </div>
     );
   }

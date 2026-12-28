@@ -381,7 +381,7 @@ body.tf-shell #planningFilterBar, body.tf-shell #planningLeadsModal .planning-wo
 /* one column: the filters, then the list, each on its own row (the grid-row: 3 above put both in the same cell, one over the other) */
 @media (max-width: 960px) {
   body.tf-shell #planningLeadsModal .planning-page { grid-template-rows: none; }
-  body.tf-shell #planningFilterBar, body.tf-shell #planningLeadsModal .planning-workspace { grid-row: auto; }
+  body.tf-shell #planningFilterBar, body.tf-shell #planningLeadsModal .planning-workspace, body.tf-shell #planningLeadsModal .planning-page > .pl-stats { grid-row: auto; }
 }
 
 body.tf-shell #cpModal .cp-profile-card__stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
@@ -940,12 +940,47 @@ body.tf-shell #analyseModal .modal__body :is(button, .btn):not(:disabled) { bord
 .pl-company select { height: 32px; padding: 0 8px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; max-width: 260px; }
 /* Bid on custom tender: who is bidding (R3.3) */
 .ct-hint { display: block; margin-top: 4px; font-size: 12px; color: #64748b; font-weight: 400; }
+.ct-hint--warn { color: #b45309; font-weight: 600; }
 #ctInProfile:disabled { opacity: 1; background: #f8fafc; color: #0f172a; }
 
 /* Save and Saved searches sit on the search line beside Recent searches, not on a line of their own (saves a row) */
 @media (min-width: 761px) {
   body.tf-shell .app-layout #focusPillBar > .tf-filterbar__actions { order: -1; }
   body.tf-shell .app-layout #focusPillBar > .tf-keyword:has(~ .tf-chip-wrap #chipRecent) { flex-basis: calc(100% - 430px) !important; }
+}
+
+/* Tablets: the search box has the first line to itself (beside Recent searches and Save it shrank to its icon and the
+   Search button was cut off) */
+@media (min-width: 641px) and (max-width: 1100px) {
+  body.tf-shell .app-layout #focusPillBar > .tf-keyword:has(~ .tf-chip-wrap #chipRecent) { flex-basis: 100% !important; }
+  body.tf-shell .app-layout #focusPillBar .tf-keyword #rmSearchKeywordInput { min-width: 180px; }
+}
+
+/* A page's heading takes focus when the page opens, so that screen readers announce it. It is not a control: no box round it */
+body.tf-shell :is(h1, h2, h3, [id$="Title"])[tabindex="-1"]:focus { outline: none !important; box-shadow: none !important; }
+
+/* Pipeline on tablets: columns keep a readable width and the board scrolls sideways (five squeezed columns cut their labels off) */
+@media (min-width: 641px) and (max-width: 1100px) {
+  body.tf-shell #dashboardModal .dash-kanban:not(.dash-kanban--single) { grid-template-columns: repeat(5, minmax(230px, 1fr)) !important; overflow-x: auto; }
+  body.tf-shell .tf-masthead__right :is(.mc-btn__label, .sw-btn__label) { display: none; }   /* icons only, so the company name can be read */
+  body.tf-shell #tfCompanyPill { flex: 0 1 auto; min-width: 130px; }
+}
+
+/* Search table: every heading fits its column and the table fits a 1366px window */
+body.tf-shell .app-layout .table { min-width: 0; }
+body.tf-shell .app-layout .table col.col-title, body.tf-shell .app-layout .table th.col-title { width: 142px !important; }
+body.tf-shell .app-layout .table col.col-authority, body.tf-shell .app-layout .table th.col-authority { width: 118px !important; }
+body.tf-shell .app-layout .table col.col-source, body.tf-shell .app-layout .table th.col-source { width: 94px !important; }
+body.tf-shell .app-layout .table col.col-procedure, body.tf-shell .app-layout .table th.col-procedure { width: 86px !important; }
+body.tf-shell .app-layout .table col.col-published, body.tf-shell .app-layout .table th.col-published { width: 92px !important; }
+body.tf-shell .app-layout .table col.col-track, body.tf-shell .app-layout .table th.col-track { width: 78px !important; }
+body.tf-shell .app-layout .table th { padding-left: 6px !important; padding-right: 6px !important; }
+/* Beside the open details panel there is room for the main columns only; the panel shows the rest */
+@container results (max-width: 1000px) {
+  body.tf-shell .app-layout .table :is(col, th, td):is(.col-procedure, .col-ai-score) { display: none !important; }
+}
+@container results (max-width: 860px) {
+  body.tf-shell .app-layout .table :is(col, th, td):is(.col-published, .col-status) { display: none !important; }
 }
 
 /* Buyer intelligence: the show/hide buyers control is a button, not a text link */
@@ -996,7 +1031,7 @@ body.tf-shell .app-layout .tf-tabs .search-progress-text { white-space: nowrap; 
   border: 1px solid var(--border, #e2e8f0); border-radius: 10px; box-shadow: 0 12px 32px rgba(15, 23, 42, .14); }
 .results-export__menu button { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; background: none; border-radius: 6px; font-size: 13px; cursor: pointer; }
 .results-export__menu button:hover, .results-export__menu button:focus-visible { background: #f1f5f9; }
-.results-export__menu button[disabled] { color: #94a3b8; cursor: default; background: none; }
+.results-export__menu button[disabled] { color: #64748b; cursor: default; background: none; }
 body.tf-shell .app-layout .tf-cardhead .results-export { order: 3; margin-left: auto; }
 body.tf-shell .app-layout .tf-cardhead .results-export + .pg-viewtoggle-inline { margin-left: 0 !important; }
 
@@ -1187,3 +1222,81 @@ body.tf-rail-collapsed .tf-rail .tf-nav__due { position: absolute; top: 2px; rig
 .aiv-newtab { position: absolute; left: 12px; bottom: 12px; z-index: 2; padding: 6px 12px; border-radius: 8px; background: rgba(15, 23, 42, .82);
   color: #fff !important; font-size: 12.5px; font-weight: 600; text-decoration: none; min-height: 24px; }
 .aiv-newtab:hover, .aiv-newtab:focus-visible { background: #0f172a; text-decoration: underline; }
+
+/* ══ 28 Dec 2026: the 19 suggestions of the UX test ══════════════════════════════════════════════ */
+
+/* S1: one fit score, with the word beside the number. S10: optional columns, off until chosen */
+.fit-bar-label { font-size: 11.5px; color: var(--slate); white-space: nowrap; }
+body.tf-shell .table .fit-bar-cell { flex-wrap: wrap; gap: 3px 6px; }
+body.tf-shell .table .fit-bar-cell .fit-bar-track { flex: 1 0 100%; }
+body.tf-shell .app-layout .table.tf-hide-source :is(col, th, td).col-source,
+body.tf-shell .app-layout .table.tf-hide-procedure :is(col, th, td).col-procedure,
+body.tf-shell .app-layout .table.tf-hide-published :is(col, th, td).col-published,
+body.tf-shell .app-layout .table.tf-hide-status :is(col, th, td).col-status { display: none !important; }
+body.tf-shell .app-layout .table col.col-title, body.tf-shell .app-layout .table th.col-title { width: auto !important; }
+body.tf-shell .app-layout .table.tf-hide-source col.col-authority, body.tf-shell .app-layout .table.tf-hide-source th.col-authority { width: 24% !important; }
+body.tf-shell .app-layout .table col.col-days, body.tf-shell .app-layout .table th.col-days { width: 98px !important; }
+.tf-columns__menu label { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+.tf-columns__menu label:hover { background: var(--paper); }
+body.tf-shell .app-layout .tf-cardhead .results-export + .results-export { margin-left: 0; }
+
+/* S9: a list that stays open for years is not "1,800 days left" */
+body.tf-shell :is(.table, .cards-wrap) .days-badge--list, .days-badge--list { white-space: normal; color: var(--slate) !important; font-weight: 500; line-height: 1.25; }
+
+/* S3: what needs attention, above the Pipeline board. S4: the whole card opens the tender */
+.dash-needs { margin: 0 28px 16px; padding: 12px 14px; border: 1px solid var(--pg-line, var(--line)); border-radius: 12px; background: var(--pg-card, var(--panel)); }
+.dash-needs__head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.dash-needs__head h3 { margin: 0; font-size: 14px; font-weight: 700; color: var(--ink); }
+.dash-needs__head [data-needs-all] { margin-left: auto; }
+.dash-needs ul { list-style: none; margin: 0; padding: 0; }
+.dash-needs__row { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 6px 4px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.dash-needs__row:hover { background: var(--paper); }
+.dash-needs__when { flex: 0 0 104px; font-weight: 600; color: var(--slate); }
+.dash-needs__when--late { color: var(--neg); }
+.dash-needs__when--soon { color: #92400e; }
+:root[data-theme="dark"] .dash-needs__when--soon { color: #fcd34d; }
+.dash-needs__what { flex: 0 0 140px; color: var(--slate); }
+.dash-needs__title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dash-card__open { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; line-height: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.dash-card__open:hover { text-decoration: underline; }
+.dash-card:has(.dash-card__open) { cursor: pointer; }
+
+/* S5: Connections is one menu entry with two pages */
+.tf-nav.tf-nav--merged { display: none !important; }
+.pg-switch { display: inline-flex; gap: 2px; margin: 4px 0 14px; padding: 3px; border-radius: 9px; background: var(--paper); border: 1px solid var(--line); }
+.pg-switch button { padding: 6px 12px; border: 0; border-radius: 7px; background: none; color: var(--slate); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.pg-switch button.is-on { background: var(--panel); color: var(--ink); box-shadow: 0 1px 2px rgba(15, 23, 42, .14); cursor: default; }
+
+/* S7: the bid's to-dos in groups */
+#bidModal .bid-todo-group { margin-top: 10px; }
+#bidModal .bid-todo-group > summary { cursor: pointer; font-weight: 600; font-size: 13.5px; }
+
+/* S16: one colour for the main button of every page; red stays for deleting */
+body.tf-shell :is(.tm-btn--p, .gs-btn--primary, .cx-btn--primary, .funding-btn--primary, .btn--primary, .btn--dialog.btn--primary, .bid-btn-generate, #cpGenBtn):not(:disabled) {
+  background: var(--pg-gold) !important; border-color: var(--pg-gold) !important; color: var(--pg-gold-ink) !important; }
+body.tf-shell .btn-resume-search:hover:not(:disabled) { background: var(--pg-gold) !important; border-color: var(--pg-gold) !important; color: var(--pg-gold-ink) !important; }
+
+/* S2 and S15: phones. Results are cards; the menu is behind More, and four places stay in reach at the bottom */
+.tf-tabbar { display: none; }
+@media (max-width: 699px) {
+  body.tf-shell .app-layout :is(.pg-viewtoggle-inline, .tf-columns) { display: none !important; }
+}
+@media (max-width: 640px) {
+  :root { --tf-rail: 0px; --tf-tabbar: calc(56px + env(safe-area-inset-bottom, 0px)); --tf-bottom-banner: var(--tf-tabbar); }
+  html.role-buyer { --tf-tabbar: 0px; --tf-rail: 48px; }
+  html:not(.role-buyer) body.tf-shell:not(.tf-rail-open) .tf-rail { display: none; }
+  body.tf-shell.tf-rail-open .tf-rail { bottom: var(--tf-tabbar) !important; }
+  .tf-tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 440; display: flex; height: var(--tf-tabbar); padding-bottom: env(safe-area-inset-bottom, 0px); box-sizing: border-box; background: var(--panel); border-top: 1px solid var(--line); }
+  .tf-tabbar button { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border: 0; background: none; color: var(--slate); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+  .tf-tabbar svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .tf-tabbar button:is([aria-current="page"], [aria-expanded="true"]) { color: var(--ink); }
+  .tf-tabbar button[aria-current="page"] { box-shadow: inset 0 3px 0 var(--pg-gold); }
+  .low-credit-banner { bottom: var(--tf-tabbar) !important; }
+  .result-card__fit { display: inline-flex; align-items: center; gap: 4px; }
+  .pl-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .pl-stats .pl-stat { padding: 10px; }
+  body.tf-shell #planningLeadsModal .planning-page { grid-template-rows: max-content; }   /* the heading's row was only as tall as its 56px minimum, so the figures covered its text */
+  .dash-needs__row { flex-wrap: wrap; gap: 2px 10px; }
+  .dash-needs__when, .dash-needs__what { flex: 0 0 auto; }
+  .dash-needs__title { flex: 1 1 100%; white-space: normal; }
+}

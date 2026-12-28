@@ -236,7 +236,7 @@ export function GanttPanel(m: any) {
         <span style={css("font-size:18px;")}>📅</span>
         <h4 style={css("margin:0;font-size:15px;font-weight:800;color:#111827;")}>Project Delivery Timeline</h4>
         <span style={css("background:#dcfce7;color:#166534;font-size:10px;font-weight:700;padding:3px 9px;border-radius:20px;border:1px solid #bbf7d0;")}>Editable</span>
-        <span style={css("margin-left:2px;font-size:11px;color:#9ca3af;")}>Edit individual phases without regenerating the full bid</span>
+        <span style={css("margin-left:2px;font-size:11px;color:var(--mute,#64748b);")}>Edit individual phases without regenerating the full bid</span>
       </div>
       <div style={css("padding:12px 20px;border-bottom:1px solid #f3f4f6;display:flex;gap:8px;flex-wrap:wrap;align-items:center;")}>
         <button type="button" id="ganttAddPhase" style={css(TOOL)}>+ Add phase</button>
@@ -260,7 +260,7 @@ export function GanttPanel(m: any) {
                 <td style={css("padding:10px 6px;cursor:grab;color:#cbd5e1;font-size:15px;width:24px;user-select:none;")}>⠿</td>
                 <td style={css("padding:10px 8px;min-width:160px;")}>
                   <div style={css("font-weight:600;font-size:12px;color:#1e293b;")}>{r.label}</div>
-                  <div style={css("font-size:10px;color:#94a3b8;margin-top:2px;")}>{r.range}</div>
+                  <div style={css("font-size:10px;color:var(--mute,#64748b);margin-top:2px;")}>{r.range}</div>
                 </td>
                 <td style={css("padding:10px 8px;")}><KeptInput type="date" className="gantt-start-input" data-idx={r.idx} value={r.startValue} style={css(DATE)} /></td>
                 <td style={css("padding:10px 8px;")}><KeptInput type="date" className="gantt-end-input" data-idx={r.idx} value={r.endValue} style={css(DATE)} /></td>
@@ -284,7 +284,7 @@ export function GanttPanel(m: any) {
       </div>
       <div style={css("padding:14px 20px;border-top:1px solid #f3f4f6;display:flex;align-items:center;gap:14px;background:#f9fafb;")}>
         <button type="button" id="ganttSaveChanges" disabled={m.save === "saving"} style={css("padding:10px 22px;border:none;border-radius:9px;background:#111827;color:#fff;font-size:13px;font-weight:700;cursor:pointer;display:flex;align-items:center;gap:7px;letter-spacing:0.01em;")}>{SAVE_LABEL[m.save] || SAVE_LABEL.idle}</button>
-        <span style={css("font-size:11px;color:#9ca3af;")}>Only this Gantt section is saved — rest of bid unchanged.</span>
+        <span style={css("font-size:11px;color:var(--mute,#64748b);")}>Only this Gantt section is saved — rest of bid unchanged.</span>
       </div>
     </div>
   );
@@ -327,7 +327,7 @@ export function MethStudio(m: any) {
               {fw.aiPick ? <span style={css("position:absolute;top:5px;right:5px;background:#6366f1;color:#fff;font-size:8px;font-weight:800;padding:2px 6px;border-radius:20px;letter-spacing:0.03em;")}>AI</span> : null}
               <span style={css("display:contents")} dangerouslySetInnerHTML={{ __html: fw.svg }} />
               <span style={css(`font-weight:700;color:${fw.selected ? "#4f46e5" : "#1e293b"};font-size:11px;margin-top:2px;`)}>{fw.label}</span>
-              <span style={css("color:#94a3b8;font-size:10px;text-align:center;line-height:1.3;")}>{fw.sub}</span>
+              <span style={css("color:var(--mute,#64748b);font-size:10px;text-align:center;line-height:1.3;")}>{fw.sub}</span>
             </button>
           ))}
         </div>
@@ -345,7 +345,7 @@ export function MethStudio(m: any) {
             style={css("display:flex;align-items:center;gap:7px;padding:10px 22px;border:1.5px solid #d1d5db;border-radius:10px;background:#fff;font-size:13px;font-weight:700;color:#111827;cursor:pointer;transition:background 0.15s,border-color 0.15s;")}>
             {m.busy ? "⏳ Generating…" : `✨ Generate diagram (${m.cost ?? ""})`}
           </button>
-          <span style={css("font-size:11px;color:#9ca3af;")}>Regenerate keeps your methodology type locked, only refreshes content.</span>
+          <span style={css("font-size:11px;color:var(--mute,#64748b);")}>Regenerate keeps your methodology type locked, only refreshes content.</span>
         </div>
         <div id="methDiagramOutput" style={css("margin-top:18px;")}><MethOutput o={m.output} /></div>
       </div>

@@ -404,7 +404,7 @@ function updateCompanyPill() {
   const work = !onTender && onWorkPage() ? workCompanyId() : "";
   const id = onTender ? tenderCompanyId(window._wsCompanyRow) : (work || String(state.activeProfileId || ""));
   const name = companyNameById(id);
-  const k = onTender ? "Bidding as" : work ? "Working as" : "Searching as";
+  const k = t(onTender ? "pill_bidding_as" : work ? "pill_working_as" : "pill_searching_as");
   pill.hidden = !name;
   if (!name) return;
   const kEl = pill.querySelector(".tf-company-pill__k"), vEl = pill.querySelector(".tf-company-pill__v");
@@ -523,14 +523,14 @@ async function loadCreditHistory() {
     box.innerHTML = `<div style="max-height:320px;overflow:auto;border:1px solid var(--pg-line,#e5e7eb);border-radius:8px;">
       <table class="bl-history__t" style="width:100%;border-collapse:collapse;font-size:13px;">
         <thead><tr style="text-align:left;position:sticky;top:0;background:var(--pg-paper,#fff);">
-          <th style="padding:8px;">Date</th><th style="padding:8px;">Item</th><th style="padding:8px;">Tender</th>
+          <th style="padding:8px;">Date</th><th style="padding:8px;">Item</th><th style="padding:8px;">For</th>
           <th style="padding:8px;text-align:right;">Credits</th><th style="padding:8px;text-align:right;">Balance after</th></tr></thead>
         <tbody>${rows.map((x) => {
           const n = Number(x.delta) || 0;
           return `<tr style="border-top:1px solid var(--pg-line,#e5e7eb);">
             <td style="padding:6px 8px;white-space:nowrap;">${when(x.created_at)}</td>
             <td style="padding:6px 8px;">${esc(x.item || "")}</td>
-            <td style="padding:6px 8px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(x.tender || "")}">${esc(x.tender || "—")}</td>
+            <td style="padding:6px 8px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(x.tender || "")}">${esc(x.tender || (n < 0 ? "Not recorded" : "—"))}</td>
             <td style="padding:6px 8px;text-align:right;font-weight:600;color:${n < 0 ? "#b91c1c" : "#15803d"};">${n > 0 ? "+" : ""}${n.toLocaleString()}</td>
             <td style="padding:6px 8px;text-align:right;">${(Number(x.balance_after) || 0).toLocaleString()}</td></tr>`;
         }).join("")}</tbody></table></div>`;

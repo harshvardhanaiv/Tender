@@ -869,7 +869,7 @@ function deepResultViewHtml(m) {
   r.conflicts.forEach(c => {
     overview += `<div style="border:1px solid #fdba74;background:#fff7ed;border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:13px;color:#9a3412">
         <strong>⚠ The ${c.clar ? "clarification" : "submission"} date is given as more than one value.</strong> Confirm the right one with the buyer:
-        <ul style="margin:4px 0 0;padding-left:18px">${c.dates.map(x => `<li>${esc(x.date)} ${x.url ? link(x.url, x.foundIn) : `<span style="color:#94a3b8">(${esc(x.foundIn)})</span>`}</li>`).join("")}</ul></div>`;
+        <ul style="margin:4px 0 0;padding-left:18px">${c.dates.map(x => `<li>${esc(x.date)} ${x.url ? link(x.url, x.foundIn) : `<span style="color:var(--mute,#64748b)">(${esc(x.foundIn)})</span>`}</li>`).join("")}</ul></div>`;
   });
   if (r.forms.length) {
     overview += `<div style="border:1px solid #fca5a5;background:#fef2f2;border-radius:10px;padding:12px 14px;margin-bottom:16px">
@@ -910,7 +910,7 @@ function deepResultViewHtml(m) {
   }
   if (r.instructions.length) {
     dates += sec("📌 What the buyer asks bidders to do", `<ul style="margin:0;padding-left:18px">${r.instructions.map(x =>
-      `<li style="margin-bottom:4px">${esc(x.text)} <span style="color:#94a3b8;font-size:11px">(${srcLink(x.foundIn, x.url)})</span></li>`).join("")}</ul>`);
+      `<li style="margin-bottom:4px">${esc(x.text)} <span style="color:var(--mute,#64748b);font-size:11px">(${srcLink(x.foundIn, x.url)})</span></li>`).join("")}</ul>`);
   }
   if (r.emails.length) {
     dates += sec("✉️ Contact emails", r.emails.map(e => `<a href="mailto:${esc(e)}">${esc(e)}</a>`).join(" · "));
@@ -974,7 +974,7 @@ function deepBriefingViewHtml(b) {
   const list = (arr, fn) => arr.length ? `<ul style="margin:0;padding-left:18px">${arr.map(fn).join("")}</ul>` : `<span style="color:#64748b">Not stated</span>`;
   const sec = (t, body) => `<div style="margin-bottom:12px"><div style="font-weight:700;font-size:13px;color:#1e293b;margin-bottom:4px">${t}</div>${body}</div>`;
   const lnk = (u) => u ? ` <a href="${esc(u)}" target="_blank" rel="noopener noreferrer" style="word-break:break-all">${esc(u)}</a>` : "";
-  const src = (s) => s ? ` <span style="color:#94a3b8;font-size:11px">(${esc(s)})</span>` : "";
+  const src = (s) => s ? ` <span style="color:var(--mute,#64748b);font-size:11px">(${esc(s)})</span>` : "";
   const tick = (x, html) => `<li style="list-style:none;margin-left:-18px;margin-bottom:6px;display:flex;gap:8px;align-items:flex-start">
     <input type="checkbox" class="deep-check" data-label="${esc(x.label)}" ${x.done ? "checked" : ""} style="margin-top:3px">
     <div>${html}</div></li>`;
@@ -1014,7 +1014,7 @@ function deepFormOutViewHtml(o) {
       ${a.options ? `<div style="font-size:11px;color:#64748b">Options: ${esc(a.options)}</div>` : ""}
       ${a.needs ? `<div style="color:#b45309;margin-top:3px">⚠️ Needs your input: ${esc(a.note)}</div>` : ""}
       <textarea class="deep-ans" data-form="${o.fi}" data-i="${i}" rows="3" style="width:100%;margin-top:4px;font-size:13px">${esc(a.answer)}</textarea>
-      <div style="font-size:11px;color:#94a3b8;margin-top:2px">${a.source ? "Based on: " + esc(a.source) + " · " : ""}${act("copy", i, esc(a.copy))} · ${act("redraft", i, esc(a.redraft))} · ${act("bank", i, esc(a.bank))}</div>
+      <div style="font-size:11px;color:var(--mute,#64748b);margin-top:2px">${a.source ? "Based on: " + esc(a.source) + " · " : ""}${act("copy", i, esc(a.copy))} · ${act("redraft", i, esc(a.redraft))} · ${act("bank", i, esc(a.bank))}</div>
     </div>`).join("") +
     `<button type="button" class="btn" data-deep-act="copyall" data-form="${o.fi}" data-i="0">${esc(o.copyAll)}</button>`;
 }
@@ -1022,7 +1022,7 @@ function deepFormOutViewHtml(o) {
 function deepClarViewHtml(items) {
   if (!items) return `<span style="color:#64748b">Loading…</span>`;
   const list = items.map(c => `<div style="border:1px solid ${c.flag ? "#f59e0b" : "#e2e8f0"};border-radius:8px;padding:8px 10px;margin-bottom:8px;background:${c.flag ? "#fffbeb" : "#fff"}">
-      <div style="display:flex;gap:8px;justify-content:space-between"><div><strong>Q:</strong> ${esc(c.question)} <span style="font-size:11px;color:#94a3b8">asked ${esc(c.askedAt)}</span></div>
+      <div style="display:flex;gap:8px;justify-content:space-between"><div><strong>Q:</strong> ${esc(c.question)} <span style="font-size:11px;color:var(--mute,#64748b)">asked ${esc(c.askedAt)}</span></div>
         <a href="#" data-clar-del="${esc(c.id)}" style="font-size:11px;color:#b91c1c">Delete</a></div>
       <textarea data-clar-answer="${esc(c.id)}" rows="2" style="width:100%;margin-top:4px;font-size:13px" placeholder="Paste the buyer's answer when it arrives">${esc(c.answer)}</textarea>
       <div style="font-size:12px;margin-top:3px;display:flex;gap:12px;flex-wrap:wrap;align-items:center">

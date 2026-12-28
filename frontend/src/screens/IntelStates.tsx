@@ -64,12 +64,23 @@ export function SupplierState({ kind, text }: { kind: string; text?: string }) {
   );
 }
 
-type Hints = { query: string; suggest: string; buyers: { name: string; contracts: string }[] };
+type Hints = { query: string; wide?: boolean; widened?: boolean; suggest: string; buyers: { name: string; contracts: string }[] };
 
 /** supplierHintsHtml() */
-export function SupplierHints({ query, suggest, buyers }: Hints) {
+export function SupplierHints({ query, wide, widened, suggest, buyers }: Hints) {
   return (
     <>
+      {widened ? (
+        <div className="supplier-hint">
+          {'Suppliers that won contracts matching "' + s(query) + '", as well as names that match. '}
+          <button type="button" className="fai-link" data-supplier-names="">Company names only</button>
+        </div>
+      ) : wide ? (
+        <div className="supplier-hint">
+          {"Looking for a trade, not a company name? "}
+          <button type="button" className="fai-link" data-supplier-widen="">{'Find companies that won "' + s(query) + '" contracts'}</button>
+        </div>
+      ) : null}
       {suggest ? (
         <div className="supplier-hint">
           {'No supplier is called "' + s(query) + '". Did you mean '}

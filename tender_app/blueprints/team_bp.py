@@ -781,7 +781,7 @@ def api_team_supplier_update(sid):
         ts.set_profiles(cur, sid, ids)
     ts.update_supplier(cur, sid, username, sup)
     if "status" in sup:
-        _sup_audit(cur, team, username, "supplier.status", str(sid), sup["status"])
+        _sup_audit(cur, team, username, "supplier.status", ts.get_supplier(cur, team["id"], sid)["name"], sup["status"])
     s = ts.get_supplier(cur, team["id"], sid)
     return _done(conn, cur, {"ok": True, "supplier": s})
 
@@ -838,7 +838,7 @@ def api_team_supplier_contact_update(sid, cid):
         return _fail(conn, cur, problems[0])
     ts.update_contact(cur, sid, cid, c)
     if "do_not_contact" in c:
-        _sup_audit(cur, team, username, "supplier.do_not_contact", str(sid), "on" if c["do_not_contact"] else "off")
+        _sup_audit(cur, team, username, "supplier.do_not_contact", ts.get_supplier(cur, team["id"], sid)["name"], "on" if c["do_not_contact"] else "off")
     s = ts.get_supplier(cur, team["id"], sid)
     return _done(conn, cur, {"ok": True, "supplier": s})
 

@@ -97,7 +97,7 @@ export function NoticeLink({ n }: { n: Notice }) {
 
 // ── Supplier profile panel ──
 
-const BTN = "display:inline-flex; align-items:center; gap:7px; padding:9px 18px; color:#fff; border:none; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; transition:all 0.18s ease; white-space:nowrap;";
+const BTN = "display:inline-flex; align-items:center; gap:7px; padding:9px 18px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; transition:all 0.18s ease; white-space:nowrap;";
 const SMALL_NOTE = css("opacity:.75;font-weight:500");
 const MUTED_LABEL = "var(--muted, #64748b)";
 const TEXT = "var(--text, #0f172a)";
@@ -160,20 +160,20 @@ export function SupplierPanel(m: any) {
           </div>
           <div className="supplier-detail-actions" style={css("display:flex; gap:8px; align-items:flex-start; flex-wrap:wrap; min-width:0; max-width:100%;")}>
             <Action act="playbook" id="btnGenerateBDPlaybook" sid={s(m.id)} title="Generate strategic Business Development Playbook (uses 3 credits)"
-              style={BTN + " background:linear-gradient(135deg,#7c3aed,#9333ea); box-shadow:0 2px 8px rgba(147,51,234,0.35);"}>
+              style={BTN + " background:var(--pg-gold); color:var(--pg-gold-ink); border:1px solid var(--pg-gold);"}>
               {" ✨ Generate BD Playbook "}<small style={SMALL_NOTE}>· 3 credits</small>
             </Action>
             <Action act="summary" id="btnSupplierSummary" sid={s(m.id)} title="Extract structured executive summary and key contract insights (uses 1 credit)"
-              style={BTN + " background:linear-gradient(135deg,#4f46e5,#6366f1); box-shadow:0 2px 8px rgba(99,102,241,0.35);"}>
+              style={BTN + " background:var(--panel); color:var(--ink); border:1px solid var(--line);"}>
               {" ⚡ AI Summary "}<small style={SMALL_NOTE}>· 1 credit</small>
             </Action>
             <Action act="download" id="btnDownloadSupplierDocx" sid={s(m.id)} title="Download complete supplier intelligence report as Word document"
-              style={BTN + " background:linear-gradient(135deg,#1e3a8a,#2563eb); box-shadow:0 2px 8px rgba(37,99,235,0.3);"}>
+              style={BTN + " background:var(--panel); color:var(--ink); border:1px solid var(--line);"}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
               {" Download Report (.docx) "}<small style={SMALL_NOTE}>· no credits</small>
             </Action>
             <Action act="invite" id="btnInviteSubcontractors" sid={s(m.id)} title="Show suppliers that have won similar work, registered and not registered, and draft an invitation to take part as a subcontractor"
-              style={BTN + " background:linear-gradient(135deg,#047857,#059669); box-shadow:0 2px 8px rgba(5,150,105,0.35);"}>
+              style={BTN + " background:var(--panel); color:var(--ink); border:1px solid var(--line);"}>
               {" 🤝 Invite subcontractors "}
             </Action>
           </div>
@@ -284,7 +284,7 @@ function AwardRow({ a, sid }: { a: any; sid: string }) {
           : r.kind === "open" ? <span className="badge-proc-open">{s(r.label)}</span> : <span className="badge-proc-direct">{`⚠️ ${s(r.label)}`}</span>}
         {a.notice ? <div style={css("margin-top:6px;")}><NoticeLink n={a.notice} /></div> : null}
         <button type="button" className="sd-action" data-sd-action="playbook" data-supplier-id={sid} data-award-id={s(a.id)} title="Generate BD Playbook for this specific contract win"
-          style={css("margin-top:6px; display:inline-flex; align-items:center; gap:5px; padding:4px 10px; background:linear-gradient(135deg,#7c3aed,#9333ea); color:#fff; border:none; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer;")}>
+          style={css("margin-top:6px; display:inline-flex; align-items:center; gap:5px; padding:4px 10px; background:var(--pg-gold); color:var(--pg-gold-ink); border:none; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer;")}>
           {" ✨ BD Playbook "}
         </button>
       </td>

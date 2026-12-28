@@ -339,7 +339,7 @@
   cursor: pointer;
   padding: 0;
   margin: 0;
-  color: #94a3b8; /* slate-400 */
+  color: var(--mute, #64748b); /* slate-400 */
   transition: color 0.15s ease, transform 0.1s ease;
   line-height: 1;
   user-select: none;
@@ -452,7 +452,7 @@ tbody tr.tr--active.tr--watchlist td {
 }
 .btn--watchlist-details {
   font-size: 24px !important;
-  color: #94a3b8;
+  color: var(--mute, #64748b);
   transition: color 0.15s ease, transform 0.15s ease;
 }
 .btn--watchlist-details:hover {

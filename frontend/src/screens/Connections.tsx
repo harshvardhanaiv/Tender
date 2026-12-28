@@ -549,6 +549,7 @@ export function Connections({ m, view }: { m: Rec | null | undefined; view?: str
       <div className="cx-head"><div><h2 id="connectionsTitle" className="cx-title" tabIndex={-1}>Connections</h2>
         <Sub>Connect or disconnect the apps TenderFlow works with, without leaving this page.</Sub></div>
         <button type="button" className="cx-x" data-cx="close" aria-label="Close connections">×</button></div>
+      <div className="pg-switch" role="group" aria-label="Connections"><button type="button" className="is-on" aria-pressed="true">Apps and accounts</button><button type="button" aria-pressed="false" data-goto-nav="btnIntegrations">Calendar, export and CRM</button></div>
       <Hub m={m} view={view} />
       <p className="cx-foot"><i className="ti ti-lock" aria-hidden="true"></i> Your key and your password are kept encrypted and are never shown again, not even to you.</p>
     </>

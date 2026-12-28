@@ -136,7 +136,7 @@ function methStudioHtml(m) {
       ${fw.aiPick ? `<span style="position:absolute;top:5px;right:5px;background:#6366f1;color:#fff;font-size:8px;font-weight:800;padding:2px 6px;border-radius:20px;letter-spacing:0.03em;">AI</span>` : ''}
       <span style="display:contents">${fw.svg}</span>
       <span style="font-weight:700;color:${fw.selected ? '#4f46e5' : '#1e293b'};font-size:11px;margin-top:2px;">${esc(fw.label)}</span>
-      <span style="color:#94a3b8;font-size:10px;text-align:center;line-height:1.3;">${esc(fw.sub)}</span>
+      <span style="color:var(--mute,#64748b);font-size:10px;text-align:center;line-height:1.3;">${esc(fw.sub)}</span>
     </button>`).join('');
   const stylePills = m.styles.map(vs => `<button type="button" class="meth-vs-btn" data-vs="${vs.id}" style="padding:7px 16px;border-radius:20px;cursor:pointer;font-size:11px;font-weight:600;border:1.5px solid ${vs.active ? '#6366f1' : '#e2e8f0'};background:${vs.active ? '#f5f3ff' : '#fff'};color:${vs.active ? '#6366f1' : '#374151'};transition:all 0.15s;white-space:nowrap;">${esc(vs.label)}</button>`).join('');
   return `
@@ -155,7 +155,7 @@ function methStudioHtml(m) {
         </div>
         <div style="display:flex;align-items:center;gap:14px;">
           <button type="button" id="btnMethGenerate"${m.busy ? ' disabled' : ''} style="display:flex;align-items:center;gap:7px;padding:10px 22px;border:1.5px solid #d1d5db;border-radius:10px;background:#fff;font-size:13px;font-weight:700;color:#111827;cursor:pointer;transition:background 0.15s,border-color 0.15s;">${m.busy ? '⏳ Generating…' : `✨ Generate diagram (${esc(m.cost)})`}</button>
-          <span style="font-size:11px;color:#9ca3af;">Regenerate keeps your methodology type locked, only refreshes content.</span>
+          <span style="font-size:11px;color:var(--mute,#64748b);">Regenerate keeps your methodology type locked, only refreshes content.</span>
         </div>
         <div id="methDiagramOutput" style="margin-top:18px;">${methOutputHtml(m.output)}</div>
       </div>

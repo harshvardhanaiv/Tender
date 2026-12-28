@@ -206,7 +206,7 @@
 .ab-checklist__bar { height: 6px; margin-top: 6px; background: var(--surface-2, #e2e8f0); border-radius: 3px; overflow: hidden; }
 .ab-checklist__bar i { display: block; height: 100%; background: #10b981; }
 .ab-check { display: flex; align-items: center; gap: 10px; padding: 9px 4px; border-bottom: 1px solid var(--border, #e2e8f0); }
-.ab-check__dot { flex: none; width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; border: 1.5px dashed #94a3b8; color: #94a3b8; }
+.ab-check__dot { flex: none; width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; border: 1.5px dashed #94a3b8; color: var(--mute, #64748b); }
 .ab-check--covered .ab-check__dot { background: #10b981; border: 0; color: #fff; }
 .ab-check--attention .ab-check__dot { background: #f59e0b; border: 0; color: #fff; }
 .ab-check__main { flex: 1; min-width: 0; }

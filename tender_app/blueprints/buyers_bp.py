@@ -1896,7 +1896,7 @@ def get_opportunity_feed():
             if 60 <= days_until_renewal <= 180:
                 tags.append("Renewal due soon")
             if cpv_match:
-                tags.append("Similar to your wins")
+                tags.append("Buys what you sell")   # its past contracts are in the CPV codes of the profile and tracked tenders, not of won work
             if repeat_rate < 35.0 and total_c >= 5:
                 tags.append("Open to new suppliers")
             if dist_km <= (radius_km if radius_km > 0 else 50.0):
@@ -1907,7 +1907,7 @@ def get_opportunity_feed():
             # Filter by Category Chip if selected
             if category_filter == "renewals" and "Renewal due soon" not in tags:
                 continue
-            if category_filter == "similar" and "Similar to your wins" not in tags:
+            if category_filter == "similar" and "Buys what you sell" not in tags:
                 continue
             if category_filter == "open_to_new" and "Open to new suppliers" not in tags:
                 continue

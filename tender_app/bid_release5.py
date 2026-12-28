@@ -472,6 +472,87 @@ def apply_required_statements(bid_response: dict, stage1: dict | None) -> list:
     return added
 
 
+# ---- UX test 28 Dec: a bid never tells the buyer what the bidder lacks ----------------------------------------------
+
+_LACKS = re.compile(
+    r"\b(?:(?:do|does)\s+not|don't|doesn't)\s+(?:(?:currently|yet|presently)\s+(?:have|hold|evidence|provide|operate|offer|possess|employ)|evidence|"
+    r"(?:have|hold)\s+(?=(?:(?:any|an?|the|direct|specific|relevant|formal)\s+)*(?:experience|evidence|accreditations?|certificat\w+|qualifications?|track record)\b))\b"
+    r"|\b(?:cannot|can\s*not|can't|(?:is|are)\s+(?:currently\s+)?(?:not\s+able|unable)\s+to)\s+(?:currently\s+|yet\s+)?(?:evidence|demonstrate)\b"
+    r"|\b(?:is|are)\s+not\s+(?:currently|yet)\s+(?:able\s+to\s+(?:evidence|demonstrate)|certified|accredited|registered)\b", re.I)
+# "The Council does not currently have a system" is about the buyer; "we do not currently have any conflicts" is good news
+_LACK_OF_BUYER = re.compile(r"\b(?:council|authority|buyer|trust|school|client|customer|contract|tender|specification|incumbent|site|building|you|they|residents?|tenants?|pupils?)\s*(?:'s\s+\w+\s*)?$", re.I)
+_LACK_IS_GOOD = re.compile(r"^\W*(?:to\s+)?(?:have\s+)?(?:any\s+)?(?:\w+\s+){0,3}(?:conflicts?|convictions?|prosecutions?|claims?|breach(?:es)?|enforcement|disputes?|"
+                           r"insolvenc\w*|judge?ments?|debts?|arrears|litigation|penalt\w+|sanctions?|improvement notices?|zero[- ]hours?)\b", re.I)
+_CLAUSE_START = re.compile(r"(?:[;:|\n]|\s[–—-]\s|,?\s+(?:but|and|however|although|while|whilst|though)\s+(?=(?:we|our|the|it)\b)|,\s+(?=(?:we|our)\b))\s*", re.I)
+_CLAUSE_END = re.compile(r"\s*(?:[;|\n]|\s[–—-]\s|,?\s+(?:but|however|so|therefore)\s+|,\s+(?:and\s+)?(?=(?:we|our)\b)|\s+and\s+(?=(?:we|our)\b))", re.I)
+_STATED_PLAINLY = re.compile(r"\s*\b(?:We|I)\s+(?:state|say|declare|acknowledge|note)\s+(?:this|that|it|so)\s+(?:plainly|openly|clearly|honestly|candidly|transparently)\b[^.!?\n\[\]]*[.!?]?", re.I)
+
+
+def _drop_admission(sentence: str) -> tuple[str, str]:
+    """(the sentence with a clause that says the bidder lacks something turned into a marker, the clause taken out).
+    ("...", "") when it holds no such clause."""
+    masked = PLACEHOLDER_RE.sub(lambda m: "\x00" * len(m.group(0)), sentence)
+    m = _LACKS.search(masked)
+    if not m or _LACK_OF_BUYER.search(masked[:m.start()]) or _LACK_IS_GOOD.search(masked[m.end():]):
+        return sentence, ""
+    start = max((c.end() for c in _CLAUSE_START.finditer(masked, 0, m.start())), default=0)
+    start += len(re.match(r"[\s>#*•\d.)-]*", masked[start:m.start()]).group(0)) if start == 0 else 0
+    body_end = len(masked.rstrip().rstrip(".!?"))
+    e = _CLAUSE_END.search(masked, m.end(), body_end)
+    end = e.start() if e else body_end
+    clause = sentence[start:end].strip()
+    kept = " ".join(PLACEHOLDER_RE.findall(clause))   # a marker already in the clause says what is needed
+    topic = re.sub(r"\s+", " ", PLACEHOLDER_RE.sub("", sentence[m.end():end])).strip(" ,.:-").replace("[", "").replace("]", "")
+    topic = re.sub(r"^(?:evidence (?:of|for|that)|any|an?|the|to|for|with)\s+", "", topic, flags=re.I)
+    marker = kept or f"[NEEDS INPUT: {(topic or 'evidence for this point')[:170]} - add your evidence or how this will be covered]"
+    before = re.sub(r"[\s,]*(?:\b(?:but|and|however|although|while|whilst|though)\s*)?,?\s*$", "", sentence[:start], flags=re.I) if start and sentence[:start].strip(" >#*•-") else sentence[:start]
+    after = sentence[end:]
+    if e:
+        joined = e.group(0).strip()
+        rest = sentence[e.end():].lstrip(" ")
+        after = f" {joined} {rest}" if joined in ("|",) else (e.group(0) + rest if "\n" in e.group(0) else " " + rest[:1].upper() + rest[1:])
+    else:
+        after = re.sub(r"^\s*[.!?]", "", after)
+    if before.strip(" >#*•|-") and before.strip()[-1] not in ".!?:|;":
+        before = before.rstrip() + ". "
+    elif before.strip(" >#*•|-") and not before.endswith((" ", "\n")):
+        before += " "
+    return before + marker + after, clause
+
+
+def move_admissions_to_note(bid_response: dict) -> list:
+    """Takes every statement that the bidder lacks something out of the text the buyer reads and leaves a
+    [NEEDS INPUT] marker in its place, so nothing is claimed and nothing is hidden from the bidder: a final export stays
+    blocked until it is filled in. Returns [{"section", "text"}] for the internal writer's note."""
+    moved = []
+    for label, obj, key in list(_each_text(bid_response)):
+        text = obj[key]
+        if not _LACKS.search(text):
+            continue
+        out, last = [], 0
+        for start, end in _sentences(text):
+            sentence, taken = text[start:end], []
+            for _ in range(4):   # a sentence can hold more than one such clause
+                sentence, clause = _drop_admission(sentence)
+                if not clause:
+                    break
+                taken.append(clause)
+            if taken:
+                out += [text[last:start], (" " if text[start:end][:1] == " " and sentence[:1] != " " else "") + sentence]
+                last = end
+                moved += [{"section": label, "text": re.sub(r"\s+", " ", PLACEHOLDER_RE.sub("", c)).strip()[:220]} for c in taken]
+        if last:
+            obj[key] = _STATED_PLAINLY.sub("", "".join(out) + text[last:])
+    return moved
+
+
+def admissions_note(moved: list) -> str:
+    if not moved:
+        return ""
+    lines = ["Gaps to settle before you submit (taken out of the answers and marked [NEEDS INPUT] there):"]
+    return "\n".join(lines + [f"- {m['section']}: {m['text']}" for m in moved[:12]])
+
+
 # ---- Pilot: a general outline is provisional --------------------------------------------------------------------------
 
 # The buyer's portal can be read from the notice reference when the notice does not name it (Oldham: OLDH001-DN835252 is The Chest).

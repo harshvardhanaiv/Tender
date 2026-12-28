@@ -54,7 +54,7 @@ ok(pre.warnings[0].startsWith("Fit check from the notice, before any credits: No
 
 // pilot: a fit line even when the notice check did not come back, from the AI deep score
 pre = ctx.bidPreflight(row, [], "", [], false, costs, false, [], null, [], { deep: { score: 42, summary: "Critical gaps in PPM experience." } });
-ok(pre.warnings.some(w => /^Fit from your AI deep score: 42\/100\. Critical gaps/.test(w)), "the deep score gives the fit line");
+ok(pre.warnings.some(w => /^Fit from your AI fit check: 42\/100\. Critical gaps/.test(w)), "the deep score gives the fit line");
 
 // S2: steps 2 and 3 switched off are named
 pre = ctx.bidPreflight(row, [], "", [], true, costs, false, [], null, [], { stepsOff: ["Step 3 (Answer Bank) is switched off, so the bid will not use your saved answers. Tick it to include them."] });

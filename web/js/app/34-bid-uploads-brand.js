@@ -389,7 +389,7 @@ function confirmedBidCompanyChange(select, val) {
     showBidState(bidPlaceholderModel());
     $("btnReRunBidAssistant")?.classList.add("hidden");
     const run = $("btnRunBidAssistant");
-    if (run) { run.disabled = false; run.textContent = "📝 Generate Bid Response"; run.classList.remove("hidden"); }
+    if (run) { run.disabled = false; run.textContent = "Generate bid"; run.classList.remove("hidden"); }
     select.value = String(val);
     select.dataset.confirmed = String(val);
     select.dispatchEvent(new Event("change"));
@@ -444,7 +444,7 @@ function clearBidDraftOnScreen() {
   showBidState(bidPlaceholderModel());
   $("btnReRunBidAssistant")?.classList.add("hidden");
   const run = $("btnRunBidAssistant");
-  if (run) { run.disabled = false; run.textContent = "📝 Generate Bid Response"; run.classList.remove("hidden"); }
+  if (run) { run.disabled = false; run.textContent = "Generate bid"; run.classList.remove("hidden"); }
 }
 async function showProposalForCompany(val) {
   const row = _bidRow;

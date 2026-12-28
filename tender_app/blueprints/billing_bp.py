@@ -53,7 +53,13 @@ def api_billing_status():
     return jsonify({"ok": True, **status, "ledger": ledger})
 
 
-_ITEM = [("refund", "Refund"), ("download", "Download"), ("summary", "Summary"), ("analyse", "Clarifications"), ("clarif", "Clarifications"),
+_ITEM = [("refund", "Refund"),
+         # 28 Dec (S18): these were all listed as "Other"
+         ("rfq_scope", "Quote request draft"), ("bd_playbook", "BD playbook"), ("supplier_summary", "Supplier summary"),
+         ("planning_search", "Planning search"), ("growth_draft", "Campaign draft"), ("policy", "Policy template"),
+         ("funding_", "Funding assistant"), ("gantt", "Gantt chart"), ("methodology", "Methodology"), ("enrich", "Bid improvement"),
+         ("form_answers", "Form answers"),
+         ("download", "Download"), ("summary", "Summary"), ("analyse", "Clarifications"), ("clarif", "Clarifications"),
          ("proposal", "Bid response"), ("deep", "Deep analysis"), ("search", "Search"),
          ("fit", "Fit check"), ("checkout", "Top-up"), ("pack", "Top-up"), ("topup", "Top-up"), ("top_up", "Top-up"),
          ("purchase", "Top-up"), ("stripe", "Top-up"), ("subscription", "Monthly allowance"), ("plan", "Monthly allowance"),

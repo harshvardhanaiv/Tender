@@ -51,13 +51,7 @@ function resultRowModel(row, scope) {
     m.supplier = supVal && supVal !== "Not available" ? { name: supVal } : { find: (row.contracting_authority || "").trim(), title: String(row.title || "") };
     m.cells = [cell(getContractValue(row)), cell(getContractDuration(row)), cell(getAwardDate(row)), cell(getProcurementRoute(row))];
   } else {
-    m.fit = fitBarModel(getQuickFit(row), key);
-    const cachedDeep = state.fitCache[key]?.deep;
-    if (cachedDeep) {
-      const deepScore = cachedDeep.score || 0;
-      const band = cachedDeep.band || fitBandFor(deepScore);
-      m.ai = { score: deepScore, color: band === "strong" ? "fit-badge--strong" : band === "possible" ? "fit-badge--possible" : "fit-badge--weak" };
-    } else m.ai = null;
+    m.fit = fitBarModel(getRowFit(row), key);
     const auth = (row.contracting_authority || "").trim();
     const rawSup = (row.supplier_name || row.awarded_supplier || row.winner || "").trim();
     const sup = (rawSup && rawSup !== "Not available" && rawSup !== "Not specified") ? rawSup : "";
@@ -213,7 +207,6 @@ function resultRowHtml(m) {
       + _naCell("col-award-date td--award-date", m.cells[2]) + _naCell("col-procurement-route td--procurement-route", m.cells[3]);
   } else {
     html += `<td class="col-fit">${fitBarViewHtml(m.fit)}</td>`
-      + `<td class="col-ai-score">${m.ai ? `<span class="fit-badge ${m.ai.color}">${m.ai.score}</span>` : `<span class="fit-bar-empty">—</span>`}</td>`
       + resultTitleCellHtml(m)
       + `<td class="col-authority td--authority">${allScopeBuyerHtml(m)}</td>`
       + `<td class="col-value td--value">${esc(m.value.text)}${m.value.fromDesc ? VALUE_FROM_DESC_HTML : ""}${m.value.vat ? valueVatNoteHtml(m.value.vat) : ""}</td>`
@@ -321,7 +314,7 @@ function resultCardHtml(m) {
     + `<div class="result-card__top">${resultSelectHtml(m.select)}`
     + `<button class="watchlist-btn result-card__watchlist-btn${m.watchlist ? " watchlist-btn--active" : ""}" title="${m.watchlist ? "Remove from watchlist" : "Add to watchlist"}">${m.watchlist ? "★" : "☆"}</button>`
     + sourceBadgeHtml(m.source)
-    + (m.fit ? `<span class="result-card__fit">${fitBadgeViewHtml(m.fit.badge)}</span>` : "")
+    + (m.fit ? `<span class="result-card__fit">${fitBadgeViewHtml(m.fit.badge)}${m.fit.label ? `<span class="fit-bar-label">${esc(m.fit.label)}</span>` : ""}</span>` : "")
     + `<div class="result-card__spacer"></div><div class="result-card__days">${daysLeftHtml(m.days)}</div></div>`
     + `<a href="${esc(t.href)}" class="result-card__title link">${t.error ? PORTAL_ISSUE_HTML : ""}${esc(t.text)}`
     + (m.match ? `<span class="matched-field-badge" title="Matched via ${esc(m.match)}">Matched: ${esc(m.match)}</span>` : "") + `</a>`

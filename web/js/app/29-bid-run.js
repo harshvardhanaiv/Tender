@@ -148,8 +148,10 @@ async function _runBidAssistantInner(isRefresh = false) {
       _busyBtns.forEach(b => { if (b.textContent.startsWith("⏳ Starting…")) b.textContent = BID_WAIT_MARK; });
       const go = window.showConfirm
         ? await window.showConfirm(pre.message, pre.noBid ? "Advice: do not bid" : "Before we write your bid",
-            pre.noBid ? { okText: "Generate anyway", cancelText: "Don't generate", danger: true, html: pre.html }
-                      : { okText: "Generate", cancelText: "Add documents first", danger: false, html: pre.html })
+            // S8: the cost is on the button, in the main colour: a red Generate looked like Delete, and the line with the cost
+            // was below the fold of a long message
+            pre.noBid ? { okText: withCost("Generate anyway", "proposal"), cancelText: "Don't generate", danger: false, html: pre.html }
+                      : { okText: withCost("Generate bid", "proposal"), cancelText: "Add documents first", danger: false, html: pre.html })
         : window.confirm(pre.message);
       // the run starts now: count from the answer, not from the first click
       _bidClickAt = Date.now();
@@ -552,7 +554,7 @@ function viewTask(taskId) {
     const btnRun = $("btnRunBidAssistant");
     if (btnRun) {
       btnRun.disabled = task.status === "running";
-      btnRun.textContent = task.status === "running" ? bidGeneratingLabel(task) : "📝 Generate Bid Response";
+      btnRun.textContent = task.status === "running" ? bidGeneratingLabel(task) : "Generate bid";
     }
     const btnReRun = $("btnReRunBidAssistant");
     if (btnReRun) {
@@ -744,7 +746,7 @@ function placeholderSummary(text, todos) {
     items = [...new Set(tags)].map((tag) => ({ kind: /^\[NEEDS INPUT/i.test(tag) ? "input" : /^\[CONFIRM/i.test(tag) ? "confirm" : "other" }));
   }
   const input = items.filter((it) => it.kind === "input").length;
-  const confirm = items.filter((it) => it.kind === "confirm" || it.kind === "past").length;
+  const confirm = items.filter((it) => it.kind === "confirm" || it.kind === "past" || it.kind === "declare").length;
   const other = items.length - input - confirm;
   const parts = [input && `${input} need${input === 1 ? "s" : ""} input`, confirm && `${confirm} need${confirm === 1 ? "s" : ""} confirming`, other && `${other} other gap${other === 1 ? "" : "s"}`].filter(Boolean);
   const where = places > items.length ? ` (in ${places} places)` : "";

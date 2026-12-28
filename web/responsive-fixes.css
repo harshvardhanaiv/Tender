@@ -69,6 +69,8 @@ body.tf-shell .tf-keyword .sidebar-search-input { min-width: 0; text-overflow: e
   body.tf-shell #focusPillBar.tf-filterbar:not(.is-open) > *:not(.tf-keyword):not(.tf-mobile-filters-btn):not(.tf-filterbar__actions) {
     display: none !important;
   }
+  body.tf-shell :is(#planningFilterBar, #supplierFilterBar):not(.is-open) > *:not(:first-child):not(.tf-mobile-filters-btn) { display: none !important; }
+  body.tf-shell :is(#planningFilterBar, #supplierFilterBar) > :first-child { flex: 1 1 180px !important; min-width: 0 !important; }
   body.tf-shell #focusPillBar.tf-filterbar { row-gap: 6px; }
   body.tf-shell #focusPillBar .tf-keyword { flex: 1 1 100%; min-width: 0; }
 
@@ -262,7 +264,7 @@ body.tf-shell #analyseModal .modal__body .clar-step, #modalBody .clar-step { dis
 #modalBody .clar-card > summary { gap: 10px; padding: 10px 12px; }
 #modalBody .clar-card > summary:hover { background: #f8fafc; }
 #modalBody .clar-card__q { font-size: 13px; }
-#modalBody .clar-card__chev { color: #94a3b8; font-size: 12px; transition: transform .15s; }
+#modalBody .clar-card__chev { color: #64748b; font-size: 12px; transition: transform .15s; }
 #modalBody .clar-card[open] .clar-card__chev { transform: rotate(180deg); }
 #modalBody .clar-card__body { padding: 4px 16px 14px 44px; gap: 10px; }
 #modalBody .clar-card__why { display: grid; gap: 5px; padding: 10px 12px; border-radius: 8px; background: #f8fafc; border: 1px solid #e2e8f0; }

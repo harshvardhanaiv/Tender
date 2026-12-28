@@ -201,8 +201,25 @@ const ACTION: Record<string, string> = {
   "member.role": "changed the role of", "member.permissions": "changed the permissions of", "role.created": "created the role",
   "role.changed": "changed the role", "role.deleted": "deleted the role", "invite.sent": "invited", "invite.resent": "resent the invitation to",
   "invite.cancelled": "cancelled the invitation to", "invite.accepted": "joined the team", "invite.declined": "declined the invitation",
+  "supplier.added": "added the supplier", "supplier.deleted": "deleted the supplier", "supplier.status": "changed the status of",
+  "supplier.do_not_contact": "changed \"do not contact\" for", "supplier.doc_added": "added a document for", "supplier.doc_renewed": "renewed a document for",
+  "supplier.doc_removed": "removed a document from", "supplier.rated": "rated", "supplier.rating_removed": "removed a rating of",
+  "supplier.ai_called": "used the AI agent to call", "suppliers.imported": "imported", "suppliers.emailed": "emailed",
+  "rfq.created": "created the quote request", "rfq.sent": "sent the quote request", "rfq.deleted": "deleted the quote request",
+  "rfq.auto_remind": "changed the automatic reminder for", "rfq.auto_reminded": "sent the automatic reminder for",
+  "rfq.chosen": "chose a quote for", "rfq.unchosen": "took back the chosen quote for", "rfq.used_in_bid": "used the chosen quote in the bid for",
 };
 interface Act { at?: string; actor?: string; action: string; target?: string; detail?: string }
+// the same words as team-roles.js (actionText, actTarget, actDetail)
+const actionText = (a: string) => ACTION[a] || str(a).replace(/[._]/g, " ");
+const actTarget = (a: Act) => (/^supplier\./.test(a.action) && /^\d+$/.test(str(a.target)) ? "a supplier" : str(a.target));
+const ADDED: Record<string, string> = { manual: "Added by hand", intel: "From Supplier intelligence", import: "From a CSV file", csv: "From a CSV file", intelligence: "From Supplier intelligence" };
+function actDetail(a: Act): string {
+  const d = str(a.detail);
+  if (a.action === "supplier.added") return ADDED[d] || d;
+  if (a.action === "supplier.do_not_contact") return d === "on" ? "Do not contact: on" : "Do not contact: off";
+  return d;
+}
 export interface ActivityView { members: Member[]; actUser?: string; activity: Act[] }
 
 export function TeamActivity({ members, actUser, activity }: ActivityView) {
@@ -223,7 +240,7 @@ export function TeamActivity({ members, actUser, activity }: ActivityView) {
             return (
               <tr key={n}>
                 <td className="tm-muted" style={{ whiteSpace: "nowrap" }}>{String(a.at).slice(0, 16).replace("T", " ")}</td>
-                <td><b>{str(a.actor)}</b>{" " + str(ACTION[a.action] || a.action)}{self ? null : <>{" "}<b>{str(a.target)}</b></>}{a.detail ? <div className="tm-muted">{a.detail}</div> : null}</td>
+                <td><b>{str(a.actor)}</b>{" " + actionText(a.action)}{self ? null : <>{" "}<b>{actTarget(a)}</b></>}{a.detail ? <div className="tm-muted">{actDetail(a)}</div> : null}</td>
               </tr>
             );
           })}</tbody>

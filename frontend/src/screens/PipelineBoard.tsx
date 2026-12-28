@@ -9,7 +9,7 @@ const STAGE_LABEL: Record<string, string> = { watching: "Watching", bidding: "Bi
 type Ent = { kind: string; key: string; name: string; display: string; from: string };
 type Group = { latest: { message: string }; all: { message: string }[] };
 type Card = { key: string; stage: string; title: string; auth: string; notes: string; nocompany: boolean; source: string; company: string;
-  addedFrom: string; fit: { score: number; band: string } | null; ai: { score: number; band: string } | null;
+  addedFrom: string; fit: { score: number; band: string; ai: boolean; label: string } | null;
   days: { left: number; closed: string } | null; dlNote?: string; prog: { done: number; total: number } | null; alerts: Group[] | null;
   companySelect: { cur: string; names: string[] } | null };
 export type BoardModel = any;
@@ -86,7 +86,7 @@ function Stats({ m }: { m: any }) {
       {st.watched != null ? <div className="dash-stat" title="Buyers and suppliers you watch; they sit in the Watching column with your tenders"><span className="dash-stat__num">{st.watched}</span><span className="dash-stat__label">Watched buyers &amp; suppliers</span></div> : null}
       <div className="dash-stat dash-stat--urgent"><span className="dash-stat__num">{st.urgent7}</span><span className="dash-stat__label">Deadline ≤7 days</span></div>
       <div className="dash-stat"><span className="dash-stat__num">{st.bidding}</span><span className="dash-stat__label">Bidding</span></div>
-      <div className="dash-stat dash-stat--fit"><span className="dash-stat__num">{st.highFit}</span><span className="dash-stat__label">High fit (≥60)</span>{m.profilePrompt ? <ProfilePrompt /> : null}</div>
+      <div className="dash-stat dash-stat--fit"><span className="dash-stat__num">{st.highFit}</span><span className="dash-stat__label">Good fit (80+)</span>{m.profilePrompt ? <ProfilePrompt /> : null}</div>
     </div>
   );
 }
@@ -150,14 +150,13 @@ function TenderCard({ c }: { c: Card }) {
         {c.source ? <span className="dash-card__source" title={`Portal: ${c.source}`} style={{ fontSize: "9.5px", fontWeight: 600, color: "var(--muted)", background: "var(--surface-2,#f1f5f9)", padding: "1px 5px", borderRadius: "4px", border: "1px solid var(--border,#e2e8f0)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "110px" }}>{c.source}</span> : null}
         {c.company ? <span className="dash-card__company" title={`Tracked for ${c.company}`}>{c.company}</span> : null}
         {c.addedFrom ? <span className="dash-card__from" title="Where you added this lead">{`+ ${c.addedFrom}`}</span> : null}
-        {c.fit ? <span className={`fit-badge fit-badge--${c.fit.band}`} title={`Keyword Score: ${c.fit.score}/100`}>{c.fit.score}</span> : null}
-        {c.ai ? <span className={`fit-badge-deep-pill fit-badge-deep-pill--${c.ai.band}`} title={`AI deep score: ${c.ai.score}/100 (a separate measure from the Keyword Score)`}>{`★ ${c.ai.score}`}</span> : null}
-        {c.days ? <span className={`dash-card__days ${c.days.left <= 7 ? "dash-card__days--urgent" : ""}`}>{c.days.left >= 0 ? c.days.left + "d left" : "Closed " + c.days.closed}</span> : null}
+        {c.fit ? <span className={`fit-badge fit-badge--${c.fit.band}`} title={`${c.fit.ai ? "AI fit check" : "Keyword match (rough guide)"}: ${c.fit.score}/100`}>{`${str(c.fit.label)} ${c.fit.ai ? "★ " : ""}${c.fit.score}`}</span> : null}
+        {c.days ? <span className={`dash-card__days ${c.days.left <= 7 ? "dash-card__days--urgent" : ""}`}>{c.days.left >= 0 ? (c.days.left === 0 ? "Due today" : c.days.left + "d left") : "Closed " + c.days.closed}</span> : null}
         {c.dlNote ? <span className="dash-card__dlnote" title={c.dlNote}>{c.dlNote}</span> : null}
         {c.prog ? <span className={"deep-prog-chip" + (c.prog.done >= c.prog.total ? " deep-prog-chip--full" : "")} title="Response steps ticked off in Deep analysis">{`✔ ${c.prog.done}/${c.prog.total}`}</span> : null}
         <button className="dash-card__remove dash-card__remove--top" data-key={str(c.key)} title="Remove from pipeline" aria-label="Remove from pipeline">✕</button>
       </div>
-      <div className="dash-card__title">{str(c.title)}</div>
+      <div className="dash-card__title"><button type="button" className="dash-card__open" data-key={str(c.key)} title="Open this tender">{str(c.title)}</button></div>
       {c.auth ? <div className="dash-card__auth">{c.auth}</div> : null}
       {c.notes ? <div className="dash-card__notes">{c.notes}</div> : null}
       {c.alerts ? <AlertStrip groups={c.alerts} /> : null}
@@ -187,6 +186,18 @@ function EntityCard({ w }: { w: Ent }) {
   );
 }
 
+/** "Needs attention" (pipelineNeedsView) */
+function Needs({ n }: { n: any }) {
+  return (
+    <section className="dash-needs" aria-label="Needs attention">
+      <div className="dash-needs__head"><h3>Needs attention</h3><span className="dash-acc__count">{n.total}</span>{n.total > 5 ? <button type="button" className="dash-profile-link" data-needs-all="">{n.showAll ? "Show fewer" : `Show all ${n.total}`}</button> : null}</div>
+      <ul>{n.rows.map((r: any, i: number) => (
+        <li key={i}><button type="button" className="dash-needs__row" data-needs-open={str(r.open)} data-key={str(r.key)}><span className={`dash-needs__when dash-needs__when--${r.tone}`}>{r.when}</span><span className="dash-needs__what">{r.what}</span><span className="dash-needs__title">{str(r.title)}</span></button></li>
+      ))}</ul>
+    </section>
+  );
+}
+
 export function PipelineBoard(m: BoardModel) {
   if (m.empty) {
     const e = m.empty;
@@ -213,6 +224,7 @@ export function PipelineBoard(m: BoardModel) {
     <>
       {!m.entityOnly && m.banner ? <Banner b={m.banner} /> : null}
       {!m.entityOnly && m.noCompany ? <NoCompany nc={m.noCompany} /> : null}
+      {m.needs ? <Needs n={m.needs} /> : null}
       <Stats m={m} />
       {parts.length ? (
         <div className="dash-section dash-acc-wrap">

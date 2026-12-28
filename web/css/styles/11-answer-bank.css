@@ -159,7 +159,7 @@
 }
 .ab-tab--empty .ab-tab__badge {
   background: #f1f5f9;
-  color: #94a3b8;
+  color: var(--mute, #64748b);
 }
 .ab-tab--active .ab-tab__badge {
   background: rgba(255, 255, 255, 0.25) !important;
@@ -212,7 +212,7 @@
   left: 10px;
   top: 50%;
   transform: translateY(-50%);
-  color: #94a3b8;
+  color: var(--mute, #64748b);
   font-size: 12px;
   pointer-events: none;
 }
@@ -654,7 +654,7 @@
 .ab-char-counter {
   align-self: flex-end;
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--mute, #64748b);
   margin-top: 2px;
 }
 .ab-char-counter.warn { color: #ef4444; font-weight: 600; }

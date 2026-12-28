@@ -587,7 +587,7 @@ function abListHtml(v) {
         <div class="ab-empty__sub">${isEmpty
         ? "Add pre-written answers to common tender questions. The AI will use them verbatim when drafting bid responses."
         : "Try a different category or add an answer."}</div>
-        ${isEmpty ? `<button type="button" class="ab-btn ab-btn--primary" id="abEmptyNewBtn" style="background:#2563eb;color:#fff;border:none;border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;">＋ Add your first answer</button>` : ""}
+        ${isEmpty ? `<button type="button" class="ab-btn ab-btn--primary" id="abEmptyNewBtn" style="background:var(--pg-gold);color:var(--pg-gold-ink);border:none;border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;">＋ Add your first answer</button>` : ""}
       </div>`;
   }
   const attentionStrip = v.flagged

@@ -39,6 +39,6 @@ const src = lines.join("\n");
 assert.match(src, /link3\.textContent = remaining > 0 \? `\$\{linked\}\$\{remaining\} remaining to add`/);
 // N7: one confirmation
 assert.match(src, /confirm_draft: _bidNoBidConfirmed === rowKey\(_bidRow\)/);
-// N10: the bid button names the download cost
-assert.match(src, /per download/);
+// N10: the bid button's tip and the dialog name the download cost (28 Dec, S8: the button itself says what the bid costs)
+assert.match(src, /for each Word or PDF download/);
 console.log("ok M1, N7, N10 wiring");

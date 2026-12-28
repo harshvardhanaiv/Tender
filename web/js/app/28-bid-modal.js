@@ -39,7 +39,7 @@ function openBidModal(row) {
   const btnRun = $("btnRunBidAssistant");
   if (btnRun) {
     btnRun.disabled = false;
-    btnRun.textContent = "📝 Generate Bid Response";
+    btnRun.textContent = "Generate bid";
     btnRun.classList.remove("hidden");
   }
   $("btnReRunBidAssistant")?.classList.add("hidden");
@@ -325,7 +325,7 @@ function bidStateViewHtml(m) {
   }
   return `<div class="bid-modal-placeholder-card" style="padding: 24px; text-align: center; background: var(--surface-2, #f8fafc); border: 1px dashed var(--border, #cbd5e1); border-radius: 12px; margin-top: 12px;">`
     + `<div style="font-size: 32px; margin-bottom: 8px;">📝</div>`
-    + `<div style="font-size: 12.5px; color: var(--muted, #64748b); max-width: 480px; margin: 0 auto; line-height: 1.5;">Click <strong>Generate Bid Response</strong> to compile the checklist and draft proposal covering letter.</div></div>`;
+    + `<div style="font-size: 12.5px; color: var(--muted, #64748b); max-width: 480px; margin: 0 auto; line-height: 1.5;">Click <strong>Generate bid</strong> to compile the checklist and draft proposal covering letter.</div></div>`;
 }
 // The old name, kept for anything still asking for the card's HTML
 function renderBidModalPlaceholder() { return bidStateViewHtml(bidPlaceholderModel()); }
@@ -394,7 +394,7 @@ function openCustomBidModal() {
   const btnRun = $("btnRunBidAssistant");
   if (btnRun) {
     btnRun.disabled = false;
-    btnRun.textContent = "📝 Generate Bid Response";
+    btnRun.textContent = "Generate bid";
     btnRun.classList.remove("hidden");
   }
   $("btnReRunBidAssistant")?.classList.add("hidden");
@@ -539,7 +539,7 @@ function stopTask(taskId) {
   const btnRun = $("btnRunBidAssistant");
   if (btnRun) {
     btnRun.disabled = false;
-    btnRun.textContent = "📝 Generate Bid Response";
+    btnRun.textContent = "Generate bid";
   }
   const btnReRun = $("btnReRunBidAssistant");
   if (btnReRun) {
@@ -582,7 +582,7 @@ function showProposalResultInModal(task) {
   const btnRun = $("btnRunBidAssistant");
   if (btnRun) {
     btnRun.disabled = false;
-    btnRun.textContent = "📝 Generate Bid Response";
+    btnRun.textContent = "Generate bid";
     if (task.proposal) btnRun.classList.add("hidden");
   }
   const btnReRun = $("btnReRunBidAssistant");
@@ -612,7 +612,7 @@ function showModalError(errorMsg) {
   const btnRun = $("btnRunBidAssistant");
   if (btnRun) {
     btnRun.disabled = false;
-    btnRun.textContent = "📝 Generate Bid Response";
+    btnRun.textContent = "Generate bid";
   }
   const btnReRun = $("btnReRunBidAssistant");
   if (btnReRun) {

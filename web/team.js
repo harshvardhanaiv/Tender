@@ -7,7 +7,21 @@
   function api(url, method, body) {
     var opts = { method: method || "GET", credentials: "same-origin", headers: {} };
     if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
-    return fetch(url, opts).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { j._status = r.status; return j; }); });
+    return fetch(url, opts).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { j._status = r.status; if (r.ok && j.ok !== false) showSaved(savedText(url, opts.method)); return j; }); });
+  }
+  // What a finished change says beside the title ("" for a read, or for a post that only works something out)
+  function savedText(url, method) {
+    if (method === "DELETE") return "Removed ✓";
+    if (method === "PATCH" || method === "PUT") return "Saved ✓";
+    return method === "POST" && /^\/api\/team\/(items|tasks|comments)$/.test(url) ? "Saved ✓" : "";
+  }
+  var savedTimer = null;
+  function showSaved(text) {
+    var el = text && ov && ov.querySelector(".tm-saved");
+    if (!el) return;
+    el.textContent = text;
+    clearTimeout(savedTimer);
+    savedTimer = setTimeout(function () { el.textContent = ""; }, 4000);
   }
 
   var STAGES = ["watching", "bidding", "submitted", "won", "lost"];
@@ -52,7 +66,7 @@
       ".tm-dlg{position:absolute;inset:0;z-index:5;background:rgba(15,23,42,.5);display:flex;align-items:center;justify-content:center;padding:16px}" +
       ".tm-dlg__box{background:var(--panel,#fff);color:var(--ink,#0f172a);border-radius:16px;padding:24px;width:min(460px,100%);box-shadow:0 18px 50px rgba(0,0,0,.35)}" +
       ".tm-dlg__box h3{margin:0 0 8px;font-size:19px}.tm-dlg__box p{margin:0 0 20px;font-size:15px;line-height:1.5;color:var(--muted,#475569)}" +
-      ".tm-btn--danger{background:#b91c1c;border-color:#b91c1c}.tm-box{position:relative}" +
+      ".tm-btn--danger{background:#b91c1c;border-color:#b91c1c;color:#fff}.tm-box{position:relative}" +
       ".tm-linkbox{display:flex;align-items:center;gap:6px;border:1px solid var(--line,#cbd5e1);border-radius:12px;padding:6px 6px 6px 14px;background:var(--ground,#f8fafc);margin:10px 0 4px}" +
       ".tm-linkbox code{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;user-select:all}" +
       ".tm-ibtn{flex:none;width:40px;height:40px;border-radius:9px;border:0;background:transparent;color:var(--ink,#334155);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;text-decoration:none}" +
@@ -87,7 +101,9 @@
       /* share-and-permissions style: icon header, two panes, footer */
       ".tm-hicon{flex:none;width:48px;height:48px;border-radius:12px;background:rgba(15,118,110,.12);color:var(--teal,#0f766e);display:flex;align-items:center;justify-content:center}.tm-hicon svg{width:24px;height:24px}" +
       ".tm-htext{flex:1;min-width:0}.tm-htext h2{margin:0}.tm-htext small{display:block;margin-top:2px}" +
-      ".tm-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 28px;border-top:1px solid var(--line,#e2e8f0)}" +
+      ".tm-saved{flex:none;font-size:13px;font-weight:600;color:#15803d}[data-theme=dark] .tm-saved{color:#4ade80}" +
+      ".tm-late{font-size:12.5px;font-weight:600;color:#b91c1c}[data-theme=dark] .tm-late{color:#f87171}" +
+      ".tm-foot{display:flex;justify-content:flex-end;align-items:center;gap:12px;padding:14px 28px;border-top:1px solid var(--line,#e2e8f0)}" +
       ".tm-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}" +
       ".tm-pane{border:1px solid var(--line,#e2e8f0);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:12px;min-width:0}" +
       ".tm-pane__h{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted,#64748b)}" +
@@ -113,14 +129,14 @@
       ".tm-row--one{flex-wrap:nowrap}.tm-row--one .tm-in{flex:2 1 150px}.tm-row--one .tm-sel{flex:1 1 110px;width:auto}.tm-row--one .tm-btn{flex:none;white-space:nowrap}" +
       "@media(max-width:820px){.tm-row--one{flex-wrap:wrap}}" +
       // as a page beside the sidebar (shell layout): fills the page area like History or Billing
-      "body.tf-shell .tm-ov.tm-page{inset:calc(var(--tf-head) + 3px) 0 0 var(--tf-rail);z-index:150;padding:0;background:var(--paper,#f8fafc);display:block;overflow:hidden}" +
+      "body.tf-shell .tm-ov.tm-page{inset:calc(var(--tf-head) + 3px) 0 var(--tf-bottom-banner,0px) var(--tf-rail);z-index:150;padding:0;background:var(--paper,#f8fafc);display:block;overflow:hidden}" +
       "body.tf-shell .tm-ov.tm-page.hidden{display:none}" +
       "body.tf-shell .tm-page .tm-box{width:100%;max-width:none;height:100%;max-height:none;min-height:0;border-radius:0;box-shadow:none;background:var(--paper,#f8fafc)}" +
       "body.tf-shell .tm-page .tm-head{background:var(--panel,#fff)}" +
       "body.tf-shell .tm-page .tm-tabs{background:var(--panel,#fff)}" +
       "body.tf-shell .tm-page .tm-body{flex:1 1 auto;min-height:0;margin:12px 20px 16px;border:1px solid var(--line,#e2e8f0);border-radius:12px;background:var(--panel,#fff)}" +
       "body.tf-shell .tm-page .tm-x,body.tf-shell .tm-page [data-close]{display:none}" +
-      "body.tf-shell .tm-page .tm-foot{background:var(--panel,#fff)}" +
+      "body.tf-shell .tm-page .tm-foot{display:none}" +
       // the icon menu stays on screen on phones too (var(--tf-rail) is its width), so the page keeps starting beside it;
       // left:0 here put the page's first 48 px under the menu (22 Dec)
       "@media(max-width:819px){body.tf-shell .tm-page .tm-body{margin:8px}}" +
@@ -264,16 +280,34 @@
     var list = v.comments.map(function (c) { return '<p><b>' + esc(c.username) + '</b> <span class="tm-muted">' + esc(String(c.created_at || "").slice(0, 16).replace("T", " ")) + '</span><br>' + esc(c.body) + '</p>'; }).join("") || '<p class="tm-muted">No comments yet.</p>';
     return list + (v.canComment ? '<div class="tm-row" style="margin:6px 0 0"><input class="tm-in" maxlength="1000" placeholder="Add a comment" data-cmin><button class="tm-btn tm-btn--p" type="button" data-cmgo>Post</button></div>' : "");
   }
+  // "2026-12-23" as "23 Dec 2026", the style of the rest of the app
+  function dueText(ymd) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(ymd || ""));
+    return m ? +m[3] + " " + ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m[2] - 1] + " " + m[1] : String(ymd || "—");
+  }
+  // How late a task is: { days: 5, text: "5 days overdue" }, or null when it is done, has no date or is not late yet
+  function overdue(t, now) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String((t && t.due) || ""));
+    if (!m || t.done) return null;
+    var d = now || new Date();
+    var days = Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(+m[1], +m[2] - 1, +m[3])) / 864e5);
+    return days > 0 ? { days: days, text: days + (days === 1 ? " day overdue" : " days overdue") } : null;
+  }
+  // Late tasks first (the latest at the top), then the order the server gave
+  function overdueFirst(tasks, now) {
+    return tasks.map(function (t, i) { var o = overdue(t, now); return { t: t, i: i, d: o ? o.days : 0 }; })
+      .sort(function (a, b) { return b.d - a.d || a.i - b.i; }).map(function (x) { return x.t; });
+  }
   function tasksHtml(v) {
-    var tasks = v.tasks, h = "";
+    var tasks = overdueFirst(v.tasks), h = "";
     if (v.canManage) {
       h += '<div class="tm-row tm-row--one"><input id="tkTitle" class="tm-in" maxlength="200" placeholder="New task, e.g. Draft the method statement"><select id="tkWho" class="tm-sel">' + memberOptions(v.members, v.me, true) + '</select><input id="tkDue" class="tm-in" type="date" style="flex:0 0 150px"><select id="tkFor" class="tm-sel"><option value="">No tender</option>' + v.items.map(function (i) { return '<option value="' + esc(i.tender_key) + '">' + esc((i.title || i.tender_key).slice(0, 50)) + '</option>'; }).join("") + '</select><button id="tkAdd" class="tm-btn tm-btn--p" type="button">Add task</button></div><div id="tmErr" class="tm-err"></div>';
     }
     if (!tasks.length) h += '<div class="tm-empty"><b>No tasks yet</b>Type what needs doing above, choose who does it and a due date, then press &ldquo;Add task&rdquo;.</div>';
     else {
       h += '<table class="tm-tbl"><thead><tr><th></th><th>Task</th><th>Assigned to</th><th>Due</th><th></th></tr></thead><tbody>' + tasks.map(function (t) {
-        var tender = v.items.filter(function (i) { return i.tender_key === t.tender_key; })[0];
-        return '<tr><td><input type="checkbox" data-done="' + t.id + '"' + (t.done ? " checked" : "") + (v.canManage ? "" : " disabled") + ' aria-label="Done"></td><td' + (t.done ? ' style="text-decoration:line-through;color:#64748b"' : "") + '>' + esc(t.title) + (tender ? '<div class="tm-muted">' + esc(tender.title) + '</div>' : "") + (t.rfq_id ? '<div><button type="button" class="tm-btn tm-btn--link" data-tkrfq="' + esc(t.rfq_id) + '">Open the quote request</button></div>' : "") + '</td><td>' + esc(t.assignee || "—") + '</td><td>' + esc(t.due || "—") + '</td><td>' + (v.canManage ? '<button class="tm-btn" type="button" data-tkrm="' + t.id + '">✕</button>' : "") + '</td></tr>';
+        var tender = v.items.filter(function (i) { return i.tender_key === t.tender_key; })[0], late = overdue(t);
+        return '<tr><td><input type="checkbox" data-done="' + t.id + '"' + (t.done ? " checked" : "") + (v.canManage ? "" : " disabled") + ' aria-label="Done"></td><td' + (t.done ? ' style="text-decoration:line-through;color:#64748b"' : "") + '>' + esc(t.title) + (tender ? '<div class="tm-muted">' + esc(tender.title) + '</div>' : "") + (t.rfq_id ? '<div><button type="button" class="tm-btn tm-btn--link" data-tkrfq="' + esc(t.rfq_id) + '">Open the quote request</button></div>' : "") + '</td><td>' + esc(t.assignee || "—") + '</td><td>' + esc(dueText(t.due)) + (late ? '<div class="tm-late">' + esc(late.text) + '</div>' : "") + '</td><td>' + (v.canManage ? '<button class="tm-btn" type="button" data-tkrm="' + t.id + '">✕</button>' : "") + '</td></tr>';
       }).join("") + "</tbody></table>";
     }
     return h;
@@ -311,9 +345,9 @@
   // v: { title, sub, page } — the panel's frame; team.js fills .tm-tabs and .tm-body
   function frameHtml(v) {
     return '<div class="tm-box"' + (v.page ? ' role="region"' : ' role="dialog" aria-modal="true"') + ' aria-label="' + esc(v.title) + '"><div class="tm-head"><span class="tm-hicon">' +
-      (v.title === "Integrations" ? ICON.calAdd : ICON.users) + '</span><div class="tm-htext"><h2>' + esc(v.title) + '</h2><small>' + esc(v.sub || "") + '</small></div>' +
+      (v.title === "Integrations" ? ICON.calAdd : ICON.users) + '</span><div class="tm-htext"><h2>' + esc(v.title) + '</h2><small>' + esc(v.sub || "") + '</small></div><span class="tm-saved" role="status" aria-live="polite"></span>' +
       '<button class="tm-x" type="button" aria-label="Close">×</button></div><div class="tm-tabs" hidden></div><div class="tm-body"></div>' +
-      '<div class="tm-foot"><span class="tm-muted">Changes in lists save straight away. On a form, press its Save button.</span><button class="tm-btn" type="button" data-close>Close</button></div></div>';
+      '<div class="tm-foot"><button class="tm-btn" type="button" data-close>Close</button></div></div>';
   }
   // v: { title, message, okLabel, danger } — the in-panel confirm() / alert()
   function askHtml(v) {
@@ -357,7 +391,7 @@
 
   if (typeof module === "object" && module.exports) {
     module.exports = { noTeamHtml: noTeamHtml, inviteStepHtml: inviteStepHtml, tabsHtml: tabsHtml, pipelineHtml: pipelineHtml,
-      commentsHtml: commentsHtml, tasksHtml: tasksHtml, membersHtml: membersHtml, frameHtml: frameHtml, askHtml: askHtml, noteHtml: noteHtml,
+      commentsHtml: commentsHtml, tasksHtml: tasksHtml, overdue: overdue, overdueFirst: overdueFirst, savedText: savedText, membersHtml: membersHtml, frameHtml: frameHtml, askHtml: askHtml, noteHtml: noteHtml,
       integrationsModel: integrationsModel, integrationsHtml: integrationsHtml };
   }
   if (typeof document === "undefined") return;
@@ -404,6 +438,13 @@
     who: function (username) { var n = T.data && T.data.names; return (n && username && n[username]) || username || ""; },
     can: function (perm) { return can(perm); },
     tab: function () { return T.tab; },
+    // From the Pipeline's "Needs attention": the Tasks tab, or one request for quote
+    openAt: function (what, id) {
+      T.tab = what === "rfq" && window.TFTeamSuppliers && window.TFTeamSuppliers.openRfq ? "suppliers" : "tasks";
+      var nav = document.getElementById("btnTeam");
+      if (nav) nav.click(); else openTeam();   // the menu button also marks the page and its address
+      if (T.tab === "suppliers") window.TFTeamSuppliers.openRfq(id);
+    },
     body: function () { return ov && ov.querySelector(".tm-body"); },
     overlay: function () { return ov; }
   };
@@ -622,6 +663,11 @@
   // ───────────────────────── Integrations ─────────────────────────
   function openIntegrations() {
     open("Integrations", "Calendar, export and CRM");
+    ov.querySelector(".tm-head h2").textContent = "Connections";
+    // one menu entry, two pages (28 Dec, S5): the same switch is on the Connections page
+    var sw = ov.querySelector(".tm-tabs");
+    sw.hidden = false;
+    sw.innerHTML = '<div class="pg-switch" role="group" aria-label="Connections"><button type="button" aria-pressed="false" data-goto-nav="btnConnectionsNav">Apps and accounts</button><button type="button" class="is-on" aria-pressed="true">Calendar, export and CRM</button></div>';
     var body = ov.querySelector(".tm-body");
     note(body, "loading", "Loading…");
     api("/api/integrations").then(function (d) {

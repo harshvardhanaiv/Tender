@@ -657,8 +657,8 @@ function wsBarHtml(m) {
     if (view === "summary") {
       const rows = [
         factRow("Buyer", row.contracting_authority || row.authority_name || row.authority || row.buyer),
-        factRow("Deadline", isPreMarketNotice(row) ? "None: a notice, not open for bids" : (row.submission_deadline || row.deadline)),
-        factRow("Value", row.estimated_value || row.value),
+        factRow("Deadline", isPreMarketNotice(row) ? "None: a notice, not open for bids" : noticeDate(row.submission_deadline || row.deadline)),
+        factRow("Value", (row.estimated_value || row.value) ? formatValue(row.estimated_value || row.value, row.source) : ""),
         factRow("Portal", row.source_label || row.source),
         factRow("Reference", row.reference || row.resource_id),
       ].flat();

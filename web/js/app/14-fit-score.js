@@ -88,12 +88,21 @@ function fitBandFor(score) {
   return score >= 80 ? "strong" : score >= 50 ? "possible" : "weak";
 }
 
+// The details page scores a copy of the row, so a result is known by its key: comparing the objects took "roofing is in
+// the title" away as soon as the tender was opened, and its score fell from 45 to 25 (UX test 28 Dec).
+function isSearchResult(row) {
+  const rows = state.rows || [];
+  if (rows.includes(row)) return true;
+  const key = rowKey(row);
+  return rows.some((r) => rowKey(r) === key);
+}
+
 // Whether a result of the current search has all the words of one search term in its title. null when there is nothing to
 // judge: no search, a buyer or supplier search, or a tender that is not one of the results (pipeline, saved).
 function searchInTitle(row) {
   const query = String(state.searchedQ || "").trim();
   if (!query || state.keywordScope === "supplier" || state.keywordScope === "buyer") return null;
-  if (!(state.rows || []).includes(row)) return null;
+  if (!isSearchResult(row)) return null;
   const alternatives = queryAlternatives(query).filter((words) => words.length);
   if (!alternatives.length) return null;
   const title = String(row.title || row.tender_title || row.name || "").toLowerCase();
@@ -221,11 +230,43 @@ function computeQuickFit(row, meta) {
   return { score, band, reasons: reasons.slice(0, 4), gaps: gaps.slice(0, 4), tier: "quick" };
 }
 
-function getRowFit(row) {
-  const key = rowKey(row);
+// The words for a fit band, the same on every page (28 Dec, S1): one tender read 38 in the Pipeline and 82 in the bid check.
+function fitWord(band) {
+  return band === "strong" ? "Good fit" : band === "possible" ? "Possible" : "Poor fit";
+}
+
+// AI scores are kept in this browser for each company and tender, so the score that was paid for is the one every page shows,
+// also after a reload (they lived only until the page was closed, and the rough keyword score came back).
+const AI_FIT_KEY = "tf_ai_fit", AI_FIT_MAX = 150;
+let _aiFit = null; // { user, map } as read from the browser
+function aiFitStore() {
+  const user = state.username || "";
+  if (!_aiFit || _aiFit.user !== user) _aiFit = { user, map: lsGet(AI_FIT_KEY, null) || {} };
+  return _aiFit.map;
+}
+function saveAiFit(key, profileId, fit) {
+  if (!key || !profileId || !fit || !Number.isFinite(Number(fit.score))) return;
+  const map = aiFitStore();
+  map[`${profileId}|${key}`] = { ...fit, tier: "deep", at: Date.now() };
+  const keys = Object.keys(map);
+  if (keys.length > AI_FIT_MAX) keys.sort((a, b) => (map[a].at || 0) - (map[b].at || 0)).slice(0, keys.length - AI_FIT_MAX).forEach((k) => delete map[k]);
+  lsSet(AI_FIT_KEY, map);
+  if (String(profileId) === String(state.activeProfileId || "")) state.fitCache[key] = { ...(state.fitCache[key] || {}), deep: map[`${profileId}|${key}`] };
+}
+// The AI score of a tender for the company chosen now, or null
+function aiFitOf(key) {
   const cached = state.fitCache[key];
   if (cached?.deep) return cached.deep;
-  return getQuickFit(row);
+  if (!state.activeProfileId) return null;
+  const kept = aiFitStore()[`${state.activeProfileId}|${key}`];
+  if (!kept) return null;
+  state.fitCache[key] = { ...(cached || {}), deep: kept };
+  return kept;
+}
+
+// The score of a tender: the AI score once there is one, else the keyword match
+function getRowFit(row) {
+  return aiFitOf(rowKey(row)) || getQuickFit(row);
 }
 
 function getQuickFit(row) {
@@ -236,6 +277,9 @@ function getQuickFit(row) {
   const meta = getActiveProfileMeta();
   if (!meta) return null;
   const quick = computeQuickFit(row, meta);
+  // The first score of a search is kept (the list, its order and the details page all show the same number), so it is
+  // only kept once the row is one of the results: before that the title could not be judged.
+  if (asked && !isSearchResult(row)) return quick;
   state.fitCache[key] = { ...(state.fitCache[key] || {}), quick, quickFor: asked };
   return quick;
 }
@@ -257,18 +301,18 @@ function fitBarModel(fit, key) {
   else if (band === "possible") colorClass = "fit-bar--possible";
 
   const isDeep = fit.tier === "deep";
-  const labelPrefix = isDeep ? "⚡ Recalculated AI Deep Score" : "Quick Fit";
-  const star = isDeep ? "⚡ " : "";
+  const labelPrefix = isDeep ? "AI fit check" : "Keyword match (rough guide)";
+  const star = isDeep ? "★ " : "";
 
   const reasons = (fit.reasons || []).map(r => '+ ' + r).join('\n');
   const gaps = (fit.gaps || []).map(g => '– ' + g).join('\n');
-  // Quick Fit is a free keyword match against whatever text we have for this tender — the
+  // The keyword match is free, and made from whatever text we have for this tender — the
   // search-results list only carries a short summary, so this number can (and often does)
   // move once you open the tender and the full description is matched instead. Said here
   // so that change reads as "more data arrived," not as the score being unstable.
   const dataNote = isDeep ? "" : "\n\n(Based on the summary shown in this list — opening the tender re-checks this against its full description.)";
-  const tip = `${labelPrefix}: ${score}/100\n${reasons ? '\nReasons:\n' + reasons : ''}${gaps ? '\nGaps:\n' + gaps : ''}${dataNote}`;
-  return { kind: "bar", score, color: colorClass, star, tip };
+  const tip = `${fitWord(band)} · ${labelPrefix}: ${score}/100\n${reasons ? '\nReasons:\n' + reasons : ''}${gaps ? '\nGaps:\n' + gaps : ''}${dataNote}`;
+  return { kind: "bar", score, color: colorClass, star, label: fitWord(band), tip };
 }
 
 function fitBarViewHtml(m) {
@@ -277,39 +321,12 @@ function fitBarViewHtml(m) {
   return `
     <div class="fit-bar-cell" title="${esc(m.tip)}">
       <span class="fit-bar-score ${m.color}-text" style="font-weight:700;">${m.star}${m.score}</span>
+      <span class="fit-bar-label">${esc(m.label)}</span>
       <div class="fit-bar-track">
         <div class="fit-bar-fill ${m.color}" style="width: ${m.score}%"></div>
       </div>
     </div>
   `;
-}
-
-function fitQuickHtml(fit) {
-  if (!fitActive()) return `<span class="fit-badge fit-badge--weak" title="Select a profile to calculate fit score">—</span>`;
-  if (!fit) return `<span class="fit-badge fit-badge--weak">—</span>`;
-  const dot = fit.band === "strong" ? "🟢" : fit.band === "possible" ? "🟡" : "🔴";
-  const badgeClass = `fit-badge fit-badge--${fit.band} fit-badge--quick`;
-  const tip = `Quick fit — ${fit.score}/100 (quick estimate)`;
-  return `
-    <div class="fit-quick-col" title="${esc(tip)}">
-      <span class="${badgeClass}">
-        <span class="fit-badge__dot">${dot}</span>
-        <span class="fit-badge__score">${fit.score}</span>
-      </span>
-      <span class="fit-quick-sub">KEYWORD</span>
-    </div>`;
-}
-
-function fitDeepHtml(fit, key) {
-  if (!fitActive()) return `<span class="fit-badge fit-badge--weak">—</span>`;
-  const cached = state.fitCache[key];
-  if (cached?.deep) {
-    const d = cached.deep;
-    const label = d.band === "strong" ? "Strong" : d.band === "possible" ? "Possible" : "Weak";
-    const tip = `AI deep score — ${d.score}/100 (${label} fit)\n${(d.reasons || []).map(r => '+ ' + r).join('\n')}\n${(d.gaps || []).map(g => '– ' + g).join('\n')}`;
-    return `<span class="fit-badge-deep-pill fit-badge-deep-pill--${d.band}" title="${esc(tip)}">★ ${d.score}/100</span>`;
-  }
-  return `<span class="fit-deep-not-scored">Not scored yet</span>`;
 }
 
 function fitBadgeHtml(fit) {
@@ -319,9 +336,8 @@ function fitBadgeHtml(fit) {
 // A fit badge as data: null, or { band, deep, score, tip }
 function fitBadgeModel(fit) {
   if (!fit) return null;
-  const label = fit.band === "strong" ? "Strong" : fit.band === "possible" ? "Possible" : "Weak";
   const tip = [
-    `${label} fit — ${fit.score}/100 (${fit.tier === "deep" ? "AI deep score" : "quick estimate"})`,
+    `${fitWord(fit.band)} — ${fit.score}/100 (${fit.tier === "deep" ? "AI fit check" : "keyword match, a rough guide"})`,
     ...(fit.reasons || []).map((r) => `+ ${r}`),
     ...(fit.gaps || []).map((g) => `– ${g}`),
   ].join("\n");

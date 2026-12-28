@@ -165,7 +165,7 @@ function ganttPanelHtml(m) {
         <td style="padding:10px 6px;cursor:grab;color:#cbd5e1;font-size:15px;width:24px;user-select:none;">⠿</td>
         <td style="padding:10px 8px;min-width:160px;">
           <div style="font-weight:600;font-size:12px;color:#1e293b;">${esc(r.label)}</div>
-          <div style="font-size:10px;color:#94a3b8;margin-top:2px;">${esc(r.range)}</div>
+          <div style="font-size:10px;color:var(--mute,#64748b);margin-top:2px;">${esc(r.range)}</div>
         </td>
         <td style="padding:10px 8px;">
           <input type="date" class="gantt-start-input" data-idx="${r.idx}" value="${r.startValue}" style="font-size:11px;border:1px solid #e2e8f0;border-radius:6px;padding:4px 8px;width:140px;color:#1e293b;background:#fff;cursor:pointer;">
@@ -193,7 +193,7 @@ function ganttPanelHtml(m) {
         <span style="font-size:18px;">📅</span>
         <h4 style="margin:0;font-size:15px;font-weight:800;color:#111827;">Project Delivery Timeline</h4>
         <span style="background:#dcfce7;color:#166534;font-size:10px;font-weight:700;padding:3px 9px;border-radius:20px;border:1px solid #bbf7d0;">Editable</span>
-        <span style="margin-left:2px;font-size:11px;color:#9ca3af;">Edit individual phases without regenerating the full bid</span>
+        <span style="margin-left:2px;font-size:11px;color:var(--mute,#64748b);">Edit individual phases without regenerating the full bid</span>
       </div>
       <div style="padding:12px 20px;border-bottom:1px solid #f3f4f6;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         ${tool('ganttAddPhase', '+ Add phase')}${tool('ganttAiResuggest', '↺ AI re-suggest')}${tool('ganttExportSvg', '↓ SVG')}${tool('ganttExportPng', '↓ PNG')}
@@ -210,7 +210,7 @@ function ganttPanelHtml(m) {
       </div>
       <div style="padding:14px 20px;border-top:1px solid #f3f4f6;display:flex;align-items:center;gap:14px;background:#f9fafb;">
         <button type="button" id="ganttSaveChanges"${m.save === 'saving' ? ' disabled' : ''} style="padding:10px 22px;border:none;border-radius:9px;background:#111827;color:#fff;font-size:13px;font-weight:700;cursor:pointer;display:flex;align-items:center;gap:7px;letter-spacing:0.01em;">${_GANTT_SAVE_LABEL[m.save] || _GANTT_SAVE_LABEL.idle}</button>
-        <span style="font-size:11px;color:#9ca3af;">Only this Gantt section is saved — rest of bid unchanged.</span>
+        <span style="font-size:11px;color:var(--mute,#64748b);">Only this Gantt section is saved — rest of bid unchanged.</span>
       </div>
     </div>`;
 }

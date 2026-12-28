@@ -52,7 +52,7 @@
   background: transparent;
   border: none;
   font-size: 18px;
-  color: #9ca3af;
+  color: var(--mute, #64748b);
   cursor: pointer;
   padding: 4px 8px;
   border-radius: 6px;
@@ -271,7 +271,7 @@
 
 .bid-dropzone__icon {
   margin-bottom: 2px;
-  color: #94a3b8;
+  color: var(--mute, #64748b);
 }
 
 .bid-dropzone__text {
@@ -488,7 +488,7 @@
 
 .bid-btn-stop:disabled .stop-sq {
   background: rgba(0, 0, 0, 0.08) !important;
-  color: #94a3b8 !important;
+  color: var(--mute, #64748b) !important;
 }
 
 [data-theme="dark"] .bid-btn-stop:disabled {

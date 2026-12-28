@@ -224,9 +224,11 @@ def writer_note(decision, passed, stage1, tender_closed: bool = False) -> str:
     _advice = bool(verdict and (verdict.lower() != "bid" or (isinstance(fit, (int, float)) and fit < 40)))
     if _advice:
         lines.append(f"Advice: {verdict}" + (f" (fit {fit}/100)" if fit is not None else "") + ". " + str(d.get("summary") or "").strip())
-        gaps = [str(g) for g in (d.get("capability_gaps") or []) if str(g).strip()]
-        if gaps:
-            lines.append("Not shown in your profile: " + "; ".join(gaps[:6]) + ".")
+    # Whatever the advice is: the answers no longer mention the gaps, so this is where the bidder sees them.
+    gaps = [str(g).strip().rstrip(".") for g in (d.get("capability_gaps") or []) if str(g).strip()]
+    if gaps:
+        lines.append("Not shown in your profile: " + "; ".join(gaps[:6]) + ".")
+    if _advice:
         route = str(d.get("partner_route") or d.get("recommended_route") or "").strip()
         lines.append("Route: " + (route or "bid only with a partner or subcontractor who holds the missing capability, "
                                    "or decline; the draft marks those parts [CONFIRM]."))

@@ -63,6 +63,8 @@ async function loadCurrentUser() {
     if (window.TFLocation) { window.TFLocation.configure({ storageKey: () => storageKey("last_location") }); window.TFLocation.init(); }
     if (window.RecentViews) window.RecentViews.configure({ storageKey: () => storageKey("recent_views") });
     state.email = data.email || "";
+    // S5: without its address the AIV Dashboard only opened an empty page
+    if (data.aiv_configured === false) $("btnAivDashboard")?.classList.add("hidden");
 
     // Now that username is known, reload all preferences from user-scoped keys.
     // 1) Pull from server first — writes authoritative values into localStorage
@@ -266,7 +268,7 @@ function billingDay(isoDay) {
   if (!el) return;
   const sync = () => {
     const h = el.classList.contains("hidden") ? 0 : el.offsetHeight;
-    document.documentElement.style.setProperty("--tf-bottom-banner", h + "px");
+    document.documentElement.style.setProperty("--tf-bottom-banner", `calc(${h}px + var(--tf-tabbar, 0px))`);   // and the phone's bottom bar
   };
   new MutationObserver(sync).observe(el, { attributes: true, attributeFilter: ["class"] });
   if (window.ResizeObserver) new ResizeObserver(sync).observe(el);

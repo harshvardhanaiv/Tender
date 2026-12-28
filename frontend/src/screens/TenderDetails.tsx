@@ -78,8 +78,8 @@ function FitLeft({ m }: { m: any }) {
           <div className="fit-card__band-label">{s(m.deep.label)}</div>
         </div>
         <div className="fit-card__info-block">
-          <div className="fit-card__title">★ AI deep score</div>
-          <div className="fit-card__desc">Full spec analysis · 1 credit used</div>
+          <div className="fit-card__title">★ AI fit check</div>
+          <div className="fit-card__desc">Read against your company profile · 1 credit used</div>
         </div>
       </div>
     );
@@ -91,8 +91,8 @@ function FitLeft({ m }: { m: any }) {
           <div className="fit-card__spinner"></div>
         </div>
         <div className="fit-card__info-block">
-          <div className="fit-card__title" id="fitDeepLoading">✨ Calculating AI deep score…</div>
-          <div className="fit-card__desc">Using advanced LLM analysis · 1 credit</div>
+          <div className="fit-card__title" id="fitDeepLoading">✨ Checking the fit with AI…</div>
+          <div className="fit-card__desc">Reading the notice against your company profile · 1 credit</div>
         </div>
       </div>
     );
@@ -101,7 +101,7 @@ function FitLeft({ m }: { m: any }) {
     return (
       <div className="fit-card fit-card--deep">
         <div className="fit-card__info-block">
-          <div className="fit-card__title">AI deep score</div>
+          <div className="fit-card__title">AI fit check</div>
           <div className="fit-card__desc">Not available: this notice is closed or awarded · no credit used</div>
         </div>
       </div>
@@ -110,8 +110,8 @@ function FitLeft({ m }: { m: any }) {
   return (
     <div className="fit-card fit-card--deep">
       <div className="fit-card__info-block">
-        <div className="fit-card__title">AI deep score</div>
-        <button type="button" className="btn btn-sm" data-run-deep-fit="1">Run AI deep score · 1 credit</button>
+        <div className="fit-card__title">AI fit check</div>
+        <button type="button" className="btn btn-sm" data-run-deep-fit="1">Run AI fit check · 1 credit</button>
       </div>
     </div>
   );
@@ -134,32 +134,25 @@ function FitPanel({ m }: { m: any }) {
     <div className="fit-panel-opt-c" id="fitPanel">
       <div className="fit-cards-row">
         <FitLeft m={m} />
-        <div className="fit-cards-separator"></div>
+        {m.quick ? <><div className="fit-cards-separator"></div>
         <div className={"fit-card fit-card--quick fit-card--" + s(m.quick.band)}>
           <div className="fit-card__score-block">
             <div className="fit-card__score-row">
               <span className="fit-card__num">{s(m.quick.score)}</span>
             </div>
-            <div className="fit-card__band-label">Quick fit</div>
+            <div className="fit-card__band-label">Rough guide</div>
           </div>
           <div className="fit-card__info-block">
             <div className="fit-card__title">Keyword match</div>
-            <div className="fit-card__desc">Fast estimate · no credit</div>
+            <div className="fit-card__desc">Counts the words you share · no credit</div>
           </div>
-        </div>
+        </div></> : null}
       </div>
-      {m.left === "deep" && m.banner ? (
-        m.banner.warning ? (
+      {m.left === "deep" && m.banner && m.banner.warning ? (
           <div className="fit-explain-banner fit-explain-banner--warning">
             <span className="fit-explain-banner__icon">⚠️</span>
-            <span className="fit-explain-banner__text">{`Quick score was high because keywords matched, but the AI deep score found critical gaps — ${s(m.banner.gaps)}. The AI deep score is more reliable.`}</span>
+            <span className="fit-explain-banner__text">{`The keyword match was higher because the words matched, but the AI check found gaps — ${s(m.banner.gaps)}.`}</span>
           </div>
-        ) : (
-          <div className="fit-explain-banner fit-explain-banner--info">
-            <span className="fit-explain-banner__icon">💡</span>
-            <span className="fit-explain-banner__text">The AI deep score performs a full-specification analysis and is more reliable than the quick keyword estimate.</span>
-          </div>
-        )
       ) : null}
       {good.length ? (
         <div className="fit-panel__section">

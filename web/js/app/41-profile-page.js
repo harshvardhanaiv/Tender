@@ -279,6 +279,7 @@ window._supplierIntelIsExpanded = _supplierIntelIsExpanded;
 
 // Pagination state
 let _supplierPage = 1;
+let _supplierWideQuery = null;   // S12: the words now being looked up in what suppliers won; paging and filters keep it
 let _supplierPerPage = 25;
 let _supplierTotalResults = 0;
 let _supplierTotalPages = 0;
@@ -630,7 +631,7 @@ const SECTION_ROUTES = [
   { path: "/profiles", title: "Company profiles · TenderFlow", modal: "cpModal", button: "btnDropdownCompanyProfiles" },
   { path: "/account", title: "My Profile · TenderFlow", modal: "profileModal", button: "btnProfile" },
   { path: "/billing", title: "Billing & credits · TenderFlow", modal: "pricingModal", button: "navBilling" },
-  { path: "/connections", title: "Connected apps · TenderFlow", modal: "connectionsModal", button: "btnConnectionsNav" },
+  { path: "/connections", title: "Connections · TenderFlow", modal: "connectionsModal", button: "btnConnectionsNav" },
   { path: "/aiv", title: "AIV Dashboard · TenderFlow", modal: "aivDashboardModal", button: "btnAivDashboard" },
   { path: "/saved-searches", title: "Saved searches · TenderFlow", modal: "savedSearchesModal", button: "btnManageSavedSearches" },
   // Live test 14 Dec: Team had no address, so a reload reopened the page behind it (Pipeline). team.js builds these on first open.
@@ -917,6 +918,8 @@ function supplierRefineParams() {
 function supplierHintsModel(data, query) {
   return {
     query: String(query == null ? "" : query),
+    // S12: a typed search looks at company names, numbers and regions; the same words can be looked up in what suppliers won
+    wide: !!(data && data.can_widen), widened: !!(data && data.widened),
     suggest: data && data.did_you_mean && data.did_you_mean.name ? String(data.did_you_mean.name) : "",
     buyers: ((data && data.buyers) || []).map((b) => ({ name: String(b.name == null ? "" : b.name), contracts: Number(b.contracts || 0).toLocaleString() })),
   };
@@ -924,6 +927,11 @@ function supplierHintsModel(data, query) {
 
 function supplierHintsHtml(m) {
   const parts = [];
+  if (m.widened) {
+    parts.push(`<div class="supplier-hint">Suppliers that won contracts matching "${esc(m.query)}", as well as names that match. <button type="button" class="fai-link" data-supplier-names>Company names only</button></div>`);
+  } else if (m.wide) {
+    parts.push(`<div class="supplier-hint">Looking for a trade, not a company name? <button type="button" class="fai-link" data-supplier-widen>Find companies that won "${esc(m.query)}" contracts</button></div>`);
+  }
   if (m.suggest) {
     parts.push(`<div class="supplier-hint">No supplier is called "${esc(m.query)}". Did you mean <button type="button" class="fai-link" data-supplier-suggest="${esc(m.suggest)}">${esc(m.suggest)}</button>?</div>`);
   }
@@ -938,7 +946,7 @@ function renderSupplierSearchHints(data, query) {
   if (!box) return;
   const m = supplierHintsModel(data, query);
   if (!window.TFDraw || !window.TFDraw("supplierHints", box, m)) box.innerHTML = supplierHintsHtml(m);
-  box.classList.toggle("hidden", !m.suggest && !m.buyers.length);
+  box.classList.toggle("hidden", !m.suggest && !m.buyers.length && !m.wide && !m.widened);
 }
 
 // The supplier list and the profile panel while they load or after an error: { kind, text }, drawn by supplierStateHtml()
@@ -979,7 +987,10 @@ async function fetchAndRenderSuppliersList(query = "", options = {}) {
   // Only the "Find suppliers who win with X" authority-driven entry points ask to widen the
   // match beyond supplier identity (see widen_match in suppliers_bp.py's _supplier_page_exact) --
   // a plain typed search never sends this, so it can never unexpectedly balloon in size.
-  if (options.skipFastPreview) url += "&widen=1";
+  if (options.skipFastPreview) _supplierWideQuery = query || null;
+  else if (options.namesOnly || (query || "") !== _supplierWideQuery) _supplierWideQuery = null;
+  const widened = _supplierWideQuery !== null;
+  if (widened) url += "&widen=1";
   if (_currentSupplierFilterSme) url += "&sme=1";
   if (_currentSupplierFilterVcse) url += "&vcse=1";
   if (_currentSupplierDateRange && _currentSupplierDateRange !== "all") {
@@ -1013,7 +1024,7 @@ async function fetchAndRenderSuppliersList(query = "", options = {}) {
     // "suppliers who've won from this authority" result -- looking exactly like a revert to a
     // different search. Going straight to the exact pass avoids that misleading flash.
     const dated = !!(_currentSupplierDateRange && _currentSupplierDateRange !== "all");
-    if (!options.skipFastPreview && !dated) {
+    if (!widened && !dated) {
       const fast = await getJson(`${url}&fast=1`);
       if (token !== _supplierListToken) return;
       renderSupplierListData(fast, query);
@@ -2938,6 +2949,11 @@ function initSupplierIntelligenceEvents() {
       fetchAndRenderSuppliersList(suggest.getAttribute("data-supplier-suggest"));
       return;
     }
+    if (e.target.closest("[data-supplier-widen], [data-supplier-names]")) {
+      _supplierPage = 1;
+      fetchAndRenderSuppliersList($("txtSupplierSearch")?.value || "", e.target.closest("[data-supplier-widen]") ? { skipFastPreview: true } : { namesOnly: true });
+      return;
+    }
     const wonFrom = e.target.closest("[data-supplier-wonfrom]");
     if (wonFrom) {  // the buyer's name widens the search to everyone who has won from it
       const name = wonFrom.getAttribute("data-supplier-wonfrom");
@@ -3534,7 +3550,11 @@ function refreshBuyerIntelligenceView() {
       if (err.name === "AbortError") return;
       _buyerFeedPending = false;
       console.error("Error loading Opportunity Feed:", err);
-      if (!cachedFeed) renderBuyerFeedError();
+      if (!cachedFeed) {
+        renderBuyerFeedError();
+        const badge = $("feedMatchBadge");
+        if (badge) badge.textContent = "Buyers could not be loaded";
+      }
     } finally {
       if (feedController === _buyerFeedController) setRefreshing(feedEl, false);
     }
@@ -3726,7 +3746,7 @@ function buyerTagModel(t) {
   if (t.includes("Renewal")) return { text: t, bg: "rgba(217,119,6,0.1)", color: "#d97706", title: "Contract expiring within 180 days — prime target for proactive early engagement before recompete tenders are published" };
   if (t.includes("Open")) return { text: t, bg: "rgba(16,185,129,0.1)", color: "#10b981", title: "Low repeat-supplier rate (<35%) across awards — buyer actively awards contracts to new and challenger suppliers" };
   if (t.includes("Near")) return { text: t, bg: "rgba(13,148,136,0.1)", color: "#0d9488", title: "Located close to your company operational territory" };
-  return { text: t, bg: "rgba(37,99,235,0.08)", color: "var(--primary,#2563eb)", title: t.includes("Similar") ? "Procures in CPV sectors and trade codes matching your company profile and pipeline wins" : "" };
+  return { text: t, bg: "rgba(37,99,235,0.08)", color: "var(--primary,#2563eb)", title: t.includes("Buys what you sell") ? "Its past contracts are in the trades your company profile and tracked tenders are in" : "" };
 }
 
 // The opportunity feed as a plain model: the buyer cards, or the empty state. React (src/screens/Intelligence.tsx) and
@@ -4615,7 +4635,7 @@ function supplierPanelHtml(m) {
             ${notice ? `<div style="margin-top:6px;">${notice}</div>` : ""}
             <button type="button" class="sd-action" data-sd-action="playbook" data-supplier-id="${esc(m.id)}" data-award-id="${esc(a.id)}"
                     title="Generate BD Playbook for this specific contract win"
-                    style="margin-top:6px; display:inline-flex; align-items:center; gap:5px; padding:4px 10px; background:linear-gradient(135deg,#7c3aed,#9333ea); color:#fff; border:none; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer;">
+                    style="margin-top:6px; display:inline-flex; align-items:center; gap:5px; padding:4px 10px; background:var(--pg-gold); color:var(--pg-gold-ink); border:none; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer;">
               ✨ BD Playbook
             </button>
           </td>
@@ -4634,7 +4654,7 @@ function supplierPanelHtml(m) {
                     style="${style}">
               ${body}
             </button>`;
-  const BTN = "display:inline-flex; align-items:center; gap:7px; padding:9px 18px; color:#fff; border:none; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; transition:all 0.18s ease; white-space:nowrap;";
+  const BTN = "display:inline-flex; align-items:center; gap:7px; padding:9px 18px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; transition:all 0.18s ease; white-space:nowrap;";
   return `${m.alsoAs.length ? `<div class="supplier-also-as" style="font-size:12px; color:var(--muted,#64748b); padding:8px 12px 0;">Also published as: ${esc(m.alsoAs.join(" · "))}</div>` : ""}
       <div style="background:var(--surface,#ffffff); border:1px solid var(--border,#e2e8f0); border-radius:12px; padding:20px; box-shadow:0 2px 8px rgba(0,0,0,0.04); margin-bottom:20px;">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap;">
@@ -4658,16 +4678,16 @@ function supplierPanelHtml(m) {
           </div>
           <div class="supplier-detail-actions" style="display:flex; gap:8px; align-items:flex-start; flex-wrap:wrap; min-width:0; max-width:100%;">${
             action("playbook", ["playbook", "btnGenerateBDPlaybook"], "Generate strategic Business Development Playbook (uses 3 credits)",
-              BTN + " background:linear-gradient(135deg,#7c3aed,#9333ea); box-shadow:0 2px 8px rgba(147,51,234,0.35);",
+              BTN + " background:var(--pg-gold); color:var(--pg-gold-ink); border:1px solid var(--pg-gold);",
               '✨ Generate BD Playbook <small style="opacity:.75;font-weight:500">· 3 credits</small>')}${
             action("summary", ["summary", "btnSupplierSummary"], "Extract structured executive summary and key contract insights (uses 1 credit)",
-              BTN + " background:linear-gradient(135deg,#4f46e5,#6366f1); box-shadow:0 2px 8px rgba(99,102,241,0.35);",
+              BTN + " background:var(--panel); color:var(--ink); border:1px solid var(--line);",
               '⚡ AI Summary <small style="opacity:.75;font-weight:500">· 1 credit</small>')}${
             action("download", ["download", "btnDownloadSupplierDocx"], "Download complete supplier intelligence report as Word document",
-              BTN + " background:linear-gradient(135deg,#1e3a8a,#2563eb); box-shadow:0 2px 8px rgba(37,99,235,0.3);",
+              BTN + " background:var(--panel); color:var(--ink); border:1px solid var(--line);",
               '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> Download Report (.docx) <small style="opacity:.75;font-weight:500">· no credits</small>')}${
             action("invite", ["invite", "btnInviteSubcontractors"], "Show suppliers that have won similar work, registered and not registered, and draft an invitation to take part as a subcontractor",
-              BTN + " background:linear-gradient(135deg,#047857,#059669); box-shadow:0 2px 8px rgba(5,150,105,0.35);",
+              BTN + " background:var(--panel); color:var(--ink); border:1px solid var(--line);",
               "🤝 Invite subcontractors")}
           </div>
         </div>

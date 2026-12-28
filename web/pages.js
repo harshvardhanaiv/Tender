@@ -95,6 +95,28 @@
   // ── Bid on custom tender ───────────────────────────────────────────────────────────────────────
   const MAX_FILE = 5 * 1024 * 1024;
   const ct = { step: 1, files: [] };
+  const CT_FILE_TYPES = ["pdf", "doc", "docx", "xls", "xlsx", "txt", "csv", "md"];
+
+  // "£85k", "85,000" or "1.5m" as a plain number of pounds; "" when the box is empty; null when it cannot be read.
+  // (UX test 28 Dec: the number box dropped the letters, so "£85k" was saved as £85.)
+  function parsePounds(text) {
+    const s = String(text || "").trim().toLowerCase().replace(/^(?:£|gbp)\s*/, "").replace(/\s*(?:gbp|pounds?)$/, "").trim();
+    if (!s) return "";
+    const m = s.match(/^(\d{1,3}(?:[, ]\d{3})+|\d+)(\.\d+)?\s*(k|thousand|m|mn|mil|million|bn|billion)?$/);
+    // "85.000" without a letter may mean 85 or 85,000: ask rather than guess
+    if (!m || (m[2] && m[2].length > 3 && !m[3])) return null;
+    const unit = !m[3] ? 1 : /^(k|t)/.test(m[3]) ? 1e3 : /^b/.test(m[3]) ? 1e9 : 1e6;
+    return Math.round(Number(m[1].replace(/[, ]/g, "") + (m[2] || "")) * unit * 100) / 100;
+  }
+
+  // Why a file cannot be used, or "" when it can. Dropped files skip the file picker's own type list.
+  function tenderFileProblem(name, size) {
+    const ext = (/\.([^.]+)$/.exec(name) || [])[1];
+    if (!CT_FILE_TYPES.includes(String(ext || "").toLowerCase())) return `${name} was not added: use PDF, Word, Excel or text files.`;
+    if (!size) return `${name} was not added: the file is empty.`;
+    if (size > MAX_FILE) return `${name} was not added: it is larger than 5 MB.`;
+    return "";
+  }
 
   function initCustomTender() {
     const modal = $("customTenderModal");
@@ -102,10 +124,21 @@
     const q = (s) => modal.querySelector(s);
     const qa = (s) => Array.from(modal.querySelectorAll(s));
     const err = $("ctError");
+    const fileErr = $("ctFileError");
 
     function showError(msg) { err.textContent = msg || ""; err.hidden = !msg; }
+    function showFileErrors(list) { fileErr.textContent = list.join(" "); fileErr.hidden = !list.length; }
+    function deadlinePassed() {
+      const v = $("ctInDeadline").value, now = new Date();
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      return !!v && v < today;
+    }
+    // a hint, not a stop: a late or practice bid is still allowed
+    function deadlineHint() { $("ctDeadlineHint").hidden = !deadlinePassed(); }
     function detailsOk() {
       if (!$("ctInTitle").value.trim()) { showError("Add a tender title to continue."); $("ctInTitle").focus(); return false; }
+      if ($("ctInDeadline").validity.badInput) { showError("Enter the full submission deadline (day, month and year), or clear it."); $("ctInDeadline").focus(); return false; }
+      if (parsePounds($("ctInValue").value) === null) { showError("Enter the value as an amount in pounds, for example 85000, 85,000 or 85k."); $("ctInValue").focus(); return false; }
       showError("");
       return true;
     }
@@ -115,14 +148,14 @@
       return d && m && y ? `${d}/${m}/${y}` : v;
     }
     function review() {
-      const val = $("ctInValue").value;
+      const val = parsePounds($("ctInValue").value);
       const company = $("ctProfileField").hidden ? "" : $("ctInProfile").selectedOptions[0]?.textContent;
       const rows = [
         ...(company ? [["Bidding as", company]] : []),
         ["Tender title", $("ctInTitle").value.trim()],
         ["Buyer", $("ctInBuyer").value.trim() || "Not set"],
-        ["Submission deadline", fmtDate($("ctInDeadline").value)],
-        ["Estimated value", val ? "£" + Number(val).toLocaleString("en-GB") : "Not set"],
+        ["Submission deadline", fmtDate($("ctInDeadline").value) + (deadlinePassed() ? " (this date has passed)" : "")],
+        ["Estimated value", val ? "£" + val.toLocaleString("en-GB") : "Not set"],
         ["Link to notice", $("ctInLink").value.trim() || "Not set"],
         ["Documents", ct.files.length ? ct.files.map((f) => f.filename).join(", ") : ($("ctInText").value.trim() ? "Pasted details" : "None added")],
       ];
@@ -158,13 +191,21 @@
       });
     }
     function addFiles(list) {
+      const problems = [];
+      showFileErrors(problems);
+      const refuse = (msg) => { problems.push(msg); showFileErrors(problems); };
       Array.from(list || []).forEach((file) => {
-        if (file.size > MAX_FILE) { showError(`${file.name} is larger than 5 MB.`); return; }
+        const problem = tenderFileProblem(file.name, file.size);
+        if (problem) { refuse(problem); return; }
         if (ct.files.some((f) => f.filename === file.name)) return;
         const reader = new FileReader();
         reader.onload = (e) => {
           let bin = "";
           const bytes = new Uint8Array(e.target.result);
+          if (/\.pdf$/i.test(file.name) && !String.fromCharCode.apply(null, bytes.subarray(0, 1024)).includes("%PDF")) {
+            refuse(`${file.name} was not added: it is not a readable PDF.`);
+            return;
+          }
           for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
           ct.files.push({ filename: file.name, content: btoa(bin) });
           renderFiles();
@@ -172,7 +213,7 @@
         reader.readAsArrayBuffer(file);
       });
     }
-    $("ctFiles").addEventListener("change", (e) => { showError(""); addFiles(e.target.files); e.target.value = ""; });
+    $("ctFiles").addEventListener("change", (e) => { addFiles(e.target.files); e.target.value = ""; });
     const drop = $("ctDrop");
     ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("is-over"); }));
     ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("is-over"); }));
@@ -202,10 +243,13 @@
       ct.files = [];
       renderFiles();
       showError("");
+      showFileErrors([]);
+      deadlineHint();
       go(1);
       modal.classList.remove("hidden");
       setTimeout(() => $("ctInTitle").focus(), 50);
     }
+    ["input", "change"].forEach((ev) => $("ctInDeadline").addEventListener(ev, deadlineHint));
     $("ctCancel").addEventListener("click", close);
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !isHidden(modal) && !document.querySelector(".modal-overlay:not(.hidden):not(#customTenderModal)[style*='z-index']")) close(); });
     // a sidebar click leaves this page
@@ -215,7 +259,7 @@
       if (!detailsOk()) { go(1); return; }
       const details = {
         title: $("ctInTitle").value.trim(), buyer: $("ctInBuyer").value.trim(), deadline: $("ctInDeadline").value,
-        value: $("ctInValue").value, link: $("ctInLink").value.trim(), text: $("ctInText").value.trim(),
+        value: String(parsePounds($("ctInValue").value)), link: $("ctInLink").value.trim(), text: $("ctInText").value.trim(),
         files: ct.files.slice(), addToPipeline: $("ctInPipeline").checked,
         profileId: $("ctProfileField").hidden ? "" : $("ctInProfile").value,
       };

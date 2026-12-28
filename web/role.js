@@ -60,7 +60,7 @@
     "html.role-buyer #btnAnswerBank, html.role-buyer #btnDropdownCompanyProfiles, html.role-buyer #btnUserDocuments,",
     "html.role-buyer #btnHistory, html.role-buyer #btnProfile, html.role-buyer #btnConnectionsNav, html.role-buyer #navBilling,",
     "html.role-buyer #linkBuyerWorkspace, html.role-buyer #btnUploadCustomTender, html.role-buyer #btnCredits,",
-    "html.role-buyer #btnTeam, html.role-buyer #btnIntegrations, html.role-buyer #headerPlanBadge,",
+    "html.role-buyer #btnTeam, html.role-buyer #btnIntegrations, html.role-buyer #headerPlanBadge, html.role-buyer #tfTabbar,",
     "html.role-buyer .tf-rail__group:has(> [data-i18n=\"group_bid_content\"]),",
     "html.role-buyer .tf-rail__group:has(> [data-i18n=\"group_account\"]) { display: none !important; }"
   ].join("\n");

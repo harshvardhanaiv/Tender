@@ -448,7 +448,7 @@
 .sv-parent td{background:#f8fafc;border-top:1px solid #e2e8f0}
 .sv-parent .sv-crit{font-weight:700}
 .sv-sub .sv-crit{font-weight:500;padding-left:14px;position:relative}
-.sv-sub__mark{position:absolute;left:0;color:#94a3b8}
+.sv-sub__mark{position:absolute;left:0;color:var(--mute,#64748b)}
 .sv-sub--info td{color:#475569}
 .sv-ev{color:#64748b;font-size:11.5px;margin-top:2px}
 .sv-pill{display:inline-block;border-radius:999px;padding:1px 8px;font-size:11.5px;font-weight:600;white-space:nowrap}

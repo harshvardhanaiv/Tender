@@ -17,7 +17,7 @@ type Track = { key: string; stage: string; label: string; color: string };
 type Source = { code: string; label: string };
 type Chip = { red: boolean; tip: string; text: string } | null;
 type Distance = { unknown: boolean; why: string; text: string } | null;
-type FitBar = { kind: "off" | "none" } | { kind: "bar"; score: number; color: string; star: string; tip: string };
+type FitBar = { kind: "off" | "none" } | { kind: "bar"; score: number; color: string; star: string; label: string; tip: string };
 type FitBadge = { band: string; deep: boolean; score: number | string; tip: string } | null;
 type Corrects = { id: string; url: string } | null;
 type Title = { href: string; error: boolean; text: string };
@@ -80,6 +80,7 @@ function FitBarView({ f }: { f: FitBar }) {
   return (
     <div className="fit-bar-cell" title={s(f.tip)}>
       <span className={"fit-bar-score " + s(f.color) + "-text"} style={css("font-weight:700;")}>{s(f.star) + s(f.score)}</span>
+      <span className="fit-bar-label">{s(f.label)}</span>
       <div className="fit-bar-track">
         <div className={"fit-bar-fill " + s(f.color)} style={css(`width: ${f.score}%`)}></div>
       </div>
@@ -232,7 +233,6 @@ function ResultRow({ m }: { m: any }) {
       ) : (
         <>
           <td className="col-fit"><FitBarView f={m.fit} /></td>
-          <td className="col-ai-score">{m.ai ? <span className={"fit-badge " + s(m.ai.color)}>{s(m.ai.score)}</span> : <span className="fit-bar-empty">—</span>}</td>
           <TitleCell m={m} />
           <td className="col-authority td--authority"><AllScopeBuyer m={m} /></td>
           <td className="col-value td--value">{s(m.value.text)}{m.value.fromDesc ? <FromDescription /> : null}{m.value.vat ? <VatNote vat={m.value.vat} /> : null}</td>
@@ -282,7 +282,7 @@ function ResultCard({ m }: { m: any }) {
         <SelectBox x={m.select} />
         <button className={"watchlist-btn result-card__watchlist-btn" + (m.watchlist ? " watchlist-btn--active" : "")} title={m.watchlist ? "Remove from watchlist" : "Add to watchlist"}>{m.watchlist ? "★" : "☆"}</button>
         <SourceBadge b={m.source} />
-        {m.fit ? <span className="result-card__fit"><FitBadgeView f={m.fit.badge} /></span> : null}
+        {m.fit ? <span className="result-card__fit"><FitBadgeView f={m.fit.badge} />{m.fit.label ? <span className="fit-bar-label">{m.fit.label}</span> : null}</span> : null}
         <div className="result-card__spacer"></div>
         <div className="result-card__days"><DaysBadge d={m.days} /></div>
       </div>

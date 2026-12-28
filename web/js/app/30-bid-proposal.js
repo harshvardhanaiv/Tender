@@ -91,7 +91,7 @@ function bidResultModel(p, row, ui) {
 
   return {
     tab: u.tab || "tab-dissection",
-    todoPill: _todoPillText(collectBidTodos(p).length),
+    todoPill: _todoPillText(collectBidTodos(p)),
     pack: Boolean(p.dissection && p.dissection.separate_technical_commercial),
     dl: Object.fromEntries([["pack", "btnDownloadSubmissionPack", "Technical + commercial (zip)"], ["both", "btnDownloadDraftBoth", "Download draft (Word + PDF)"],
       ["word", "btnDownloadFullProposalHeader", "Word only (.docx)"], ["pdf", "btnDownloadProposalPdf", "PDF only"], ["final", "btnFinalExport", "Final export"],
@@ -345,7 +345,7 @@ function bidResultViewHtml(m, slots = true) {
         <div class="form-group" style="margin-bottom: 12px; display: flex; flex-direction: column; gap: 4px;">
           <label style="font-size: 11px; font-weight: 600; color: #475569;">${esc(x.what)}</label>
           <input class="input placeholder-input" data-tag="${esc(x.tag)}" value="${esc(x.value)}" placeholder="${esc(x.hint)}" style="padding: 6px 10px; font-size: 12px; height: 32px; border-radius: 6px; border: 1px solid var(--border);" />
-          <span style="font-size: 9px; color: #94a3b8; font-style: italic;">Appears in: ${esc(x.location)}</span>
+          <span style="font-size: 9px; color: var(--mute,#64748b); font-style: italic;">Appears in: ${esc(x.location)}</span>
         </div>
       `).join("")}</div></div>` : "";
   const phWarnHtml = ph.length ? `

@@ -465,7 +465,7 @@ def planning_search():
 # Charging is applied only after validation above, so a malformed request never costs a
 # credit. The lambda resolves the connection factory at call time because
 # init_planning_blueprint() runs after this module is imported.
-@require_credits(CREDIT_COST_PLANNING_SEARCH, "planning_search", lambda: _get_connection(),
+@require_credits(CREDIT_COST_PLANNING_SEARCH, "planning_search", lambda: _get_connection(), ref=lambda _c: request.args.get("q") and f"Search: {request.args.get('q')}",
                  skip_if=_is_free_request)
 def _charged_search(built: dict[str, Any], page: int, per_page: int):
     sql = f"""

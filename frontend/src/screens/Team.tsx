@@ -15,6 +15,23 @@ export function initials(u: unknown): string {
   return ((p[0] || "?").charAt(0) + (p[1] ? p[1].charAt(0) : (p[0] || "").charAt(1))).toUpperCase();
 }
 
+/** "2026-12-23" as "23 Dec 2026" (team.js dueText) */
+function dueText(ymd: unknown): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(str(ymd));
+  return m ? `${+m[3]} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+m[2] - 1]} ${m[1]}` : str(ymd || "—");
+}
+
+/** How late a task is, or null (team.js overdue) */
+function overdue(t: Task): { days: number; text: string } | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(str(t.due));
+  if (!m || t.done) return null;
+  const d = new Date();
+  const days = Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(+m[1], +m[2] - 1, +m[3])) / 864e5);
+  return days > 0 ? { days, text: `${days}${days === 1 ? " day overdue" : " days overdue"}` } : null;
+}
+/** Late tasks first, then the server's order (team.js overdueFirst) */
+const overdueFirst = (tasks: Task[]) => tasks.map((t, i) => ({ t, i, d: overdue(t)?.days || 0 })).sort((a, b) => b.d - a.d || a.i - b.i).map((x) => x.t);
+
 type Invite = { id: number | string; invited_by?: string; team?: string; role?: string };
 /** Invitations waiting for someone not in a team (team-roles.js invitesHtml) */
 export function Invites({ list }: { list: Invite[] }) {
@@ -200,14 +217,15 @@ export function TeamTasks({ tasks, items, members, me, canManage }: { tasks: Tas
         : (
           <table className="tm-tbl">
             <thead><tr><th></th><th>Task</th><th>Assigned to</th><th>Due</th><th></th></tr></thead>
-            <tbody>{tasks.map((t, n) => {
+            <tbody>{overdueFirst(tasks).map((t) => {
               const tender = items.filter((i) => i.tender_key === t.tender_key)[0];
+              const late = overdue(t);
               return (
-                <tr key={n}>
+                <tr key={str(t.id)}>
                   <td><input type="checkbox" data-done={str(t.id)} defaultChecked={!!t.done} disabled={!canManage} aria-label="Done" /></td>
                   <td style={t.done ? { textDecoration: "line-through", color: "#64748b" } : undefined}>{str(t.title)}{tender ? <div className="tm-muted">{str(tender.title)}</div> : null}{t.rfq_id ? <div><button type="button" className="tm-btn tm-btn--link" data-tkrfq={str(t.rfq_id)}>Open the quote request</button></div> : null}</td>
                   <td>{str(t.assignee || "—")}</td>
-                  <td>{str(t.due || "—")}</td>
+                  <td>{dueText(t.due)}{late ? <div className="tm-late">{late.text}</div> : null}</td>
                   <td>{canManage ? <button className="tm-btn" type="button" data-tkrm={str(t.id)}>✕</button> : null}</td>
                 </tr>
               );
@@ -282,11 +300,12 @@ export function TeamFrame({ title, sub, page }: { title: string; sub: string; pa
       <div className="tm-head">
         <span className="tm-hicon">{title === "Integrations" ? ICON.calAdd : ICON.users}</span>
         <div className="tm-htext"><h2>{str(title)}</h2><small>{str(sub)}</small></div>
+        <span className="tm-saved" role="status" aria-live="polite" ref={keepOut}></span>
         <button className="tm-x" type="button" aria-label="Close">×</button>
       </div>
       <div className="tm-tabs" hidden ref={keepOut}></div>
       <div className="tm-body" ref={keepOut}></div>
-      <div className="tm-foot"><span className="tm-muted">Changes in lists save straight away. On a form, press its Save button.</span><button className="tm-btn" type="button" data-close="">Close</button></div>
+      <div className="tm-foot"><button className="tm-btn" type="button" data-close="">Close</button></div>
     </div>
   );
 }

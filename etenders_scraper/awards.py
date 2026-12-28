@@ -794,6 +794,19 @@ _HOUSING_GROUP_NAMES = (
 )
 
 
+# National bodies called "council" that are not local authorities: regulators, funders, research and sports councils,
+# voluntary-service councils, and the councils' own purchasing associations (UX test 28 Dec).
+_NOT_A_LOCAL_COUNCIL = re.compile(
+    r"\b(?:british|arts|crafts?|design|sports?|dairy|consumer|teaching|judicial|bar|funding|facilities|skills|qualifications|"
+    r"midwifery|dental|optical|pharmaceutical|osteopathic|chiropractic|medical|care professions|emergency care|"
+    r"financial reporting|social services|social work|res\w*ch) councils?\b"
+    r"|\bnational (?:\w+ )?council\b|(?<!city )(?<!county )(?<!borough )(?<!district )\bcouncil for\b"
+    r"|\bcouncil of reserve forces|\bassociation of (?:[\w-]+ ){0,4}councils\b|\bcorporation of trinity house|\bnational park\b")
+_POLICE_WORDS = ("police", "policing", "constabulary", "fire and rescue", "fire & rescue", "ambulance", "crime commissioner")
+_EDUCATION_WORDS = ("university", "college", "academy", "school", "education trust")
+_HOUSING_WORDS = ("housing", "homes", "places for people", "community gateway")
+
+
 def classify_buyer_type(name: str) -> str:
     """Classifies a contracting authority name into one of 7 canonical buyer types based on name patterns."""
     if not name:
@@ -802,22 +815,29 @@ def classify_buyer_type(name: str) -> str:
     if any(k in n for k in ["nhs", "foundation trust", "clinical commissioning", "health", "integrated care"]):
         return "NHS & Healthcare"
     # Names that look like a council or a trust but are not: checked before the council keywords.
-    if "british council" in n or "arts council" in n:
+    if "police chiefs" in n:
+        return "Police & Emergency Services"
+    if _NOT_A_LOCAL_COUNCIL.search(n):
         return "Other Public Bodies"
     if any(k in n for k in _HOUSING_GROUP_NAMES):
         return "Housing Associations"
-    if any(k in n for k in ["council", "borough", "district", "metropolitan", "county", "city council", "corporation of"]):
+    # The name says it is a council, whoever else it acts for ("... County Council on behalf of the Police ...").
+    if "council" in n or re.search(r"\bborough of\b", n):
         return "Local Government / Council"
     if any(k in n for k in ["department for", "ministry", "hm treasury", "cabinet office", "executive agency", "crown commercial", "home office", "foreign, commonwealth"]):
         return "Central Government & Agencies"
-    if any(k in n for k in ["police", "constabulary", "fire and rescue", "fire & rescue", "ambulance", "crime commissioner"]):
+    if any(k in n for k in _POLICE_WORDS):
         return "Police & Emergency Services"
-    if any(k in n for k in ["university", "college", "academy", "school", "education trust"]):
+    if any(k in n for k in _EDUCATION_WORDS):
         return "Education & Academies"
     # No bare "association": it caught the Local Government Association, the Reserve Forces' and Cadets'
     # Associations, the Workers' Educational Association and similar. "housing association" has "housing".
-    if any(k in n for k in ["housing", "homes", "places for people", "community gateway"]):
+    if any(k in n for k in _HOUSING_WORDS):
         return "Housing Associations"
+    # Place words alone come last: "Metropolitan Police", "Loughborough University" and "Wakefield and District Housing"
+    # were all called councils when these were tested first.
+    if any(k in n for k in ("borough", "district", "metropolitan", "county", "corporation of")):
+        return "NHS & Healthcare" if "hospital" in n or "care trust" in n else "Local Government / Council"
     return "Other Public Bodies"
 
 def ingest_award_records_from_jsonl(jsonl_path: str, conn: Any, batch_size: int = 500) -> dict[str, Any]:

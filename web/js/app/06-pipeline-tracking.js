@@ -246,8 +246,7 @@ async function trackTender(row, stage, existingKey, companyName) {
   const known = existingKey || row.tender_key ? state.pipeline[key] : null;
   // the score the list is showing for this row (computed now if the row was never scored), not whatever happened to be cached;
   // a card that is only being moved keeps the score it was saved with
-  // (the Keyword Score: the Pipeline shows that one, with the AI deep score beside it when there is one)
-  const fit = known ? { score: known.fit_score, band: known.fit_band } : (typeof getQuickFit === "function" && getQuickFit(row)) || getRowFit(row) || null;
+  const fit = known ? { score: known.fit_score, band: known.fit_band } : getRowFit(row) || null;
   const body = {
     tender_key: key,
     stage,

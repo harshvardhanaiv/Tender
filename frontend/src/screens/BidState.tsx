@@ -56,7 +56,7 @@ function Placeholder() {
     <div className="bid-modal-placeholder-card" style={css("padding: 24px; text-align: center; background: var(--surface-2, #f8fafc); border: 1px dashed var(--border, #cbd5e1); border-radius: 12px; margin-top: 12px;")}>
       <div style={css("font-size: 32px; margin-bottom: 8px;")}>📝</div>
       <div style={css("font-size: 12.5px; color: var(--muted, #64748b); max-width: 480px; margin: 0 auto; line-height: 1.5;")}>
-        Click <strong>Generate Bid Response</strong> to compile the checklist and draft proposal covering letter.
+        Click <strong>Generate bid</strong> to compile the checklist and draft proposal covering letter.
       </div>
     </div>
   );

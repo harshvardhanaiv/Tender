@@ -250,7 +250,7 @@
 .bid-uploads__col-label {
   font-size: 11px;
   font-weight: 700;
-  color: #94a3b8;
+  color: var(--mute, #64748b);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   margin-bottom: 8px;
@@ -280,7 +280,7 @@
 }
 
 .bid-uploads__textarea::placeholder {
-  color: #94a3b8;
+  color: var(--mute, #64748b);
 }
 
 [data-theme="dark"] .bid-uploads__textarea::placeholder {
@@ -362,7 +362,7 @@
 
 .bid-uploads__upload-formats {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--mute, #64748b);
   margin-bottom: 12px;
 }
 

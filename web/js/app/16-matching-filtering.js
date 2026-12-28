@@ -68,6 +68,14 @@ function stemInText(hay, w) {
   return rx.test(hay);
 }
 
+// A one-word search as typed. When its stem is short ("roofing" -> "roof") it must start a word, "re" allowed ("reroofing"):
+// a plain "contains" found it inside "Future-Proofing" and listed a sports notice as a title match (UX test 28 Dec).
+function textHasQuery(text, q) {
+  if (!text.includes(q)) return false;
+  if (/[^a-z0-9]/.test(q) || queryWordStem(q).length > 4) return true;
+  return new RegExp("(^|[^a-z0-9])(re)?" + q).test(text);
+}
+
 function rowSearchText(row) {
   if (!row) return "";
   // A poll brings fresh row objects for the same notices: remembered by the notice and its text, not by the object
@@ -102,7 +110,8 @@ function oneEditApart(a, b) {
 
 function fuzzyTitleWords(title, words) {
   const tw = String(title || "").toLowerCase().match(/[a-z0-9]+/g) || [];
-  return words.some((w) => w.length >= 6 && tw.some((t) => t.length >= 5 && oneEditApart(w, t)));
+  return words.some((w) => w.length >= 6 && tw.some((t) => t.length >= 5 && oneEditApart(w, t)
+    && !(t.length === w.length + 1 && t.endsWith(w))));   // "proofing" is a word of its own, not "roofing" mistyped
 }
 
 // "all" when some alternative has every word in the row, "some" when only some of the words appear, else "none".
@@ -117,7 +126,7 @@ function wordMatchLevel(row, query, titleOnly) {
   for (const words of alts) {
     const hits = words.filter((w) => stemInText(hay, w));
     if (hits.length === words.length) {
-      if (!row._match_reason) row._match_reason = words.every((w) => titleHay.includes(w) || fuzzyTitleWords(titleHay, [w])) ? "title" : "scope text";
+      if (!row._match_reason) row._match_reason = words.every((w) => stemInText(titleHay, w) || fuzzyTitleWords(titleHay, [w])) ? "title" : "scope text";
       return "all";
     }
     if (hits.length) some = true;
@@ -230,7 +239,7 @@ function _matchRowToKeyword(row, query, scope = "all") {
   // 1. Check Title
   const checkTitle = () => {
     const title = (row.title || row.tender_title || row.name || "").toLowerCase();
-    if (title.includes(q)) {
+    if (textHasQuery(title, q)) {
       if (!row._match_reason) row._match_reason = "title";
       return true;
     }
@@ -314,7 +323,7 @@ function _matchRowToKeyword(row, query, scope = "all") {
     ];
     for (const f of descFields) {
       const text = extractTextFromField(f).toLowerCase();
-      if (text && text.includes(q)) {
+      if (text && textHasQuery(text, q)) {
         if (!row._match_reason) row._match_reason = "scope text";
         return true;
       }
@@ -643,8 +652,8 @@ function _filteredAndSortedRows() {
     if (shouldGroup) {
       const roleA = getRowMatchRole(a);
       const roleB = getRowMatchRole(b);
-      const orderA = roleA ? MATCH_ROLES[roleA].order : 99;
-      const orderB = roleB ? MATCH_ROLES[roleB].order : 99;
+      const orderA = roleA ? MATCH_ROLES[roleA].order : MATCH_ORDER_NONE;
+      const orderB = roleB ? MATCH_ROLES[roleB].order : MATCH_ORDER_NONE;
       if (orderA !== orderB) {
         return orderA - orderB;
       }

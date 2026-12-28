@@ -3271,6 +3271,19 @@ def _clean_scoring_criteria(raw) -> list:
     return out[:40]
 
 
+def _value_with_currency(tender: dict) -> str:
+    """The tender's value for a prompt. Bare digits get the portal's currency ("85000" -> "£85,000"): without one the model
+    reported the currency as unclear."""
+    raw = str(tender.get("estimated_value_eur") or tender.get("estimated_value") or "").strip()
+    if not re.fullmatch(r"\d[\d,]*(?:\.\d+)?", raw):
+        return raw
+    source = str(tender.get("source") or "")
+    sign = ("£" if source in ("custom", "find_tender", "contracts_finder", "etenders_ni", "pcs", "sell2wales", "procontract",
+                              "yortender", "nepo_open", "gca_agreements")
+            else "€" if source in ("etenders_ie", "boamp", "bund", "eu_ted") else "$" if source in ("sam_gov", "canadabuys") else "")
+    return sign + f"{float(raw.replace(',', '')):,.2f}".removesuffix(".00")
+
+
 def _parse_deadline_date(deadline_str: str):
     """Parse a submission deadline string to a date object. Returns None if unparseable."""
     if not deadline_str:
@@ -4518,6 +4531,8 @@ def create_app() -> Flask:
     app.register_blueprint(init_policy_blueprint(get_db_connection))
     from tender_app.blueprints.support_bp import init_support_blueprint
     app.register_blueprint(init_support_blueprint(get_db_connection))
+    from tender_app.blueprints.pipeline_dates_bp import init_pipeline_dates_blueprint
+    app.register_blueprint(init_pipeline_dates_blueprint(get_db_connection))
     if ENABLE_BUYER_WORKSPACE:
         app.register_blueprint(init_market_radar_blueprint(get_db_connection))
         app.register_blueprint(init_market_engagement_blueprint(get_db_connection))
@@ -4980,6 +4995,7 @@ def create_app() -> Flask:
             return ("", 404)
         session.clear()
         session["logged_in"] = True
+        ensure_csrf_token()
         session["username"] = "testuser"
         session["email"] = "test@example.com"
         conn = get_db_connection()
@@ -5120,6 +5136,9 @@ def create_app() -> Flask:
                 return None
             return redirect("/login.html")
         session["last_activity"] = now_ts
+        # The page itself brings the token: when it was made by the first of several calls a page sends at once, another
+        # call's cookie could replace it, and the first save failed with "Invalid CSRF token".
+        ensure_csrf_token()
 
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             username = session.get("username")
@@ -7553,7 +7572,7 @@ Include every question, in the form's order."""
 
         title      = tender.get("title", "Unknown tender")
         description= tender.get("description", "")
-        value      = tender.get("estimated_value_eur", "")
+        value      = _value_with_currency(tender)
         procedure  = tender.get("procedure", "")
         proc_type  = tender.get("procurement_type", "")
         deadline   = tender.get("submission_deadline", "")
@@ -8562,7 +8581,7 @@ Extract and return this JSON:
 
         title      = tender.get("title", "Unknown tender")
         description= tender.get("description", "")
-        value      = tender.get("estimated_value_eur", "")
+        value      = _value_with_currency(tender)
         procedure  = tender.get("procedure", "")
         proc_type  = tender.get("procurement_type", "")
         deadline   = tender.get("submission_deadline", "")
@@ -9517,7 +9536,10 @@ Return ONLY this JSON structure:
                 break
         if not text or not ends_cleanly(text):
             return jsonify({"ok": False, "error": "It still could not be written. Try again in a minute."}), 502
-        return jsonify({"ok": True, "section": section, "content": text})
+        from tender_app.bid_release5 import move_admissions_to_note
+        _one = {section: {"content": text}}
+        move_admissions_to_note(_one)
+        return jsonify({"ok": True, "section": section, "content": _one[section]["content"]})
 
     @app.post("/api/bid-signoff")
     @rate_limit(300, 3600)
@@ -9658,9 +9680,12 @@ Return ONLY this JSON structure:
                 parts.append(f"=== Document: {fname} (uploaded by the user) ===\n{text}")
         if pasted:
             parts.append(f"=== Document: pasted tender text ===\n{pasted}")
+        # plain labels: the field name "estimated_value_eur" was quoted back to the reader as a currency problem
         parts.append("=== Document: Tender Details Overview ===\n" + "\n".join(
-            f"{k}: {t.get(k)}" for k in ("title", "description", "contracting_authority", "submission_deadline",
-                                         "estimated_value_eur", "procedure") if t.get(k)))
+            f"{label}: {_value_with_currency(t) if k == 'estimated_value_eur' else t.get(k)}"
+            for k, label in (("title", "Title"), ("description", "Description"), ("contracting_authority", "Buyer"),
+                             ("submission_deadline", "Submission deadline"), ("estimated_value_eur", "Estimated value"),
+                             ("procedure", "Procedure")) if t.get(k)))
         source, resource_id = str(t.get("source") or ""), str(t.get("resource_id") or "")
         cfg = SOURCES.get(source) if source else None
         if cfg and resource_id:
@@ -9818,7 +9843,7 @@ Return ONLY this JSON structure:
 
         title      = tender.get("title", "Unknown tender")
         description= tender.get("description", "")
-        value      = tender.get("estimated_value_eur", "")
+        value      = _value_with_currency(tender)
         procedure  = tender.get("procedure", "")
         proc_type  = tender.get("procurement_type", "")
         deadline   = tender.get("submission_deadline", "")
@@ -10939,6 +10964,8 @@ Return ONLY valid JSON with no markdown fences:
                 _fix_heads(stage3_result)
                 _enforce_limits(stage3_result, stage1_result if isinstance(stage1_result, dict) else {})
                 consistency_issues = _flag_contradictions(stage3_result)
+                from tender_app.bid_release5 import move_admissions_to_note as _move_admissions, admissions_note as _admissions_note
+                _moved_gaps = _move_admissions(stage3_result)   # after the contradiction check, which reads these sentences
                 _flag_checklist_dates(checklist_items, _today)
                 from tender_app.bid_writer import find_placeholders, merge_similar_placeholders, fill_known_roles
                 fill_known_roles(stage3_result, json.dumps(profile_meta or {}) if isinstance(profile_meta, dict) else "",
@@ -11067,6 +11094,7 @@ Return ONLY valid JSON with no markdown fences:
                     "writer_note": "\n".join(x for x in (
                         _provisional_note(q_mode, stage1_result if isinstance(stage1_result, dict) else {}),
                         _writer_note(bid_decision, passed_stages, stage1_result, tender_closed),
+                        _admissions_note(_moved_gaps),
                         _clarification_gap_note(stage1_result, stage3_result)) if x),
                     "provisional_structure": not q_mode,
                     "needs_financial_upload": _needs_financials,

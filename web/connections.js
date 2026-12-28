@@ -553,6 +553,7 @@
       `<div class="cx-head"><div><h2 id="connectionsTitle" class="cx-title" tabindex="-1">Connections</h2>` +
       `<p class="cx-sub">Connect or disconnect the apps TenderFlow works with, without leaving this page.</p></div>` +
       `<button type="button" class="cx-x" data-cx="close" aria-label="Close connections">×</button></div>` +
+      `<div class="pg-switch" role="group" aria-label="Connections"><button type="button" class="is-on" aria-pressed="true">Apps and accounts</button><button type="button" aria-pressed="false" data-goto-nav="btnIntegrations">Calendar, export and CRM</button></div>` +
       hubHtml(m, view) +
       `<p class="cx-foot"><i class="ti ti-lock" aria-hidden="true"></i> Your key and your password are kept encrypted and are never shown again, not even to you.</p>`
     );

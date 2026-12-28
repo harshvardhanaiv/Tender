@@ -5,14 +5,19 @@ function dashDaysLeft(deadline, now = Date.now()) {
   // Portals publish day first ("01/11/2026 12:00" is 1 November): new Date() reads that as 11 January, so only an ISO
   // string goes to it (it keeps the time of day); everything else is read day first by parseDate, with the time added back.
   const s = String(deadline).trim();
-  let d = /^\d{4}-\d{2}-\d{2}/.test(s) ? new Date(s) : null;
+  let d = /^\d{4}-\d{2}-\d{2}[T ]/.test(s) ? new Date(s) : null;
   if (!d && typeof parseDate === "function") {
     d = parseDate(s);
     const t = d && s.match(/\s(\d{1,2}):(\d{2})/);
     if (t) d.setHours(+t[1], +t[2], 0, 0);
   }
   if (!d || isNaN(d)) return null;   // text that is not a date (a blank, "N/A", "Deadline Time:") has no days left
-  return Math.ceil((d - now) / 86400000);
+  // Counted in calendar days, as people count them: a time of day used to be rounded up, so two tenders due on the same day
+  // showed "33d left" and "32d left". 0 is today; a deadline whose time went by earlier today is closed (-1).
+  const day = (x) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
+  const t0 = new Date(now), days = Math.round((day(d) - day(t0)) / 86400000);
+  const hasTime = /\d{1,2}:\d{2}/.test(s) && (d.getHours() || d.getMinutes());
+  return days === 0 && hasTime && d < t0 ? -1 : days;
 }
 
 // "All companies" plus each company a tracked tender is for (R3.6). Hidden while every tender is for the same company.
@@ -67,25 +72,82 @@ function populatePipelinePortalFilter() {
   }
 }
 
-// The score a tracked tender shows must be the Keyword Score the search results show for the same tender (the cached
-// quick score), so a 69 reads 69 "possible" in both places. The AI deep score is a different measure with its own column
-// in search; the Pipeline shows it as a separate ★ chip (pipelineItemDeep) and never lets it replace the Keyword Score.
-// The pipeline used to show only the figure frozen when the tender was tracked (87 in the pipeline against 15 in search
-// once the profile or the full description changed), and counted "High fit" from it. A deep score stands in only for a
-// tender that has no keyword score cached.
+// One score everywhere (28 Dec, S1): the AI fit check of the company chosen now once there is one (ai: true, shown with a ★),
+// else the keyword match the search list shows, else the figure stored when the tender was tracked. The board used to show
+// the keyword match and the AI score side by side, and a third number in the bid check.
 function pipelineItemFit(item) {
   const bandFor = (s) => (typeof fitBandFor === "function" ? fitBandFor(s) : s >= 80 ? "strong" : s >= 50 ? "possible" : "weak");
-  const cached = state.fitCache && item ? state.fitCache[item.tender_key] : null;
-  const live = cached && (cached.quick || cached.deep);
-  if (live && live.score != null) return { score: live.score, band: live.band || bandFor(live.score) };
-  if (item && item.fit_score != null) return { score: item.fit_score, band: item.fit_band || bandFor(item.fit_score) };
+  if (!item) return null;
+  const cached = state.fitCache ? state.fitCache[item.tender_key] : null;
+  const deep = (cached && cached.deep) || (typeof aiFitOf === "function" ? aiFitOf(item.tender_key) : null);
+  if (deep && deep.score != null) return { score: deep.score, band: deep.band || bandFor(deep.score), ai: true };
+  const quick = cached && cached.quick;
+  if (quick && quick.score != null) return { score: quick.score, band: quick.band || bandFor(quick.score), ai: false };
+  if (item.fit_score != null) return { score: item.fit_score, band: item.fit_band || bandFor(item.fit_score), ai: false };
   return null;
 }
 
-function pipelineItemDeep(item) {
-  const cached = state.fitCache && item ? state.fitCache[item.tender_key] : null;
-  const d = cached && cached.deep;
-  return d && d.score != null ? { score: d.score, band: d.band || fitBandFor(d.score) } : null;
+// ---- "Needs attention" (28 Dec, S3): what has to be done this week, at the top of the board ----
+// Tenders you watch or bid for that close within 7 days, dates in the tender documents (questions to the buyer, site visits),
+// and your team's late or due tasks and quotes. Team tasks and document dates are read when the Pipeline opens.
+let _needsTasks = [];   // open team tasks with a due date (a quote request's "Quotes due" task has rfq_id)
+let _needsDates = [];   // [{ tender_key, kind: "clarification" | "site_visit", label, iso }]
+let _needsAt = 0;
+let _needsAll = false;
+async function loadPipelineNeeds() {
+  if (Date.now() - _needsAt < 60000) return;   // opened again within a minute: what is there still holds
+  _needsAt = Date.now();
+  const get = (u) => fetch(u).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+  const [team, dates] = await Promise.all([get("/api/team"), get("/api/pipeline/key-dates")]);
+  _needsTasks = (team.tasks || []).filter((x) => x.due && !x.done && (!x.assignee || x.assignee === team.me || x.rfq_id));
+  _needsDates = dates.dates || [];
+  if (_needsTasks.length || _needsDates.length) renderPipelineBoard();
+}
+
+function needsWhen(days) {
+  return days < 0 ? `${-days} day${days === -1 ? "" : "s"} overdue` : days === 0 ? "Today" : days === 1 ? "Tomorrow" : `In ${days} days`;
+}
+
+// items: the tenders on the board now; tasks and dates as loaded above. Late first, then the nearest date.
+function pipelineNeedsModel(items, tasks, dates, now, showAll) {
+  const rows = [];
+  const byKey = {};
+  items.forEach((i) => {
+    byKey[i.tender_key] = i;
+    if (!["watching", "bidding"].includes(i.stage || "watching")) return;
+    const d = dashDaysLeft(i.submission_deadline, now);
+    if (d !== null && d >= 0 && d <= 7) rows.push({ days: d, open: "tender", key: i.tender_key, what: "Deadline", title: i.title || i.tender_key });
+  });
+  (dates || []).forEach((x) => {
+    const i = byKey[x.tender_key];
+    if (!i || !["watching", "bidding"].includes(i.stage || "watching")) return;
+    const d = dashDaysLeft(x.iso, now);
+    if (d !== null && d >= 0 && d <= 7) rows.push({ days: d, open: "tender", key: i.tender_key, what: x.kind === "site_visit" ? "Site visit" : "Last day for questions", title: i.title || i.tender_key });
+  });
+  (tasks || []).forEach((x) => {
+    const d = dashDaysLeft(x.due, now);
+    if (d !== null && d <= 7) rows.push({ days: d, open: x.rfq_id ? "rfq" : "task", key: String(x.rfq_id || x.id), what: x.rfq_id ? "Quotes due" : "Task", title: String(x.title || "").replace(/^Quotes due:\s*/i, "") });
+  });
+  if (!rows.length) return null;
+  rows.sort((a, b) => a.days - b.days || (a.what < b.what ? -1 : a.what > b.what ? 1 : 0));
+  return { total: rows.length, showAll: !!showAll,
+    rows: (showAll ? rows : rows.slice(0, 5)).map((r) => ({ ...r, when: needsWhen(r.days), tone: r.days < 0 ? "late" : r.days <= 2 ? "soon" : "week" })) };
+}
+
+function pipelineNeedsView(n) {
+  if (!n) return "";
+  return `<section class="dash-needs" aria-label="Needs attention"><div class="dash-needs__head"><h3>Needs attention</h3><span class="dash-acc__count">${n.total}</span>`
+    + (n.total > 5 ? `<button type="button" class="dash-profile-link" data-needs-all>${n.showAll ? "Show fewer" : `Show all ${n.total}`}</button>` : "") + `</div><ul>`
+    + n.rows.map((r) => `<li><button type="button" class="dash-needs__row" data-needs-open="${esc(r.open)}" data-key="${esc(r.key)}"><span class="dash-needs__when dash-needs__when--${r.tone}">${esc(r.when)}</span>`
+      + `<span class="dash-needs__what">${esc(r.what)}</span><span class="dash-needs__title">${esc(r.title)}</span></button></li>`).join("") + `</ul></section>`;
+}
+
+function openPipelineTender(key) {
+  const row = state.rows.find((r) => rowKey(r) === key) || state.pipeline[key];
+  if (!row) return;
+  closeDashboard();
+  state.autoExpandDetails = true;
+  loadDetails(row);
 }
 
 let _pipelineShowAllHighFit = false;
@@ -197,8 +259,7 @@ function pipelineBoardModel(now) {
 
   let items = (_pipelineKind === "all" || _pipelineKind === "tender" ? Object.values(state.pipeline) : []).map((item) => {
     const fit = pipelineItemFit(item);
-    const deep = pipelineItemDeep(item);
-    return { ...item, ...(fit ? { fit_score: fit.score, fit_band: fit.band } : {}), ai_score: deep ? deep.score : null, ai_band: deep ? deep.band : null };
+    return { ...item, ...(fit ? { fit_score: fit.score, fit_band: fit.band, fit_ai: fit.ai } : {}) };
   });
   const entities = pipelineEntities(searchQuery, portalFilter);
 
@@ -230,7 +291,7 @@ function pipelineBoardModel(now) {
   // a tender whose deadline has gone is not an opportunity any more, however well it fitted
   const hasClosed = i => { const d = dashDaysLeft(i.submission_deadline, now); return d !== null && d < 0; };
   const highFit = items
-    .filter(i => i.fit_score != null && i.fit_score >= 60 && !hasClosed(i))
+    .filter(i => i.fit_score != null && i.fit_score >= 80 && !hasClosed(i))
     .sort((a, b) => (b.fit_score || 0) - (a.fit_score || 0));
   const entityOnly = kind === "buyer" || kind === "supplier";
   const weekAgo = now - 7 * 864e5;
@@ -248,7 +309,7 @@ function pipelineBoardModel(now) {
     : [
       { id: "deadlines", title: "⏰ Upcoming deadlines", count: urgent.length,
         urgent: urgent.slice(0, 5).map(i => ({ key: i.tender_key, title: i.title || i.tender_key, days: i.daysLeft, meta: `${stageText(i.stage)}${i.submission_deadline ? " · " + i.submission_deadline : ""}` })) },
-      { id: "highfit", title: "🎯 High-fit tracked tenders", count: highFit.length, total: highFit.length, showAll: _pipelineShowAllHighFit,
+      { id: "highfit", title: "🎯 Good-fit tracked tenders", count: highFit.length, total: highFit.length, showAll: _pipelineShowAllHighFit,
         highFit: highFitShown.map(i => ({ key: i.tender_key, title: i.title || i.tender_key, score: i.fit_score, band: i.fit_band || "possible", meta: stageText(i.stage) })) },
     ];
   const companyShown = !($("pipelineCompanyFilter")?.hidden);
@@ -260,9 +321,9 @@ function pipelineBoardModel(now) {
       key, stage, title: item.title || key, auth: item.contracting_authority || "", notes: item.notes || "",
       nocompany: !!(state.companyProfiles || []).length && !String(item.company || "").trim(),
       source: sourceLabel, company: item.company && companyShown ? item.company : "",
-      addedFrom: item.added_from && window.TFWatch ? window.TFWatch.sourceLabel(item.added_from) : "",
-      fit: item.fit_score != null ? { score: item.fit_score, band: item.fit_band || "weak" } : null,
-      ai: item.ai_score != null ? { score: item.ai_score, band: item.ai_band } : null,
+      // "+ Tender search" said nothing: nearly every tender comes from there (S4)
+      addedFrom: item.added_from && item.added_from !== "tender_search" && window.TFWatch ? window.TFWatch.sourceLabel(item.added_from) : "",
+      fit: item.fit_score != null ? { score: item.fit_score, band: item.fit_band || "weak", ai: !!item.fit_ai, label: fitWord(item.fit_band || "weak") } : null,
       // v5 D3: the date in use came from the tender documents, not the one entered: said on the card
       dlNote: item.deadline_source === "documents" && item.form_deadline && typeof enteredDate === "function"
         && (typeof deadlineOtherDay !== "function" || deadlineOtherDay(item.form_deadline, item.submission_deadline))
@@ -284,6 +345,7 @@ function pipelineBoardModel(now) {
       cards: liveItems.map(i => card(i, stage)), entities: stage === "watching" ? entities.map(ent) : [], lapsed: lapsed.map(i => card(i, stage)) };
   });
   return { kind, entityOnly, banner: entityOnly ? null : deepAlertsBannerModel(), noCompany: entityOnly ? null : pipelineNoCompanyModel(),
+    needs: entityOnly ? null : pipelineNeedsModel(items, kind === "all" && !searchQuery && !portalFilter && !companyFilter ? _needsTasks : [], _needsDates, now, _needsAll),
     stats, profilePrompt: !hasProfiles, acc: { open: _pipelineAccOpen.all === true, parts: parts.filter(p => p.count > 0) },
     watched: entities.length, cols };
 }
@@ -319,7 +381,7 @@ function pipelineBoardHtml(m) {
       ${st.watched != null ? `<div class="dash-stat" title="Buyers and suppliers you watch; they sit in the Watching column with your tenders"><span class="dash-stat__num">${st.watched}</span><span class="dash-stat__label">Watched buyers &amp; suppliers</span></div>` : ""}
       <div class="dash-stat dash-stat--urgent"><span class="dash-stat__num">${st.urgent7}</span><span class="dash-stat__label">Deadline ≤7 days</span></div>
       <div class="dash-stat"><span class="dash-stat__num">${st.bidding}</span><span class="dash-stat__label">Bidding</span></div>
-      <div class="dash-stat dash-stat--fit"><span class="dash-stat__num">${st.highFit}</span><span class="dash-stat__label">High fit (≥60)</span>${m.profilePrompt ? profilePromptHtml : ""}</div>
+      <div class="dash-stat dash-stat--fit"><span class="dash-stat__num">${st.highFit}</span><span class="dash-stat__label">Good fit (80+)</span>${m.profilePrompt ? profilePromptHtml : ""}</div>
     </div>`;
   const partHtml = (p) => {
     if (p.recent) return `<div class="dash-list">${p.recent.map(w => `
@@ -356,10 +418,9 @@ function pipelineBoardHtml(m) {
     <div class="dash-acc__body dash-acc__cols">${m.acc.parts.map((p) => `<div class="dash-acc__col"><div class="dash-acc__coltitle">${p.title}</div>${partHtml(p)}</div>`).join("")}</div>
   </details></div>` : "";
   const cardHtml = c => {
-    const daysHtml = c.days ? `<span class="dash-card__days ${c.days.left <= 7 ? "dash-card__days--urgent" : ""}">${c.days.left >= 0 ? c.days.left + "d left" : "Closed " + esc(c.days.closed)}</span>` : "";
+    const daysHtml = c.days ? `<span class="dash-card__days ${c.days.left <= 7 ? "dash-card__days--urgent" : ""}">${c.days.left >= 0 ? (c.days.left === 0 ? "Due today" : c.days.left + "d left") : "Closed " + esc(c.days.closed)}</span>` : "";
     const dlNoteHtml = c.dlNote ? `<span class="dash-card__dlnote" title="${esc(c.dlNote)}">${esc(c.dlNote)}</span>` : "";
-    const aiChip = c.ai ? `<span class="fit-badge-deep-pill fit-badge-deep-pill--${c.ai.band}" title="AI deep score: ${c.ai.score}/100 (a separate measure from the Keyword Score)">★ ${c.ai.score}</span>` : "";
-    const fitHtml = c.fit ? `<span class="fit-badge fit-badge--${c.fit.band}" title="Keyword Score: ${c.fit.score}/100">${c.fit.score}</span>${aiChip}` : aiChip;
+    const fitHtml = c.fit ? `<span class="fit-badge fit-badge--${c.fit.band}" title="${c.fit.ai ? "AI fit check" : "Keyword match (rough guide)"}: ${c.fit.score}/100">${esc(c.fit.label)} ${c.fit.ai ? "★ " : ""}${c.fit.score}</span>` : "";
     const sourceBadge = c.source
       ? `<span class="dash-card__source" title="Portal: ${esc(c.source)}" style="font-size:9.5px;font-weight:600;color:var(--muted);background:var(--surface-2,#f1f5f9);padding:1px 5px;border-radius:4px;border:1px solid var(--border,#e2e8f0);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px;">${esc(c.source)}</span>` : "";
     const stageSelectOptions = PIPELINE_STAGES.map(s => `<option value="${s}" ${s === c.stage ? "selected" : ""}>${STAGE_LABEL[s]}</option>`).join("");
@@ -368,7 +429,7 @@ function pipelineBoardHtml(m) {
     return `
         <div class="dash-card${c.nocompany ? " dash-card--nocompany" : ""}" data-key="${esc(c.key)}" data-stage="${esc(c.stage)}" draggable="true">
           <div class="dash-card__top" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">${sourceBadge}${companyBadge}${addedFromBadge}${fitHtml}${daysHtml}${dlNoteHtml}${deepProgressView(c.prog)}<button class="dash-card__remove dash-card__remove--top" data-key="${esc(c.key)}" title="Remove from pipeline" aria-label="Remove from pipeline">✕</button></div>
-          <div class="dash-card__title">${esc(c.title)}</div>
+          <div class="dash-card__title"><button type="button" class="dash-card__open" data-key="${esc(c.key)}" title="Open this tender">${esc(c.title)}</button></div>
           ${c.auth ? `<div class="dash-card__auth">${esc(c.auth)}</div>` : ""}
           ${c.notes ? `<div class="dash-card__notes">${esc(c.notes)}</div>` : ""}
           ${deepAlertStripView(c.alerts)}
@@ -394,7 +455,7 @@ function pipelineBoardHtml(m) {
         <div class="dash-col__body">${inner || `<div class="dash-col__empty">${col.lapsed.length ? "No open tenders" : "No tenders"}</div>`}${lapsedHtml}</div>
       </div>`;
   }).join("");
-  return (m.entityOnly ? "" : deepAlertsBannerView(m.banner) + pipelineNoCompanyView(m.noCompany)) + statsHtml + accordionHtml +
+  return (m.entityOnly ? "" : deepAlertsBannerView(m.banner) + pipelineNoCompanyView(m.noCompany)) + pipelineNeedsView(m.needs) + statsHtml + accordionHtml +
     `<div class="dash-section"><div class="dash-section__title">Pipeline board${m.watched ? ` <span class="dash-acc__count" title="Watched buyers and suppliers are in the Watching column">${m.watched} watched</span>` : ""}</div></div>` +
     `<div class="dash-kanban${m.entityOnly ? " dash-kanban--single" : ""}">${colsHtml}</div>`;
 }
@@ -420,14 +481,23 @@ function wireDashboardActions(body) {
     });
   }
   body.querySelectorAll(".dash-card__view").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const key = btn.dataset.key;
-      const row = state.rows.find(r => rowKey(r) === key) || state.pipeline[key];
-      if (row) {
-        closeDashboard();
-        state.autoExpandDetails = true;
-        loadDetails(row);
-      }
+    btn.addEventListener("click", () => openPipelineTender(btn.dataset.key));
+  });
+  // The title, or any empty part of the card, opens the tender (S4). Its own buttons, lists and links keep their work.
+  body.querySelectorAll(".dash-card[draggable='true']").forEach((card) => {
+    card.addEventListener("click", (e) => {
+      if (e.target.closest(".dash-card__open")) { openPipelineTender(card.dataset.key); return; }
+      if (e.target.closest("button, select, option, a, input, label, summary, details")) return;
+      if (String(window.getSelection ? window.getSelection() : "").trim()) return;   // selecting text is not a click
+      openPipelineTender(card.dataset.key);
+    });
+  });
+  body.querySelector("[data-needs-all]")?.addEventListener("click", () => { _needsAll = !_needsAll; renderPipelineBoard(); });
+  body.querySelectorAll("[data-needs-open]").forEach((b) => {
+    b.addEventListener("click", () => {
+      if (b.dataset.needsOpen === "tender") { openPipelineTender(b.dataset.key); return; }
+      closeDashboard();
+      if (window.TFTeam && window.TFTeam.openAt) window.TFTeam.openAt(b.dataset.needsOpen, b.dataset.key);
     });
   });
   // A tender card's ✕ asks first (live retest 8: one click deleted it). A watched buyer's or supplier's ✕ has its own
@@ -507,15 +577,7 @@ function wireDashboardActions(body) {
   });
 
   body.querySelectorAll(".dash-list__item").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const key = btn.dataset.key;
-      const row = state.rows.find(r => rowKey(r) === key) || state.pipeline[key];
-      if (row) {
-        closeDashboard();
-        state.autoExpandDetails = true;
-        loadDetails(row);
-      }
-    });
+    btn.addEventListener("click", () => openPipelineTender(btn.dataset.key));
   });
   $("dashBtnCreateProfile")?.addEventListener("click", () => {
     closeDashboard();
@@ -531,6 +593,7 @@ function openDashboard() {
   if ($("pipelineCompanyFilter")) $("pipelineCompanyFilter").value = "";
   $("dashboardModal")?.classList.remove("hidden");
   renderPipelineBoard();
+  loadPipelineNeeds();
   document.body.classList.add("modal-open");
 }
 function closeDashboard() {

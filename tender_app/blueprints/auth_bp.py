@@ -4,6 +4,7 @@ from __future__ import annotations
 from flask import Blueprint, jsonify, request, session
 
 from tender_app.firebase_auth import AuthError, upsert_firebase_user, verify_id_token
+from tender_app.aiv import embed_url as _aiv_embed_url
 from tender_app.security import ensure_csrf_token, rate_limit
 
 auth_bp = Blueprint("auth", __name__)
@@ -205,6 +206,8 @@ def api_me():
         "role": role,
         "is_admin": role == "admin",
         "csrf_token": ensure_csrf_token(),
+        # S5: the AIV Dashboard is only in the menu when there is one to show
+        "aiv_configured": bool(_aiv_embed_url(username)),
     })
 
 

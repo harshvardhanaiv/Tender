@@ -28,7 +28,7 @@ export function CreditHistory({ fetchRows = fetchCreditHistory }: { fetchRows?: 
       <table className="bl-history__t" style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
         <thead>
           <tr style={{ textAlign: "left", position: "sticky", top: 0, background: "var(--pg-paper,#fff)" }}>
-            <th style={head}>Date</th><th style={head}>Item</th><th style={head}>Tender</th>
+            <th style={head}>Date</th><th style={head}>Item</th><th style={head}>For</th>
             <th style={{ ...head, textAlign: "right" }}>Credits</th><th style={{ ...head, textAlign: "right" }}>Balance after</th>
           </tr>
         </thead>
@@ -39,7 +39,7 @@ export function CreditHistory({ fetchRows = fetchCreditHistory }: { fetchRows?: 
               <tr key={i} style={{ borderTop: line }}>
                 <td style={{ ...cell, whiteSpace: "nowrap" }}>{formatWhen(x.created_at)}</td>
                 <td style={cell}>{x.item || ""}</td>
-                <td style={{ ...cell, maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={x.tender || ""}>{x.tender || "—"}</td>
+                <td style={{ ...cell, maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={x.tender || ""}>{x.tender || (n < 0 ? "Not recorded" : "—")}</td>
                 <td style={{ ...cell, textAlign: "right", fontWeight: 600, color: n < 0 ? "#b91c1c" : "#15803d" }}>{formatCredits(n)}</td>
                 <td style={{ ...cell, textAlign: "right" }}>{(Number(x.balance_after) || 0).toLocaleString()}</td>
               </tr>

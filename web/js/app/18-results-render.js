@@ -53,6 +53,7 @@ function renderRows() {
   const isGrouping = shouldGroupMatchRoles(allRows, parsedQ.scope, parsedQ.query);
   const activeTableScope = getActiveTableScope();
   renderTableHeader(activeTableScope);
+  applyColumnChoice(activeTableScope);
 
   const list = resultsListModel(rows, allRows, isGrouping, activeTableScope, isCard);
   _listedRows = rows;
@@ -230,7 +231,7 @@ function resultsListModel(rows, allRows, isGrouping, scope, isCard) {
     if (isGrouping && role) { m.group = role; m.hidden = _collapsedMatchGroups.has(role); }
     items.push({ row: m });
   }
-  return { view: isCard ? "card" : "table", cols: (TABLE_COLUMNS[scope] || TABLE_COLUMNS.all).length, items, empty: rows.length ? null : emptyStateModel() };
+  return { view: isCard ? "card" : "table", cols: (TABLE_COLUMNS[scope] || TABLE_COLUMNS.all).length - (typeof hiddenColumns === "function" ? hiddenColumns(scope).length : 0), items, empty: rows.length ? null : emptyStateModel() };
 }
 
 function matchGroupHeaderHtml(g, cols, isCard) {
@@ -473,10 +474,49 @@ function updateViewToggle() {
   const btnCard = $("btnViewCard");
   if (btnTable) btnTable.classList.toggle("active", state.view !== "card");
   if (btnCard) btnCard.classList.toggle("active", state.view === "card");
+  $("btnColumns")?.closest(".tf-columns")?.classList.toggle("hidden", state.view === "card" || getActiveTableScope() !== "all");
 }
+
+// S2 (28 Dec): a phone always shows cards (a table chosen on the computer showed only the portal and the score there). The
+// saved choice is not touched: it is kept aside and comes back when the window is wide again.
+var PHONE_VIEW = "(max-width: 699px)";
+var _wideView = null;
+function onPhoneView() { return typeof window.matchMedia === "function" && window.matchMedia(PHONE_VIEW).matches; }
+function applyPhoneView() {
+  const before = state.view;
+  if (onPhoneView()) {
+    if (state.view !== "card") { _wideView = state.view; state.view = "card"; }
+  } else if (_wideView) {
+    state.view = _wideView;
+    _wideView = null;
+  }
+  return state.view !== before;
+}
+if (typeof window.matchMedia === "function") {
+  const mq = window.matchMedia(PHONE_VIEW);
+  const changed = () => { if (applyPhoneView()) { renderRows(); updateViewToggle(); } };
+  if (mq.addEventListener) mq.addEventListener("change", changed);
+}
+
+// S10: the "Columns" menu beside the view buttons
+(function initColumnsMenu() {
+  const btn = $("btnColumns"), menu = $("columnsMenu");
+  if (!btn || !menu) return;
+  const show = (on) => {
+    if (on) menu.querySelectorAll("input[data-col-toggle]").forEach((c) => { c.checked = shownOptionalColumns().includes(c.dataset.colToggle); });
+    menu.classList.toggle("hidden", !on);
+    btn.setAttribute("aria-expanded", String(on));
+  };
+  btn.addEventListener("click", (e) => { e.stopPropagation(); show(menu.classList.contains("hidden")); });
+  menu.addEventListener("click", (e) => e.stopPropagation());
+  menu.addEventListener("change", (e) => { const c = e.target.closest("input[data-col-toggle]"); if (c) setOptionalColumn(c.dataset.colToggle, c.checked); });
+  document.addEventListener("click", () => show(false));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.classList.contains("hidden")) { show(false); btn.focus(); } });
+})();
 
 function setView(view) {
   const newView = view === "card" ? "card" : "table";
+  if (newView === "table" && onPhoneView()) return;
   if (state.view === newView) return;
 
   const tableWrap = document.querySelector(".table-wrap");
@@ -515,8 +555,6 @@ function retryDetails() {
   if (!key) return;
   const row = state.rows.find((r) => rowKey(r) === key);
   if (!row) return;
-  // Evict any cached quick-fit so it recomputes cleanly on retry.
-  if (state.fitCache[key]) delete state.fitCache[key];
   loadDetails(row);
 }
 
@@ -625,12 +663,8 @@ async function loadDetails(row) {
       row._titleRetried = true;
       setTimeout(() => { if (state.activeKey === key || (window._detailRow && rowKey(window._detailRow) === key)) loadDetails(idx !== -1 ? state.rows[idx] : row); }, 4000);
     }
-    // Always use the enriched row from state for fit scoring (has description now).
+    // The quick score is not worked out again here: opening a tender must not change its number in the list.
     const enrichedRow = idx !== -1 ? state.rows[idx] : { ...row, ...data };
-    // Evict stale quick-fit cache so it recomputes with the full description.
-    if (state.fitCache[key]?.quick) {
-      state.fitCache[key] = { deep: state.fitCache[key].deep };
-    }
     window._detailRow = enrichedRow;
     showDetailsPanel(detailsPanelModel(enrichedRow, { deadline: true, fit: true, track: true, notice: data }));
     // Show the new-tab button once we have the external notice URL.

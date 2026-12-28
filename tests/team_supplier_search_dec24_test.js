@@ -57,10 +57,11 @@ t("the search box asks both and ignores an answer to an older search", () => {
   assert.ok(sup.includes('r.why === "trade" && r.example'), "a trade match says which contract it won");
 });
 
-t("the footer no longer promises that forms save themselves", () => {
+t("no footer note about saving: a change says Saved beside the title (28 Dec, S19)", () => {
   for (const f of [read("web", "team.js"), read("frontend", "src", "screens", "Team.tsx")]) {
     assert.ok(!f.includes("Changes are saved as you make them"));
-    assert.ok(f.includes("Changes in lists save straight away. On a form, press its Save button."));
+    assert.ok(!f.includes("Changes in lists save straight away"));
+    assert.ok(f.includes("tm-saved"));
   }
 });
 

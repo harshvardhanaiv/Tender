@@ -230,7 +230,8 @@ function renderProfileCountries() {
   const card = (c, isDefault) => {
     let portals;
     if (c.name === "United Kingdom") {
-      portals = "5 portals available · Find a Tender, Contracts Finder, PCS, Sell2Wales, eTenders NI";
+      const uk = PORTALS.filter(p => p.country === c.name).map(p => p.label.split("(")[0].trim());
+      portals = `${uk.length} portals available · ${uk.join(", ")}`;
     } else if (c.name === "Ireland") {
       portals = "1 portal available · Ireland eTenders (Gov.ie)";
     } else {

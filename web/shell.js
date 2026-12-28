@@ -87,7 +87,8 @@
 
   function syncActive() {
     const open = pickActive(location.pathname, (sectionId) => isOpen(byId(sectionId)));
-    const activeId = open ? open[0] : "navSearch";
+    const openNav = open ? open[0] : "navSearch";
+    const activeId = openNav === "btnIntegrations" ? "btnConnectionsNav" : openNav;   // one menu entry for both (S5)
     document.body.classList.toggle("tf-section-open", Boolean(open));
     const behind = document.querySelector(".tf-main > .app-layout");
     if (behind) behind.inert = Boolean(open);
@@ -99,6 +100,10 @@
       const active = el.id === activeId;
       el.classList.toggle("is-active", active);
       if (active) el.setAttribute("aria-current", "page");
+      else el.removeAttribute("aria-current");
+    });
+    document.querySelectorAll("#tfTabbar [data-tab-nav]").forEach((el) => {
+      if (el.dataset.tabNav === openNav) el.setAttribute("aria-current", "page");
       else el.removeAttribute("aria-current");
     });
   }
@@ -138,7 +143,7 @@
   function addLandingStars() {
     LANDING_NAVS.forEach((id) => {
       const nav = byId(id);
-      if (!nav || nav.querySelector(".tf-nav__pin")) return;
+      if (!nav || !nav.classList.contains("tf-nav") || nav.querySelector(".tf-nav__pin")) return;   // not in the account menu
       const star = document.createElement("span");
       star.className = "tf-nav__pin";
       star.setAttribute("role", "button");
@@ -231,6 +236,15 @@
     byId("navBilling")?.addEventListener("click", () => {
       if (typeof window.openPricingModal === "function") window.openPricingModal();
     });
+
+    // The phone's bottom bar presses the menu's own buttons; More opens the whole menu
+    document.addEventListener("click", (e) => {
+      const go = e.target.closest && e.target.closest("[data-tab-nav], [data-goto-nav]");
+      if (go) { byId(go.dataset.tabNav || go.dataset.gotoNav)?.click(); return; }
+      if (e.target.closest && e.target.closest("#btnTabMore")) setTimeout(() => byId("btnRailMenu")?.click(), 0);
+    });
+    new MutationObserver(() => byId("btnTabMore")?.setAttribute("aria-expanded", String(document.body.classList.contains("tf-rail-open"))))
+      .observe(document.body, { attributes: true, attributeFilter: ["class"] });
 
     const observer = new MutationObserver(syncActive);
     const watch = (el) => el && observer.observe(el, { attributes: true, attributeFilter: ["class"] });

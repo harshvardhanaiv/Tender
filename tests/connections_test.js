@@ -262,7 +262,7 @@ test("each way to connect has its own box with a title, under tabs that look lik
 const html = fs.readFileSync(path.join(__dirname, "..", "web", "index.html"), "utf8");
 test("index.html has the Account menu item, no top bar button, and loads the files", () => {
   assert.ok(!/id="btnConnections"/.test(html), "Connections is opened from the side menu, not the top bar");
-  assert.match(html, /<button id="btnConnectionsNav" class="tf-nav" type="button" title="Connected apps">/);
+  assert.match(html, /<button id="btnConnectionsNav" class="tf-nav" type="button" title="Connections: [^"]+">/);
   assert.match(html, /<link rel="stylesheet" href="\/connections\.css\?v=\d+" \/>/);
   assert.match(html, /<script src="\/connections\.js\?v=\d+"><\/script>/);
   assert.ok(fs.existsSync(path.join(__dirname, "..", "web", "connections.css")));

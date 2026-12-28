@@ -26,22 +26,16 @@ function page(fitCache) {
 const tests = [];
 const test = (n, f) => tests.push([n, f]);
 
-test("the cached Keyword Score wins over the figure stored when the tender was tracked, and a deep score never replaces it", () => {
-  const p = page({ "k1": { deep: { score: 3, band: "weak" }, quick: { score: 69, band: "possible" } } });
-  assert.deepEqual({ ...p.pipelineItemFit({ tender_key: "k1", fit_score: 87, fit_band: "strong" }) }, { score: 69, band: "possible" });
-  // a tender with only a deep score cached still gets a figure
-  const q = page({ "k1": { deep: { score: 15, band: "weak" } } });
-  assert.deepEqual({ ...q.pipelineItemFit({ tender_key: "k1", fit_score: 87, fit_band: "strong" }) }, { score: 15, band: "weak" });
+// 28 Dec (S1): one score per tender. The AI score once there is one, else the keyword match, else the stored figure.
+test("the AI score is the score of the tender, then the keyword match, never the figure stored when it was tracked", () => {
+  const p = page({ "k1": { deep: { score: 3, band: "weak" }, quick: { score: 69, band: "possible" } }, "k2": { quick: { score: 69, band: "possible" } } });
+  assert.deepEqual({ ...p.pipelineItemFit({ tender_key: "k1", fit_score: 87, fit_band: "strong" }) }, { score: 3, band: "weak", ai: true });
+  assert.deepEqual({ ...p.pipelineItemFit({ tender_key: "k2", fit_score: 87, fit_band: "strong" }) }, { score: 69, band: "possible", ai: false });
 });
 
-test("the AI deep score is offered separately for a ★ chip", () => {
-  const ctx = vm.createContext({ state: { fitCache: { k1: { deep: { score: 3 }, quick: { score: 69 } }, k2: { quick: { score: 50 } } } } });
-  vm.runInContext(cut("function fitBandFor(") + "\n" + cut("function pipelineItemDeep(") + "\nthis.d = pipelineItemDeep;", ctx);
-  assert.deepEqual({ ...ctx.d({ tender_key: "k1" }) }, { score: 3, band: "weak" });
-  assert.equal(ctx.d({ tender_key: "k2" }), null);
-  // Phase 3: the board reads the state in pipelineBoardModel() and draws it in pipelineBoardHtml() (and in React)
+test("a card has one fit chip, not two", () => {
   const board = cut("function pipelineBoardModel(") + cut("function pipelineBoardHtml(");
-  assert.ok(board.includes("pipelineItemDeep(item)") && board.includes("fit-badge-deep-pill"), "the board shows the deep score as its own chip");
+  assert.ok(!board.includes("pipelineItemDeep") && !board.includes("fit-badge-deep-pill"));
 });
 
 test("without a deep score the quick score the search list shows is used", () => {
@@ -52,9 +46,9 @@ test("without a deep score the quick score the search list shows is used", () =>
 test("a tender that was never scored in this browser falls back to the stored score, with a band", () => {
   const p = page({});
   // one set of bands app-wide (80+ strong, 50-79 possible): 72 used to read "strong" here and "possible" in the list
-  assert.deepEqual({ ...p.pipelineItemFit({ tender_key: "k2", fit_score: 85 }) }, { score: 85, band: "strong" });
-  assert.deepEqual({ ...p.pipelineItemFit({ tender_key: "k2", fit_score: 72 }) }, { score: 72, band: "possible" });
-  assert.deepEqual({ ...p.pipelineItemFit({ tender_key: "k2", fit_score: 45, fit_band: "possible" }) }, { score: 45, band: "possible" });
+  assert.deepEqual({ ...p.pipelineItemFit({ tender_key: "k2", fit_score: 85 }) }, { score: 85, band: "strong", ai: false });
+  assert.deepEqual({ ...p.pipelineItemFit({ tender_key: "k2", fit_score: 72 }) }, { score: 72, band: "possible", ai: false });
+  assert.deepEqual({ ...p.pipelineItemFit({ tender_key: "k2", fit_score: 45, fit_band: "possible" }) }, { score: 45, band: "possible", ai: false });
   assert.equal(p.pipelineItemFit({ tender_key: "k3" }), null);
 });
 

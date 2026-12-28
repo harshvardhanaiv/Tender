@@ -1,5 +1,8 @@
 window.I18N_TRANSLATIONS = {
   "en": {
+    "pill_searching_as": "Searching as",
+    "pill_working_as": "Working as",
+    "pill_bidding_as": "Bidding as",
     "ph_search_history": "Search history",
     "pill_analysis": "Analysis",
     "pill_summary": "Summary",
@@ -51,7 +54,9 @@ window.I18N_TRANSLATIONS = {
     "nav_funding": "Funding",
     "group_grow": "Grow",
     "nav_growth_studio": "Growth Studio",
-    "nav_connected_apps": "Connected apps",
+    "tab_search": "Search",
+    "tab_more": "More",
+    "nav_connected_apps": "Connections",
     "nav_integrations": "Integrations",
     "brand_bid_workspace": "Bid workspace",
     "search_lead": "Search live public tenders and past awards across the UK and Ireland.",
@@ -110,13 +115,13 @@ window.I18N_TRANSLATIONS = {
     "th_source": "Source",
     "th_fit": "Fit ↕",
     "th_title": "Title",
-    "th_authority": "Authority",
+    "th_authority": "Buyer",
     "th_value": "Value ↕",
     "th_procedure": "Procedure",
     "th_published": "Published",
-    "th_days_left": "Days Left",
+    "th_days_left": "Deadline",
     "th_status": "Status",
-    "th_pipeline": "Pipeline",
+    "th_pipeline": "Track",
     
     // Login keys
     "login_welcome": "Welcome back",
@@ -170,8 +175,7 @@ window.I18N_TRANSLATIONS = {
     "placeholder_rm_keywords": "Keywords, e.g. software, cyber security",
 
     // Results table dynamic headers
-    "th_ai_fit": "Keyword Score",
-    "th_ai_score": "AI Deep Score",
+    "th_ai_fit": "Fit",
 
     // Empty state (default, no query yet)
     "empty_search_title": "Search public tenders",
@@ -185,6 +189,9 @@ window.I18N_TRANSLATIONS = {
     "scope_hint_buyer": "Searching by Contracting Authority / Buyer across both open opportunities and past awards."
   },
   "fr": {
+    "pill_searching_as": "Recherche pour",
+    "pill_working_as": "Travail pour",
+    "pill_bidding_as": "Offre pour",
     "ph_search_history": "Rechercher dans l'historique",
     "pill_analysis": "Analyse",
     "pill_summary": "Résumé",
@@ -236,7 +243,9 @@ window.I18N_TRANSLATIONS = {
     "nav_funding": "Financements",
     "group_grow": "Croissance",
     "nav_growth_studio": "Studio de croissance",
-    "nav_connected_apps": "Apps connectées",
+    "tab_search": "Recherche",
+    "tab_more": "Plus",
+    "nav_connected_apps": "Connexions",
     "nav_integrations": "Intégrations",
     "brand_bid_workspace": "Espace de soumission",
     "search_lead": "Recherchez les appels d'offres publics en cours et les marchés attribués au Royaume-Uni et en Irlande.",
@@ -295,13 +304,13 @@ window.I18N_TRANSLATIONS = {
     "th_source": "Source",
     "th_fit": "Adéquation ↕",
     "th_title": "Titre",
-    "th_authority": "Autorité",
+    "th_authority": "Acheteur",
     "th_value": "Valeur ↕",
     "th_procedure": "Procédure",
     "th_published": "Publié",
-    "th_days_left": "Jours",
+    "th_days_left": "Échéance",
     "th_status": "Statut",
-    "th_pipeline": "Pipeline",
+    "th_pipeline": "Suivi",
     
     // Login keys
     "login_welcome": "Bienvenue",
@@ -352,8 +361,7 @@ window.I18N_TRANSLATIONS = {
     "title_clear_all_filters": "Effacer tous les filtres",
     "placeholder_rm_keywords": "Mots-clés, ex. logiciel, cybersécurité",
 
-    "th_ai_fit": "Score mots-clés",
-    "th_ai_score": "Score IA",
+    "th_ai_fit": "Adéquation",
 
     "empty_search_title": "Rechercher des appels d'offres publics",
     "empty_search_msg": "Saisissez un mot-clé ci-dessus et choisissez un portail pour voir les opportunités en direct.",
@@ -365,6 +373,9 @@ window.I18N_TRANSLATIONS = {
     "scope_hint_buyer": "Recherche par autorité contractante / acheteur, sur les opportunités ouvertes et les attributions passées."
   },
   "nl": {
+    "pill_searching_as": "Zoeken als",
+    "pill_working_as": "Werken als",
+    "pill_bidding_as": "Inschrijven als",
     "ph_search_history": "Geschiedenis doorzoeken",
     "pill_analysis": "Analyse",
     "pill_summary": "Samenvatting",
@@ -416,7 +427,9 @@ window.I18N_TRANSLATIONS = {
     "nav_funding": "Subsidies",
     "group_grow": "Groei",
     "nav_growth_studio": "Groeistudio",
-    "nav_connected_apps": "Gekoppelde apps",
+    "tab_search": "Zoeken",
+    "tab_more": "Meer",
+    "nav_connected_apps": "Koppelingen",
     "nav_integrations": "Integraties",
     "brand_bid_workspace": "Inschrijvingswerkruimte",
     "search_lead": "Zoek lopende openbare aanbestedingen en gegunde opdrachten in het VK en Ierland.",
@@ -475,13 +488,13 @@ window.I18N_TRANSLATIONS = {
     "th_source": "Bron",
     "th_fit": "Match ↕",
     "th_title": "Titel",
-    "th_authority": "Autoriteit",
+    "th_authority": "Koper",
     "th_value": "Waarde ↕",
     "th_procedure": "Procedure",
     "th_published": "Gepubliceerd",
-    "th_days_left": "Dagen over",
+    "th_days_left": "Deadline",
     "th_status": "Status",
-    "th_pipeline": "Pipeline",
+    "th_pipeline": "Volgen",
     
     // Login keys
     "login_welcome": "Welkom terug",
@@ -532,8 +545,7 @@ window.I18N_TRANSLATIONS = {
     "title_clear_all_filters": "Alle filters wissen",
     "placeholder_rm_keywords": "Trefwoorden, bijv. software, cyberbeveiliging",
 
-    "th_ai_fit": "Trefwoordscore",
-    "th_ai_score": "AI-diepscore",
+    "th_ai_fit": "Geschiktheid",
 
     "empty_search_title": "Zoek openbare aanbestedingen",
     "empty_search_msg": "Voer hierboven een trefwoord in en kies een portaal om live kansen te zien.",

@@ -281,19 +281,24 @@ def assess_bid(call: Callable[[str, str, int], str], prompt: str, warnings: list
 
 
 def capability_note(decision: dict | None) -> str:
-    """Writer instructions from the decision: what the company cannot evidence is said plainly (R9)."""
+    """Writer instructions from the decision: what the company cannot evidence is never claimed and never confessed to the
+    buyer; it becomes a marker for the bidder to fill in (R9, and UX test 28 Dec: five answers told the buyer what the
+    company lacks). The gaps themselves are listed in the internal writer's note."""
     if not decision:
         return ""
     lines = []
     if decision.get("capability_gaps"):
         lines.append("CAPABILITY GAPS (the company data does not evidence these):")
         lines += [f"- {g}" for g in decision["capability_gaps"]]
-        lines.append("Where a question asks about one of these, say plainly that the bidder does not currently hold or "
-                     "provide it, then either describe how it would be covered (a partner or subcontractor, written as "
-                     "[CONFIRM: partner or subcontractor name and role]) or write [NEEDS INPUT: ...]. Never offer an "
+        lines.append("This list is for you, not for the buyer. Where a question asks about one of these, never claim the "
+                     "bidder has it, and never write that the bidder lacks it, does not currently hold it or cannot "
+                     "evidence it. Write what is true and relevant, then either how it will be covered (a partner or "
+                     "subcontractor, written as [CONFIRM: partner or subcontractor name and role]) or "
+                     "[NEEDS INPUT: <the exact evidence the bidder must add>]. If the buyer asks a direct yes/no question "
+                     "about it, answer only with [CONFIRM: <the statement the bidder must check>]. Never offer an "
                      "unrelated product or service of the bidder as if it met the requirement, and do not mention those "
                      "products at all: the buyer reads this, so no sentences like 'we will not present our software'. "
-                     "State each gap once, in the answer it belongs to, not in every answer.")
+                     "Mark each gap once, in the answer it belongs to, not in every answer.")
     if decision.get("partner_for"):
         lines.append("WORK A PARTNER WOULD COVER: " + "; ".join(decision["partner_for"]))
     return "\n".join(lines) + ("\n" if lines else "")

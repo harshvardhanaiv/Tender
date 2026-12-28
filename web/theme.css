@@ -5,7 +5,7 @@
 :root {
   --ink: #0C1D30;
   --slate: #4A5C70;
-  --mute: #7A8899;
+  --mute: #5F6E80;   /* small grey text: at least 4.5:1 on white and on the page grey (S17) */
   --line: #DCE2E9;
   --paper: #F3F6F8;
   --panel: #FFFFFF;
@@ -2441,7 +2441,7 @@ i.planning-pin__key { display: inline-block; width: 10px; height: 10px; border-r
 .planning-popup__top { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-weight: 700; }
 .planning-popup__desc { margin: 4px 0; }
 .planning-popup__meta { color: #475569; font-size: 11.5px; margin-bottom: 8px; }
-.planning-popup__open { border: 0; border-radius: 12px; padding: 5px 12px; background: #4f46e5; color: #FFFFFF; font-size: 12px; font-weight: 600; cursor: pointer; }
+.planning-popup__open { border: 0; border-radius: 12px; padding: 5px 12px; background: var(--pg-gold); color: var(--pg-gold-ink); font-size: 12px; font-weight: 600; cursor: pointer; }
 
 /* Tiles are light-only, so darken them in dark mode rather than glare. */
 :root[data-theme="dark"] .planning-map .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.9); }

@@ -139,6 +139,8 @@ function loadPrefs() {
   } else {
     state.view = v === "card" ? "card" : "table";
   }
+  _wideView = null;
+  applyPhoneView();
   // a company already picked on this visit (or by a shared link, re-test C3) is not replaced by the saved one.
   // 14 Dec live test: a reload is the same visit, so the company picked in the search bar of this tab comes back
   // (it used to fall back to the default). A new tab or a new sign-in still starts with the default.
@@ -310,6 +312,9 @@ async function loadPrefsFromServer() {
     // View mode
     if (p.view) {
       localStorage.setItem(storageKey(LS_VIEW), JSON.stringify(p.view));
+    }
+    if (p.table_columns) {
+      try { localStorage.setItem(storageKey(LS_TABLE_COLUMNS), JSON.stringify(JSON.parse(p.table_columns))); } catch { /* keep the local choice */ }
     }
     // Panel states
     if (p.search_collapsed !== undefined) {

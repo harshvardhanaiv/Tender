@@ -60,7 +60,7 @@ body.tf-shell .tf-masthead .topbar-btn .mc-btn__badge,.mc-btn .mc-btn__badge{col
 .mc-sev--red{background:#dc2626}.mc-sev--warn{background:#f59e0b}.mc-sev--info{background:#3b82f6}
 .mc-act{border:1px solid #cbd5e1;background:#fff;border-radius:6px;padding:2px 8px;font-size:12px;cursor:pointer;color:#0f172a}
 .mc-act:hover{background:#f1f5f9}
-.mc-x{position:absolute;top:6px;right:4px;background:none;border:0;cursor:pointer;color:#94a3b8;font-size:16px;line-height:1;padding:0 4px}
+.mc-x{position:absolute;top:6px;right:4px;background:none;border:0;cursor:pointer;color:var(--mute,#64748b);font-size:16px;line-height:1;padding:0 4px}
 .mc-x:hover{color:#0f172a}
 .mc-empty{padding:28px 16px;text-align:center;color:#64748b;font-size:13px}
 [data-theme="dark"] .mc-panel{background:#0f172a;color:#e2e8f0;border-color:#334155}

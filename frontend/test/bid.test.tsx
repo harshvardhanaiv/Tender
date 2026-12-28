@@ -18,7 +18,7 @@ const joined: string = require(path.join(here, "..", "joined-files.cjs")).readJo
 const F: any = require(path.join(here, "..", "test", "bid.fixtures.cjs"));
 const SV: any = require(path.join(here, "..", "..", "web", "scoring-view.js"));
 const FNS = ["esc", "applyPlaceholders", "renderFormattedMarkdownHtml", "_inlineMarkdown", "_previewMarkdown", "bidAnswerWords",
-  "bidBrandChipHtml", "_todoPillText", "collectBidTodos", "_todoSections", "hasFinancialQuestion", "bidDecisionCardHtml",
+  "bidBrandChipHtml", "_todoPillText", "collectBidTodos", "isStandardDeclaration", "_todoSections", "hasFinancialQuestion", "bidDecisionCardHtml",
   "keyPeopleCardHtml", "deadlineBannerModel", "deadlineBannerViewHtml", "isDeadlinePassed", "parseDate", "_calendarDate",
   "submissionDeadlineText", "creditCostText", "renderProposal", "wordCountModel", "wordCountViewHtml", "bidResultModel",
   "bidResultViewHtml", "bidDlBtnHtml", "bidStageHeadHtml", "bidDraftBoxHtml", "bidSectionHtml"];

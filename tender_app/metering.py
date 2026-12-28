@@ -23,13 +23,29 @@ def response_status(result) -> int:
         return 200
 
 
-def _ref() -> str:
-    """The tender a charge is for, so Billing & credits can list it (N9, 9 Dec evening)."""
+def _ref(name=None, conn=None) -> str:
+    """What a charge is for, so Billing & credits can list it (N9, 9 Dec evening): the tender, or what `name(conn)` says
+    for a page that is not about one (a supplier, a search)."""
+    if name is not None:
+        try:
+            return str(name(conn) or "").strip()[:250]
+        except Exception as exc:  # noqa: BLE001  a label must never stop what was asked for
+            print("[credits] no name for this charge:", type(exc).__name__)
+            try:
+                conn.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            return ""
     try:
         body = request.get_json(silent=True) or {}
-        t = body.get("tender") if isinstance(body.get("tender"), dict) else {}
-        title = str(t.get("title") or body.get("title") or body.get("tender_title") or "").strip()
-        return title[:250]
+        for part in (body.get("tender"), body, body.get("proposal"), body.get("row")):
+            if not isinstance(part, dict):
+                continue
+            for key in ("title", "tender_title", "notice_title", "grant_title"):
+                title = str(part.get(key) or "").strip()
+                if title:
+                    return title[:250]
+        return ""
     except Exception:
         return ""
 
@@ -39,7 +55,7 @@ def waive_charge() -> None:
     g.credits_waived = True
 
 
-def require_credits(cost: int, reason: str, get_db_connection, skip_if=None, charge_on_success: bool = False):
+def require_credits(cost: int, reason: str, get_db_connection, skip_if=None, charge_on_success: bool = False, ref=None):
     """Deduct credits before handler; refund on 5xx failure.
 
     With `charge_on_success` the balance is only checked before the handler, and the credits are taken after it has
@@ -49,6 +65,8 @@ def require_credits(cost: int, reason: str, get_db_connection, skip_if=None, cha
     `skip_if` is an optional zero-arg callable evaluated per request; when it returns
     True the handler runs without charging (auth and role checks still apply). Used by
     Planning Leads so paging through one query's results is not charged per page.
+
+    `ref` is an optional callable given a connection; it returns the name shown for the charge in Credit history (S18).
     """
 
     def decorator(fn):
@@ -90,7 +108,7 @@ def require_credits(cost: int, reason: str, get_db_connection, skip_if=None, cha
                     if response_status(result) < 400 and not g.get("credits_waived"):
                         cconn = get_db_connection()
                         try:
-                            consume_credits(cconn, username, cost, reason, _ref())
+                            consume_credits(cconn, username, cost, reason, _ref(ref, cconn))
                         except InsufficientCredits:
                             # spent elsewhere meanwhile: the result is delivered all the same, and the shortfall logged
                             print(f"[credits] {reason} for {username}: balance ran out while it was made; not charged")
@@ -98,8 +116,7 @@ def require_credits(cost: int, reason: str, get_db_connection, skip_if=None, cha
                             cconn.close()
                     return result
                 if not skip_charge:
-                    ref = _ref()
-                    consume_credits(conn, username, cost, reason, ref)
+                    consume_credits(conn, username, cost, reason, _ref(ref, conn))
                     deducted = True
                 conn.close()
                 result = fn(*args, **kwargs)

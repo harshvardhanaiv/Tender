@@ -122,7 +122,9 @@ window.showConfirm = function (message, title = "Confirm", options = {}) {
     }
     btnOk.textContent = okText;
     btnCancel.textContent = cancelText;
-    btnOk.style.backgroundColor = danger ? "#ef4444" : "var(--primary, #2563eb)";
+    btnOk.style.backgroundColor = "";
+    btnOk.classList.toggle("btn--danger", !!danger);   // red only for deleting; anything else is the main colour (theme.css, pages.css)
+    btnOk.classList.toggle("btn--primary", !danger);
 
     modal.classList.remove("hidden");
 
@@ -260,6 +262,15 @@ function daysLeftModel(row) {
     return { cls: "days-badge--past", title: `Deadline: ${deadline}`, text: "Closed" };
   }
 
+  // S9: "3322 days" is not a deadline to work to. Only a dynamic system or a qualification list is known to take new members
+  // at any time; for any other long-running notice the date is given.
+  if (days > 730) {
+    const anyTime = /dynamic (purchasing|market)|\bDPS\b|qualification (system|list)|approved list/i.test(`${row.title || ""} ${row.notice_type || ""} ${row.procedure || ""}`);
+    const end = parseDate(String(deadline).split(/[ T,]/)[0]) || parseDate(row.deadline_date);
+    return { cls: "days-badge--list", title: `Open until ${deadline}${anyTime ? "" : ". Check with the buyer whether new suppliers can still join"}`,
+      text: anyTime ? "Open list – join any time" : `Open until ${end ? end.getFullYear() : "later"}` };
+  }
+
   const label = days === 0 ? "Today" : days === 1 ? "1 day" : `${days} days`;
   const cls = urgency === "critical" ? "days-badge--critical"
     : urgency === "soon" ? "days-badge--soon"
@@ -297,6 +308,13 @@ function parseDate(str) {
     let y = parseInt(match[3], 10);
     if (match[3].length === 2) y += 2000;
     return _calendarDate(y, b, a) || _calendarDate(y, a, b);
+  }
+
+  // "26-Jan-27" (Public Contracts Scotland)
+  match = s.match(/^(\d{1,2})[- ]([a-z]{3})[a-z]*[- ](\d{4}|\d{2})(?![\d:])/i);
+  if (match) {
+    const mon = "janfebmaraprmayjunjulaugsepoctnovdec".indexOf(match[2].toLowerCase());
+    if (mon >= 0 && mon % 3 === 0) return _calendarDate((match[3].length === 2 ? 2000 : 0) + parseInt(match[3], 10), mon / 3 + 1, parseInt(match[1], 10));
   }
 
   // "5th March 2026" -> "5 March 2026" for the standard parser
@@ -360,6 +378,7 @@ function deadlineBannerViewHtml(m) {
 const CURRENCY_BY_SOURCE = {
   etenders_ie: "€", boamp: "€", bund: "€", eu_ted: "€",
   find_tender: "£", contracts_finder: "£", etenders_ni: "£", pcs: "£", sell2wales: "£", procontract: "£", yortender: "£", nepo_open: "£", gca_agreements: "£",
+  custom: "£",   // the form asks for pounds
   sam_gov: "$", canadabuys: "$",
 };
 

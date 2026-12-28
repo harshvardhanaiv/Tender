@@ -22,7 +22,7 @@ function cut(name) {
 const re = /^const _TODO_RE = .*$/m.exec(app);
 assert.ok(re, "_TODO_RE is not in app.js");
 const ctx = vm.createContext({});
-vm.runInContext([re[0], cut("_todoSections"), cut("collectBidTodos"), cut("resolveBidTodoText"), "this.c = collectBidTodos; this.r = resolveBidTodoText;"].join("\n"), ctx);
+vm.runInContext([re[0], cut("_todoSections"), cut("isStandardDeclaration"), cut("collectBidTodos"), cut("resolveBidTodoText"), "this.c = collectBidTodos; this.r = resolveBidTodoText;"].join("\n"), ctx);
 
 const tests = [];
 const test = (n, f) => tests.push([n, f]);
@@ -68,7 +68,7 @@ test("the card is built after the prices card and its buttons are wired", () => 
 
 test("the sticky bar has a count pill that jumps to the card, and the readiness link goes there too", () => {
   assert.ok(app.includes('id="bidTodoPill"') && app.includes('e.target.closest("#bidTodoPill")) _scrollToTodoCard()'));
-  assert.ok(app.includes("pill.textContent = _todoPillText(items.length)"), "the pill follows the list");
+  assert.ok(app.includes("pill.textContent = _todoPillText(items)"), "the pill follows the list");
   assert.ok(/things to confirm\$\/i\.test\(String\(label\)\.trim\(\)\)\) \{ _scrollToTodoCard\(\)/.test(app), "gotoBidSection knows the list");
 });
 

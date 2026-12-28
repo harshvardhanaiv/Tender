@@ -102,6 +102,36 @@ future = {"executive_summary": {"content": "We will provide 24/7 cover through a
 ok(r5.find_contradictions(future) == [], "a commitment through a partner is not a contradicting claim")
 ok("14." in GROUNDING_RULES and "agree with itself" in GROUNDING_RULES and "18." in GROUNDING_RULES, "writers are told not to contradict themselves or mention how the draft was made")
 
+# ---- UX test 28 Dec: the buyer is never told what the bidder lacks ----
+def _moved(text):
+    b = {"executive_summary": {"content": text}}
+    m = r5.move_admissions_to_note(b)
+    return b["executive_summary"]["content"], m
+
+
+_t, _m = _moved("We do not currently have evidence of school safeguarding procedures. All staff are trained.")
+ok(_t == "[NEEDS INPUT: school safeguarding procedures - add your evidence or how this will be covered] All staff are trained." and len(_m) == 1,
+   "an admission becomes a marker and is returned for the internal note: %r" % _t)
+_t, _m = _moved("Windows Etc Ltd does not currently hold evidence of two named comparable school contracts. We state that plainly. We will start in May.")
+ok("does not currently" not in _t and "plainly" not in _t and _t.endswith("We will start in May."), "the company by name, and 'we state that plainly': %r" % _t)
+_t, _m = _moved("All staff carry ID, but we do not currently hold enhanced DBS certificates, so we will obtain them before start.")
+ok(_t.startswith("All staff carry ID. [NEEDS INPUT: enhanced DBS certificates") and _t.endswith("We will obtain them before start."), "the rest of the sentence stays: %r" % _t)
+_t, _m = _moved("We cannot evidence FENSA registration [NEEDS INPUT: FENSA number].")
+ok(_t == "[NEEDS INPUT: FENSA number]", "a marker already there is kept, not doubled: %r" % _t)
+_t, _m = _moved("We do not have any direct experience of school sites.")
+ok(_t.startswith("[NEEDS INPUT: ") and len(_m) == 1, "'do not have experience' counts too: %r" % _t)
+_t, _m = _moved("| ISO 9001 | We do not currently hold ISO 9001 | June |\n| ISO 14001 | Held | - |")
+ok(_t.count("|") == 8 and _t.count("\n") == 1 and "[NEEDS INPUT: ISO 9001" in _t, "a table keeps its cells: %r" % _t)
+for _keep in ("The Council does not currently have a contractor.", "We do not currently have any conflicts of interest.",
+              "We do not provide zero-hours contracts.", "We do not have a minimum order.",
+              '[CONFIRM: 24/7 cover - Method says "We do not currently have 24/7 cover"; make them consistent]'):
+    ok(_moved(_keep) == (_keep, []), "left alone: " + _keep)
+ok("Technical methodology: we lack X" in r5.admissions_note([{"section": "Technical methodology", "text": "we lack X"}]) and r5.admissions_note([]) == "", "gaps listed in the note")
+from tender_app.bid_release4 import writer_note as _wn
+ok("Not shown in your profile: No FENSA number." in _wn({"verdict": "Bid", "fit_score": 82, "capability_gaps": ["No FENSA number."]}, [], {}), "a Bid verdict lists the gaps in the note too")
+ok("never write that the bidder lacks" in GROUNDING_RULES and "say so plainly" not in GROUNDING_RULES, "writers are told not to confess gaps to the buyer")
+
+
 # ---- Pilot: the buyer's weighting is not a company claim ------------------------------------------------------------
 facts = '{"evaluation_criteria": [{"criterion": "Quality", "weighting_percent": 60, "type": "Quality"}, {"criterion": "Price", "weighting_percent": 40}]}'.lower()
 ok(r5.pct_in_buyer_facts("60", facts) and r5.pct_in_buyer_facts("40", facts), "weighting_percent values are buyer facts")

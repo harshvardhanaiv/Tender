@@ -24,7 +24,7 @@ const fn = (n: string) => {
   return grab(long.test(joined) ? long : new RegExp(`\\n(function ${n}\\([^)]*\\) \\{.*\\})\\n`), n);
 };
 const line = (n: string) => grab(new RegExp(`\\n(const ${n} = .*)\\n`), n);
-const src = ["_TODO_RE", "_TODO_KIND", "BID_TODOS_SHOWN"].map(line).concat(["esc", "_todoSections", "collectBidTodos", "bidTodosModel", "bidTodosHtml"].map(fn)).join("\n");
+const src = ["_TODO_RE", "_TODO_KIND", "BID_TODOS_SHOWN"].map(line).concat(["esc", "_todoSections", "isStandardDeclaration", "collectBidTodos", "bidTodosModel", "bidTodosHtml"].map(fn)).join("\n");
 // eslint-disable-next-line @typescript-eslint/no-implied-eval
 const V: any = new Function(`${src}\nreturn { collectBidTodos, bidTodosModel, bidTodosHtml };`)();
 const EVIL = `<img src=x onerror="alert(1)"> & "quotes"`;
@@ -32,7 +32,7 @@ const same = (m: any, label: string) => sameHtml(renderToStaticMarkup(<BidTodos 
 
 const many = Array.from({ length: 25 }, (_, i) => `[NEEDS INPUT: fact ${i}]`).join(" ");
 const PROPOSALS = [
-  { bid_response: { cover_letter: { content: "Dear [NEEDS INPUT: name] at [CONFIRM: Acme Ltd] [CONFIRM: 50 staff - from a past bid] [CONFIRM: ISO 9001 - from a past bid] [Check the logo]" },
+  { bid_response: { cover_letter: { content: "Dear [NEEDS INPUT: name] at [CONFIRM: Acme Ltd] [CONFIRM: 50 staff - from a past bid] [CONFIRM: ISO 9001 - from a past bid] [Check the logo] [CONFIRM: no conflicts of interest exist] [CONFIRM: we have not colluded with any other bidder]" },
     executive_summary: { content: "Again [NEEDS INPUT: name] [NEEDS INPUT: " + EVIL + "]" }, itt_question_responses: [{ question_number: 4, response: "[CONFIRM: 50 staff - from a past bid]" }] } },
   { bid_response: { cover_letter: { content: "No gaps." } } },
   { bid_response: { cover_letter: { content: many }, itt_question_responses: [{ question_number: 1, response: many + " [CONFIRM: one - from a past bid]" }] } },
@@ -48,9 +48,10 @@ test("the fold and the counts", () => {
   const m = V.bidTodosModel(V.collectBidTodos(PROPOSALS[2]), {});
   const html = renderToStaticMarkup(<BidTodos {...m} />);
   assert.equal(m.count, 26);
-  assert.match(html, /Show 6 more/);
+  assert.match(html, /25 need your input[\s\S]*Show 5 more[\s\S]*1 to check/);
   assert.ok(!html.includes("btnTodoConfirmPast"), "one value from a past bid has no Confirm all");
   const first = renderToStaticMarkup(<BidTodos {...V.bidTodosModel(V.collectBidTodos(PROPOSALS[0]), { "[NEEDS INPUT: name]": EVIL })} />);
   assert.match(first, /Confirm all 2 from past bids/);
   assert.ok(!first.includes("<img"));
+  assert.match(first, /2 standard declarations<\/summary>[\s\S]*Confirm all 2 declarations/);
 });

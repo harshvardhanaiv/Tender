@@ -46,10 +46,26 @@ const MATCH_ROLES = {
   scope: { id: "scope", label: "Matched in Description / Scope", order: 3, icon: "📝" },
   // rows a portal returned for this search whose own text does not show the word (its match is on text the list row lacks)
   portal: { id: "portal", label: "Returned by the portal", order: 4, icon: "🔎" },
+  // S9: years away from closing: kept apart from the tenders with a deadline to meet
+  openlist: { id: "openlist", label: "Open lists and long-running frameworks", order: 6, icon: "📂" },
 };
+const MATCH_ORDER_NONE = 5; // a row with no known match: after the matches, before the open lists
+
+// S9: a list or framework that stays open for years ("3322 days" sat among real deadlines): more than two years to go
+function isOpenList(row) {
+  if (!row) return false;
+  let days = row.days_until_deadline;
+  if (typeof days !== "number") {
+    const d = parseDate(String(row.submission_deadline || "").split(/[ T,]/)[0]);
+    if (!d) return false;
+    days = (d.getTime() - Date.now()) / 864e5;
+  }
+  return days > 730 && !isClosedTender(row);
+}
 
 function getRowMatchRole(row) {
   if (!row) return null;
+  if (typeof isOpenList === "function" && isOpenList(row)) return "openlist";
   const r = (row._match_reason || "").toLowerCase();
   if (r === "title") return "title";
   if (r === "supplier name" || r === "subcontractor") return "supplier";
@@ -64,8 +80,13 @@ function shouldGroupMatchRoles(rows, scope, query) {
   if (state.sort) return false;
   const parsed = parseKeywordQuery(query, scope || state.keywordScope || "all");
   if (parsed.scope !== "all") return false;
-  if (!parsed.query || parsed.query === "all" || parsed.query === "*") return false;
   if (!rows || rows.length < 2) return false;
+  // open lists go below the rest, whatever was searched
+  if (typeof isOpenList === "function") {
+    const lists = rows.filter((r) => isOpenList(r)).length;
+    if (lists) return lists < rows.length;
+  }
+  if (!parsed.query || parsed.query === "all" || parsed.query === "*") return false;
 
   const rolesFound = new Set();
   for (const r of rows) {
@@ -250,16 +271,15 @@ const TABLE_COLUMNS = {
     { id: "select", label: "", width: "34px", className: "col-select", type: "select" },
     { id: "watchlist", label: "", width: "32px", className: "col-watchlist", type: "watchlist" },
     { id: "source", label: "Source", labelKey: "th_source", width: "130px", className: "col-source", type: "source" },
-    { id: "fit", label: "Keyword Score", labelKey: "th_ai_fit", width: "112px", className: "col-fit", type: "fit", sortable: true },
-    { id: "ai_score", label: "AI Deep Score", labelKey: "th_ai_score", width: "76px", className: "col-ai-score", type: "ai_score" },
+    { id: "fit", label: "Fit", labelKey: "th_ai_fit", width: "112px", className: "col-fit", type: "fit", sortable: true },
     { id: "title", label: "Title", labelKey: "th_title", width: "320px", className: "col-title", type: "title", sortable: true },
-    { id: "authority", label: "Authority", labelKey: "th_authority", width: "210px", className: "col-authority", type: "authority" },
+    { id: "authority", label: "Buyer", labelKey: "th_authority", width: "210px", className: "col-authority", type: "authority" },
     { id: "value", label: "Value", labelKey: "th_value", width: "100px", className: "col-value", type: "value", sortable: true },
     { id: "procedure", label: "Procedure", labelKey: "th_procedure", width: "110px", className: "col-procedure", type: "procedure" },
     { id: "published", label: "Published", labelKey: "th_published", width: "96px", className: "col-published", type: "published", sortable: true },
-    { id: "days", label: "Days Left", labelKey: "th_days_left", width: "90px", className: "col-days", type: "days" },
+    { id: "days", label: "Deadline", labelKey: "th_days_left", width: "90px", className: "col-days", type: "days" },
     { id: "status", label: "Status", labelKey: "th_status", width: "90px", className: "col-status", type: "status" },
-    { id: "track", label: "Pipeline", labelKey: "th_pipeline", width: "90px", className: "col-track", type: "track" },
+    { id: "track", label: "Track", labelKey: "th_pipeline", width: "90px", className: "col-track", type: "track" },
   ],
   supplier: [
     { id: "select", label: "", width: "34px", className: "col-select", type: "select" },
@@ -287,6 +307,33 @@ const TABLE_COLUMNS = {
   ],
 };
 window.TABLE_COLUMNS = TABLE_COLUMNS;
+
+// S10 (28 Dec): 13 columns left room for three tenders on the screen. The table opens with the six people compare by; the
+// others are switched on in the "Columns" menu and remembered. Only the search table of all fields has optional columns.
+const OPTIONAL_COLUMNS = ["source", "procedure", "published", "status"];
+const LS_TABLE_COLUMNS = "tf_table_columns";
+function shownOptionalColumns() {
+  const v = lsGet(LS_TABLE_COLUMNS, null);
+  return Array.isArray(v) ? OPTIONAL_COLUMNS.filter((id) => v.includes(id)) : [];
+}
+function hiddenColumns(scope) {
+  if (scope && scope !== "all") return [];
+  const on = shownOptionalColumns();
+  return OPTIONAL_COLUMNS.filter((id) => !on.includes(id));
+}
+// The columns are hidden by the table's class (tf-hide-status ...), so the rows need not be drawn again
+function applyColumnChoice(scope) {
+  const table = document.querySelector(".table");
+  if (!table) return;
+  const hidden = hiddenColumns(scope || _lastRenderedTableScope || "all");
+  OPTIONAL_COLUMNS.forEach((id) => table.classList.toggle("tf-hide-" + id, hidden.includes(id)));
+}
+function setOptionalColumn(id, on) {
+  const next = OPTIONAL_COLUMNS.filter((x) => (x === id ? on : shownOptionalColumns().includes(x)));
+  lsSet(LS_TABLE_COLUMNS, next);
+  savePrefsToServer({ table_columns: JSON.stringify(next) });
+  renderRows();
+}
 
 let _lastRenderedTableScope = null;
 

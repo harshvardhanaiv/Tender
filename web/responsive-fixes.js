@@ -86,8 +86,23 @@
     else bar.appendChild(btn);
   }
 
+  // S14: Planning leads and Supplier intelligence filled a phone's first screens with their filters
+  function addPageFiltersButton(barId) {
+    const bar = document.getElementById(barId);
+    if (!bar || bar.querySelector(".tf-mobile-filters-btn")) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tf-mobile-filters-btn";
+    btn.setAttribute("aria-expanded", "false");
+    btn.setAttribute("aria-controls", barId);
+    btn.textContent = "Filters";
+    btn.addEventListener("click", () => btn.setAttribute("aria-expanded", String(bar.classList.toggle("is-open"))));
+    bar.insertBefore(btn, bar.firstElementChild ? bar.firstElementChild.nextSibling : null);
+  }
+
   function init() {
     addHeading();
+    ["planningFilterBar", "supplierFilterBar"].forEach(addPageFiltersButton);
     addFiltersButton();
     // the first pass waits for a quiet moment, so it never holds up the first screen
     idle(() => labelControls());

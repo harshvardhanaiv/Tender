@@ -337,7 +337,7 @@ function Draftpage({ m }: { m: any }) {
                   <label style={css("font-size: 11px; font-weight: 600; color: #475569;")}>{x.what}</label>
                   <KeptInput value={x.value} className="input placeholder-input" data-tag={x.tag} placeholder={x.hint}
                     style={css("padding: 6px 10px; font-size: 12px; height: 32px; border-radius: 6px; border: 1px solid var(--border);")} />
-                  <span style={css("font-size: 9px; color: #94a3b8; font-style: italic;")}>{"Appears in: " + x.location}</span>
+                  <span style={css("font-size: 9px; color: var(--mute,#64748b); font-style: italic;")}>{"Appears in: " + x.location}</span>
                 </div>
               ))}
             </div>
