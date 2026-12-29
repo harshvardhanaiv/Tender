@@ -49,8 +49,8 @@ test("the score headers may wrap and the column is wide enough for the longest l
   assert.match(css, /\.table col\.col-fit, \.table th\.col-fit \{ width: 112px !important;/);
   assert.match(app, /id: "fit", label: "Fit", labelKey: "th_ai_fit", width: "112px"/);
   const tr = read("translations.js");
-  assert.match(tr, /"th_ai_fit": "Adéquation"/);
-  assert.match(tr, /"th_ai_fit": "Geschiktheid"/);
+  assert.match(tr, /"th_ai_fit": "Score"/);
+  assert.match(tr, /"th_ai_fit": "Fit"/);
 });
 
 test("an upload says the user's own category was kept, and only says 'sorted into' when it did sort", () => {

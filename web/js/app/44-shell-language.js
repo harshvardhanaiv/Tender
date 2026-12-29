@@ -187,6 +187,7 @@ function langFlagHtml(lang) {
 
 function setLanguage(lang) {
   state.lang = lang;
+  document.documentElement.lang = lang; // screen readers read the page in its language; pages.css keeps the English layout by it
   localStorage.setItem(storageKey("tf_lang"), lang);
   savePrefsToServer({ lang });
 

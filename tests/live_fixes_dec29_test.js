@@ -22,7 +22,7 @@ const { phrase } = require("../web/team-i18n.js"), pages = require("../web/page-
 assert.equal(phrase("All buyer types", "fr"), "Tous les types d'acheteurs");
 assert.equal(phrase("Any dwellings", "nl"), "Elk aantal woningen");
 assert.equal(phrase("Within 25 mi of London", "fr"), "À moins de 25 mi de Londres");
-assert.equal(phrase("306 closed or awarded tenders not shown", "nl"), "306 gesloten of gegunde aanbestedingen niet getoond");
+assert.equal(phrase("306 closed or awarded tenders not shown", "nl"), "306 gesloten of gegund");
 assert.equal(phrase("Leeds City Council", "fr"), "Leeds City Council", "a name is never changed");
 for (const w of pages.words) assert.ok(w.length === 3 && w.every(Boolean), w[0]);
 assert.ok(html.indexOf("/page-i18n-words.js") > 0 && html.indexOf("/page-i18n-words.js") < html.indexOf("/team-i18n.js"));

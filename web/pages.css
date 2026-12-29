@@ -1320,3 +1320,51 @@ body.tf-shell .btn-resume-search:hover:not(:disabled) { background: var(--pg-gol
   body.tf-shell .app-layout .table.table :is(col, th).col-days { width: 90px !important; }
   body.tf-shell .app-layout .table.table :is(col, th).col-track { width: 74px !important; }
 }
+
+/* ══ The page keeps its English layout in French and Dutch ══
+   Longer words used to widen the buttons, push Save and Saved searches to a second line and make the table header two lines
+   high. Each control is the size it has in English; web/translations.js uses words that fit. setLanguage sets html[lang]. */
+html[lang="fr"] body.tf-shell .app-layout #focusPillBar #btnRmSaveSearch::after { content: " Garder"; }
+html[lang="fr"] body.tf-shell .app-layout #focusPillBar #btnRmSaveSearch.active::after { content: " Gardée"; }
+html[lang="nl"] body.tf-shell .app-layout #focusPillBar #btnRmSaveSearch::after { content: " Bewaar"; }
+html[lang="nl"] body.tf-shell .app-layout #focusPillBar #btnRmSaveSearch.active::after { content: " Bewaard"; }
+html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout .table thead :is(th, th *) { white-space: nowrap; }
+html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout .table thead th { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (min-width: 761px) {
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #focusPillBar :is(#btnRmSearchSubmit, #chipRecent, #btnRmSaveSearch, #btnManageSavedSearches, .search-scope-segment, .rm-status-pills .rm-pill, #rmStatusPills .rm-pill),
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout :is(#btnColumns, #btnViewTable, #btnViewCard, #btnResultsFullscreen) {
+    box-sizing: border-box; padding-left: 4px !important; padding-right: 4px !important; justify-content: center; text-align: center; white-space: nowrap; overflow: hidden !important; text-overflow: ellipsis; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #focusPillBar #btnRmSearchSubmit { width: 102px !important; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #focusPillBar .search-scope-segment { width: 88px; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #focusPillBar #chipRecent { width: 155px; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #focusPillBar #btnRmSaveSearch { width: 80px !important; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #focusPillBar #btnManageSavedSearches { width: 119px; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #rmStatusPills .rm-pill[data-status="opportunities"] { width: 105px; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #rmStatusPills .rm-pill[data-status="opportunities"].active { width: 113px; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #rmStatusPills .rm-pill[data-status="awarded"] { width: 79px; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #rmStatusPills .rm-pill[data-status="awarded"].active { width: 83px; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #rmStatusPills .rm-pill[data-status="all"] { width: 42px; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #rmStatusPills .rm-pill[data-status="all"].active { width: 45px; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout :is(#btnColumns, #btnViewTable, #btnViewCard, #btnResultsFullscreen) { flex: none; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #btnExportResults { box-sizing: border-box; min-width: 68px; padding-left: 2px; padding-right: 2px; white-space: nowrap; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #btnColumns { width: 70px; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #btnViewTable { width: 60px; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #btnViewCard { width: 61px; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #btnResultsFullscreen { width: 93px; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #focusPillBar .tf-chip-wrap > .tf-chip:not(#chipRecent, #chipProfile) { padding-left: 7px; padding-right: 6px; justify-content: center; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #chipCountries { min-width: 61px; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #chipPortals.is-set { min-width: 174px; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #btnResetAllFiltersFocus { width: 50px; text-align: left; padding-left: 0; padding-right: 0; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #chipPublished { min-width: 95px; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #chipDistance { min-width: 117px; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #chipValue { min-width: 99px; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .tf-masthead #btnUploadCustomTender { min-width: 158px; justify-content: center; }
+  html:is([lang="fr"], [lang="nl"]) #selSupplierValue { width: 126px; }
+  html:is([lang="fr"], [lang="nl"]) #selSupplierSort { width: 144px; }
+  html:is([lang="fr"], [lang="nl"]) #supplierIntelligenceModal :is(#chipSupplierDates, #btnFilterSmeOnly, #btnFilterVcseOnly) { box-sizing: border-box; padding-left: 3px; padding-right: 3px; justify-content: center; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  html:is([lang="fr"], [lang="nl"]) #supplierIntelligenceModal #chipSupplierDates { min-width: 135px; }
+  html:is([lang="fr"], [lang="nl"]) #supplierIntelligenceModal #btnFilterSmeOnly { width: 73px; }
+  html:is([lang="fr"], [lang="nl"]) #supplierIntelligenceModal #btnFilterVcseOnly { width: 77px; }
+  html:is([lang="fr"], [lang="nl"]) #selFeedSort { width: 117px; }
+}
+@media (min-width: 761px) and (max-width: 1500px) { html:is([lang="fr"], [lang="nl"]) body.tf-shell .tf-masthead #btnUploadCustomTender { min-width: 145px; } }

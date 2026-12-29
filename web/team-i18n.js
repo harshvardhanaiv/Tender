@@ -68,7 +68,7 @@
   ];
   // Lines with a number or a name in them. $1, $2 are kept as they are; {1} is translated too when it is a known phrase.
   var P = [
-    [/^(\d+) days? overdue$/, "$1 jour(s) de retard", "$1 dag(en) te laat"],
+    [/^(\d+) days? overdue$/, "Retard : $1 j", "$1 dag(en) te laat"],
     [/^Shared pipeline \((\d+)\)$/, "Pipeline partagé ($1)", "Gedeelde pipeline ($1)"], [/^Tasks \((\d+) open\)$/, "Tâches ($1 en cours)", "Taken ($1 open)"], [/^Tasks$/, "Tâches", "Taken"], [/^Suppliers \((\d+)\)$/, "Fournisseurs ($1)", "Leveranciers ($1)"], [/^Members \((\d+)\)$/, "Membres ($1)", "Leden ($1)"], [/^Members$/, "Membres", "Leden"],
     [/^Your role: (.+)$/, "Votre rôle : {1}", "Uw rol: {1}"], [/^People \((\d+)\)$/, "Personnes ($1)", "Mensen ($1)"], [/^Permissions \((\d+)\)$/, "Autorisations ($1)", "Rechten ($1)"],
     [/^All permissions · (\d+) (?:person|people)$/, "Toutes les autorisations · $1 pers.", "Alle rechten · $1 pers."], [/^(\d+) permissions? · (\d+) (?:person|people)$/, "$1 autorisations · $2 pers.", "$1 rechten · $2 pers."],
