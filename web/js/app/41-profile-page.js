@@ -4835,7 +4835,7 @@ function buyerRenewalsHtml(m) {
           </div>
           <div style="text-align:right;">
             <div style="font-weight:700; color:var(--primary);">${esc(r.value)}</div>
-            <div style="font-size:10px; color:#d97706; font-weight:700;">${esc(r.ends)}</div>
+            <div style="font-size:11px; color:var(--tone-amber,#92400e); font-weight:700;">${esc(r.ends)}</div>
           </div>
         </div>
       `).join("");

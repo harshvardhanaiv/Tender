@@ -28,6 +28,7 @@ from etenders_scraper.awards import (
     SINGLE_AWARD_STATS_CEILING_GBP,
     JUNK_BUYER_NAME_SQL,
     DEDUPED_AWARDS_CTE_SQL,
+    classify_buyer_type,
     PANEL_MIN_SUPPLIERS,
     PANEL_MIN_VALUE,
 )
@@ -449,6 +450,43 @@ def refresh_buyer_stats(conn, from_table: bool = False) -> int:
     return n
 
 
+BUYER_TYPE_MAX_CHANGE = 0.10  # more than this share of the typed awards changing at once looks like a broken rule, not a fix
+
+
+def sync_buyer_types(conn) -> int:
+    """Correct the buyer type stored on each award to what classify_buyer_type says now; returns the awards changed.
+
+    The type is written once, at import, so every later fix to the rule left the older awards wrong until somebody ran
+    scripts/reclassify_buyer_types.py on live (N4, 29 Dec 2026: 10,299 awards). Run with every rebuild, this keeps them
+    right without a script. A change to an unusually large share of the awards is refused and logged instead.
+    """
+    cur = conn.cursor()
+    cur.execute("SELECT authority_name, buyer_type, COUNT(*) FROM contract_awards WHERE TRIM(COALESCE(authority_name, '')) <> '' GROUP BY 1, 2")
+    names: dict[str, set[str]] = {}
+    typed = retyped = 0
+    for name, old, n in cur.fetchall():
+        new = classify_buyer_type(name)
+        typed += n if old else 0
+        if new != old:
+            names.setdefault(new, set()).add(name)
+            retyped += n if old else 0
+    if not names:
+        conn.commit()
+        return 0
+    if retyped > max(1000, typed * BUYER_TYPE_MAX_CHANGE):
+        conn.commit()
+        print(f"[stats] buyer types NOT corrected: {retyped} of {typed} awards would change. Check classify_buyer_type, then run scripts/reclassify_buyer_types.py")
+        return 0
+    changed = 0
+    cur.execute("SET LOCAL lock_timeout = '10s'")
+    for new, group in names.items():
+        cur.execute("UPDATE contract_awards SET buyer_type = %s WHERE authority_name = ANY(%s) AND buyer_type IS DISTINCT FROM %s", (new, sorted(group), new))
+        changed += cur.rowcount
+    conn.commit()
+    print(f"[stats] buyer types corrected on {changed} awards ({sum(map(len, names.values()))} names)")
+    return changed
+
+
 def refresh_all(get_connection: Callable[[], Any]) -> dict[str, float | int]:
     """Refresh both tables; returns row counts and seconds taken."""
     out: dict[str, float | int] = {}
@@ -457,6 +495,11 @@ def refresh_all(get_connection: Callable[[], Any]) -> dict[str, float | int]:
         cur = conn.cursor()
         ensure_stats_tables(cur)
         conn.commit()
+        try:
+            out["buyer_types"] = sync_buyer_types(conn)
+        except Exception as exc:  # a busy table must not stop the totals: the next rebuild tries again
+            conn.rollback()
+            print(f"[stats] buyer types not checked this time: {exc}")
         t0 = time.time()
         out["award_values"] = refresh_award_values(conn)
         out["award_values_seconds"] = round(time.time() - t0, 1)

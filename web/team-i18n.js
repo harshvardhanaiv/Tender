@@ -80,6 +80,9 @@
   // the supplier, quote and set-up forms: team-i18n-forms.js
   var more = typeof module === "object" && module.exports ? require("./team-i18n-forms.js") : root.TFTeamFormWords;
   if (more) { W = W.concat(more.words); P = P.concat(more.lines); }
+  // the filters and headings of the other pages: page-i18n-words.js (after the Team words, which win for a phrase in both)
+  var pages = typeof module === "object" && module.exports ? require("./page-i18n-words.js") : root.TFPageWords;
+  if (pages) { W = W.concat(pages.words); P = P.concat(pages.lines); }
   var MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
   var MONTHS_IN = [["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."], ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"]];
   var DAYS = "Mon Tues Wednes Thurs Fri Satur Sun".split(" ");
@@ -118,7 +121,7 @@
   function textNode(n) {
     var el = n.parentElement;
     if (!el || /^(STYLE|SCRIPT|TEXTAREA)$/.test(el.tagName)) return;
-    if (el.closest(".ts-ebody,.rq-scope,.ts-name")) return;   // a message, a scope or a supplier's name is the team's own text
+    if (el.closest(".ts-ebody,.rq-scope,.ts-name,.dash-card__title,.dash-needs__title,.dash-list__title,.funding-matching select")) return;   // a message, a scope or a supplier's name is the team's own text
     // an option without a value sends its text to the server; bold names and typed notes are data
     if (el.tagName === "OPTION" && !el.hasAttribute("value")) return;
     swap(n, "text", n.nodeValue, function (v) { n.nodeValue = v; });
@@ -140,12 +143,13 @@
     }).observe(el, { childList: true, subtree: true, characterData: true });
   }
   // the Team page and its windows are added straight to <body>
-  function look() { document.querySelectorAll(".tm-ov").forEach(watch); }
+  var PARTS = [".tm-ov"].concat(pages ? pages.where : []).join(",");
+  function look() { document.querySelectorAll(PARTS).forEach(watch); }
   function start() {
     look();
     new MutationObserver(look).observe(document.body, { childList: true });
     var shell = document.querySelector(".tf-main"); if (shell) new MutationObserver(look).observe(shell, { childList: true });
-    root.addEventListener("tf:lang", function () { document.querySelectorAll(".tm-ov").forEach(apply); });
+    root.addEventListener("tf:lang", function () { document.querySelectorAll(PARTS).forEach(apply); });
   }
   if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
 })(typeof window !== "undefined" ? window : this);

@@ -171,7 +171,7 @@ body.tf-shell #connectionsModal .cx-foot { margin-top: 16px; }
 .cx-chhead { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 8px 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .cx-chname { font-weight: 600; }
 .cx-flag { margin-left: 6px; font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--slate); }
-.cx-flag--need { color: var(--gold, #b0800a); }
+.cx-flag--need { color: var(--tone-amber, #92400e); }
 .cx-chbody { padding-top: 12px; min-width: 0; }
 .cx-chbody .cx-card { border: 0; padding: 0; background: none; }
 

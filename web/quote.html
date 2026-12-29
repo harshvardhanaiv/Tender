@@ -31,8 +31,18 @@
     .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
     .grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: #64748b; }
     .grid .wide { grid-column: 1 / -1; }
-    @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
     .price { width: 130px; text-align: right; }
+    @media (max-width: 560px) {
+      .grid { grid-template-columns: minmax(0, 1fr); } .grid input, .grid select { width: 100%; min-width: 0; }
+      /* the price table: the item on its own line, then quantity, unit, rate and total */
+      .lines thead { display: none; }
+      .lines tr { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid #e2e8f0; }
+      .lines td { border: 0; padding: 0; overflow-wrap: anywhere; }
+      .lines td:first-child { flex: 0 0 100%; }
+      .lines td:empty { display: none; }
+      .lines td:last-child { margin-left: auto; white-space: nowrap; }
+      .lines .price { width: 110px; }
+    }
     .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; align-items: center; }
     button { font: inherit; font-size: 14px; border-radius: 8px; padding: 8px 14px; cursor: pointer; border: 1px solid #cbd5e1; background: #fff; color: #1e293b; }
     button.p { background: #0f766e; border-color: #0f766e; color: #fff; font-weight: 600; }
@@ -76,12 +86,32 @@
       if (!lines.length) return "";
       var prev = (last && last.line_prices) || [];
       return '<h2 style="margin-top:14px">Price per line <span class="muted" style="font-weight:400;font-size:13px">(optional if you give a total)</span></h2>' +
-        '<table><thead><tr><th>Item</th><th class="num">Qty</th><th>Unit</th><th class="num">Your rate</th><th class="num">Line total</th></tr></thead><tbody>' +
+        '<table class="lines"><thead><tr><th>Item</th><th class="num">Qty</th><th>Unit</th><th class="num">Your rate</th><th class="num">Line total</th></tr></thead><tbody>' +
         lines.map(function (l, i) {
           return "<tr><td>" + esc(l.text) + '</td><td class="num">' + esc(l.qty || "") + "</td><td>" + esc(l.unit || "") + "</td>" +
-            '<td class="num">' + (data.can_submit ? '<input class="price" data-line="' + i + '" inputmode="decimal" aria-label="Rate for ' + esc(l.text) + '" value="' + esc(prev[i] || "") + '">' : esc(prev[i] ? money(prev[i], last.currency) : "")) + "</td>" +
+            '<td class="num">' + (data.can_submit ? '<input class="price" data-line="' + i + '" inputmode="decimal" placeholder="Your rate" aria-label="Rate for ' + esc(l.text) + '" value="' + esc(prev[i] || "") + '">' : esc(prev[i] ? money(prev[i], last.currency) : "")) + "</td>" +
             '<td class="num" data-lt="' + i + '"></td></tr>';
         }).join("") + "</tbody></table>";
+    }
+
+    // What the supplier has typed, put back after a redraw: any error emptied the whole form (29 Dec)
+    var FIELDS = "#qTotal,#qCur,#qVat,#qLead,#qValid,#qName,#qNotes,#qWhy,[data-line]";
+    function typed() {
+      var f = document.getElementById("qf");
+      if (!f) return null;
+      return { values: [].map.call(f.querySelectorAll(FIELDS), function (e) { return [e.id ? "#" + e.id : '[data-line="' + e.getAttribute("data-line") + '"]', e.value]; }),
+        files: document.getElementById("qFile").files };
+    }
+    function redraw() {
+      var was = typed();
+      draw();
+      if (was && document.getElementById("qf")) {
+        was.values.forEach(function (v) { var e = root.querySelector(v[0]); if (e) e.value = v[1]; });
+        if (was.files && was.files.length) document.getElementById("qFile").files = was.files;
+        sum();
+      }
+      var err = root.querySelector('[role="alert"]');
+      if (err && err.scrollIntoView) err.scrollIntoView({ block: "center" });
     }
 
     function draw() {
@@ -169,7 +199,7 @@
         fd.append("line_prices", JSON.stringify((data.lines || []).map(function (l, i) { var inp = root.querySelector('[data-line="' + i + '"]'); return inp ? inp.value.trim() : ""; })));
         var files = document.getElementById("qFile").files || [];
         for (var i = 0; i < files.length; i++) {
-          if (files[i].size > data.max_file_mb * 1024 * 1024) { note = { kind: "err", text: files[i].name + " is over " + data.max_file_mb + " MB." }; draw(); return; }
+          if (files[i].size > data.max_file_mb * 1024 * 1024) { note = { kind: "err", text: files[i].name + " is over " + data.max_file_mb + " MB." }; redraw(); return; }
           fd.append("file", files[i]);
         }
         busy = true;
@@ -177,19 +207,19 @@
         send("", { method: "POST", body: fd }).then(function (d) {
           data = d; note = { kind: "ok", text: "Thank you. Your price was sent to " + (d.company || "them") + "." }; busy = false; draw();
           window.scrollTo(0, 0);
-        }).catch(function (err) { busy = false; note = { kind: "err", text: err.message }; draw(); });
+        }).catch(function (err) { busy = false; note = { kind: "err", text: err.message }; redraw(); });
       });
       var no = document.getElementById("qNo");
-      if (no) no.addEventListener("click", function () { showDecline = true; draw(); var w = document.getElementById("qWhy"); if (w) w.focus(); });
+      if (no) no.addEventListener("click", function () { note = null; showDecline = true; redraw(); var w = document.getElementById("qWhy"); if (w) w.focus(); });
       var cancel = document.getElementById("qNoCancel");
-      if (cancel) cancel.addEventListener("click", function () { showDecline = false; draw(); });
+      if (cancel) cancel.addEventListener("click", function () { showDecline = false; redraw(); });
       var go = document.getElementById("qNoGo");
       if (go) go.addEventListener("click", function () {
         if (busy) return;
         busy = true; go.disabled = true;
         send("/decline", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: document.getElementById("qWhy").value }) })
           .then(function (d) { data = d; showDecline = false; busy = false; note = { kind: "ok", text: "Thanks for letting them know." }; draw(); })
-          .catch(function (err) { busy = false; note = { kind: "err", text: err.message }; draw(); });
+          .catch(function (err) { busy = false; note = { kind: "err", text: err.message }; redraw(); });
       });
     }
 

@@ -1,6 +1,7 @@
 """Scraper for Contracts Finder (contractsfinder.service.gov.uk) using the official OCDS API."""
 from __future__ import annotations
 
+import html
 import re
 import threading
 import time
@@ -640,8 +641,78 @@ def search_contracts_finder_first_page(
     )
 
 
-def fetch_contracts_finder_details(resource_id: str) -> dict[str, Any] | None:
-    """Fetch the specific notice release package from OCDS API by Notice ID or OCID."""
+def _published_notice(notice_id: str) -> dict[str, Any]:
+    """One notice from the public v2 API; {} when it is not there or does not answer."""
+    try:
+        resp = requests.get(
+            f"https://www.contractsfinder.service.gov.uk/api/rest/2/get_published_notice/json/{notice_id}",
+            headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0 (TenderFlow notice reader)"},
+            timeout=10,
+        )
+        data = resp.json() if resp.status_code == 200 else {}
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001 - the caller has the list's own row to fall back on
+        return {}
+
+
+def notice_to_detail(data: dict[str, Any], resource_id: str) -> dict[str, Any] | None:
+    """The v2 API's notice in the shape of the details panel. Blank fields are left out."""
+    n = data.get("notice") if isinstance(data.get("notice"), dict) else {}
+    if not n.get("title"):
+        return None
+
+    def text(v: Any) -> str:
+        return html.unescape(str(v or "")).strip()
+
+    def money(v: Any) -> float:
+        try:
+            return float(v or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    contact = n.get("contactDetails") or {}
+    phone = text(contact.get("phone"))
+    if not re.search(r"[1-9]", re.sub(r"^\+?(?:44|353)", "", phone)):   # "+44000000000": a form filled in with nothing
+        phone = ""
+    low, high = money(n.get("valueLow")), money(n.get("valueHigh"))
+    value = max(low, high)   # a value of 0 or 1 is how the form says "not stated"
+    cpv = [str(c) for c in n.get("cpvCodes") or [] if c]
+    if len(cpv) == 1 and text(n.get("cpvDescription")):
+        cpv = [f"{cpv[0]} - {text(n.get('cpvDescription'))}"]
+    days = ""
+    try:
+        start, end = (datetime.fromisoformat(str(n.get(k))[:10]) for k in ("start", "end"))
+        days = f"{(end - start).days} days" if end > start else ""
+    except ValueError:
+        pass
+    detail = {
+        "resource_id": resource_id,
+        "title": text(n.get("title")),
+        "description": text(n.get("description")),
+        "contracting_authority": text(n.get("organisationName")) or text((data.get("organisation") or {}).get("name")),
+        "estimated_value_eur": f"{value:.0f} GBP" if value > 1 else "",
+        "cpv_codes": ", ".join(cpv),
+        "procedure": text(n.get("procedureType")) or text(n.get("procedureTypeOther")),
+        "procurement_type": text(n.get("ojeuContractType")).lower(),
+        "submission_deadline": format_iso_date(n.get("deadlineDate") or ""),
+        "contract_duration_in_months_or_years_including_any_options_and_renewals": days,
+        "date_of_publication_invitation": format_iso_date(n.get("publishedDate") or ""),
+        "detail_url": f"https://www.contractsfinder.service.gov.uk/Notice/{n.get('id') or data.get('id')}",
+        "contact_name": text(contact.get("name")),
+        "contact_email": text(contact.get("email")),
+        "contact_phone": phone,
+    }
+    return {k: v for k, v in detail.items() if v}
+
+
+def fetch_contracts_finder_details(resource_id: str, detail_url: str = "") -> dict[str, Any] | None:
+    """One notice's details. The OCDS record address stopped answering in December 2026 and every tender waited 20 seconds
+    for it, so the v2 API is asked first. It knows a notice by the id in its web address, which is not the one in the ocid."""
+    notice_id = cf_notice_id(detail_url, resource_id)
+    if notice_id:
+        detail = notice_to_detail(_published_notice(notice_id), resource_id)
+        if detail:
+            return detail
     session = requests.Session()
     session.mount("https://", SSLAdapter())
     session.headers.update({
@@ -658,7 +729,7 @@ def fetch_contracts_finder_details(resource_id: str) -> dict[str, Any] | None:
     # However, since some IDs are notice IDs and others are OCIDs, we can try to fetch by OCID or Notice ID format.
     url = f"https://www.contractsfinder.service.gov.uk/Published/OCDS/Record/{resource_id}"
     try:
-        resp = session.get(url, timeout=20)
+        resp = session.get(url, timeout=6)
         # If record API fails (e.g. because it's not a valid OCID), fall back to standard record lookup
         if resp.status_code != 200:
             return None
@@ -691,7 +762,7 @@ def fetch_contracts_finder_details(resource_id: str) -> dict[str, Any] | None:
                     buyer_party = party
                     break
         if buyer_party:
-            cp = buyer_party.get("contactPoint", {})
+            cp = buyer_party.get("contactPoint") or {}
             contact_name = cp.get("name") or buyer_party.get("name") or ""
             contact_email = cp.get("email", "")
             contact_phone = cp.get("telephone", "")

@@ -1091,9 +1091,9 @@ body.tf-shell #historyModal .tf-filterbar select.tf-chip--select {
 body.tf-shell #historyModal .tf-filterbar select.tf-chip--select.is-set { background-color: var(--gold-soft, #fdf6e3) !important; }
 
 /* E1: whether a value includes VAT */
-.value-vat { display: block; font-size: 10.5px; font-weight: 600; color: #64748b; white-space: nowrap; }
+.value-vat { display: block; font-size: 10.5px; font-weight: 600; color: var(--mute, #5f6e80); white-space: nowrap; }
 .kv .value-vat { display: inline; margin-left: 4px; }
-.value-vat--incl { color: #b45309; }
+.value-vat--incl { color: var(--tone-amber, #92400e); }
 .value-vat-alt { font-size: 12px; color: #64748b; margin-top: 2px; }
 
 /* E3: what a search word found that the filters hide */
@@ -1309,6 +1309,9 @@ body.tf-shell .btn-resume-search:hover:not(:disabled) { background: var(--pg-gol
 @media (min-width: 641px) and (max-width: 800px) {
   body.tf-shell #btnCredits { padding-left: 8px !important; padding-right: 8px !important; }
   body.tf-shell .tf-masthead :is(#btnLangDropdown, #btnMessageCenter, #btnSupport) { padding-left: 6px !important; padding-right: 6px !important; }
+  /* with a scroll bar on the page there was still 5 to 11 px too little (live test 29 Dec) */
+  body.tf-shell .tf-masthead .topbar-btn--credits { min-width: 0; }
+  body.tf-shell .tf-masthead .topbar-btn--credits [data-i18n="credits_suffix"] { display: none; }
 }
 /* Live test 28 Dec (L3): in a narrow results area the other columns give way, so the title keeps room to be read */
 @container results (max-width: 780px) {

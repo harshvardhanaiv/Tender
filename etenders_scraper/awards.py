@@ -802,6 +802,15 @@ _NOT_A_LOCAL_COUNCIL = re.compile(
     r"financial reporting|social services|social work|res\w*ch) councils?\b"
     r"|\bnational (?:\w+ )?council\b|(?<!city )(?<!county )(?<!borough )(?<!district )\bcouncil for\b"
     r"|\bcouncil of reserve forces|\bassociation of (?:[\w-]+ ){0,4}councils\b|\bcorporation of trinity house|\bnational park\b")
+# A city council that signs as the city alone ("City of Lincoln"), and the City of London Corporation under its formal name.
+# The whole name must match, and only for these cities: "City of London Academies" and "UK City of Culture" are not councils.
+_CITY_AS_COUNCIL = re.compile(
+    r"\s*(?:the )?(?:city (?:and county |& county )?of (?:aberdeen|bath|birmingham|bradford|brighton (?:and|&) hove|bristol|cambridge|canterbury|"
+    r"cardiff|carlisle|chester|coventry|derby|doncaster|dundee|edinburgh|exeter|glasgow|gloucester|kingston upon hull|lancaster|leeds|"
+    r"leicester|lincoln|liverpool|london(?: corporation)?|manchester|newcastle upon tyne|newport|norwich|nottingham|oxford|peterborough|plymouth|"
+    r"portsmouth|preston|salford|sheffield|southampton|stoke[- ]on[- ]trent|sunderland|swansea|wakefield|westminster|winchester|"
+    r"wolverhampton|worcester|york)"
+    r"|mayor and common\w+ and citizens (?:of|for) the city of london)\s*")
 _POLICE_WORDS = ("police", "policing", "constabulary", "fire and rescue", "fire & rescue", "ambulance", "crime commissioner")
 _EDUCATION_WORDS = ("university", "college", "academy", "school", "education trust")
 _HOUSING_WORDS = ("housing", "homes", "places for people", "community gateway")
@@ -822,7 +831,7 @@ def classify_buyer_type(name: str) -> str:
     if any(k in n for k in _HOUSING_GROUP_NAMES):
         return "Housing Associations"
     # The name says it is a council, whoever else it acts for ("... County Council on behalf of the Police ...").
-    if "council" in n or re.search(r"\bborough of\b", n):
+    if "council" in n or re.search(r"\bborough of\b", n) or _CITY_AS_COUNCIL.fullmatch(n):
         return "Local Government / Council"
     if any(k in n for k in ["department for", "ministry", "hm treasury", "cabinet office", "executive agency", "crown commercial", "home office", "foreign, commonwealth"]):
         return "Central Government & Agencies"

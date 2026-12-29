@@ -2927,7 +2927,7 @@ def _get_tender_details_dict(source: str, resource_id: str, bypass_cache: bool =
 
     elif cfg["type"] == "contracts_finder":
         from etenders_scraper.sources.contracts_finder import fetch_contracts_finder_details
-        detail = fetch_contracts_finder_details(resource_id)
+        detail = fetch_contracts_finder_details(resource_id, (cached_detail or {}).get("detail_url", ""))
         if not detail:
             if cached_detail:
                 return cached_detail
@@ -2943,6 +2943,9 @@ def _get_tender_details_dict(source: str, resource_id: str, bypass_cache: bool =
             }
         detail["source"] = source
         detail["source_label"] = cfg["label"]
+        for k, v in (cached_detail or {}).items():
+            if v and not detail.get(k) and k != "_from_stored_row":
+                detail[k] = v
         return detail
 
     elif cfg["type"] == "procontract":
@@ -7346,6 +7349,13 @@ Include every question, in the form's order."""
             
             if not row:
                 return jsonify({"ok": False, "error": "Analysis not found"}), 404
+            saved = json.loads(row[7]) if row[7] else {}
+            if row[6] == "deep" and isinstance(saved, dict):   # a crawl kept before the portal's own pages were left out
+                from tender_app.deep_scrape import drop_portal_chrome
+                saved = drop_portal_chrome(saved)
+            if row[6] == "proposal" and isinstance(saved, dict):
+                from tender_app.bid_declarations import tidy_declarations
+                tidy_declarations(saved.get("bid_response"), only_runaway=True)
 
             return jsonify({
                 "ok": True,
@@ -7358,7 +7368,7 @@ Include every question, in the form's order."""
                     "company": row[4],
                     "files_json": _files_for_reply(json.loads(row[5]) if row[5] else [], request.args.get("files") == "1"),
                     "type": row[6],
-                    "analysis_json": json.loads(row[7]) if row[7] else {},
+                    "analysis_json": saved,
                     "created_at": row[8].isoformat() if hasattr(row[8], "isoformat") else str(row[8])
                 }
             })
@@ -10110,6 +10120,8 @@ Return ONLY this JSON structure:
                         conn.close()
                         if cached_row:
                             cached_proposal = guard_saved_proposal(json.loads(cached_row[0]), _foreign, bid_company)
+                            from tender_app.bid_declarations import tidy_declarations
+                            tidy_declarations(cached_proposal.get("bid_response"), only_runaway=True)
                             cached_proposal["company"] = company
                     except Exception as e:
                         print("Failed to query proposal cache:", e)
@@ -10793,6 +10805,7 @@ Return ONLY valid JSON with no markdown fences matching this schema:
                     "expect": ["declarations"] if q_mode else ["quality_and_compliance", "social_value", "declarations"],
                     "prompt": f"""You are a bid compliance lead. {w3_task}
 Every declaration, exclusion ground, conflict-of-interest statement or eligibility statement is written as a separate line '[CONFIRM: <statement>]' for the bidder to tick. Never state that any of them is met, signed or completed.
+Say each thing once. Put one subject on one line: do not write a separate line for every kind of person or organisation it could cover. Stop when the subjects the tender asks about are covered.
 
 {shared_context}
 
@@ -10982,6 +10995,8 @@ Return ONLY valid JSON with no markdown fences:
                 _confirm_certs(stage3_result, ground_truth_combined)
                 from tender_app.bid_release7 import strip_drafting_guides as _strip_guides
                 _strip_guides(stage3_result)
+                from tender_app.bid_declarations import tidy_declarations as _tidy_declarations
+                _tidy_declarations(stage3_result)   # the AI repeated one declaration for 195 lines (live, 29 Dec)
                 if isinstance(stage1_result, dict) and (stage1_result.get("separate_technical_commercial") or _price_schedules):
                     from tender_app.bid_release7 import add_commercial_pack as _add_comm
                     from tender_app.bid_prices import unit_prices as _unit_prices
@@ -11439,6 +11454,8 @@ Return ONLY valid JSON with no markdown fences:
                 except Exception:
                     p_data = p_json
                 if isinstance(p_data, dict):
+                    from tender_app.bid_declarations import tidy_declarations
+                    tidy_declarations(p_data.get("bid_response"), only_runaway=True)
                     # a draft saved before the company check: checked now against the company it was written for
                     try:
                         _pname = str(p_data.get("company") or "")
@@ -13259,7 +13276,7 @@ Return ONLY valid JSON with no markdown fences:
             ("Official Reference:", d.get("tender_reference", "—")),
             ("Procurement Type:", d.get("procurement_type", "—")),
             ("Estimated Value:", stated(_cv.get("estimated"), extra=_cv.get("currency"))),
-            ("Contract Duration:", d.get("contract_duration", "—")),
+            ("Contract Duration:", stated(d.get("contract_duration"))),
             ("Submission Deadline:", stated(_sd.get("date"), _sd.get("time"), extra=_sd.get("timezone")))
         ]
         for label, val in meta_items:

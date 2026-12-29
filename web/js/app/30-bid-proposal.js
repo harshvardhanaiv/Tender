@@ -112,7 +112,7 @@ function bidResultModel(p, row, ui) {
       ["Contract Value (Estimated)", contractValueText(d.contract_value)],
       ["Duration", d.contract_duration || "—"],
       ["Submission Deadline", p.deadline_display || submissionDeadlineText(d.submission_deadline)],
-    ].map(([k, v]) => [k, str(v)]),
+    ].map(([k, v]) => [k, /^not (stated|specified)$/i.test(str(v).trim()) ? "Not stated" : str(v)]),   // "NOT STATED" is how the AI stores it
     scope: d.scope_of_work ? { summary: str(d.scope_of_work.summary), deliverables: (d.scope_of_work.key_deliverables || []).map(str) } : null,
     criteria: (d.evaluation_criteria || []).map(x => ({ name: str(x.criterion), weight: x.weighting_percent ? x.weighting_percent + "%" : "weight unstated", type: str(x.type || "—") })),
     ambiguities: (d.ambiguities_detected || []).map(a => ({ section: str(a.section), issue: str(a.issue) })),

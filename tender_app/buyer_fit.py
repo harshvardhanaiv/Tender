@@ -13,7 +13,7 @@ Pure functions, no database, tested in tests/test_buyer_fit.py.
 from __future__ import annotations
 
 import math
-
+from datetime import date
 from typing import Any
 
 WEIGHTS = {"sector": 0.35, "proximity": 0.25, "renewal": 0.25, "openness": 0.15}
@@ -165,6 +165,15 @@ def day_phrase(days: int) -> str:
     return "today" if days == 0 else "tomorrow" if days == 1 else f"in {days} days"
 
 
+def day_month_year(value: str) -> str:
+    """"2027-06-30" as "30 Jun 2027", like the card's own date; anything else as it is."""
+    try:
+        d = date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return str(value)
+    return f"{d.day} {d.strftime('%b %Y')}"
+
+
 def factors(*, cpv_score: float, prox_score: float, renew_score: float, openness_score: float, tier: int, cpv_match: bool,
             dist_km: float | None, days_until_renewal: int | None, next_renewal: str, repeat_display: str, total_contracts: int,
             sector_note: str = "", renewal_contract: str = "", renewal_scoped: bool = False) -> list[dict[str, Any]]:
@@ -182,6 +191,7 @@ def factors(*, cpv_score: float, prox_score: float, renew_score: float, openness
         prox = "Its location is not known, so distance is scored neutrally."
     else:
         prox = f"About {int(round(dist_km * 0.621371))} miles from your chosen location."
+    next_renewal = day_month_year(next_renewal)
     if days_until_renewal is not None and 60 <= days_until_renewal <= 180:
         renew = f"{named}is due to renew {day_phrase(days_until_renewal)} ({next_renewal}): time to engage before it is re-procured."
     elif days_until_renewal is not None and 180 < days_until_renewal <= 365:

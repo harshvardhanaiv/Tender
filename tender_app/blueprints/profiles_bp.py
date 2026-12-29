@@ -1205,6 +1205,37 @@ def api_email_settings_test():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+# The keyword match was corrected on 28 Dec 2026. A score saved before that can say "Good fit 100" for work a company does not
+# do, so the page works it out again (pipelineItemFit) from the text we hold.
+_FIT_RULES_SINCE = "2026-12-28 13:00:00"
+
+
+def _old_fit_texts(conn, cur, username, keys):
+    """{tender_key: {old_fit, description, cpv_codes}} for tenders tracked before the correction."""
+    out = {k: {"old_fit": True} for k in keys}
+    ids = {k.split(":", 1)[1]: k for k in keys if ":" in k}
+    if not ids:
+        return out
+    for sql, args in (
+        ("SELECT source, resource_id, LEFT(description, 4000), cpv_codes FROM tender_notices WHERE resource_id = ANY(%s)", (list(ids),)),
+        ("SELECT 'custom', resource_id, row_json, '' FROM custom_tenders WHERE username = %s AND resource_id::text = ANY(%s)", (username, list(ids))),
+    ):
+        try:
+            cur.execute(sql, args)
+            for source, rid, text, cpv in cur.fetchall():
+                key = f"{source}:{rid}"
+                if key not in out:
+                    continue
+                if source == "custom":
+                    kept = json.loads(text or "{}")
+                    text, cpv = str(kept.get("description") or "")[:4000], kept.get("cpv_codes") or ""
+                out[key].update(description=text or "", cpv_codes=str(cpv or ""))
+        except Exception as e:  # noqa: BLE001 - without the text the title alone is scored
+            print("Pipeline: tender text for the fit score not read:", e)
+            conn.rollback()
+    return out
+
+
 @profiles_bp.route("/api/pipeline", methods=["GET", "POST"])
 def api_pipeline():
     username = session.get("username", "")
@@ -1215,11 +1246,13 @@ def api_pipeline():
         cur = conn.cursor()
         cur.execute(
             """SELECT tender_key, title, source, contracting_authority, submission_deadline,
-               estimated_value, stage, notes, fit_score, fit_band, updated_at, added_from, company
+               estimated_value, stage, notes, fit_score, fit_band, updated_at, added_from, company,
+               COALESCE(created_at < %s, FALSE)
                FROM pipeline WHERE username=%s ORDER BY updated_at DESC""",
-            (username,),
+            (_FIT_RULES_SINCE, username),
         )
         rows = cur.fetchall()
+        old_fit = _old_fit_texts(conn, cur, username, [r[0] for r in rows if r[13] and r[8] is not None])
         # v5 D3: a custom tender whose documents gave another deadline than the one entered says so on its card
         dl_kept = {}
         if any(str(r[0] or "").startswith("custom:") for r in rows):
@@ -1253,6 +1286,7 @@ def api_pipeline():
                 "fit_score": r[8], "fit_band": r[9], "updated_at": str(r[10]), "added_from": r[11] or "",
                 "company": r[12] or "",
                 **dl_kept.get(r[0], {}),
+                **old_fit.get(r[0], {}),
             })
         return jsonify({"items": items})
     body = request.get_json(silent=True) or {}

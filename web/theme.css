@@ -918,7 +918,7 @@ body.tf-shell :is(.table .col-ai-score, .result-card__fit) .fit-badge {
 body.tf-shell .cards-wrap .result-card__fit .fit-badge { padding: 0 5px; border: 1px solid currentColor !important; border-radius: 2px; font-size: 11px; }
 body.tf-shell .result-card__fit .fit-badge__dot { display: none; }
 body.tf-shell :is(.table, .cards-wrap) .fit-badge--strong { color: var(--pos) !important; }
-body.tf-shell :is(.table, .cards-wrap) .fit-badge--possible { color: var(--gold) !important; }
+body.tf-shell :is(.table, .cards-wrap) .fit-badge--possible { color: var(--tone-amber) !important; }
 body.tf-shell :is(.table, .cards-wrap) .fit-badge--weak { color: var(--mute) !important; }
 
 body.tf-shell :is(.table, .cards-wrap) .days-badge {
@@ -938,7 +938,7 @@ body.tf-shell :is(.table, .cards-wrap) .days-badge {
   white-space: nowrap;
 }
 body.tf-shell :is(.table, .cards-wrap) .days-badge--critical { color: var(--neg) !important; }
-body.tf-shell :is(.table, .cards-wrap) .days-badge--soon { color: var(--gold) !important; }
+body.tf-shell :is(.table, .cards-wrap) .days-badge--soon { color: var(--tone-amber) !important; }
 body.tf-shell :is(.table, .cards-wrap) .days-badge--normal { color: var(--ink) !important; font-weight: 500; }
 body.tf-shell :is(.table, .cards-wrap) .days-badge--past,
 body.tf-shell :is(.table, .cards-wrap) .days-badge--unknown { color: var(--mute) !important; font-weight: 400; }
@@ -1600,7 +1600,7 @@ body.tf-shell .badge-proc-direct,
 body.tf-shell .fit-badge--possible {
   border: 1px solid color-mix(in srgb, var(--gold) 35%, var(--line)) !important;
   background: color-mix(in srgb, var(--gold) 8%, var(--panel)) !important;
-  color: var(--gold) !important;
+  color: var(--tone-amber) !important;
 }
 body.tf-shell .doc-expiry-badge--critical {
   border: 1px solid color-mix(in srgb, var(--neg) 35%, var(--line)) !important;

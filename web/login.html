@@ -764,6 +764,7 @@
       function applyMode() {
         document.body.classList.toggle("mode-signup", isSignUp);
         document.body.classList.toggle("mode-signin", !isSignUp);
+        $("password").setAttribute("autocomplete", isSignUp ? "new-password" : "current-password");   // so a password manager offers a new one
         document.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-selected", String((b.getAttribute("data-mode") === "signup") === isSignUp)));
         document.title = (isSignUp ? "Create account" : "Sign in") + " \u2014 TenderFlow";
         if (window.tfApplyRole) window.tfApplyRole();

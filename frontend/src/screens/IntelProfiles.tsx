@@ -369,7 +369,7 @@ export function BuyerRenewals({ rows }: { rows: any[] }) {
           </div>
           <div style={css("text-align:right;")}>
             <div style={css("font-weight:700; color:var(--primary);")}>{s(r.value)}</div>
-            <div style={css("font-size:10px; color:#d97706; font-weight:700;")}>{s(r.ends)}</div>
+            <div style={css("font-size:11px; color:var(--tone-amber,#92400e); font-weight:700;")}>{s(r.ends)}</div>
           </div>
         </div>
       ))}

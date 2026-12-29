@@ -83,6 +83,12 @@ function pipelineItemFit(item) {
   if (deep && deep.score != null) return { score: deep.score, band: deep.band || bandFor(deep.score), ai: true };
   const quick = cached && cached.quick;
   if (quick && quick.score != null) return { score: quick.score, band: quick.band || bandFor(quick.score), ai: false };
+  // saved before the keyword match was corrected (28 Dec): "Good fit 100" on the card of a cleaning tender, 45 in its details
+  if (item.old_fit) {
+    const meta = typeof getActiveProfileMeta === "function" ? getActiveProfileMeta() : null;
+    const again = meta && computeQuickFit(item, meta);
+    if (again) return { score: again.score, band: again.band, ai: false };
+  }
   if (item.fit_score != null) return { score: item.fit_score, band: item.fit_band || bandFor(item.fit_score), ai: false };
   return null;
 }
