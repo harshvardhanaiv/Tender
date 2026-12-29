@@ -449,6 +449,11 @@ def same_percentages(parts: list[str]) -> bool:
 
 # (what the question is about, what in the documents answers it)
 _STATED_TOPICS = (
+    # a table of ratios with the figure for each (Annex A of Tessa's Colchester ITT, a picture until 29 Dec 2026)
+    ("financial tests", re.compile(r"^(?!.*\b(?:evidence|guarantor|risk category|cannot|not (?:met|achieved?))\b).*?\b(?:minimum|which|what)\b"
+                                   r"[^?]{0,60}\b(?:financial (?:threshold|standing|test)s?|financial ratios?)", re.I | re.S),
+     re.compile(r"\b(current ratio|liquid(?:ity)? ratio|quick ratio|acid test|gearing|interest cover)\b[^\n\d<>≥≤]{0,40}?"
+                r"((?:[<>≥≤]=?|at least|greater than|more than|less than|above|below|minimum(?: of)?)\s?\d+(?:\.\d+)?%?)", re.I)),
     # only a refusal: "if so, how are they evaluated" then falls away (Tessa's Colchester tender, 28 Dec)
     ("rule on variant bids", re.compile(r"\b(?:variant|alternative) (?:or (?:variant|alternative) )?(?:bids?|tenders?|offers?)", re.I),
      re.compile(r"[^.\n]{0,80}(?:not (?:accept|consider|permit|allow)\w*[^.\n]{0,30}(?:variant|alternative) (?:bids?|tenders?|offers?)|"
@@ -469,6 +474,9 @@ _STATED_TOPICS = (
      re.compile(r"[^.\n]{0,80}(?:performance bond|parent company guarantee)[^.\n]{0,120}(?:\d+\s?%|£\s?\d|required|will be "
                 r"required|shall (?:provide|procure))[^.\n]{0,60}", re.I)),
 )
+
+
+_SETTLED = ("rule on variant bids", "financial tests")
 
 
 def drop_stated_facts(questions: list[dict], documents: list[dict] | None, doc_text: str = "") -> tuple[list[dict], list[dict]]:
@@ -494,10 +502,14 @@ def drop_stated_facts(questions: list[dict], documents: list[dict] | None, doc_t
         hit = None
         if raw:
             for topic, asks, says in _STATED_TOPICS:
-                # a refusal of variant bids settles it, whatever the note beside the question says is unclear
-                if (not unclear or topic == "rule on variant bids") and asks.search(ask):
+                # these settle it, whatever the note beside the question says is unclear
+                if (not unclear or topic in _SETTLED) and asks.search(str(q.get("question") or "") if topic == "financial tests" else ask):
                     m = says.search(raw)
-                    if m:
+                    if topic == "financial tests":
+                        tests = list(dict.fromkeys(f"{t.group(1)} {t.group(2)}" for t in says.finditer(raw)))
+                        if len(tests) > 1:
+                            hit = (topic, "; ".join(tests))
+                    elif m:
                         hit = (topic, " ".join(m.group(0).split()).strip(" ,;:"))
                     break
         if hit:

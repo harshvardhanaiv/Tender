@@ -6,6 +6,8 @@ gives the same list out:
 
 1. One question per TOPIC. A topic is a point a buyer answers once (retention, insurance levels, the break clause,
    the tender deadline ...), found from the wording of the question. Two questions on one topic merge into the clearer.
+   Under a broad topic they must also share their own words (29 Dec: "must DBS checks for all staff, including
+   sub-contractors, be complete before the start date?" was lost inside "what share may be subcontracted?").
 2. A BUDGET. Questions that must stay (contradictions between documents, the checks the pack requires, anything Critical,
    document requests) are never cut. The rest are ranked (priority, then those that cite the documents, then topic order)
    and only the best fill the budget; the others are listed as held back, with the reason, not lost.
@@ -59,6 +61,20 @@ DEFAULT_BUDGET = 30  # the 25-30 the consolidation prompt always asked for; the 
 FLOOR = 8  # room kept for ordinary questions even when many are protected
 
 
+# one answer settles any two questions on these, however they are worded
+_NARROW = {"clarification_deadline", "tender_deadline", "submission_method", "value_vat", "retention", "break_clause"}
+
+
+def _one_point(key: str, a: dict, b: dict) -> bool:
+    """Two questions of a broad topic ask the same: more than a third of the shorter one's distinctive words are shared."""
+    if key in _NARROW:
+        return True
+    from tender_app.clarify_packs import _point_terms
+    (wa, na), (wb, nb) = _point_terms(a.get("question")), _point_terms(b.get("question"))
+    ta, tb = wa | na, wb | nb
+    return bool(ta and tb) and len(ta & tb) > min(len(ta), len(tb)) / 3
+
+
 def topic_of(q: dict) -> str:
     text = str(q.get("question") or "")[:420]
     for key, rx in _COMPILED:
@@ -85,27 +101,23 @@ def stabilise(questions: list[dict], budget: int = DEFAULT_BUDGET) -> tuple[list
     """(kept, held_back). ``held_back`` items are {"question", "reason", ...} like the other dropped lists."""
     held: list[dict[str, Any]] = []
     # 1. one question per topic among the ordinary ones
-    best: dict[str, dict] = {}
-    rest: list[dict] = []
-    for q in questions:
-        key = topic_of(q)
-        if _protected(q) or not key:
-            rest.append(q)
+    rest = [q for q in questions if _protected(q) or not topic_of(q)]
+    best: dict[str, list[dict]] = {}
+    # the clearest first, so that the order the questions came in changes nothing
+    for other in sorted((q for q in questions if not _protected(q) and topic_of(q)), key=_score):
+        key = topic_of(other)
+        keep = next((k for k in best.get(key, []) if _one_point(key, k, other)), None)
+        if keep is None:
+            best.setdefault(key, []).append(other)
             continue
-        prev = best.get(key)
-        if prev is None:
-            best[key] = q
-            continue
-        keep, other = (prev, q) if _score(prev) <= _score(q) else (q, prev)
         srcs = list(keep.get("source") or [])
         for s in other.get("source") or []:
             if s not in srcs:
                 srcs.append(s)
         keep["source"] = srcs
         keep.setdefault("merged", []).append(other.get("question", ""))
-        best[key] = keep
         held.append({"question": other.get("question", ""), "reason": f"Merged with another question on the same point ({key.replace('_', ' ')})."})
-    pool = rest + list(best.values())
+    pool = rest + [q for kept_ones in best.values() for q in kept_ones]
     # 2. the budget
     must = [q for q in pool if _protected(q)]
     ordinary = sorted((q for q in pool if not _protected(q)), key=_score)

@@ -1512,6 +1512,11 @@ def screen(questions: list[dict], packs: list[str], doc_text: str = "",
 # give the trigger and no question covers the point.
 # (packs it applies to (empty: all), trigger in the documents, text that answers it, words that show a question covers
 #  it, heading, priority, question, why it matters, quote pattern)
+_TIED = (r"\btie[- ]?break|\btied (?:scores?|bids?|tenders?|bidders?|result|position|first)|\bties\b|\b(?:in the event of|there is|results? in) a tie\b|"
+         r"\b(?:equal|same|identical) (?:overall |total |final |highest |combined |weighted |top )*(?:scores?|marks?|points|ranking)\b|"
+         r"\bscor\w+ (?:are|is) (?:equal|identical|the same)\b")
+_SAFE = (r"ma[dk]e[- ]safe|(?:opening|window|door)s?\b[^.?\n]{0,40}\b(?:made|left|kept) (?:safe|secure|weather-?tight)|board(?:ing)?[- ]up|"
+         r"temporary (?:boarding|cover|glazing)")
 _MUST_ASK: list[tuple] = [
     ((), r"(?:having|have|has) visited the site|visited the site", r"site visits? (?:will be|are|is) (?:held|arranged|available|offered)|"
      r"site visit (?:date|on \d)", r"site visit|visited the site|sample propert",
@@ -1535,14 +1540,21 @@ _MUST_ASK: list[tuple] = [
      "governs the extension years, and how are individual works instructed (orders or call-offs)?",
      "It decides how work is ordered and paid, and the risk the price must carry in later years.",
      r"[^.\n]{0,60}JCT\s+Min\w*\s+Works[^.\n]{0,40}"),
+    # 29 Dec 2026 (Tessa's Colchester tender): the question came and went with the AI's wording, and once was lost because
+    # the passage it quoted was a paraphrase. Not for a lease, where a tie-break is general procurement talk (A8).
+    (("works", "housing", "windows", "fm", "professional", "it", "health"),
+     r"\bscor(?:e|ed|ing)\b[\s\S]{0,4000}?\bweight|\bweight(?:ed|ing)s?\b[\s\S]{0,4000}?\bscor(?:e|ed|ing)\b",
+     _TIED, _TIED, "Evaluation", "Medium",
+     "How will tied scores be broken, if two or more tenders finish with the same overall score?",
+     "It shows which part of the bid decides a close result, so where extra effort is worth most.",
+     r"[^.\n]{0,40}\bscored (?:0|out of|between|from)[^.\n]{0,40}"),
     ((), r"nil return", r"nil return (?:is|will be) (?:compliant|accepted)|will not (?:make|render) [^.]{0,30}non-?compliant",
      r"nil (?:social value )?return",
      "Payment and social value", "Medium",
      "A nil social value return scores 0 for that section. Is a tender with a nil return still compliant, or is it "
      "rejected?", "It decides whether social value is optional or a condition of a compliant bid.",
      r"[^.\n]{0,60}nil return[^.\n]{0,60}"),
-    (("windows",), r"window|door", r"make[- ]safe|board(?:ing)?[- ]up|temporary (?:boarding|cover|glazing)",
-     r"make[- ]safe|board(?:ing)?[- ]up|temporary (?:boarding|cover|glazing)",
+    (("windows",), r"window|door", _SAFE, _SAFE,
      "Health, safety and CDM", "Medium",
      "If an opening cannot be completed the same day, is the contractor required to make it safe and weathertight "
      "the same day (temporary boarding or glazing), and is that priced separately?",
@@ -1620,6 +1632,28 @@ def _whole_words(m: re.Match, text: str) -> str:
     if m.end() < len(text) and text[m.end()].isalnum():
         q = q.rsplit(" ", 1)[0]
     return " ".join(q.split()).strip(" ,;:–-")
+
+
+def absorb(questions: list[dict], checks: list[dict]) -> list[dict]:
+    """``questions`` without those a check of the app already asks in full: three quarters of a question's own words are in
+    it ("How will individual works be instructed under the JCT Minor Works Contract?" beside "Which contract form governs
+    the extension years, and how are individual works instructed?", Tessa's Colchester tender, 29 Dec 2026). The check is
+    worded the same on every run, so it is the one kept, with the sources of the other."""
+    wanted = [(c, _point_terms(c.get("question"))) for c in checks]
+    out = []
+    for q in questions:
+        words, nums = _point_terms(re.sub(r"\((?:for example|e\.?g\.?)[^)]*\)", "", str(q.get("question") or ""), flags=re.I))
+        home = None
+        if q.get("origin") not in ("contradiction", "missing_document") and len(words) >= 3:
+            home = next((c for c, (has, figures) in wanted
+                         if len(words & has) >= 0.75 * len(words) and nums <= figures), None)
+        if home is None:
+            out.append(q)
+            continue
+        home["source"] = list(home.get("source") or []) + [s for s in q.get("source") or [] if s not in (home.get("source") or [])]
+        home.setdefault("merged", []).append(q.get("question", ""))
+        home["assumption_if_unanswered"] = home.get("assumption_if_unanswered") or q.get("assumption_if_unanswered") or ""
+    return out
 
 
 def must_ask(questions: list[dict], packs: list[str], doc_text: str, also: list[dict] | None = None) -> list[dict]:
@@ -1778,7 +1812,8 @@ def finalise(questions: list[dict], packs: list[str], doc_text: str = "", receiv
     kept, missing_docs = split_document_requests(kept, missing, uploads_only)
     kept, held = hold_for_missing(kept, missing_docs)
     kept = merge_duplicates(kept)
-    kept += must_ask(kept, packs, doc_text, held)
+    checks = must_ask(kept, packs, doc_text, held)
+    kept = absorb(kept, checks) + checks
     kept += ask_timetable_clash(kept, doc_text, held)
     # B1 (v1 re-test): one question per point and a fixed budget, so the list does not swing with the model's wording
     from tender_app import clarify_stable

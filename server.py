@@ -8325,6 +8325,12 @@ Extract and return this JSON:
                 deduped_q = _acc.merge_same_clause(deduped_q)
                 print(f"[clarify] accuracy: {len(_same_value)} same-value contradictions, {len(_notice_said)} stated by the notice, "
                       f"{len(_lease_generic)} generic on a lease, {_n_merge - len(deduped_q)} merged by clause")
+                # 29 Dec: one subject per question, so that each part is checked against the documents on its own
+                from tender_app.clarify_split import split_overloaded as _split_overloaded
+                _n_split = len(deduped_q)
+                deduped_q = _split_overloaded(deduped_q)
+                if len(deduped_q) != _n_split:
+                    print(f"[clarify] {_n_split} questions -> {len(deduped_q)} after splitting those on several subjects")
                 # 28 Dec re-test (Tessa): nothing the documents answer, and nothing that only asks to confirm what they say
                 from tender_app.clarify_last_check import last_check as _last_check
                 _last = _last_check(deduped_q, pack_view.get("_documents"),

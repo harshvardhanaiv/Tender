@@ -194,8 +194,9 @@ def _remember(key: tuple[str, int], text: str) -> None:
 
 
 def _recognise(jobs: list[tuple[tuple[str, int], Any]]) -> None:
-    """Recognise pages, a few at a time, until the time limit, and remember what each says. A job is (key, page):
-    pages are drawn here, on this thread, because PyMuPDF is not thread-safe; each recognition is its own process."""
+    """Recognise pages, a few at a time, until the time limit, and remember what each says. A job is (key, page), or
+    (key, the bytes of a picture): pages are drawn here, on this thread, because PyMuPDF is not thread-safe; each
+    recognition is its own process."""
     jobs = [(key, page) for key, page in jobs if _cached(key) is None]
     if not jobs:
         return
@@ -207,7 +208,8 @@ def _recognise(jobs: list[tuple[tuple[str, int], Any]]) -> None:
                 break
             started = time.monotonic()
             # a page already started may run a little past the limit rather than be thrown away
-            batch = {key: pool.submit(_ocr_image, page.get_pixmap(dpi=200).tobytes("png"), left + 15)
+            batch = {key: pool.submit(_ocr_image, page if isinstance(page, bytes) else page.get_pixmap(dpi=200).tobytes("png"),
+                                      left + 15)
                      for key, page in jobs[start:start + _OCR_WORKERS]}
             for key, future in batch.items():
                 try:
@@ -307,25 +309,75 @@ def _read_pdf(name: str, data: bytes) -> dict[str, Any]:
     return _doc(name, status, pages=total, chunks=chunks, note=note)
 
 
+def _read_pictures(found: list[tuple[bytes, str]]) -> tuple[dict[str, str], int, int]:
+    """({picture key: its text}, how many have no readable text, how many could not be read) for the pictures of one
+    Word document."""
+    from tender_app import doc_pictures
+    texts: dict[str, str] = {}
+    unread = wordless = 0
+    scans: list[tuple[tuple[str, int], bytes]] = []
+    for blob, key in found[:doc_pictures.MAX_PICTURES]:
+        if doc_pictures.is_metafile(blob):
+            text = doc_pictures.metafile_text(blob)
+            if len(_WORD.findall(text)) >= 3:
+                texts[key] = text
+            else:
+                unread += 1  # a drawing, or a scan inside a metafile: there is nothing here that can draw it
+        elif doc_pictures.is_wmf(blob):
+            unread += 1
+        else:
+            scans.append(((key, 0), blob))
+    unread += max(0, len(found) - doc_pictures.MAX_PICTURES)
+    if scans and _ocr_available():
+        _recognise(scans)
+    for (key, _), _blob in scans:
+        text = _cached((key, 0))
+        if text is None:
+            unread += 1
+        elif text.strip() and _reads_as_text(text):
+            texts[key] = text.strip()
+        else:
+            wordless += 1  # a photo or a drawing
+    return texts, wordless, unread
+
+
 def _read_docx(name: str, data: bytes) -> dict[str, Any]:
+    from tender_app import doc_pictures
     from docx import Document
     from docx.table import Table
     from docx.text.paragraph import Paragraph
     document = Document(io.BytesIO(data))
     chunks: list[tuple] = []
     section, buf = "", []
+    body = list(document.element.body.iterchildren())
+    seen: set[str] = set()
+    held: dict[int, list[str]] = {}  # the pictures of each paragraph or table
+    found: list[tuple[bytes, str]] = []
+    for i, child in enumerate(body):
+        for blob, large in doc_pictures.pictures(child, document.part, seen):
+            if large:
+                key = hashlib.sha1(blob).hexdigest()
+                held.setdefault(i, []).append(key)
+                found.append((blob, key))
+    said, wordless, unread = _read_pictures(found) if found else ({}, 0, 0)
 
     def flush() -> None:
         if "".join(buf).strip():
             chunks.append((None, section, "\n".join(buf).strip()))
         buf.clear()
 
-    for child in document.element.body.iterchildren():
+    def add_pictures(i: int) -> None:
+        for key in held.get(i, []):
+            if said.get(key):
+                buf.append(f"(Text in a picture:)\n{said[key]}")
+
+    for i, child in enumerate(body):
         tag = child.tag.rsplit("}", 1)[-1]
         if tag == "p":
             para = Paragraph(child, document)
             text = para.text.strip()
             if not text:
+                add_pictures(i)
                 continue
             style = (para.style.name if para.style is not None else "") or ""
             m = _SECTION.match(text) or _PART.match(text)
@@ -333,6 +385,7 @@ def _read_docx(name: str, data: bytes) -> dict[str, Any]:
                 flush()
                 section = m.group(1) if m else text[:60]
             buf.append(text)
+            add_pictures(i)
         elif tag == "tbl":
             for row in Table(child, document).rows:
                 cells: list[str] = []
@@ -342,6 +395,7 @@ def _read_docx(name: str, data: bytes) -> dict[str, Any]:
                         cells.append(value)
                 if any(cells):
                     buf.append(" | ".join(cells))
+            add_pictures(i)
     flush()
     pages = None
     try:  # Word records the page count it last laid out; absent in files made by some tools
@@ -350,7 +404,14 @@ def _read_docx(name: str, data: bytes) -> dict[str, Any]:
             pages = int(node.text) if node is not None and node.text else None
     except Exception:
         pass
-    return _doc(name, "read" if chunks else "not_read", pages=pages, chunks=chunks, note="" if chunks else "No text found")
+    if not chunks:
+        return _doc(name, "not_read", pages=pages, note="Only pictures that could not be read" if unread else "No text found")
+    note = "; ".join(x for x in (
+        f"text read from {len(said)} picture{'s' if len(said) != 1 else ''}" if said else "",
+        f"{wordless} picture{'s' if wordless != 1 else ''} with no readable text" if wordless else "",
+        f"{unread} picture{'s' if unread != 1 else ''} could not be read, so check {'them' if unread != 1 else 'it'} yourself"
+        if unread else "") if x)
+    return _doc(name, "partly_read" if unread else "read", pages=pages, chunks=chunks, note=note)
 
 
 def _read_xlsx(name: str, data: bytes) -> dict[str, Any]:
