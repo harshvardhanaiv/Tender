@@ -115,7 +115,7 @@ console.log(JSON.stringify({
   leaves: S.normalise(summary).map(r => [r.criterion, Math.round(r.weight)]),
 }));
 """
-    r = subprocess.run(["node", "-e", script, str(ROOT / "web/scoring-view.js")], capture_output=True, text=True, check=True)
+    r = subprocess.run(["node", "-e", script, str(ROOT / "web/scoring-view.js")], capture_output=True, text=True, encoding="utf-8", check=True)
     o = json.loads(r.stdout)
     # the sub-criteria are what is marked; the main criterion is their heading with its own weight
     assert o["leaves"] == [["Methodology", 30], ["Mobilisation", 15], ["Team", 15], ["Price", 40]], o["leaves"]
@@ -142,7 +142,7 @@ const out = {score:b.score, groups:b.groups.map(g=>[g.name, g.share]), strongest
   advice:S.adviceHtml(d)};
 console.log(JSON.stringify(out));
 """
-    r = subprocess.run(["node", "-e", script, str(ROOT / "web/scoring-view.js")], capture_output=True, text=True, check=True)
+    r = subprocess.run(["node", "-e", script, str(ROOT / "web/scoring-view.js")], capture_output=True, text=True, encoding="utf-8", check=True)
     o = json.loads(r.stdout)
     assert o["score"] == 20, o["score"]   # the same sum the server makes: 0 + 10 + 10 + 0
     assert ["Technical & quality", 50] in o["groups"] and ["Commercial / price", 10] in o["groups"]
@@ -196,7 +196,7 @@ def run_api():
         item = next(iter(plan["state"].get("items", {})), None)
         node = subprocess.run(["node", "-e", "const B=require(process.argv[1]);const d=JSON.parse(process.argv[2]);"
                                "console.log(B.sections(d.plan,d.state).find(s=>s.key==='steps').items[0].id)",
-                               str(ROOT / "web/bid-plan-tracker.js"), json.dumps(plan)], capture_output=True, text=True, check=True)
+                               str(ROOT / "web/bid-plan-tracker.js"), json.dumps(plan)], capture_output=True, text=True, encoding="utf-8", check=True)
         iid = node.stdout.strip()
         assert anon.post(f"/api/plan-share/{tok}/item", json={"id": iid, "done": True, "label": "Register"}).status_code == 200
         assert anon.post(f"/api/plan-share/{tok}/item", json={"id": iid, "note": "Done today", "label": "Register"}).status_code == 200
