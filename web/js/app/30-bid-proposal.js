@@ -1,7 +1,7 @@
 // Words as the server counts them (bid_writer.answer_words): each [NEEDS INPUT] / [CONFIRM] tag stands for one figure or
 // name, so it counts as one word. The same count is printed under each answer in the Word and PDF drafts.
 function bidAnswerWords(text) {
-  return String(text || "").replace(/\[(?!\d+\])(?![xX ]\])[^\[\]\n]{2,240}\](?!\()/g, "X").split(/\s+/).filter(Boolean).length;
+  return String(text || "").replace(/\[(?!\d+\])(?![xX ]\])(?:(?:NEEDS INPUT|CONFIRM)\b[^\[\]\n]{0,2000}|[^\[\]\n]{2,240})\](?!\()/g, "X").split(/\s+/).filter(Boolean).length;
 }
 // "650 / 1,000 words" against the buyer's limit (red when over), "650 words · target about 700" against the weighting
 // budget, else "650 words": wordCountModel() below.

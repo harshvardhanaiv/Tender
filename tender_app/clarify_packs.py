@@ -6,7 +6,9 @@
   scanned for the other rules (missing documents, "by others" vs "the Contractor shall", named product vs alternatives...).
 * After the "already answered?" check (batch C2): questions with no source, or on topics outside the chosen packs, are
   dropped; questions on the same topic are merged; the rest are ranked, numbered by group (P1, E1, T1 ...) and the top
-  ten are marked "Send first". No cap on the number.
+  ten are marked "Send first".
+* One AI request returns at most a handful of questions, the ones that matter most (29 Dec): asked for "as many as needed",
+  six of seven replies on Tessa's documents ran into the length limit and were lost.
 
 The packs are the first version for the client's review (spec 4, "We will review the first version of each pack").
 """
@@ -564,10 +566,13 @@ CONTRADICTION_RULES = """Find, in the documents below, every place where:
 7. "may" or "will be confirmed" is used on a cost or risk item with no figure (damages, surveys, provisional sums);
 8. a role clashes with another party on site (e.g. Principal Contractor while another project runs concurrently);
 9. the procedure wording conflicts with the procedure type (e.g. "further competition" vs "open competition");
-10. numbering jumps or pages are missing;
+10. pages or whole sections are missing;
 11. the notice's coded data conflicts with the documents (e.g. "Concession" or "not electronic" vs email submission).
 Each other finding becomes ONE question that quotes BOTH sources (put both quotes in "quote", separated by " | ") and asks which
-applies or what is meant. Use the JSON schema below, with "rule": <number>, plus "missing_documents": [...].
+applies or what is meant. Report only a real disagreement that changes what a bidder must do or price. Work totals out yourself:
+weightings that add up are not a finding, nor is the same thing under a slightly different heading, a wrong cross-reference, or a
+figure that is split in one place and given as a total in another. Report at most {limit} findings, the most serious first.
+Use the JSON schema below, with "rule": <number>, plus "missing_documents": [...].
 Return {"questions": [], "missing_documents": []} if there are none."""
 
 
@@ -582,6 +587,59 @@ def _parse(raw: str) -> dict:
         except Exception:
             data = {}
     return data if isinstance(data, dict) else {}
+
+
+# 29 Dec: every AI reply of a run was blank or cut off, _parse read each as {} ("nothing to ask"), and the bidder got the
+# built-in checks alone with no warning and the full charge. A reply that cannot be used is now told from "no questions".
+ASK_TRIES = 3
+_AGAIN = {
+    "cut off": ("Your previous reply was too long and was cut off. Reply again with the complete JSON: only the questions that "
+                "matter most, each quote under 20 words and every other text one short sentence."),
+    "": "Your previous reply could not be read. Reply again with ONLY the complete JSON, no other text.",
+}
+
+
+MAX_FINDINGS = 6   # contradictions in one run
+
+
+def per_reply(calls: int) -> int:
+    """How many questions one request may return: about 36 over the whole pack, between 3 and 8 each. A question takes about
+    300 tokens, so the reply stays well inside the limit of 6,000."""
+    return max(3, min(8, round(36 / max(1, calls))))
+
+
+def most_important(questions: list[dict], n: int) -> list[dict]:
+    """The first n by priority, in the order given: a reply that ignores the limit does not swamp the list."""
+    rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+    keep = sorted(range(len(questions)),
+                  key=lambda i: (rank.get(str(questions[i].get("priority") or "").lower(), 2), i))[:n]
+    return [questions[i] for i in sorted(keep)]
+
+
+def read_reply(raw: Any, kind: str = "pack") -> tuple[dict, str]:
+    """(the reply as a dict, "") when it can be used; else (what could be saved of it, why it cannot be used)."""
+    from tender_app.llm_json import parse_llm_json_checked
+    if not str(raw or "").strip():
+        return {}, "blank"
+    try:
+        data, cut = parse_llm_json_checked(str(raw))
+    except (ValueError, RecursionError):
+        return {}, "not JSON"
+    if isinstance(data, list):
+        data = {"questions": data}
+    if not isinstance(data, dict):
+        return {}, "not JSON"
+    if cut:
+        # the last question may stop half way: only whole ones are kept
+        qs = data.get("questions")
+        data["questions"] = [q for q in (qs[:-1] if isinstance(qs, list) else [])]
+        data["nothing_to_ask"] = []
+        return data, "cut off"
+    if not isinstance(data.get("questions"), list) and not data.get("nothing_to_ask") and not data.get("missing_documents"):
+        return {}, "no question list"
+    if kind == "pack" and not data.get("questions") and not data.get("nothing_to_ask"):
+        return data, "empty"  # neither a question nor a heading that is settled
+    return data, ""
 
 
 def _batches(headings: dict[str, list[str]], n: int = 3) -> list[list[str]]:
@@ -635,6 +693,7 @@ def fact_conflict_questions(sheet: dict[str, Any]) -> list[dict]:
             "heading": "Process and deadlines" if key != "value_ex_vat" else "Commercial and pricing",
             "priority": "Critical" if key != "value_ex_vat" else "High",
             "source": [{"doc": v["source"]} for v in vals],
+            "from_facts": True,  # both values were read and compared: not checked again
             "quote": " | ".join(str(v.get("shown") or v["value"]) for v in vals),
             "issue": f"The {f['label'].lower()} differs between the sources",
             "question": f"The sources give different values for the {what[key]}: {said}. {ask}",
@@ -654,6 +713,11 @@ evaluation sub-criteria, word limits, file formats): those are answered by the p
 "nothing_to_ask". Never ask about the value, VAT or the price/quality weighting the notice states."""
 
 
+class UnusableReply(RuntimeError):
+    """The AI answered, but with nothing that can be read. 503: the run says "try again" and the charge goes back."""
+    status_code = 503
+
+
 def generate(ask: Callable[[str], str], *, tender_context: str, known_facts: str, packs: list[str],
              documents_received: list[str], sheet: dict[str, Any], lang_instruction: str = "",
              extra_rules: str = "", slice_contexts: list[str] | None = None, notice_only_portal: bool = False,
@@ -661,7 +725,9 @@ def generate(ask: Callable[[str], str], *, tender_context: str, known_facts: str
     """Run the contradiction scan and the pack-guided generation in parallel. ``tender_context`` holds the core of the
     pack (for comparing documents); ``slice_contexts`` the whole pack in parts that the AI service accepts, each worked
     through against every heading. Returns
-    {"questions": [...], "nothing_to_ask": [...], "headings": {heading: prompts}, "failed": n}."""
+    {"questions": [...], "nothing_to_ask": [...], "headings": {heading: prompts}, "failed": n, "incomplete": n}.
+    ``failed`` counts the calls that gave nothing usable after ASK_TRIES tries; ``incomplete`` adds those cut off each time
+    (their whole questions are kept)."""
     headings = pack_prompts(packs)
     slice_contexts = slice_contexts or [tender_context]
     if notice_only_portal:
@@ -669,7 +735,7 @@ def generate(ask: Callable[[str], str], *, tender_context: str, known_facts: str
         slice_contexts = slice_contexts[:1]
     calls: list[tuple[str, str]] = []
     received = "\n".join(f"- {n}" for n in documents_received) or "- (none: the notice only)"
-    calls.append(("contradiction", f"""{CONTRADICTION_RULES}
+    calls.append(("contradiction", f"""{CONTRADICTION_RULES.replace("{limit}", str(MAX_FINDINGS))}
 
 DOCUMENTS RECEIVED:
 {received}
@@ -683,17 +749,20 @@ Return ONLY JSON.{lang_instruction}
 
 {tender_context}"""))
     many = len(slice_contexts) > 1
+    groups = _batches(headings, 2 if many else 3)
+    limit = per_reply(len(groups) * len(slice_contexts))
     for part, context in enumerate(slice_contexts):
         part_rule = (f"These documents are PART {part + 1} OF {len(slice_contexts)} of the pack; the other parts are checked "
                      "separately. Ask about what THIS part leaves open, unclear or contradictory; only list a heading under "
                      "\"nothing_to_ask\" if this part settles every check in it.") if many else ""
-        for group in _batches(headings, 2 if many else 3):
+        for group in groups:
             checks = "\n".join(f"## {h}\n" + "\n".join(f"- {p}" for p in headings[h]) for h in group)
             calls.append(("pack", f"""{GENERATOR}
 
 Work through each heading below. For every check, look in the documents: ask a question only where the documents leave
 it open, unclear or contradictory. List a heading under "nothing_to_ask" when the documents settle every check in it.
-Ask as many questions as the documents need: there is no limit. {part_rule}
+Return at most {limit} questions, the ones whose answers most affect eligibility, price, programme, score or risk; one question
+per subject. Fewer is fine. Never ask whether something the documents state is the only one, is final or still applies. {part_rule}
 
 {checks}
 
@@ -709,32 +778,52 @@ Return ONLY JSON.{lang_instruction}
 
     def run(call):
         kind, prompt = call
-        try:
-            data = _parse(ask(prompt))
-        except Exception as exc:  # noqa: BLE001
-            print(f"[clarify] {kind} call failed: {exc}")
-            errors.append(exc)
-            return kind, None
-        return kind, data
+        best: dict = {}
+        why = ""
+        for attempt in range(ASK_TRIES):
+            try:
+                # the note goes last, so the long part of the prompt stays the same as in the first try
+                raw = ask(prompt if not attempt else f"{prompt}\n\n{_AGAIN.get(why, _AGAIN[''])}")
+            except Exception as exc:  # noqa: BLE001
+                print(f"[clarify] {kind} call failed: {exc}")
+                errors.append(exc)
+                return kind, (best if best.get("questions") else None), "failed"
+            data, why = read_reply(raw, kind)
+            if not why:
+                return kind, data, ""
+            if len(data.get("questions") or []) >= len(best.get("questions") or []):
+                best = data
+            text = str(raw or "")
+            print(f"[clarify] {kind} reply not usable: {why}, {len(text)} characters, ends {text[-60:]!r} "
+                  f"(try {attempt + 1}/{ASK_TRIES})")
+            if why == "empty" and attempt:
+                return kind, data, "empty"  # said twice: this part has nothing to ask
+        if best.get("questions"):
+            return kind, best, "cut off"
+        errors.append(UnusableReply(f"The AI service did not answer properly ({why})."))
+        return kind, None, "failed"
 
     errors: list[BaseException] = []
     from tender_app.clarify_facts import without_form
     questions: list[dict] = fact_conflict_questions(without_form(sheet or {}))
     nothing: list[str] = []
     missing: list = []
-    failed = 0
+    failed = cut = empty = answered = 0
     asked_in: dict[str, int] = {}
     nothing_votes: dict[str, int] = {}
     with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(calls)))) as pool:
-        for kind, data in pool.map(run, calls):
+        for kind, data, state in pool.map(run, calls):
             if data is None:
                 failed += 1
                 continue
-            for q in data.get("questions") or []:
-                if isinstance(q, dict) and str(q.get("question") or "").strip():
-                    q["origin"] = "contradiction" if kind == "contradiction" else q.get("origin") or "pack_prompt"
-                    questions.append(q)
-                    asked_in[str(q.get("heading") or "")] = 1
+            cut += state in ("cut off", "failed")
+            empty += state == "empty"
+            answered += kind == "pack" and state != "empty"
+            got = [q for q in data.get("questions") or [] if isinstance(q, dict) and str(q.get("question") or "").strip()]
+            for q in most_important(got, MAX_FINDINGS if kind == "contradiction" else limit):
+                q["origin"] = "contradiction" if kind == "contradiction" else q.get("origin") or "pack_prompt"
+                questions.append(q)
+                asked_in[str(q.get("heading") or "")] = 1
             for d in data.get("missing_documents") or []:
                 if isinstance(d, (dict, str)):
                     missing.append(d)
@@ -743,7 +832,12 @@ Return ONLY JSON.{lang_instruction}
                     nothing_votes[h] = nothing_votes.get(h, 0) + 1
     # With the pack read in parts, a heading is "nothing to ask" only when no part raised a question under it
     nothing = [h for h in nothing_votes if h not in asked_in] if many else list(nothing_votes)
+    # One part with nothing to ask is believed; every part saying so is not an answer
+    if empty and not answered:
+        failed += empty
+        errors.append(UnusableReply("The AI service did not answer properly (every reply was empty)."))
     return {"questions": questions, "nothing_to_ask": nothing, "headings": headings, "failed": failed, "calls": len(calls),
+            "incomplete": failed + cut, "answered": answered,  # answered: the parts of the pack that were worked through
             "missing_documents": missing,
             "error": errors[0] if errors else None}
 

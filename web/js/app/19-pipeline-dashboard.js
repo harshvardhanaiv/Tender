@@ -60,7 +60,7 @@ function populatePipelinePortalFilter() {
 
   let optionsHtml = `<option value="">All portals (${allItems.length})</option>`;
   sources.forEach(src => {
-    const label = SOURCES_LABEL[src] || src;
+    const label = src === "custom" ? "Added by you" : SOURCES_LABEL[src] || src;
     const count = sourceCounts[src];
     optionsHtml += `<option value="${esc(src)}">${esc(label)} (${count})</option>`;
   });
@@ -322,7 +322,7 @@ function pipelineBoardModel(now) {
   const card = (item, stage) => {
     const key = item.tender_key;
     const daysLeft = dashDaysLeft(item.submission_deadline, now);
-    const sourceLabel = SOURCES_LABEL[item.source] || item.source || "";
+    const sourceLabel = item.source === "custom" ? "Added by you" : SOURCES_LABEL[item.source] || item.source || "";
     return {
       key, stage, title: item.title || key, auth: item.contracting_authority || "", notes: item.notes || "",
       nocompany: !!(state.companyProfiles || []).length && !String(item.company || "").trim(),

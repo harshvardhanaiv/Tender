@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from html import unescape
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable
 from urllib.parse import urljoin
@@ -587,15 +588,44 @@ def _pcs_initial_search(
     data["ctl00$maincontent$btnSearch"] = "Search"
     response = session.post(search_url, data=data, timeout=req_timeout)
     response.raise_for_status()
-    box = BeautifulSoup(response.text, "lxml").find("input", {"name": "ctl00$maincontent$txtKeywords"})
-    if box is None or (box.get("value") or "").strip().lower() != keyword.lower():
+    box = _input_value(response.text, "ctl00$maincontent$txtKeywords")
+    if (box or "").strip().lower() != keyword.lower():
         raise RuntimeError("Public Contracts Scotland did not apply the search word")
     return response.text
 
 
+def _input_value(html: str, name: str) -> str | None:
+    """The value of the <input> with this name or id, read without building the page; None when there is no such input.
+
+    A Public Contracts Scotland results page is 4.6 MB: 2 MB of form state and a category picker of 9,500 ticks. Building
+    all of it took 3 s of computing each time, twice a page, and everything else in the app waited (live, 29 Dec 2026)."""
+    m = re.search(rf"""<input\b[^>]*?\s(?:name|id)=(["']){re.escape(name)}\1[^>]*>""", html, re.I)
+    if not m:
+        return None
+    value = re.search(r"""\svalue=(["'])(.*?)\1""", m.group(0), re.I | re.S)
+    return unescape(value.group(2)) if value else ""
+
+
+def _results_part(html: str) -> str:
+    """The table that holds the results, when the page has one and it holds every result; else the whole page."""
+    links = [m for m in re.finditer(r"search_view\.aspx\?[^\"'>]*?ID=([^&\"'>]+)", html, re.I)]
+    if not links or "search-result" in html:
+        return html
+    start, end = html.rfind("<table", 0, links[0].start()), html.find("</table>", links[-1].end())
+    if start < 0 or end < 0 or html.count("<table", start, end) != html.count("</table>", start, end) + 1:
+        return html
+    return html[start:end + len("</table>")]
+
+
 def _essential_asp_fields(html: str) -> dict[str, str]:
-    soup = BeautifulSoup(html, "lxml")
     out: dict[str, str] = {}
+    for fid in ["__VIEWSTATE", "__VIEWSTATEGENERATOR", "__EVENTVALIDATION", "__VIEWSTATEENCRYPTED"]:
+        value = _input_value(html, fid)
+        if value is not None:
+            out[fid] = value
+    if out:
+        return out
+    soup = BeautifulSoup(html, "lxml")
     for fid in ["__VIEWSTATE", "__VIEWSTATEGENERATOR", "__EVENTVALIDATION", "__VIEWSTATEENCRYPTED"]:
         tag = soup.find("input", id=fid) or soup.find("input", {"name": fid})
         if tag and tag.get("value") is not None:
@@ -630,8 +660,8 @@ def _total_pages(html: str) -> int | None:
     match = re.search(r"Page\s+\d+\s+of\s+(\d+)", html, re.I)
     if match:
         return int(match.group(1))
-    soup = BeautifulSoup(html, "lxml")
-    select = soup.select_one("select[id*='ddPageSelect']")
+    picker = re.search(r"""<select\b[^>]*\sid=["'][^"']*ddPageSelect.*?</select>""", html, re.I | re.S)
+    select = BeautifulSoup(picker.group(0), "lxml").find("select") if picker else None
     if select:
         options = select.find_all("option")
         if options:
@@ -672,7 +702,7 @@ def _fix_generic_titles(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _parse_results_html(html: str, site_root: str) -> list[dict[str, Any]]:
-    soup = BeautifulSoup(html, "lxml")
+    soup = BeautifulSoup(_results_part(html), "lxml")
     cards = soup.select(".search-result")
     if cards:
         return _fix_generic_titles([_parse_search_result_card(card, site_root) for card in cards])
@@ -828,6 +858,24 @@ def _cpv_list(page_text: str) -> str:
     return ", ".join(f"{code} - {name}" if name else code for code, name in names.items())
 
 
+def _get_within(url: str, headers: dict[str, str], seconds: float) -> requests.Response:
+    """requests.get() that gives up `seconds` after it was asked, however slowly the answer drips in."""
+    import time
+
+    until = time.monotonic() + seconds
+    resp = requests.get(url, headers=headers, timeout=seconds, stream=True)
+    chunks = []
+    try:
+        for chunk in resp.iter_content(65536):
+            chunks.append(chunk)
+            if time.monotonic() > until:
+                raise requests.Timeout(f"no full answer in {seconds:.0f} s")
+    finally:
+        resp.close()
+    resp._content = b"".join(chunks)
+    return resp
+
+
 def fetch_bravo_details(
     source: str,
     resource_id: str,
@@ -846,7 +894,8 @@ def fetch_bravo_details(
     headers["Accept-Language"] = "en-GB,en;q=0.9"
 
     try:
-        resp = requests.get(detail_url, headers=headers, timeout=timeout)
+        # the time limit is for each wait, so a portal that sent its page in drops held a details page for 32 s: a whole limit
+        resp = _get_within(detail_url, headers, timeout)
         resp.raise_for_status()
     except Exception as exc:
         print(f"[fetch_bravo_details] Error fetching {detail_url}: {exc}")

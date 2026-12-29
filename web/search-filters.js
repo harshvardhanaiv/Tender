@@ -65,6 +65,11 @@
     const countiesFiltered = countiesOffered && counties.length > 0 && totalCounties > 0 && counties.length < totalCounties;
     if (countiesFiltered) countryText += counties.length === 1 ? ` · ${counties[0]}` : ` · ${counties.length} counties`;
     setChip("chipCountries", countryText, !isDefault || countiesFiltered);
+    // The chip keeps the width of its English words in French and Dutch (pages.css): the filters after it do not move
+    const enShort = (name) => (name === "United Kingdom" ? "UK" : name);
+    const chipText = document.querySelector("#chipCountries .tf-chip__text");
+    if (chipText) chipText.dataset.en = (!countries.length ? "All countries" : countries.slice(0, 2).map(enShort).join(", ")
+      + (countries.length > 2 ? ` +${countries.length - 2}` : "")) + (countiesFiltered ? countryText.slice(countryText.indexOf(" · ")) : "");
 
     // Portals available for the selected countries
     if (typeof PORTALS !== "undefined") {

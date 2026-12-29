@@ -48,6 +48,17 @@ test("staff names, contacts, references and demo labels are never suggested", ()
   }
 });
 
+test("filler words, 'group', country names and talk of owners are not suggested (28 Dec, Solitaire)", () => {
+  const text = "The group has grown across the United Kingdom. The Group traces its roots to 1987. The group brand is known for window "
+    + "replacement, door installation and fire doors. Backed by capital markets investors, the group has offices in the United Kingdom. "
+    + "The group has delivered window replacement for councils. Capital markets funding supports the group brand.";
+  const got = suggest("Solitaire Group Limited", text);
+  assert.equal(got[0], "window replacement", got);
+  assert.ok(got.includes("door installation") && got.includes("fire doors"), got);
+  for (const bad of ["group", "has", "united", "kingdom", "capital", "traces", "brand"]) assert.ok(!got.some((g) => g.split(" ").includes(bad)), `${bad}: ${got}`);
+  assert.ok(suggest("Acme Ltd", "Acme Ltd advises on capital markets.", { business_type: "K" }).includes("capital markets"), "a finance firm keeps its trade");
+});
+
 test("a trade in the company's name is still suggested; a brand is not", () => {
   assert.deepEqual(suggest("KML Scaffolding Ltd", "KML Scaffolding Ltd is a fictional scaffolding contractor based in Essex. Contact: Kevin Scafton.", { county: "Essex" }), ["scaffolding"]);
   assert.ok(suggest("Priority Plumbing Services Limited", "Priority Plumbing Services Limited is a plumbing and heating contractor.").includes("plumbing"));

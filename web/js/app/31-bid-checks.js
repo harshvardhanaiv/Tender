@@ -916,7 +916,7 @@ async function useSupplierQuote(item, canRecord) {
 // has a box to type (or correct) the value, a button that puts it in the draft, and a button that jumps to it. Resolved
 // items drop off the list, so what is left is what stands between the draft and the buyer. The same pattern as the
 // server's QA gate and Appendix C, so the count matches the document.
-const _TODO_RE = /\[(?!\d+\])(?![xX ]\])[^\[\]\n]{2,240}\](?!\()/g;
+const _TODO_RE = /\[(?!\d+\])(?![xX ]\])(?:(?:NEEDS INPUT|CONFIRM)\b[^\[\]\n]{0,2000}|[^\[\]\n]{2,240})\](?!\()/g;
 function _todoSections(r) {
   const out = [];
   if (!r || typeof r !== "object") return out;

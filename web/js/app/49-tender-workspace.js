@@ -414,6 +414,10 @@ function wsExtraBlock(tag, cls, data, name, m, html) {
 // The header (.ws-bar) from a plain model: { crumb, title, company, buyer, source, deadline: { kind: "notice" } |
 // { kind: "when", text, title } | { kind: "none" }, tabs: [{ view, label, selected, title }] }. React draws it in the
 // built app (WsBar in frontend/src/screens/WsBar.tsx); buildBar() below adds the listeners after each draw.
+function wsSourceName(row) {   // "find_tender" stood in the header of everything opened from History (live, 29 Dec)
+  if (row.source === "custom") return "Added by you";
+  return String(row.source_label || SOURCES_LABEL[row.source] || row.source || "").replace(/_/g, " ");
+}
 function wsBarHtml(m) {
   const d = m.deadline;
   const when = d.kind === "notice" ? `<span class="ws-chip ws-chip--notice" title="A pre-market notice: nothing can be submitted yet">Notice · not open for bids</span>`
@@ -555,7 +559,8 @@ function wsBarHtml(m) {
     window._wsCompanyRow = row || null;
     if (row && !(row.submission_deadline && String(row.submission_deadline).trim())) askSavedSummaryDate(row, [own, cur]);
     const rawWhen = row && row.submission_deadline ? String(row.submission_deadline).trim() : "";
-    const when = /^[-–—.\s]*$|^(unknown|not stated|n\/a)/i.test(rawWhen) ? "" : rawWhen;
+    // an item opened from History brings the stored notice's closing date (known_deadline)
+    const when = /^[-–—.\s]*$|^(unknown|not stated|n\/a)/i.test(rawWhen) ? String((row && row.known_deadline) || "") : rawWhen;
     const notice = isPreMarketNotice(row);
     const whenTitle = row && row.form_deadline && row.deadline_source === "documents" ? `From the tender documents (you entered ${enteredDate(row.form_deadline)})`
       : row && row.deadline_source === "user" ? "The date you set with Change deadline"
@@ -565,7 +570,7 @@ function wsBarHtml(m) {
       title: String((row && row.title) || "Tender"),
       company: String(wsCompanyName(row) || ""),
       buyer: String((row && row.contracting_authority) || (typeof _lastProposal !== "undefined" && _lastProposal && _lastProposal.buyer_name) || ""),
-      source: String((row && (row.source_label || row.source)) || ""),
+      source: row ? wsSourceName(row) : "",
       deadline: notice ? { kind: "notice" }
         : when ? { kind: "when", text: String(typeof noticeDate === "function" ? noticeDate(when) : when), title: whenTitle,
           // v5 D3: the documents' date replaced the one entered: said beside it, with a button to keep the entered one

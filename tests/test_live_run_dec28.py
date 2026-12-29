@@ -72,8 +72,9 @@ def test_plain_words():
 
 def test_portal_own_pages():
     fts = "https://www.find-tender.service.gov.uk"
-    junk = [fts + p for p in ("/Home/Contact", "/Home/Privacy", "/contact-us", "/Home/Cookies?x=1", "/provide-feedback", "/Developer/Documentation",
-                              "/accessibility-statement", "/terms-and-conditions")] + ["https://ted.europa.eu", "https://ted.europa.eu/en/"]
+    junk = [fts + p for p in ("/Home/Contact", "/Home/Privacy", "/contact-us", "/Home/Cookies?x=1", "/provide-feedback", "/provide-feedback-and-contact/?context=feedback", "/Developer/Documentation",
+                              "/accessibility-statement", "/terms-and-conditions")] + ["https://ted.europa.eu", "https://ted.europa.eu/en/",
+        "https://supplier-information.find-tender.service.gov.uk/provide-feedback-and-contact/?context=feedback"]
     real = [fts + "/Notice/001234-2026", fts + "/Register", "https://ted.europa.eu/en/notice/-/detail/123-2026", "https://x.delta-esourcing.com/respond/ABC",
             "https://procontract.due-north.com/Login", "https://www.contractsfinder.service.gov.uk/Notice/terms-of-reference", "https://council.gov.uk/privacy"]
     assert [u for u in junk if not deep_scrape.is_portal_chrome(u)] == []

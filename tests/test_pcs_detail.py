@@ -31,7 +31,7 @@ class _Resp:
 
 
 def _detail(page):
-    with mock.patch.object(bs.requests, "get", return_value=_Resp(page)):
+    with mock.patch.object(bs, "_get_within", return_value=_Resp(page)):
         return bs.fetch_bravo_details("pcs", "123", site_root="https://www.publiccontractsscotland.gov.uk")
 
 

@@ -74,11 +74,11 @@ def scottish_notice():
         def raise_for_status(self):
             pass
 
-    real, bravo_search.requests.get = bravo_search.requests.get, lambda *a, **k: Reply()
+    real, bravo_search._get_within = bravo_search._get_within, lambda *a, **k: Reply()
     try:
         found = bravo_search.fetch_bravo_details("pcs", "X1")
     finally:
-        bravo_search.requests.get = real
+        bravo_search._get_within = real
     assert found["description"] == "Replace the roof of a school.", found["description"]
     assert found["cpv_codes"] == "45261900 - Roof repair and maintenance work, 45000000", found["cpv_codes"]
     print("ok: Scottish notice has its description and each CPV code once")

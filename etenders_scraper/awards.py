@@ -1655,20 +1655,8 @@ def get_award_scheduler_status() -> dict[str, Any]:
     return AWARD_SCHEDULER_STATUS
 
 
-def start_award_scheduler(get_db_conn_func: Any = None):
-    """Starts background thread to run live award scrapers for all 4 portals that
-    support real award-notice ingestion (Contracts Finder, Find a Tender, Sell2Wales,
-    Public Contracts Scotland) every 6 hours (keeps them current between full backfills).
-
-    eTenders Ireland/NI are deliberately excluded: a live check (2026-09) confirmed
-    their public Contract Award Notice view and downloadable notice PDF never expose
-    the winning supplier's name for ordinary (non-TED/above-threshold) awards — only
-    award value/date. Building a supplier-intelligence pipeline there would mean
-    inventing a winner, which this codebase must never do.
-    """
-    import threading
-    import time
-
+def run_award_jobs(get_db_conn_func: Any = None) -> tuple[int, list[str], int]:
+    """One round of the four portals: (awards read, errors, portals asked)."""
     def _run_job(label: str, fn, errors: list[str]) -> int:
         try:
             conn = get_db_conn_func() if get_db_conn_func else None
@@ -1683,25 +1671,52 @@ def start_award_scheduler(get_db_conn_func: Any = None):
             print(f"[Award Scraper Scheduler] {label} error: {ex}")
             return 0
 
+    jobs = [
+        ("Contracts Finder", lambda conn: scrape_live_contracts_finder_awards(limit=50, days_back=30, conn=conn)),
+        ("Find a Tender", lambda conn: scrape_live_find_tender_awards(max_records=50, conn=conn)),
+        ("Sell2Wales", lambda conn: scrape_live_bravo_awards("sell2wales", "https://www.sell2wales.gov.wales", "Sell2Wales", limit=BRAVO_SCHEDULED_LIMIT, conn=conn)),
+        ("Public Contracts Scotland", lambda conn: scrape_live_bravo_awards("pcs", "https://www.publiccontractsscotland.gov.uk", "Public Contracts Scotland", limit=PCS_SCHEDULED_LIMIT, conn=conn)),
+    ]
+    errors: list[str] = []
+    total = sum(_run_job(label, fn, errors) for label, fn in jobs)
+    return total, errors, len(jobs)
+
+
+def start_award_scheduler(get_db_conn_func: Any = None):
+    """Starts background thread to run live award scrapers for all 4 portals that
+    support real award-notice ingestion (Contracts Finder, Find a Tender, Sell2Wales,
+    Public Contracts Scotland) every 6 hours (keeps them current between full backfills).
+
+    eTenders Ireland/NI are deliberately excluded: a live check (2026-09) confirmed
+    their public Contract Award Notice view and downloadable notice PDF never expose
+    the winning supplier's name for ordinary (non-TED/above-threshold) awards — only
+    award value/date. Building a supplier-intelligence pipeline there would mean
+    inventing a winner, which this codebase must never do.
+    """
+    import threading
+    import time
+
+    def _round() -> tuple[int, list[str], int]:
+        from .award_import_job import run_in_child
+        try:
+            done = run_in_child()
+            return done["count"], done["errors"], done["jobs"]
+        except OSError as ex:  # no second process on this machine: the old way, slower for everyone but complete
+            print(f"[Award Scraper Scheduler] running inside the app: {ex}")
+            return run_award_jobs(get_db_conn_func)
+
     def _worker():
         time.sleep(180)  # Initial 3-minute delay after server boot to prevent startup rate-limit collisions
         AWARD_SCHEDULER_STATUS["active"] = True
-        jobs = [
-            ("Contracts Finder", lambda conn: scrape_live_contracts_finder_awards(limit=50, days_back=30, conn=conn)),
-            ("Find a Tender", lambda conn: scrape_live_find_tender_awards(max_records=50, conn=conn)),
-            ("Sell2Wales", lambda conn: scrape_live_bravo_awards("sell2wales", "https://www.sell2wales.gov.wales", "Sell2Wales", limit=BRAVO_SCHEDULED_LIMIT, conn=conn)),
-            ("Public Contracts Scotland", lambda conn: scrape_live_bravo_awards("pcs", "https://www.publiccontractsscotland.gov.uk", "Public Contracts Scotland", limit=PCS_SCHEDULED_LIMIT, conn=conn)),
-        ]
         while True:
-            total_count = 0
-            errors: list[str] = []
-
-            for label, fn in jobs:
-                total_count += _run_job(label, fn, errors)
-
+            AWARD_SCHEDULER_STATUS["last_run_status"] = "running"
+            try:
+                total_count, errors, asked = _round()
+            except Exception as ex:  # one bad round must not end the schedule
+                total_count, errors, asked = 0, [str(ex)], 1
             AWARD_SCHEDULER_STATUS["last_run_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             AWARD_SCHEDULER_STATUS["last_run_scraped_count"] = total_count
-            AWARD_SCHEDULER_STATUS["last_run_status"] = "success" if not errors else ("error" if len(errors) == len(jobs) else "partial")
+            AWARD_SCHEDULER_STATUS["last_run_status"] = "success" if not errors else ("error" if len(errors) >= asked else "partial")
             AWARD_SCHEDULER_STATUS["last_error"] = "; ".join(errors) if errors else None
             time.sleep(6 * 3600)  # 6 hours
 

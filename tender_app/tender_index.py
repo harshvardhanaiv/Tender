@@ -724,18 +724,36 @@ def freshness(cursor) -> dict[str, dict[str, Any]]:
     return {s: {"finished_at": f.isoformat() if f else None, "ok": bool(ok)} for s, f, ok in cursor.fetchall()}
 
 
+# What one scheduled refresh of each list does. Each runs in its own process (tender_app/index_job.py): inside the web process
+# the reading of the portal's pages held up every request.
+REFRESHES: dict[str, Callable[[Callable[[], Any]], Any]] = {
+    "PCS": lambda get_conn: ingest_pcs(get_conn),
+    "ContractsFinder": lambda get_conn: ingest_contracts_finder(get_conn, days=2, max_pages=10),
+    "FindTender": lambda get_conn: ingest_find_tender(get_conn, days=2, max_pages=10),
+}
+
+
 def start_scheduler(get_conn: Callable[[], Any], every_s: float = 2 * 3600, first_delay_s: float = 300) -> None:
     """Keep the Public Contracts Scotland index fresh: an incremental run every `every_s` seconds. A failed run is logged and tried again
     next time; it never stops the loop. `INDEX_PCS_ENABLED=0` switches it off."""
     import os
     import threading
 
-    def keep_fresh(label: str, run: Callable[[], Any], delay_s: float, interval_s: float | None = None) -> None:
+    from .index_job import run_in_child
+
+    def refresh(label: str) -> Any:
+        try:
+            return run_in_child(label)
+        except OSError as exc:  # no second process on this machine: the old way
+            print(f"[Index] {label} runs inside the app: {exc}", flush=True)
+            return REFRESHES[label](get_conn)
+
+    def keep_fresh(label: str, delay_s: float, interval_s: float | None = None) -> None:
         def loop() -> None:
             time.sleep(delay_s)
             while True:
                 try:
-                    print(f"[Index] {label}:", run(), flush=True)
+                    print(f"[Index] {label}:", refresh(label), flush=True)
                 except Exception as exc:  # noqa: BLE001
                     print(f"[Index] {label} run failed: {type(exc).__name__}: {exc}", flush=True)
                 time.sleep(interval_s or every_s)
@@ -743,13 +761,13 @@ def start_scheduler(get_conn: Callable[[], Any], every_s: float = 2 * 3600, firs
         threading.Thread(target=loop, daemon=True, name=f"{label}Index").start()
 
     if os.environ.get("INDEX_PCS_ENABLED", "1") != "0":
-        keep_fresh("PCS", lambda: ingest_pcs(get_conn), first_delay_s)
+        keep_fresh("PCS", first_delay_s)
     # Contracts Finder and Find a Tender notices are kept for their buyer contact points (Buyer intelligence). Search still reads those
     # two portals live. `INDEX_OCDS_ENABLED=0` switches these two off; they start a few minutes apart from PCS and each other.
     if os.environ.get("INDEX_OCDS_ENABLED", "1") != "0":
-        keep_fresh("ContractsFinder", lambda: ingest_contracts_finder(get_conn, days=2, max_pages=10), first_delay_s + 600)
+        keep_fresh("ContractsFinder", first_delay_s + 600)
         # Search answers from this copy first (Re-test 6 TN4/T3), so it is refreshed every 30 minutes; a failed run backs off to the next one.
-        keep_fresh("FindTender", lambda: ingest_find_tender(get_conn, days=2, max_pages=10), first_delay_s + 1200,
+        keep_fresh("FindTender", first_delay_s + 1200,
                    float(os.environ.get("INDEX_FIND_TENDER_EVERY_S", "1800")))
 
 

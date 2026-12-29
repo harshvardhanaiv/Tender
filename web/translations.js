@@ -215,7 +215,7 @@ window.I18N_TRANSLATIONS = {
     "bl_topup": "Recharger des crédits",
     "bl_buy": "Acheter des crédits",
     "btn_close": "Fermer",
-    "country_United Kingdom": "R.-U.",
+    "country_United Kingdom": "RU",
     "country_Ireland": "Irlande",
     "country_France": "France",
     "country_Germany": "Allemagne",

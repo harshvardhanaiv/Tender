@@ -695,8 +695,8 @@ are given the passages of the tender pack most like it. Decide, from those passa
   part ("payment terms, valuation and retention" is not answered by a passage on payment alone).
 - PARTLY: when one part is answered and another is not, the rewrite asks only the part left open. Otherwise ONLY
   when the passages are genuinely ambiguous or leave out a detail the bidder needs to price or comply (two readings
-  are possible, or a figure, date or party is missing). Rewrite the question as
-  "Please confirm our understanding that <what the passages say> (<document> <section>)." and quote the words.
+  are possible, or a figure, date or party is missing). Rewrite the question so that it asks directly for the missing
+  detail only, and quote the words. Never write "please confirm our understanding".
 - NOT_ANSWERED: the passages do not answer it.
 A question that points out two passages that disagree, or a formula or test that cannot work as written, is
 NOT_ANSWERED when the passages show that disagreement or that wording: the buyer must say which applies.

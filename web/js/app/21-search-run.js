@@ -923,7 +923,10 @@ function updateSearchProgressUI() {
     track.classList.toggle("search-progress-track--background", !!background);
     // Once the results are usable this is one quiet line; which portals are still out is in its tooltip.
     const stillOut = portalList.filter((p) => loadingSources.includes(p.id)).map((p) => p.label).join(", ");
-    const savedShown = portalList.filter((p) => loadingSources.includes(p.id) && p.savedAt)
+    // one age for a portal: the line under the count already gives the age of its stored list ("33 min ago"), and this one
+    // named an older saved copy beside it ("saved at 23 Dec") (live, 29 Dec)
+    const storedList = (state.meta && state.meta.index_freshness) || {};
+    const savedShown = portalList.filter((p) => loadingSources.includes(p.id) && p.savedAt && !(storedList[p.id] && storedList[p.id].stored_rows))
       .map((p) => `${p.label} results saved at ${SearchStatus.savedLabel(p.savedAt)}`).join(", ");
     drawSearchLine(textEl, background
       ? { kind: "background", stillOut, slow: !!(onlySlowLeft && stillOut), left: loadingSources.length, saved: savedShown }

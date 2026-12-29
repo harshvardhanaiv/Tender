@@ -11,7 +11,8 @@ from typing import Any
 _START = 10       # lines that share this many first words are one list
 _REPEATS = 3      # this many exact repeats in one list: the AI was going round in circles
 _MOST = 12        # a list this long that also repeats is noise; a shorter one can be real exclusion grounds and is kept
-_DANGLING = {"that", "which", "may", "be", "is", "are", "a", "an", "the", "of", "or", "and", "for", "in", "to", "with", "by", "as"}
+_DANGLING = {"that", "which", "may", "be", "is", "are", "a", "an", "the", "of", "or", "and", "for", "in", "to", "with", "by", "as",
+             "any", "each", "every", "other", "such", "has", "have", "from", "on", "at", "if", "whether", "its", "their", "no", "not"}
 
 
 def _said(line: str) -> str:

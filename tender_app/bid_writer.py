@@ -818,7 +818,7 @@ SECTION_LABELS = [
 
 # Any [bracketed note] in prose: [NEEDS INPUT: ...], [CONFIRM: ...], [Add ...], [Surname], [to be inserted].
 # Not Markdown links ([text](url)), checkboxes ([ ], [x]) or numeric citations ([1]).
-PLACEHOLDER_RE = re.compile(r"\[(?!\d+\])(?![xX ]\])[^\[\]\n]{2,240}\](?!\()")
+PLACEHOLDER_RE = re.compile(r"\[(?!\d+\])(?![xX ]\])(?:(?:NEEDS INPUT|CONFIRM)\b[^\[\]\n]{0,2000}|[^\[\]\n]{2,240})\](?!\()")
 
 
 def bid_texts(bid_response: dict) -> list[tuple[str, str]]:

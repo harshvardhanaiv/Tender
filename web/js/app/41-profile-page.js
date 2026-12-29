@@ -3261,6 +3261,11 @@ function ukDay(value) {
   return isNaN(d) ? value : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 
+// Every date inside a text: "2026-12-10 to 2028-12-09" is "10 Dec 2026 to 9 Dec 2028"
+function ukDates(text) {
+  return String(text).replace(/\b\d{4}-\d{2}-\d{2}\b(?:T[\d:.]+Z?)?/g, (d) => String(ukDay(d)));
+}
+
 function dayWords(n) {
   if (n === null || n === undefined || isNaN(n)) return "date not stated";
   if (n < 0) return Math.abs(n) === 1 ? "ended yesterday" : `ended ${Math.abs(n)} days ago`;
@@ -4524,7 +4529,7 @@ function supplierPanelModel(data, supplierId, dateRange, alsoAs) {
     watch: watchModel("supplier", s.id != null ? s.id : supplierId, s.name, "supplier_intelligence"),
     sme: s.sme_status === "SME" ? "sme" : (s.sme_status === "Unclassified" || !s.sme_status) ? "unclassified" : "large",
     vcse: s.vcse_status === "VCSE",
-    dateRange: dateRange && dateRange !== "all" ? { label: String(dateRange).toUpperCase(), since: String(data.start_date || "") } : null,
+    dateRange: dateRange && dateRange !== "all" ? { label: String(dateRange).toUpperCase(), since: ukDates(data.start_date || "") } : null,
     ch: hasCh ? { number: String(s.company_number), url: chUrl ? String(chUrl) : "" } : null,
     region: String(s.region || "UK"),
     contacts: supplierContactModel(s),
@@ -4548,9 +4553,9 @@ function supplierPanelModel(data, supplierId, dateRange, alsoAs) {
       route: a.is_competitive == null ? { kind: "unknown", label: String(a.procurement_type || "Route not stated") }
         : a.is_competitive ? { kind: "open", label: String(a.procurement_type || "Open Competition") } : { kind: "direct", label: String(a.procurement_type || "Without Competition") },
       cpv: a.cpv_code ? { code: String(a.cpv_code), desc: a.cpv_description ? "– " + a.cpv_description : "" } : null,
-      duration: a.contract_duration ? String(a.contract_duration) : "",
+      duration: a.contract_duration ? ukDates(a.contract_duration) : "",
       ceilingCopy: !!a.ceiling_copy, value: formatCurrencyVal(a.contract_value, a.currency), overCeiling: !!a.over_ceiling, framework: !!a.is_framework,
-      note: String(a.value_note || ""), date: String(a.date_signed || "—"), notice: supplierNoticeModel(a, false),
+      note: String(a.value_note || ""), date: ukDates(a.date_signed || "—"), notice: supplierNoticeModel(a, false),
     })),
     grants: grantsModel(data.grants, "supplier"),
   };

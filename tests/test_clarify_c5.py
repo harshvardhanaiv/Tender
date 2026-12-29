@@ -120,6 +120,10 @@ def main():
 
         # notice only: the reduced price, and the summary says why there are fewer questions
         server.fetch_tender_documents_and_extract = notice_only_fetch
+        # c2's stub expects the ITT in the contradiction scan and fails without it; a failed part is no longer passed over
+        server.call_chat_api = lambda system="", user="", **kw: (
+            json.dumps({"questions": [], "missing_documents": []}) if user.startswith("Find, in the documents below")
+            else c2.fake_ai(system=system, user=user, **kw))
         r = c.post("/api/analyse", headers=h, json={"tender": dict(tender, resource_id="ocds-h6vhtk-07c632"),
                                                     "company": "Acme", "refresh": True})
         body = r.get_json()

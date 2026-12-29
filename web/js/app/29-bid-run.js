@@ -733,7 +733,7 @@ function countUnresolvedPlaceholdersInText(text) {
   if (!text) return 0;
   // Same pattern as the server's QA gate and Appendix C (tender_app/bid_writer.py PLACEHOLDER_RE), so the
   // count here matches the document (fix plan G9): any [bracketed note], not links, checkboxes or [1].
-  const matches = String(text).match(/\[(?!\d+\])(?![xX ]\])[^\[\]\n]{2,240}\](?!\()/g);
+  const matches = String(text).match(/\[(?!\d+\])(?![xX ]\])(?:(?:NEEDS INPUT|CONFIRM)\b[^\[\]\n]{0,2000}|[^\[\]\n]{2,240})\](?!\()/g);
   return matches ? matches.length : 0;
 }
 
@@ -742,7 +742,7 @@ function placeholderSummary(text, todos) {
   let items = Array.isArray(todos) && todos.length ? todos : null;
   const places = items ? items.reduce((n, it) => n + it.count, 0) : countUnresolvedPlaceholdersInText(text);
   if (!items) {
-    const tags = String(text || "").match(/\[(?!\d+\])(?![xX ]\])[^\[\]\n]{2,240}\](?!\()/g) || [];
+    const tags = String(text || "").match(/\[(?!\d+\])(?![xX ]\])(?:(?:NEEDS INPUT|CONFIRM)\b[^\[\]\n]{0,2000}|[^\[\]\n]{2,240})\](?!\()/g) || [];
     items = [...new Set(tags)].map((tag) => ({ kind: /^\[NEEDS INPUT/i.test(tag) ? "input" : /^\[CONFIRM/i.test(tag) ? "confirm" : "other" }));
   }
   const input = items.filter((it) => it.kind === "input").length;

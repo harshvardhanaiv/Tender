@@ -1361,7 +1361,12 @@ def _call_deepseek(system: str, user: str, api_key: str, model: str, max_tokens:
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             result = json.loads(resp.read())
-            return result["choices"][0]["message"]["content"].strip()
+            choice = result["choices"][0]
+            text = (choice["message"].get("content") or "").strip()
+            if not text or choice.get("finish_reason") not in (None, "stop"):  # cut off by the limit, or nothing written
+                print(f"[AI] deepseek reply: finish_reason={choice.get('finish_reason')}, {len(text)} characters, "
+                      f"usage={result.get('usage')}", flush=True)
+            return text
     except urllib.error.HTTPError as http_err:
         raise AIServiceError(_deepseek_friendly_error(http_err), status_code=http_err.code) from None
 
@@ -1848,6 +1853,22 @@ def _deep_saved_get(username: str, tender_key: str, kind: str, max_age_hours: fl
         return None
 
 
+def _deep_saved_many(cur, username: str, tender_keys: list[str]) -> dict[tuple[str, str], dict]:
+    """{(tender_key, "crawl" or "briefing"): payload} for all these tenders in one query. The message centre and the Pipeline
+    asked twice for each tracked tender, one connection each time: 3 to 5 s with 29 tracked (live, 29 Dec 2026)."""
+    out: dict[tuple[str, str], dict] = {}
+    if not tender_keys:
+        return out
+    cur.execute("SELECT tender_key, kind, payload FROM deep_saved WHERE tender_key = ANY(%s) "
+                "AND ((username = '' AND kind = 'crawl') OR (username = %s AND kind = 'briefing'))", (list(tender_keys), username))
+    for key, kind, payload in cur.fetchall():
+        try:
+            out[(key, kind)] = json.loads(payload)
+        except (TypeError, ValueError):
+            print("deep_saved: unreadable", kind, "for", key)
+    return out
+
+
 def _deep_saved_put(username: str, tender_key: str, kind: str, payload) -> None:
     try:
         conn = get_db_connection()
@@ -2087,6 +2108,7 @@ def deep_alerts_for_user(username: str) -> tuple[list[dict], dict]:
         for cid, tk, q in cur.fetchall():
             alerts.append({"id": None, "clar_id": cid, "tender_key": tk, "kind": "clarification_changes", "severity": "warn",
                            "message": f"A buyer answer changes a requirement: {q[:120]}", "ref": f"clar:{cid}"})
+        saved = _deep_saved_many(cur, username, [":".join(parse_tender_key(k)) for k, _t, _d in tracked])
         cur.close()
     finally:
         conn.close()
@@ -2094,8 +2116,7 @@ def deep_alerts_for_user(username: str) -> tuple[list[dict], dict]:
     for key, title, deadline in tracked:
         source_id, rid = parse_tender_key(key)
         ck = f"{source_id}:{rid}"
-        crawl = _deep_saved_get("", ck, "crawl")
-        briefing = _deep_saved_get(username, ck, "briefing")
+        crawl, briefing = saved.get((ck, "crawl")), saved.get((ck, "briefing"))
         forms = [a for a in (crawl or {}).get("action_items", []) if a.get("type") == "form"]
         keys = {deep_item_key(f"Submit form: {f['url']}") for f in forms}
         an = (briefing or {}).get("analysis") or {}
@@ -3028,7 +3049,9 @@ def _get_tender_details_dict(source: str, resource_id: str, bypass_cache: bool =
 
     elif cfg.get("type") == "bravo" and cfg.get("site_root"):
         from etenders_scraper.sources.bravo_search import fetch_bravo_details
-        detail = fetch_bravo_details(source, resource_id, site_root=cfg["site_root"])
+        # What the results list already says is on screen: a portal that does not answer (Sell2Wales, 22 and 32 s on live,
+        # 29 Dec) is waited for only a short while then, and longer when there is nothing else to show
+        detail = fetch_bravo_details(source, resource_id, site_root=cfg["site_root"], timeout=10 if cached_detail else 20)
         if detail:
             detail["source"] = source
             detail["source_label"] = cfg["label"]
@@ -7286,6 +7309,22 @@ Include every question, in the form's order."""
         except Exception as e:
             return jsonify({"ok": False, "error": str(e)}), 500
 
+    def _reopened_notice(source, resource_id):
+        """(buyer, closing date) of a reopened item's notice from the stored copy, for the page header; blanks when not held."""
+        try:
+            conn = get_db_connection()
+            try:
+                cur = conn.cursor()
+                cur.execute("SELECT contracting_authority, TO_CHAR(deadline_at AT TIME ZONE 'Europe/London', 'YYYY-MM-DD') "
+                            "FROM tender_notices WHERE source = %s AND resource_id = %s LIMIT 1", (source, str(resource_id)))
+                found = cur.fetchone()
+            finally:
+                conn.close()
+            return (found[0] or "", found[1] or "") if found else ("", "")
+        except Exception as exc:  # noqa: BLE001  the header is a nicety: never fail an open for it
+            print(f"[history] stored notice not read for {source}:{resource_id}: {exc}")
+            return "", ""
+
     def _reopened_title(username, source, resource_id, title):
         """The title a reopened History item is shown under. A stand-in or bare notice ID is replaced by the stored row's
         title, else the portal's (given a few seconds), and the better title is saved so the next open is instant."""
@@ -7356,6 +7395,7 @@ Include every question, in the form's order."""
             if row[6] == "proposal" and isinstance(saved, dict):
                 from tender_app.bid_declarations import tidy_declarations
                 tidy_declarations(saved.get("bid_response"), only_runaway=True)
+            buyer, closes = _reopened_notice(row[1], row[2])
 
             return jsonify({
                 "ok": True,
@@ -7365,6 +7405,8 @@ Include every question, in the form's order."""
                     "resource_id": row[2],
                     # Live test 14 Dec: the list showed a tidy title but the reopened item its raw stand-in or notice ID
                     "tender_title": _reopened_title(username, row[1], row[2], row[3]),
+                    "contracting_authority": buyer,
+                    "known_deadline": closes,
                     "company": row[4],
                     "files_json": _files_for_reply(json.loads(row[5]) if row[5] else [], request.args.get("files") == "1"),
                     "type": row[6],
@@ -7646,20 +7688,8 @@ Include every question, in the form's order."""
         try:
             # Check cache first
             refresh = body.get("refresh", False)
-            if refresh:
-                try:
-                    conn = get_db_connection()
-                    cursor = conn.cursor()
-                    cursor.execute(
-                        "DELETE FROM analyses WHERE username = %s AND source = %s AND resource_id = %s AND company = %s AND files_json = %s AND type = %s",
-                        (username, source, resource_id, company, files_json, analysis_type)
-                    )
-                    conn.commit()
-                    cursor.close()
-                    conn.close()
-                except Exception as e:
-                    print("Failed to clear cached analysis:", e)
-            else:
+            # 29 Dec: a re-run replaces the earlier result once the new one is saved, so a run that fails does not lose it
+            if not refresh:
                 try:
                     conn = get_db_connection()
                     cursor = conn.cursor()
@@ -7671,8 +7701,8 @@ Include every question, in the form's order."""
                     cursor.close()
                     conn.close()
 
-                    if cached_row:
-                        analysis = json.loads(cached_row[0])
+                    analysis = json.loads(cached_row[0]) if cached_row else {}
+                    if cached_row and not analysis.get("incomplete"):  # an incomplete run is done again, not shown again
                         _credit_back(username, CREDIT_COST_ANALYSE, "analyse_cached")  # nothing new was produced
                         return jsonify({
                             "credits_used": 0,
@@ -7963,9 +7993,10 @@ Extract and return this JSON:
                     slice_contexts=slice_contexts if n_slices > 1 else None,
                     notice_only_portal=pack_view.get("status") == "portal")
                 print(f"[clarify] {pack_run['calls']} calls over {n_slices} part(s) of the pack, {pack_run['failed']} failed, "
-                      f"{len(pack_run['questions'])} raw questions")
-                if pack_run["failed"] == pack_run["calls"] and not pack_run["questions"]:
-                    # every call failed: say why (a refused key reads differently from a busy service)
+                      f"{pack_run['incomplete'] - pack_run['failed']} cut off, {len(pack_run['questions'])} raw questions")
+                if not pack_run["answered"]:
+                    # every part failed: say why (a refused key reads differently from a busy service). The built-in checks
+                    # alone are not an analysis (29 Dec: 7 questions, no warning, 6 credits).
                     raise pack_run["error"] or AIServiceError("The AI service did not answer. Please try again in a minute.", 503)
                 analysis = {"executive_summary": "", "questions_table": pack_run["questions"],
                             "questions_to_avoid": [], "submission_instructions": {}}
@@ -8294,6 +8325,15 @@ Extract and return this JSON:
                 deduped_q = _acc.merge_same_clause(deduped_q)
                 print(f"[clarify] accuracy: {len(_same_value)} same-value contradictions, {len(_notice_said)} stated by the notice, "
                       f"{len(_lease_generic)} generic on a lease, {_n_merge - len(deduped_q)} merged by clause")
+                # 28 Dec re-test (Tessa): nothing the documents answer, and nothing that only asks to confirm what they say
+                from tender_app.clarify_last_check import last_check as _last_check
+                _last = _last_check(deduped_q, pack_view.get("_documents"),
+                                    lambda prompt: _ask_retry(system="", user=prompt, max_tokens=6000, temperature=0.0,
+                                                              provider=_s1_creds[0], api_key=_s1_creds[1], model=_s1_creds[2]))
+                print(f"[clarify] last check: {len(deduped_q)} -> {len(_last['kept'])} questions, {_last['narrowed']} narrowed, "
+                      f"by the AI: {_last['by_model']}")
+                deduped_q = _last["kept"]
+                _stated = list(_stated) + _last["answered"]
                 answered_list = [a for a in (analysis.get("questions_to_avoid") or []) if isinstance(a, dict)]
                 analysis["questions_to_avoid"] = clarify_packs.tidy_answered(
                     answered_list + already_asked + checked["answered"] + _route_same + _legal_min + _same_value + _notice_said
@@ -8461,7 +8501,13 @@ Extract and return this JSON:
 
             # Batch C5: a run on the notice alone costs less (spec: reduced charge for notice-only runs)
             credits_used = CREDIT_COST_ANALYSE
-            if notice_only and CREDIT_COST_ANALYSE_NOTICE < CREDIT_COST_ANALYSE:
+            if pack_run is not None and pack_run["incomplete"]:
+                # some parts of the pack gave nothing readable after three tries: the page says so and the charge goes back
+                if _credit_back(username, CREDIT_COST_ANALYSE, "analyse_incomplete"):
+                    credits_used = 0
+                analysis["incomplete"] = {"parts": pack_run["incomplete"], "of": pack_run["calls"],
+                                          "refunded": credits_used == 0}
+            elif notice_only and CREDIT_COST_ANALYSE_NOTICE < CREDIT_COST_ANALYSE:
                 if _credit_back(username, CREDIT_COST_ANALYSE - CREDIT_COST_ANALYSE_NOTICE, "analyse_notice_only"):
                     credits_used = CREDIT_COST_ANALYSE_NOTICE
             analysis["credits_used"] = credits_used
@@ -8496,6 +8542,11 @@ Extract and return this JSON:
                     (username, source, resource_id, clean_history_title(real_tender_title(source, resource_id, title), HISTORY_TITLE_FALLBACK), company, files_json, analysis_type, json.dumps(analysis))
                 )
                 analysis_id = cursor.fetchone()[0]
+                if refresh and not analysis.get("incomplete"):
+                    cursor.execute(
+                        "DELETE FROM analyses WHERE username = %s AND source = %s AND resource_id = %s AND company = %s AND files_json = %s AND type = %s AND id <> %s",
+                        (username, source, resource_id, company, files_json, analysis_type, analysis_id)
+                    )
                 conn.commit()
                 cursor.close()
                 conn.close()
@@ -11961,7 +12012,7 @@ Return ONLY valid JSON with no markdown fences:
         # Export QA gate (fix plan M10): a draft that fails a P0 check still downloads, but the document
         # says so on its first page and lists what to fix, so it cannot pass for a finished bid.
         from tender_app.bid_writer import qa_gate as _qa_gate, PLACEHOLDER_RE as _PH_RE
-        from tender_app.bid_release4 import rulings_list as _export_rulings, group_placeholders as _group_ph
+        from tender_app.bid_release4 import rulings_list as _export_rulings, group_placeholders as _group_ph, open_item as _open_item
         from tender_app.bid_release5 import (final_export_blockers as _final_blockers, scrub_internal as _scrub_internal,
                                              _each_text as _r5_each_text)
         export_qa =_qa_gate(bid_response, closed=bool(body.get("tender_closed")),
@@ -12945,7 +12996,7 @@ Return ONLY valid JSON with no markdown fences:
         xml_content.append('      <w:pPr><w:spacing w:after="180"/></w:pPr>')
         xml_content.append('      <w:r>')
         xml_content.append('        <w:rPr><w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"/><w:sz w:val="22"/></w:rPr>')
-        xml_content.append('        <w:t>The following list highlights all company-specific details, CVs, case studies, or figures that require human input (demarcated by [PLACEHOLDER: ...]) prior to bid submission:</w:t>')
+        xml_content.append('        <w:t>The following list highlights all company-specific details, CVs, case studies, or figures that require human input before the bid is submitted. Each one is in square brackets where it stands in the bid; they are listed here without brackets, so that a search for the brackets finds only what is still open:</w:t>')
         xml_content.append('      </w:r>')
         xml_content.append('    </w:p>')
 
@@ -12973,12 +13024,7 @@ Return ONLY valid JSON with no markdown fences:
         for sec_name, content in sections_to_scan:
             matches = placeholder_regex.findall(content)
             for m in matches:
-                clean_act = m.strip("[]").replace("PLACEHOLDER_NEEDED:", "").replace("PLACEHOLDER:", "").replace("INSERT:", "").replace("NEEDS INPUT:", "").strip()
-                placeholders_found.append({
-                    "section": sec_name,
-                    "tag": m,
-                    "action": clean_act or "Input required"
-                })
+                placeholders_found.append({"section": sec_name, **_open_item(m)})
 
         # Also scan Appendix A Checklist items marked as PLACEHOLDER_NEEDED or To obtain
         if checklist:
@@ -12989,7 +13035,7 @@ Return ONLY valid JSON with no markdown fences:
                     doc_name = item.get("name") or "Required Document"
                     placeholders_found.append({
                         "section": "Appendix A: Submission Checklist",
-                        "tag": f"[PLACEHOLDER_NEEDED: {doc_name}]",
+                        "tag": doc_name,
                         "action": f"Obtain and attach required {c_type} document: '{doc_name}'"
                     })
 
@@ -13020,7 +13066,7 @@ Return ONLY valid JSON with no markdown fences:
 
             # Table Header
             xml_content.append('      <w:tr>')
-            for th_name, w_val in [("Section Location", "2000"), ("Placeholder Tag Identifier", "3000"), ("Action Required by Bidding Team", "4000")]:
+            for th_name, w_val in [("Section Location", "2000"), ("What is open", "3000"), ("Action Required by Bidding Team", "4000")]:
                 xml_content.append('        <w:tc>')
                 xml_content.append(f'          <w:tcPr><w:tcW w:w="{w_val}" w:type="dxa"/><w:shd w:fill="F1F5F9"/></w:tcPr>')
                 xml_content.append('          <w:p>')
@@ -13057,7 +13103,7 @@ Return ONLY valid JSON with no markdown fences:
                 xml_content.append('        <w:tc>')
                 xml_content.append('          <w:p><w:pPr><w:spacing w:before="60" w:after="60"/></w:pPr>')
                 xml_content.append('            <w:r><w:rPr><w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI"/><w:sz w:val="20"/></w:rPr>')
-                xml_content.append(f'              <w:t>To supply: {xml_escape(p["action"])}</w:t>')
+                xml_content.append(f'              <w:t>{xml_escape(p["action"])}</w:t>')
                 xml_content.append('            </w:r></w:p>')
                 xml_content.append('        </w:tc>')
 

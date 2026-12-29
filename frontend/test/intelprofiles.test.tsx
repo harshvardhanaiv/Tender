@@ -14,7 +14,7 @@ import { sameHtml } from "./htmlsame";
 const require = createRequire(import.meta.url);
 (globalThis as any).__tfwatch = require(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "watchlist.js"));
 const D = fromAppJs([
-  "watchModel", "watchBtnHtml", "formatCurrencyVal", "fmtBuyerMoney", "moneyOrNotPublished", "safeHttpUrl", "ukDay", "dayWords",
+  "watchModel", "watchBtnHtml", "formatCurrencyVal", "fmtBuyerMoney", "moneyOrNotPublished", "safeHttpUrl", "ukDay", "ukDates", "dayWords",
   "buyerDeepLinkUrl", "supplierDeepLinkUrl", "supplierNoticeModel", "supplierNoticeHtml", "supplierContactModel", "contactItemHtml",
   "supplierContactDisplays", "charityModel", "charityHtml", "grantsModel", "grantsHtml", "supplierPanelModel", "supplierPanelHtml",
   "buyerOppsModel", "buyerOppsHtml", "buyerDrawerModels", "buyerTopSuppliersHtml", "buyerSectorsHtml", "buyerRenewalsHtml", "buyerHistoryHtml",

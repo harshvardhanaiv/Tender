@@ -612,6 +612,11 @@ function clarOverviewModel(a) {
   const cov = Array.isArray(a.coverage) && a.coverage.length
     ? `${a.coverage.filter(c => (c.count || c.status === "nothing to ask") && !c.waiting_for).length}/${a.coverage.length} sections covered` : "";
   const stats = [{ cls: "", strong: String(qs.length), text: ` question${qs.length === 1 ? "" : "s"}` }];
+  // 29 Dec: parts of the run came back unreadable and the page did not say so
+  const inc = a.incomplete || null;
+  const incNote = inc ? `The AI could not finish this analysis: ${inc.parts} of ${inc.of} parts gave no complete answer, so questions may be missing. `
+    + (inc.refunded ? "Your credits were returned. " : "") + "Run it again to get the full list." : "";
+  if (inc) stats.push({ cls: "ws-stat--warn", text: "Incomplete: run it again" });
   if (by("critical")) stats.push({ cls: "ws-stat--critical", text: `${by("critical")} Critical` });
   if (by("high")) stats.push({ cls: "ws-stat--high", text: `${by("high")} High` });
   if (by("medium")) stats.push({ cls: "", text: `${by("medium")} Medium` });
@@ -622,7 +627,7 @@ function clarOverviewModel(a) {
   return {
     stats,
     window: clarWindowModel(a),
-    clashes: (a.form_clashes || []).map(String),
+    clashes: [...(incNote ? [incNote] : []), ...(a.form_clashes || []).map(String)],
     summary: a.executive_summary ? String(a.executive_summary) : "",
     packs: (a.packs || []).map(p => p.label).join(", "),
     packCount: (a.packs || []).length,

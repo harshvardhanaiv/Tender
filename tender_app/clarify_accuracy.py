@@ -449,6 +449,10 @@ def same_percentages(parts: list[str]) -> bool:
 
 # (what the question is about, what in the documents answers it)
 _STATED_TOPICS = (
+    # only a refusal: "if so, how are they evaluated" then falls away (Tessa's Colchester tender, 28 Dec)
+    ("rule on variant bids", re.compile(r"\b(?:variant|alternative) (?:or (?:variant|alternative) )?(?:bids?|tenders?|offers?)", re.I),
+     re.compile(r"[^.\n]{0,80}(?:not (?:accept|consider|permit|allow)\w*[^.\n]{0,30}(?:variant|alternative) (?:bids?|tenders?|offers?)|"
+                r"(?:variant|alternative) (?:bids?|tenders?|offers?)[^.\n]{0,40}not (?:be )?(?:accepted|considered|permitted|allowed))[^.\n]{0,60}", re.I)),
     ("form of contract", re.compile(r"form of contract|which (?:form of )?(?:contract|jct|nec)\b|contract (?:form|type)|"
                                     r"conditions of contract|standard form", re.I),
      re.compile(r"\b(?:JCT\s+(?:Minor Works|Intermediate|Design and Build|Standard Building|Measured Term|Repair and "
@@ -488,9 +492,10 @@ def drop_stated_facts(questions: list[dict], documents: list[dict] | None, doc_t
                             "answer": f"The documents state it: \"{' '.join(quote.split())[:240]}\". Ask only if the wording is unclear, and say what is unclear."})
             continue
         hit = None
-        if not unclear and raw:
+        if raw:
             for topic, asks, says in _STATED_TOPICS:
-                if asks.search(ask):
+                # a refusal of variant bids settles it, whatever the note beside the question says is unclear
+                if (not unclear or topic == "rule on variant bids") and asks.search(ask):
                     m = says.search(raw)
                     if m:
                         hit = (topic, " ".join(m.group(0).split()).strip(" ,;:"))

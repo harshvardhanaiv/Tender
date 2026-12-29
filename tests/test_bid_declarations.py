@@ -36,6 +36,13 @@ def test_real_exclusion_grounds_are_never_lost():
     assert tidy_declarations(bid(many)) is False, "a long list without repeats is not a loop"
 
 
+def test_the_said_once_line_does_not_stop_half_way():
+    ends = [f"[CONFIRM: the bidder will confirm whether it has any interest in any {k}]" for k in KINDS]
+    b = bid(ends * 4)
+    assert tidy_declarations(b, only_runaway=True) is True
+    assert b["declarations"]["content"] == "[CONFIRM: the bidder will confirm whether it has any interest]", b["declarations"]["content"]
+
+
 def test_a_saved_bid_without_a_loop_is_left_alone():
     b = bid(REAL + REAL[:1])
     assert tidy_declarations(b, only_runaway=True) is False and b["declarations"]["content"].count("taxes") == 2

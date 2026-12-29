@@ -377,7 +377,7 @@ function sourceBadgeEl(row) {
 // The words a profile uses most, as one-click searches for the empty start page (re-test T8). Pure: no request is made until one is clicked.
 // Words from the company's legal details, not from what it sells ("registered" came from "registered company": re-test 4 T8)
 // The last words are ordinary words of a description ("construction, include, essex" was offered to a heating firm)
-const NOT_SOLD_WORDS = new Set(["registered", "registration", "limited", "company", "incorporated", "england", "wales", "scotland", "ireland", "number", "address", "office", "private", "public", "director", "directors", "include", "includes", "including", "based", "cover", "covers", "covering", "within", "across", "around", "approximately", "miles", "ideally", "further", "other", "their", "which", "would", "initially", "preferred", "types", "fictional", "demo", "contact", "reference"]);
+const NOT_SOLD_WORDS = new Set(["registered", "registration", "limited", "company", "incorporated", "england", "wales", "scotland", "ireland", "number", "address", "office", "private", "public", "director", "directors", "include", "includes", "including", "based", "cover", "covers", "covering", "within", "across", "around", "approximately", "miles", "ideally", "further", "other", "their", "which", "would", "initially", "preferred", "types", "fictional", "demo", "contact", "reference", "group", "groups", "holdings", "subsidiary", "subsidiaries", "parent", "united", "kingdom", "britain", "british", "europe", "european", "states", "america", "france", "germany", "netherlands", "belgium", "spain", "italy", "international", "worldwide", "nationwide"]);
 // Words that make a two-word phrase vague rather than a trade ("real time", "small businesses", "strong focus"). Tender
 // words such as business, services, support and data are allowed in a phrase, though not alone: "business intelligence",
 // "support services" and "data analytics" are what buyers write in tender titles (22 Dec: AIVHUB LTD was offered
@@ -390,11 +390,14 @@ const PHRASE_JUNK = new Set(("the a an and or of for to in on with by from our w
   + "global growing demand competitive advantage decision decisions making driven informed further continue continues ensure "
   + "ensuring help helping allowing enable enables enabling empowering provide provides providing offer offers offering offerings "
   + "designed built used ease cost effective pricing minimal operational efficiency insights actionable raw powerful friendly "
-  + "comprehensive advanced modern robust seamless seamlessly existing separate agreements personalised rapid agile lean "
+  + "comprehensive advanced modern robust seamless seamlessly existing separate agreements delivered personalised rapid agile lean "
   + "regulatory preferences different diverse sources volumes capable flexible scalable standalone intuitive expanded enhanced "
   + "roadmap space positioned particularly seeking leverage leverages leveraging key leading trusted dedicated experienced "
   + "professional high level levels first latest best full end various typical using delivering contractor contractors "
-  + "installer installers contracts manager managers approx staff homes capability capabilities supports operates serves handles places").split(/\s+/));
+  + "installer installers contracts manager managers approx staff homes capability capabilities supports operates serves handles places "
+  + "has have had having was were been being became become began grew grown traces traced roots who whom whose what when where how not but if so than then "
+  + "there here they them his her him she you your can could should may might must does did done only since until while about after before between "
+  + "over out per yet still now today always often many much some few same own though although because during through throughout against").split(/\s+/));
 function suggestedSearchTerms(meta, limit = 5) {
   if (!meta) return [];
   const clean = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ");
@@ -408,6 +411,11 @@ function suggestedSearchTerms(meta, limit = 5) {
     .replace(/\([^)]*\)/g, " , ")
     // a hyphenated word ("self-service", "real-time") is one idea: it neither starts nor ends a phrase
     .replace(/\b[A-Za-z]+(?:-[A-Za-z]+)+\b/g, " , ");
+  // what a company says about its owners, money and history is not what it sells, unless it is in finance (sector K).
+  // 28 Dec: Solitaire Group Limited was searched as "capital markets, group has, united kingdom"
+  if (meta.business_type !== "K") {
+    text = text.replace(/\b(capital markets?|private equity|stock exchange|shareholders?|investors?|share price|annual report|group'?s? brand|traces? (?:its|their|our) (?:roots|history|origins?))\b/gi, " , ");
+  }
   // the company's own name is not something it sells ("aivhub" was the first suggestion for AIVHUB LTD, re-test 3 T8),
   // but a trade in the name is ("scaffolding" for KML Scaffolding Ltd). The name itself is taken out, then a word of it
   // counts as a brand only when the description never writes it in small letters.

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta
 
-_PLACEHOLDER = re.compile(r"\[(?!\d+\])(?![xX ]\])[^\[\]\n]{2,240}\](?!\()")
+_PLACEHOLDER = re.compile(r"\[(?!\d+\])(?![xX ]\])(?:(?:NEEDS INPUT|CONFIRM)\b[^\[\]\n]{0,2000}|[^\[\]\n]{2,240})\](?!\()")
 
 # ---- R4: a word limit written into the question text --------------------------------------------------------------
 
@@ -27,6 +27,15 @@ def limit_from_text(text: str):
 
 
 # ---- R5: placeholders listed once with a count --------------------------------------------------------------------
+
+def open_item(tag: str) -> dict:
+    """One line of the to-do list at the end of the Word file. Without the brackets: with them, the file held every open
+    item twice, 486 for the 299 the page counts (28 Dec 2026)."""
+    text = " ".join(str(tag or "").strip("[]").split())
+    m = re.match(r"(NEEDS INPUT|CONFIRM|PLACEHOLDER(?:_NEEDED)?|INSERT)\b\s*:?\s*(.*)", text, re.I | re.S)
+    kind, rest = (m.group(1).upper(), m.group(2)) if m else ("", text)
+    return {"tag": rest or "Detail not stated", "action": "Check it is true, then remove the brackets" if kind == "CONFIRM" else "Fill in the missing detail"}
+
 
 def group_placeholders(found: list) -> list:
     """One row per distinct placeholder with a count and where it appears, e.g. "[CONFIRM: partner name] x 31"."""

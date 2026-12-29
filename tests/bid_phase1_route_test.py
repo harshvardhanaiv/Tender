@@ -366,7 +366,7 @@ rn = client.post("/api/download-proposal", headers={"X-CSRF-Token": "t"}, json=n
 zn = zipfile.ZipFile(io.BytesIO(rn.data))
 xn = zn.read("word/document.xml").decode("utf-8")
 ok("REMOVE BEFORE SUBMISSION" in xn and "16:00 UK time" in xn, "docx opens with the bid writer's note")
-ok("[CONFIRM: partner name] x 6" in xn, "Appendix C groups the repeated placeholder with a count")
+ok("partner name x 6" in xn, "Appendix C groups the repeated placeholder with a count")
 try:
     import pymupdf  # noqa: F401
     rp = client.post("/api/download-proposal-pdf", headers={"X-CSRF-Token": "t"}, json=note_body)

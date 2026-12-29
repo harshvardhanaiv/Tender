@@ -1351,7 +1351,7 @@ html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout .table thead th { wh
   html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #btnViewTable { width: 60px; }
   html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #btnViewCard { width: 61px; }
   html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #btnResultsFullscreen { width: 93px; }
-  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #focusPillBar .tf-chip-wrap > .tf-chip:not(#chipRecent, #chipProfile) { padding-left: 7px; padding-right: 6px; justify-content: center; }
+  html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #focusPillBar .tf-chip-wrap > .tf-chip:not(#chipRecent, #chipProfile, #chipCountries) { padding-left: 7px; padding-right: 6px; justify-content: center; }
   html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #chipCountries { min-width: 61px; }
   html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #chipPortals.is-set { min-width: 174px; }
   html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout #btnResetAllFiltersFocus { width: 50px; text-align: left; padding-left: 0; padding-right: 0; }
@@ -1368,3 +1368,24 @@ html:is([lang="fr"], [lang="nl"]) body.tf-shell .app-layout .table thead th { wh
   html:is([lang="fr"], [lang="nl"]) #selFeedSort { width: 117px; }
 }
 @media (min-width: 761px) and (max-width: 1500px) { html:is([lang="fr"], [lang="nl"]) body.tf-shell .tf-masthead #btnUploadCustomTender { min-width: 145px; } }
+
+/* ══ Live test 29 Dec 2026 ══ */
+/* F5: the badges of a Pipeline card wrapped by the length of their words, so the cards below stood 17 px higher in Dutch and
+   4 px lower in French. Each badge has a row of its own, in every language; the remove cross no longer takes one. */
+body.tf-shell #dashboardModal .dash-card__top { display: grid !important; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 4px !important; position: relative; }
+body.tf-shell #dashboardModal .dash-card__top > * { max-width: 100%; }
+body.tf-shell #dashboardModal .dash-card__top > :is(.dash-card__source, .dash-card__company, .dash-card__from) { max-width: calc(100% - 28px) !important; }
+body.tf-shell #dashboardModal .dash-card__top > .dash-card__remove--top { position: absolute; top: -4px; right: -4px; margin: 0; }
+body.tf-shell #dashboardModal .dash-card__days { min-height: 17px; line-height: 17px; white-space: nowrap; }
+@media (min-width: 641px) { body.tf-shell #dashboardModal .dash-card__stage-select { width: 108px; } }
+body.tf-shell #dashboardModal .dash-col__head > span:first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The country filter is as wide as its English words (search-filters.js writes them in data-en) */
+#chipCountries .tf-chip__text { display: inline-block; vertical-align: bottom; }
+#chipCountries .tf-chip__text::after { content: attr(data-en); display: block; height: 0; white-space: nowrap; font-weight: inherit; overflow: hidden; visibility: hidden; }
+
+/* F6: text that was too faint against its background */
+body.tf-shell .funding-attribution a { color: var(--tone-blue); }
+body.tf-shell :is(.ab-company__note, .ab-footer__count, .ab-legend__item) { color: var(--slate); }
+body.tf-shell .search-scope-dropdown-item.active, .search-scope-dropdown-item.active { color: var(--tone-blue); }
+body.tf-shell .ab-card__file-pill { color: var(--tone-blue) !important; }
+body.tf-shell .pg-cal-link { color: var(--tone-blue); }

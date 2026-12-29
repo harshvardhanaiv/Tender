@@ -1915,9 +1915,10 @@ def get_opportunity_feed():
                 continue
 
             # Build Transparent Explanation Text
+            from tender_app.market_engagement import _uk_date
             signals = []
             if 60 <= days_until_renewal <= 180:
-                signals.append(f"{(renewal_contract + ' renews') if renewal_contract else 'Contract renewal'} {_bf.day_phrase(days_until_renewal)} ({next_ren}), early enough to engage")
+                signals.append(f"{(renewal_contract + ' renews') if renewal_contract else 'Contract renewal'} {_bf.day_phrase(days_until_renewal)} ({_uk_date(next_ren)}), early enough to engage")
             if sector_note and cpv_match:
                 signals.append(sector_note.rstrip("."))
             elif tier == 1 and cpv_match:

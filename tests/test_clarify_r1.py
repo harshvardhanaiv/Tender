@@ -170,7 +170,7 @@ def test_custom_tender_endpoint():
                  "question": "Is the sinking fund contribution fixed?"},
                 {"heading": "Commercial and pricing", "priority": "Critical", "source": [{"doc": "Document 2 - Running costs"}],
                  "question": "Document 2 says the Council covers utilities and cleaning, whereas Heads of Terms clause 13 says the tenant pays them. Please confirm which applies."}]})
-        return json.dumps({"questions": [], "nothing_to_ask": []})
+        return json.dumps({"questions": [], "nothing_to_ask": ["Payment and social value"]})  # settled, not silent
 
     text = ("Document 1 - Expression of Interest\nWokingham Borough Council invites expressions of interest to operate "
             "the Matthewsgreen Community Centre under a lease.\nDocument 2 - Running costs\nThe Council will cover "

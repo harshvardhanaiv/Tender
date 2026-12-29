@@ -493,7 +493,7 @@ async function loadHistoryItem(id, btn) {
 
     const d = data.analysis;
     if (d.type === "analysis") {
-      _analyseRow = { title: d.tender_title, source: d.source, resource_id: d.resource_id };
+      _analyseRow = { title: d.tender_title, source: d.source, resource_id: d.resource_id, contracting_authority: d.contracting_authority || "", known_deadline: d.known_deadline || "" };
       // N1/N3: a custom tender gets its deadline, buyer and text back (a re-run used to be "scope undefined")
       if (isCustomTender(_analyseRow)) {
         const reopened = _analyseRow;
@@ -513,7 +513,7 @@ async function loadHistoryItem(id, btn) {
 
       showSavedAnalysis(d, isRunning);
     } else if (d.type === "deep") {
-      const row = { title: d.tender_title, source: d.source, resource_id: d.resource_id };
+      const row = { title: d.tender_title, source: d.source, resource_id: d.resource_id, contracting_authority: d.contracting_authority || "", known_deadline: d.known_deadline || "" };
       if (isCustomTender(row)) hydrateCustomTender(row).catch(() => {});
       window._deepPageRow = row;
       $("modalTitle").textContent = "Deep analysis: full tender crawl";
@@ -524,7 +524,7 @@ async function loadHistoryItem(id, btn) {
       $("analyseModal").classList.remove("hidden");
       showDeepResult(d.analysis_json || {}, row, false, d.created_at);
     } else if (d.type === "summary") {
-      _analyseRow = { title: d.tender_title, source: d.source, resource_id: d.resource_id };
+      _analyseRow = { title: d.tender_title, source: d.source, resource_id: d.resource_id, contracting_authority: d.contracting_authority || "", known_deadline: d.known_deadline || "" };
       // N1/N3: a custom tender gets its deadline, buyer and text back (a re-run used to be "scope undefined")
       if (isCustomTender(_analyseRow)) {
         const reopened = _analyseRow;
@@ -562,7 +562,7 @@ async function loadHistoryItem(id, btn) {
       showSummary($("modalBody"), (window._lastSummaryData = d.analysis_json), _analyseRow);
       markSummaryCompany();
     } else if (d.type === "proposal") {
-      _bidRow = { title: d.tender_title, source: d.source, resource_id: d.resource_id, company: d.company };
+      _bidRow = { title: d.tender_title, source: d.source, resource_id: d.resource_id, contracting_authority: d.contracting_authority || "", known_deadline: d.known_deadline || "", company: d.company };
       const rkey = rowKey(_bidRow);
       const isRunning = state.tasks.some(t => t.id === "proposal-" + rkey && t.status === "running");
       _activeModalTaskId = isRunning ? "proposal-" + rkey : null;

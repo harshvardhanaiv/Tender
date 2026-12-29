@@ -58,7 +58,7 @@ JUNK_PATH = (
 )
 # A portal's own pages (feedback, privacy, contact, API help) and TED's front page: links in the footer of every notice,
 # listed as this tender's "portals" on live (28 Dec). A login or register page stays: a bidder may need it.
-_CHROME_PATH = re.compile(r"/(?:provide-feedback|feedback|contact(?:-?us)?|privacy(?:-(?:policy|notice))?|cookies?(?:-policy)?|"
+_CHROME_PATH = re.compile(r"/(?:provide-feedback(?:-and-contact)?|feedback|contact(?:-?us)?|privacy(?:-(?:policy|notice))?|cookies?(?:-policy)?|"
                           r"accessibility(?:-statement)?|terms(?:-(?:and-conditions|of-use))?|about-?us|developer|api|data-and-api|"
                           r"apidocumentation)(?=[/?.]|$)", re.I)
 _CHROME_LABEL = re.compile(r"^\s*(?:data and api|api|developer\w*|privacy(?: policy| notice)?|cookies?(?: policy)?|"
