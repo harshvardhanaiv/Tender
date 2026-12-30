@@ -116,6 +116,32 @@ test("a phrase is a service, not two words that stood side by side", () => {
   assert.ok(!win.includes("recycling") && !win.includes("social housing"), `the customer, or a word said in passing: ${win}`);
 });
 
+// Live test 30 Dec: "Find tenders for AIVHUB LTD" searched "software, training, embedded analytics, data analytics", and training
+// courses filled the list. Both words are in the profile four times; neither is what the company sells.
+const BI_LONG = "Datavista Ltd is a UK private limited company specialising in business intelligence (BI), data analytics, and AI-powered "
+  + "decision-support software. Incorporated in 2016, the company turns raw data into insight through intuitive dashboards, embedded analytics, "
+  + "and reporting. It sits at the intersection of BI software and artificial intelligence. Services cover business intelligence consulting, "
+  + "implementation, and training. The company provides product training programmes and embedded analytics. Clients include business and domestic "
+  + "software development firms. It upskills internal teams through structured training. A partner model lets software vendors embed it. "
+  + "Buyers can procure data analytics, dashboard development, and BI training services.";
+
+test("a side trade does not lead the search of a company with services of its own (30 Dec)", () => {
+  const top = [...ctx.top(suggest("Datavista Ltd", BI_LONG))];
+  assert.ok(!top.includes("training"), String(top));
+  // it does say it sells software, so the word may be searched, but behind its services
+  assert.deepEqual(top.slice(0, 3).sort(), ["business intelligence", "data analytics", "embedded analytics"]);
+});
+
+test("a side trade still leads when it is the business", () => {
+  const first = (name, text) => suggest(name, text)[0];
+  assert.equal(first("ABC Skills Ltd", "ABC Skills Ltd delivers training to councils. Our training covers first aid and fire safety. We provide "
+    + "apprenticeship training, management training and online learning. Course design and quality management are done in house."), "training");
+  assert.equal(first("Codeworks Ltd", "Codeworks Ltd is a software company. We build software for landlords: asset management and document "
+    + "management. Our software is hosted in the UK. We also offer data migration and systems integration."), "software");
+  assert.ok(suggest("Peoplebank Recruitment Ltd", "Founded in 1998 in Leeds, the firm supplies temporary and permanent staff to the public sector. We "
+    + "offer payroll management, workforce planning and candidate screening. Recruitment of nurses is our core work.").includes("recruitment"));
+});
+
 test("a trade outside the lists still gets the profile's own words", () => {
   assert.ok(suggest("Hat Co Ltd", "Hat Co Ltd makes bespoke millinery and theatre costumes.").some((g) => /millinery|costumes/.test(g)));
 });

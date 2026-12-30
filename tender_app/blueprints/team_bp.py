@@ -50,7 +50,8 @@ def _db():
                    username TEXT PRIMARY KEY, calendar_token TEXT, webhook_url TEXT,
                    updated_at TIMESTAMP NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc'))"""
         )
-        cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS integration_settings_token ON integration_settings (calendar_token)")
+        from tender_app.db import schema_cursor
+        schema_cursor(cur).execute("CREATE UNIQUE INDEX IF NOT EXISTS integration_settings_token ON integration_settings (calendar_token)")
         conn.commit()
         cur.close()
         _ready = True

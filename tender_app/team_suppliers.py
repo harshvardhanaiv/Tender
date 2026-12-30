@@ -316,6 +316,8 @@ def to_csv(suppliers: list[dict]) -> str:
 
 # ── Database ────────────────────────────────────────────────────────────────────────────────────────────────────────
 def ensure_schema(cur: Any) -> None:
+    from tender_app.db import schema_cursor
+    cur = schema_cursor(cur)
     cur.execute(
         """CREATE TABLE IF NOT EXISTS team_suppliers (
                id SERIAL PRIMARY KEY,
@@ -1344,6 +1346,8 @@ def follow_up_title(supplier_name: str, given: str = "") -> str:
 
 
 def ensure_contact_schema(cur: Any) -> None:
+    from tender_app.db import schema_cursor
+    cur = schema_cursor(cur)
     cur.execute(
         """CREATE TABLE IF NOT EXISTS team_supplier_activity (
                id SERIAL PRIMARY KEY,

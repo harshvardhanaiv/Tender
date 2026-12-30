@@ -416,3 +416,32 @@ test("a long company name and a big credit balance push no top-bar button off th
   }
   noNewErrors(from, "the top bar with a long company name");
 });
+
+test("the page name in the top bar is never cut in the middle of a letter", async () => {
+  const from = errors.length;
+  await closeDialogs();
+  try {
+    for (const width of [761, 800, 860, 900, 901, 1024, 1100, 1101, 1125, 1180, 1240, 1280, 1366, 1920]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.waitForTimeout(200);
+      const cut = await page.evaluate((wide) => {
+        const bar = document.getElementById("tfCrumb"), name = bar.querySelector("b"), section = bar.querySelector("span"), was = name.textContent;
+        const out = [];
+        for (const text of [was, "Supplier intelligence", "Leveranciersinformatie"]) {
+          name.textContent = text;
+          const box = bar.getBoundingClientRect(), n = name.getBoundingClientRect(), s = section.getBoundingClientRect();
+          // whole inside the bar; shortened only on a small tablet, and then with dots
+          if (n.left < box.left - 1 || n.right > box.right + 1 || n.top < box.top - 1 || n.bottom > box.bottom + 1) out.push(`"${text}" sticks out`);
+          if (name.scrollWidth > name.clientWidth && (wide || getComputedStyle(name).textOverflow !== "ellipsis")) out.push(`"${text}" is cut`);
+          if (s.bottom > box.top + 1 && s.right > box.right + 1) out.push(`the section before "${text}" is cut`);
+        }
+        name.textContent = was;
+        return out;
+      }, width > 900);
+      assert.deepEqual(cut, [], `at ${width}px`);
+    }
+  } finally {
+    await page.setViewportSize({ width: 1366, height: 820 });
+  }
+  noNewErrors(from, "the page name at every width");
+});

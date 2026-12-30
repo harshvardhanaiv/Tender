@@ -304,14 +304,17 @@ def _ensure_consultation_flag() -> None:
             return
         conn = _get_connection()
         try:
-            cur = conn.cursor()
+            from tender_app.db import schema_cursor
+            cur = schema_cursor(conn.cursor())
             cur.execute("ALTER TABLE planning_applications ADD COLUMN IF NOT EXISTS is_consultation BOOLEAN")
             cur.execute(
                 "CREATE OR REPLACE FUNCTION planning_set_consultation() RETURNS trigger AS $fn$ BEGIN "
                 f"NEW.is_consultation := COALESCE(NEW.description, '') ~* $re${_CONSULTATION_PATTERN}$re$; RETURN NEW; END $fn$ LANGUAGE plpgsql")
-            cur.execute("DROP TRIGGER IF EXISTS planning_consultation_flag ON planning_applications")
-            cur.execute("CREATE TRIGGER planning_consultation_flag BEFORE INSERT OR UPDATE OF description ON planning_applications "
-                        "FOR EACH ROW EXECUTE PROCEDURE planning_set_consultation()")
+            # the trigger runs whatever the function above says now, so one that is there is left alone (making it again locks the table)
+            cur.execute("SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('planning_applications') AND tgname = 'planning_consultation_flag'")
+            if not cur.fetchone():
+                cur.execute("CREATE TRIGGER planning_consultation_flag BEFORE INSERT OR UPDATE OF description ON planning_applications "
+                            "FOR EACH ROW EXECUTE PROCEDURE planning_set_consultation()")
             conn.commit()
         finally:
             conn.close()

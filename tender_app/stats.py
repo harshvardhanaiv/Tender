@@ -178,12 +178,23 @@ def ensure_stats_tables(cursor) -> None:
     """
     if _tables_ready["ok"]:
         return
-    from tender_app.db import with_lock_timeout
-    if with_lock_timeout(cursor, lambda: _ensure_stats_tables(cursor), seconds=8, what="stats table setup"):
+    from psycopg2.errors import LockNotAvailable
+
+    from tender_app.db import schema_cursor
+    cur = schema_cursor(cursor, seconds=8)
+    left = cur.skipped
+    try:
+        _ensure_stats_tables(cur)
+    except LockNotAvailable as e:
+        print(f"[stats] tables not set up yet, retried on the next check: {e}")
+        return
+    if cur.skipped == left:
         _tables_ready["ok"] = True
 
 
 def _ensure_stats_tables(cursor) -> None:
+    from tender_app.db import schema_cursor
+    cursor = schema_cursor(cursor)
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS supplier_stats (
             supplier_id                  INTEGER PRIMARY KEY,

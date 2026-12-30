@@ -73,6 +73,8 @@ _POSTCODE = re.compile(r"\b([A-Z]{1,2}\d[A-Z\d]?)\s*(\d[A-Z]{2})\b", re.I)
 
 
 def ensure_tables(cursor) -> None:
+    from tender_app.db import schema_cursor
+    cursor = schema_cursor(cursor)
     cursor.execute(TABLE_SQL)
     for sql in INDEX_SQL:
         cursor.execute(sql)

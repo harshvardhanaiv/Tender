@@ -24,6 +24,8 @@ NOTES_MAX = 2000
 
 
 def ensure_schema(cur: Any) -> None:
+    from tender_app.db import schema_cursor
+    cur = schema_cursor(cur)
     cur.execute(
         """CREATE TABLE IF NOT EXISTS funding_saved (
                username TEXT NOT NULL,
@@ -222,7 +224,9 @@ def send_reminders(get_db: Callable[[], Any], send: Callable[..., bool] | None =
     sent = 0
     try:
         cur = conn.cursor()
-        for item in due_reminders(cur, now):
+        due = due_reminders(cur, now)
+        conn.commit()   # nothing stays locked while the emails go out
+        for item in due:
             key = "grant:" + item["label"]
             cur.execute("SELECT 1 FROM email_notifications WHERE username = %s AND tender_key = %s AND days_threshold = %s", (item["username"], key, item["days"]))
             if cur.fetchone():
@@ -325,7 +329,8 @@ def run_digest(get_db: Callable[[], Any], send: Callable[..., bool] | None = Non
         cur.execute("SELECT to_regclass('public.funding_opportunities') IS NOT NULL")
         if not cur.fetchone()[0]:
             return 0
-        cur.execute("ALTER TABLE funding_opportunities ADD COLUMN IF NOT EXISTS first_seen TIMESTAMP NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc')")
+        from tender_app.db import schema_cursor
+        schema_cursor(cur).execute("ALTER TABLE funding_opportunities ADD COLUMN IF NOT EXISTS first_seen TIMESTAMP NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc')")
         conn.commit()
         cur.execute("SELECT p.username, p.last_sent, u.email FROM funding_digest_prefs p JOIN users u ON u.username = p.username WHERE p.enabled")
         for username, last_sent, email in cur.fetchall():

@@ -43,6 +43,8 @@ COLUMNS = "id, profile_id, name, role, years_experience, summary, qualifications
 
 
 def ensure_schema(cur) -> None:
+    from tender_app.db import schema_cursor
+    cur = schema_cursor(cur)
     cur.execute(DDL)
 
 

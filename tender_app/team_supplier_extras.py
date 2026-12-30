@@ -100,6 +100,8 @@ def rating_summary(rows: list[dict]) -> dict:
 
 
 def ensure_schema(cur: Any) -> None:
+    from tender_app.db import schema_cursor
+    cur = schema_cursor(cur)
     cur.execute(
         """CREATE TABLE IF NOT EXISTS team_supplier_ratings (
                id SERIAL PRIMARY KEY,

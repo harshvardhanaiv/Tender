@@ -387,6 +387,8 @@ def clean_send(body: dict, max_bulk: int) -> tuple[dict, list[str]]:
 
 # ── Tables ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 def ensure_schema(cur: Any) -> None:
+    from tender_app.db import schema_cursor
+    cur = schema_cursor(cur)
     cur.execute(
         """CREATE TABLE IF NOT EXISTS team_rfqs (
                id SERIAL PRIMARY KEY,

@@ -24,6 +24,8 @@ MAX_STORED = 200
 
 
 def ensure_schema(cur: Any) -> None:
+    from tender_app.db import schema_cursor
+    cur = schema_cursor(cur)
     cur.execute("""CREATE TABLE IF NOT EXISTS user_messages (
         id SERIAL PRIMARY KEY,
         username VARCHAR(255) NOT NULL,

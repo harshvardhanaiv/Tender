@@ -551,12 +551,21 @@ function suggestedSearchTerms(meta, limit = 5) {
   const trades = [...single.entries()].filter(([w]) => TRADE_WORDS.has(w))
     .filter(([w, n]) => !phrases.some((p) => p.service && p.n >= n && p.text.split(" ").includes(w)))
     .map(([w, n]) => ({ text: w, n, first: firstAt.get(w), service: true }));
+  // A side trade ("training", "software") is the business itself when the company is named after it, or when the opening lines name
+  // it before any other service. Otherwise it is part of how the company works: a profile with services of its own is not searched
+  // by it ("training" and "software" led the search for a data analytics company and found training courses, live 30 Dec).
+  const side = (p) => SIDE_TRADES.has(p.text);
+  const named = new Set(clean(name).split(/\s+/));
+  const others = [...trades, ...phrases.filter((p) => p.service)].filter((p) => !side(p));
+  const business = (p) => named.has(p.text)
+    || (p.first <= 25 && !others.some((o) => o.first < p.first && !o.text.split(" ").includes(p.text)));
+  const passing = (p) => side(p) && !business(p) && (p.first > 25 ? p.n < 3 || others.length >= 3 : false);
+  const used = (p) => (side(p) && !business(p) && others.length >= 3 ? 1 : p.n);
   // Most used first; at the same count a main trade leads. A trade is a main one when the opening lines name it or the profile
   // repeats it: one mentioned in passing ("waste segregated for recycling", "minimal training") takes its place among the rest.
-  const main = (p) => p.n >= 2 && TRADE_WORDS.has(p.text) && (p.first <= 25 || p.n >= 3 || !SIDE_TRADES.has(p.text));
-  const passing = (p) => p.first > 25 && p.n < 3 && SIDE_TRADES.has(p.text);
+  const main = (p) => used(p) >= 2 && TRADE_WORDS.has(p.text) && (p.first <= 25 || p.n >= 3 || !side(p));
   const services = [...trades, ...phrases.filter((p) => p.service)].filter((p) => !passing(p))
-    .sort((a, b) => b.n - a.n || main(b) - main(a) || byUse(a, b));
+    .sort((a, b) => used(b) - used(a) || main(b) - main(a) || byUse(a, b));
   let picked = services.map((p) => p.text).slice(0, limit);
   // too little to go on: other phrases the profile uses, then its most used words
   const fill = (list, upTo) => { for (const t of list) if (picked.length < upTo && !picked.some((p) => within(t, p))) picked.push(t); };

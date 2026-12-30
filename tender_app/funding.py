@@ -32,7 +32,8 @@ def _tables_exist(cursor: Any) -> bool:
         return False
     cursor.execute("SELECT 1 FROM information_schema.columns WHERE table_name = 'funding_opportunities' AND column_name = 'close_at'")
     if not cursor.fetchone():  # a table made before closing times were stored gets its column on first read
-        cursor.execute("ALTER TABLE funding_opportunities ADD COLUMN IF NOT EXISTS close_at VARCHAR(16)")
+        from tender_app.db import schema_cursor
+        schema_cursor(cursor).execute("ALTER TABLE funding_opportunities ADD COLUMN IF NOT EXISTS close_at VARCHAR(16)")
     return True
 
 

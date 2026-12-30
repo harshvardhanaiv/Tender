@@ -48,6 +48,9 @@ def test_update_checks_input():
 
         def execute(self, *a, **k):
             pass
+
+        def fetchone(self):
+            return None
     cur = Cur()
     assert ft.update(cur, "u", "l", stage="bogus").startswith("stage must be")
     assert ft.update(cur, "u", "l", notes="x" * 3000).startswith("notes must be")
@@ -66,6 +69,9 @@ def test_usage_events_are_checked_and_kept():
         def execute(self, sql, params=None):
             if sql.strip().startswith("INSERT"):
                 self.rows.append(params)
+
+        def fetchone(self):
+            return None
     cur = Cur()
     assert ft.record_event(cur, "u", "funding_search", {"q": "ai", "results": 9}) is None
     assert cur.rows == [("u", "funding_search", '{"q":"ai","results":9}')]

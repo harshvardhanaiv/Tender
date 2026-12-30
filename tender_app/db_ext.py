@@ -681,6 +681,8 @@ def create_growth_tables(cursor) -> None:
 def create_user_mail_accounts(cursor) -> None:
     """The user's own sending mailboxes (tender_app/mail_account.py, sending in tender_app/user_mailer.py): several per user, one
     of them the default. password_enc is Fernet ciphertext, never returned."""
+    from tender_app.db import schema_cursor
+    cursor = schema_cursor(cursor)
     # A send through one is recorded in growth_outreach_drafts with mode 'smtp', mail_account_id and outreach_id = the Message-ID.
     cursor.execute(
         """
@@ -909,6 +911,8 @@ def create_growth_services(cursor) -> None:
 def create_buyer_contact_cache(cursor) -> None:
     """Buyer inboxes found by tender_app/buyer_contacts.py, kept per buyer (growth_campaign_targets.buyer_key) so the
     same buyer is looked up once, not once per campaign. candidates is JSON text."""
+    from tender_app.db import schema_cursor
+    cursor = schema_cursor(cursor)
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS buyer_contact_cache (
@@ -1009,7 +1013,8 @@ def create_email_send_tables(cursor) -> None:
 
 
 def run_saas_migrations(conn: Any) -> None:
-    cursor = conn.cursor()
+    from tender_app.db import schema_cursor
+    cursor = schema_cursor(conn.cursor(), conn=conn, tries=3)   # locks a table only when it has to be changed, one at a time
     try:
         create_buyer_locations_table(cursor)
         from tender_app.stats import ensure_stats_tables

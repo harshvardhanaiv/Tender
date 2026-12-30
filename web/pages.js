@@ -422,10 +422,15 @@
         if (crumb.dataset.k !== key) {
           crumb.dataset.k = key;
           crumb.textContent = "";
-          const a = document.createElement("span"); a.textContent = parts[0] || "";
-          const sep = document.createElement("i"); sep.textContent = "/";
           const b = document.createElement("b"); b.textContent = parts[1];
-          crumb.append(a, sep, b);
+          if (parts[0]) {   // the section and its slash are one piece: a narrow bar drops both and keeps the page name
+            const a = document.createElement("span"); a.textContent = parts[0];
+            const sep = document.createElement("i"); sep.textContent = "/";
+            a.appendChild(sep);
+            crumb.appendChild(a);
+          }
+          crumb.appendChild(b);
+          crumb.title = parts.filter(Boolean).join(" / ");
         }
       }
     }

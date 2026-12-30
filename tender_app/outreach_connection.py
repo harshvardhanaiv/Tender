@@ -25,6 +25,8 @@ _ready = False
 
 
 def ensure_table(cursor) -> None:
+    from tender_app.db import schema_cursor
+    cursor = schema_cursor(cursor)
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS user_outreach_connections (

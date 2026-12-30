@@ -133,6 +133,8 @@ def expired(created_at: Any) -> bool:
 
 
 def ensure_schema(cur: Any) -> None:
+    from tender_app.db import schema_cursor
+    cur = schema_cursor(cur)
     cur.execute(
         """CREATE TABLE IF NOT EXISTS bid_plan_tracker (
                owner TEXT NOT NULL,

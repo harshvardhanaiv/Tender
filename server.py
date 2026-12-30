@@ -54,7 +54,9 @@ load_env()
 
 from tender_app.notice_merge import merge_copies
 from tender_app.docx_styles import apply_heading_styles as _apply_heading_styles, STYLES_XML as _STYLES_XML, STYLES_RELS_XML as _STYLES_RELS_XML  # noqa: E402
-from tender_app.db import get_db_connection, run_ddl_patiently
+import psycopg2.errors
+
+from tender_app.db import get_db_connection, run_ddl_patiently, schema_cursor
 from tender_app.db_ext import run_saas_migrations
 from tender_app.firebase_auth import init_firebase
 from tender_app.config import (
@@ -163,7 +165,9 @@ def init_db():
         )
 
     try:
-        cursor = conn.cursor()
+        # Looks before it locks, and commits each change at once: this used to lock `users` near the top and keep it, while
+        # waiting further down for the award and supplier tables, until everything was done.
+        cursor = schema_cursor(conn.cursor(), conn=conn, tries=6)
         # One process sets up the schema at a time. Two containers starting together (an overlapping deploy, a
         # test run beside the app) used to take table locks in opposite orders and fail with "deadlock detected".
         # A session-level advisory lock makes the second one wait its turn; it is released when this connection closes.
@@ -305,16 +309,7 @@ def init_db():
 
         for tbl in ["company_profile_documents", "user_documents"]:
             for col in ["issue_date", "expiry_date"]:
-                cursor.execute(f"""
-                    DO $$ 
-                    BEGIN 
-                        BEGIN
-                            ALTER TABLE {tbl} ADD COLUMN {col} VARCHAR(50);
-                        EXCEPTION
-                            WHEN duplicate_column THEN NULL;
-                        END;
-                    END $$;
-                """)
+                cursor.execute(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS {col} VARCHAR(50);")
 
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS fit_scores (
@@ -673,14 +668,14 @@ def init_db():
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
         """)
-        # These lock the table even when the index already exists. Behind a long write they would wait for ever and
-        # hold up the whole site, so each gives up after a few seconds and is retried at the next start.
-        run_ddl_patiently(cursor, "CREATE INDEX IF NOT EXISTS idx_awards_supplier ON contract_awards(supplier_id);")
-        run_ddl_patiently(cursor, "CREATE INDEX IF NOT EXISTS idx_awards_cnum ON contract_awards(company_number);")
-        run_ddl_patiently(cursor, "CREATE INDEX IF NOT EXISTS idx_awards_authority ON contract_awards(authority_name);")
-        run_ddl_patiently(cursor, "CREATE INDEX IF NOT EXISTS idx_awards_cpv ON contract_awards(cpv_code);")
+        # An index that is there already is not touched; a missing one gives up after a few seconds behind a long write and
+        # is retried at the next start (schema_cursor).
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_awards_supplier ON contract_awards(supplier_id);")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_awards_cnum ON contract_awards(company_number);")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_awards_authority ON contract_awards(authority_name);")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_awards_cpv ON contract_awards(cpv_code);")
         # Ingest dedups every award on notice_url; without this each check scans the table
-        run_ddl_patiently(cursor, "CREATE INDEX IF NOT EXISTS idx_awards_notice_url ON contract_awards(notice_url);")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_awards_notice_url ON contract_awards(notice_url);")
         # Widen columns that were originally VARCHAR(255): real buyer/supplier names (e.g.
         # multi-authority consortia) can run well past that and were being rejected outright.
         # Only when a column is still not TEXT: ALTER ... TYPE takes an exclusive lock on the whole table even
@@ -704,11 +699,20 @@ def init_db():
     except Exception as e:
         raise SystemExit(f"Failed database initialization setup: {e}")
 
-def _run_saas_migrations_pg():
+def _run_saas_migrations_pg(again_after: float = 60):
+    """Bring the tables up to date. A table that is busy is not waited for: the site starts, and this is tried again every
+    minute until it is done, so one long import cannot leave the tables after it without their columns."""
     try:
         conn = get_db_connection()
-        run_saas_migrations(conn)
-        conn.close()
+        try:
+            run_saas_migrations(conn)
+        finally:
+            conn.close()
+    except psycopg2.errors.LockNotAvailable as e:
+        print(f"SaaS schema migration waits for a busy table, trying again in {again_after:.0f} s: {e}")
+        later = threading.Timer(again_after, _run_saas_migrations_pg, args=(again_after,))
+        later.daemon = True
+        later.start()
     except Exception as e:
         print(f"SaaS schema migration warning: {e}")
 
@@ -3513,6 +3517,8 @@ def _build_email_html(username: str, tender: dict, days_remaining: int) -> tuple
 
 
 def _run_email_settings_migration(cur):
+    from tender_app.db import schema_cursor
+    cur = schema_cursor(cur)
     cols = [
         ("email_alerts_enabled", "BOOLEAN DEFAULT TRUE"),
         ("new_match_alerts_enabled", "BOOLEAN DEFAULT TRUE"),
@@ -5230,6 +5236,12 @@ def create_app() -> Flask:
     def section_pages():
         # Growth Studio, Answer Bank, Documents, History and Pipeline each have an address (Re-test 3 G0); the page opens the panel.
         return app.send_static_file("index.html")
+
+    @app.errorhandler(psycopg2.errors.LockNotAvailable)
+    def busy_table(error):
+        # a table or row stayed locked for longer than a page may wait (db._REQUEST_LOCK_MS)
+        print(f"[db] {request.path}: gave up waiting for a lock: {error}")
+        return jsonify({"ok": False, "error": "The site is busy just now. Please try again in a moment."}), 503
 
     @app.errorhandler(404)
     def not_found_page(error):
