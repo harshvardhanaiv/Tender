@@ -17,7 +17,9 @@ function cut(first, lastPattern) {
 const ctx = vm.createContext({});
 vm.runInContext([
   cut("const NACE_KEYWORDS", /^};/), cut("const STOPWORDS", /^\);/), cut("const NOT_SOLD_WORDS", /;$/),
-  cut("const PHRASE_JUNK", /;$/), cut("function suggestedSearchTerms(", /^}/), "this.suggest = suggestedSearchTerms;",
+  cut("const PHRASE_JUNK", /;$/), ...["ORG_WORDS", "CUSTOMER_WORDS", "TRADE_WORDS", "SIDE_TRADES", "SERVICE_ENDS", "COUNTRY_RX"].map((n) => cut(`const ${n} `, /;$/)),
+  cut("function _serviceWording(", /^}/), cut("function profileSearchTerms(", /^}/), cut("function suggestedSearchTerms(", /^}/),
+  "this.suggest = suggestedSearchTerms; this.top = profileSearchTerms;",
 ].join("\n"), ctx);
 const suggest = (name, text, meta = {}) => [...ctx.suggest({ ...meta, _name: name, _text: text })];
 
@@ -68,4 +70,85 @@ test("a profile with almost no description falls back to its sector's words", ()
   const got = suggest("Acme Ltd", "Acme Ltd.", { business_type: "N" });
   assert.ok(got.includes("cleaning") && got.includes("security"), got);
   assert.deepEqual(suggest("Acme Ltd", "", {}), []);
+});
+
+// ── Client report of 29 Dec (v3): Solitaire was offered "estate developer, estate division, estate development, construction
+// activities, commercial complexes" and searched with the first three. The client's own text was not seen: this one is made of
+// the phrases the report quotes, and gave exactly those five before the fix.
+const SOLITAIRE = "Solitaire Group Limited is a real estate developer with offices in the United Kingdom, India and the United Arab Emirates. "
+  + "The Solitaire Group traces its roots to 1987. The group's real estate division is responsible for real estate development and for the "
+  + "construction of residential and commercial complexes. The group brand is well known in the capital markets. Its construction activities "
+  + "cover residential and commercial complexes, and the group has more than 200 staff. As a real estate developer the company manages each "
+  + "project from planning to handover. The real estate division works with private investors on real estate development.";
+
+test("whole service phrases, no words about how the company is organised, no countries (29 Dec, Solitaire)", () => {
+  const got = suggest("Solitaire Group Limited", SOLITAIRE);
+  assert.deepEqual([...got].sort(), ["commercial property", "construction", "real estate development", "residential development"], got);
+  assert.ok([...ctx.top(got)].includes("construction"), "the search uses the strongest trade word");
+  assert.equal(ctx.top(got).length, 4, "not only the first three");
+});
+
+test("the same holds however the profile puts it", () => {
+  for (const text of [
+    "The Group is a Real Estate Developer. Its Real Estate Division builds commercial and residential towers. Construction activities are led from Dubai. Construction is carried out by the group's own brand.",
+    "Real-estate development and construction. The division also manages commercial properties and residential buildings in India and Thailand.",
+  ]) {
+    const got = suggest("Solitaire Group Limited", text), all = got.join(" ").split(" ");
+    assert.ok(got.includes("real estate development") && got.includes("construction"), got);
+    for (const bad of ["division", "group", "brand", "activities", "developer", "complexes", "towers", "india", "thailand", "dubai"]) assert.ok(!all.includes(bad), `${bad}: ${got}`);
+    assert.ok(!got.some((g) => /(^| )estate/.test(g) && !g.includes("real estate")), `"real" was cut off "real estate": ${got}`);
+  }
+});
+
+test("a phrase is a service, not two words that stood side by side", () => {
+  const clean = suggest("BrightClean Facilities Ltd", "BrightClean Facilities Ltd provides commercial cleaning, window cleaning and grounds maintenance to schools "
+    + "and councils. Our cleaning division employs 300 people. The group's security arm supplies manned guarding and reception staff.");
+  assert.equal(clean[0], "cleaning", clean);
+  assert.ok(clean.includes("grounds maintenance") && !clean.some((g) => /division|employs|arm|supplies/.test(g)), clean);
+  assert.deepEqual([...ctx.top(clean)].slice(0, 2), ["cleaning", "grounds maintenance"], "a phrase that holds a word already searched is left out");
+  const care = suggest("CareFirst Homecare Ltd", "CareFirst Homecare Ltd delivers domiciliary care, supported living and respite care to adults with learning disabilities.");
+  assert.deepEqual([...care].sort(), ["domiciliary care", "respite care", "supported living"], care);
+  const plumb = suggest("Priority Plumbing Services Limited", "We provide plumbing, heating and boiler replacement across Essex. Recent project: Harlow boiler programme (ref PPS-9Q3). 25 staff, £5m public liability.");
+  assert.deepEqual([...plumb].sort(), ["boiler replacement", "heating", "plumbing"], plumb);
+  const win = suggest("Windows Etc Ltd", "Windows Etc Ltd is an installer of composite doors for social housing landlords. Around 45 staff including "
+    + "directly employed fitting teams. Typical contracts: planned window and door replacement programmes, with same-day make-safe and waste segregated for recycling.");
+  assert.ok(win.includes("window replacement") && win.includes("door replacement"), win);
+  assert.ok(!win.includes("recycling") && !win.includes("social housing"), `the customer, or a word said in passing: ${win}`);
+});
+
+test("a trade outside the lists still gets the profile's own words", () => {
+  assert.ok(suggest("Hat Co Ltd", "Hat Co Ltd makes bespoke millinery and theatre costumes.").some((g) => /millinery|costumes/.test(g)));
+});
+
+// ── The results of that search: "OpenText Support (Development, Integration and Management)" was listed for "estate development"
+const match = vm.createContext({});
+vm.runInContext([
+  cut("const QUERY_STOPWORDS", /;$/), cut("function queryWordStem(", /^}/), cut("function splitQueryOperators(", /^}/), cut("function joinAbbrev(", /^}/),
+  cut("var _MATCH_MEMO", /;$/), cut("function _memo(", /^}/), cut("function queryAlternatives(", /^}/), cut("function _queryAlternatives(", /^}/),
+  cut("function stemInText(", /^}/), cut("function rowSearchText(", /^}/), cut("function _rowSearchText(", /^}/),
+  "function extractTextFromField(f) { return String(f || ''); }",
+  cut("function wordsTogether(", /^}/), cut("function fitsProfileSearch(", /^}/), "this.fits = fitsProfileSearch;",
+].join("\n"), match);
+const TERMS = ["real estate development", "construction", "commercial property", "residential development"];
+const row = (title, description = "", matched_terms = undefined) => ({ title, description, matched_terms, source: "find_tender", resource_id: title });
+
+test("a profile search lists tenders about one of its phrases, not ones that hold a word of it", () => {
+  const long = " The estate of the council covers many sites and the real cost is not known at this stage.";
+  for (const off of [
+    row("OpenText Support (Development, Integration and Management)", "Support for the document system used by the estate team." + long),
+    row("Real Time Passenger Information Installation and System", "Displays at bus stops, with software development by the supplier." + long),
+    row("Security for the Observatory and EDC Owned sites", "Guarding of sites across the estate. Staff development is expected." + long),
+    row("Repairs and Maintenance DPS", "", ["residential development"]),
+  ]) assert.equal(match.fits(off, TERMS), false, off.title);
+  for (const on of [
+    row("New Residential Development at Cefn Y Maes"), row("Frodsham Leisure Centre - Construction"),
+    row("New homes", "The development of 40 residential units on council land, with roads and drainage."),
+    row("Works at Church Road car park", "", ["construction"]),   // title only: the portal found the trade in the full notice
+  ]) assert.equal(match.fits(on, TERMS), true, on.title);
+});
+
+test("the rule is for the words the app picked: a search someone typed is judged as before", () => {
+  const src = cut("function _filteredAndSortedRows(", /^}/);
+  assert.match(src, /const profileTerms = parsedKeyword\.scope === "all" && typeof profileSearchFor === "function" && profileSearchFor\(qStr\)/);
+  assert.match(src, /if \(profileTerms && !row\._loose && !fitsProfileSearch\(row, profileTerms\)\) \{\s*if \(!state\.showLooseMatches\) return false;\s*row\._loose = true;/);
 });

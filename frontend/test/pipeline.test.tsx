@@ -27,7 +27,7 @@ const cards = [
 ];
 const ents = [{ kind: "buyer", key: "LEEDS", name: "LEEDS CITY", display: "Leeds City", from: "Search" }, { kind: "supplier", key: "9", name: evil, display: evil, from: evil }];
 const cols = (withEnt: boolean, lapsed: boolean) => ["watching", "bidding", "submitted", "won", "lost"].map((stage) => ({
-  stage, label: stage[0].toUpperCase() + stage.slice(1), color: "stage--" + stage, count: stage === "watching" && withEnt ? "1 + 2 watched" : 1,
+  stage, label: stage[0].toUpperCase() + stage.slice(1), color: "stage--" + stage, count: stage === "watching" && withEnt ? "1 + 2" : 1, countTitle: stage === "watching" && withEnt ? "1 tenders + 2 watched buyers or suppliers" : "",
   cards: cards.filter((c) => c.stage === stage), entities: stage === "watching" && withEnt ? ents : [], lapsed: lapsed && stage === "watching" ? [cards[2]] : [] }));
 const banner = { open: true, count: 2, rows: [{ key: "fts:1", title: "Roads", message: "Moved", history: ["a", evil], ids: "1,2" }, { key: evil, title: evil, message: evil, history: null, ids: "" }] };
 const noCompany = (n: number, many: boolean) => ({ items: [{ key: "a:2", title: "Library", buyer: "Leeds" }, { key: evil, title: evil, buyer: "" }].slice(0, n), many, names: ["Acme", evil] });

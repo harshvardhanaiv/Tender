@@ -314,6 +314,7 @@ function toggleRightmoveCountry(countryName) {
 
 function selectAllRightmovePortals() {
   _selectedPortals = null;   // null means ALL
+  state._portalsOfSearch = false; // the reader's own choice, not a link's
   savePortalSelection();
   renderRightmoveFocusFilters();
   if (typeof renderRows === "function") renderRows();
@@ -365,7 +366,7 @@ function resetAllFilters() {
   lsSet(LS_UK_COUNTIES, state.selectedUkCounties);
   if (typeof updateUkCountyFilterVisibility === "function") updateUkCountyFilterVisibility();
 
-  _selectedPortals = null;
+  useSearchPortals(null); // and the countries a link brought with it go
   lsSet(LS_PORTAL, null);
   if (state.meta) state.meta.source_counts = {};
 

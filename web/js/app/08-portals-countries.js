@@ -217,11 +217,7 @@ function renderProfileCountries() {
   if (!defaultContainer || !intlContainer) return;
 
   if (!_profileSelectedCountries) {
-    _profileSelectedCountries = new Set(
-      Array.isArray(state.managedCountries) && state.managedCountries.length > 0
-        ? state.managedCountries
-        : DEFAULT_MANAGED_COUNTRIES
-    );
+    _profileSelectedCountries = new Set(ownCountries());
   }
 
   const available = getAvailableCountries();
@@ -258,11 +254,7 @@ function renderProfileCountries() {
 
 window.toggleProfileCountry = function (countryName) {
   if (!_profileSelectedCountries) {
-    _profileSelectedCountries = new Set(
-      Array.isArray(state.managedCountries) && state.managedCountries.length > 0
-        ? state.managedCountries
-        : DEFAULT_MANAGED_COUNTRIES
-    );
+    _profileSelectedCountries = new Set(ownCountries());
   }
   if (_profileSelectedCountries.has(countryName)) {
     _profileSelectedCountries.delete(countryName);
@@ -277,9 +269,9 @@ window.toggleProfileCountry = function (countryName) {
 
 function saveProfileCountries() {
   if (_profileSelectedCountries) {
-    state.managedCountries = Array.from(_profileSelectedCountries);
-    lsSet(LS_MANAGED_COUNTRIES, state.managedCountries);
-    savePrefsToServer({ managed_countries: JSON.stringify(state.managedCountries) });
+    setOwnCountries(Array.from(_profileSelectedCountries));
+    lsSet(LS_MANAGED_COUNTRIES, ownCountries());
+    savePrefsToServer({ managed_countries: JSON.stringify(ownCountries()) });
     savePortalSelection();
     if (typeof updateUkCountyFilterVisibility === "function") updateUkCountyFilterVisibility();
     if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
@@ -297,6 +289,8 @@ window.toggleManagedCountry = function (countryName) {
     _showToast(`${countryName} is the only country on. Tick another country first, then untick this one.`, "info");
     return;
   }
+  // ticked or unticked by hand, it is the reader's own choice from here on
+  state._broughtCountries = (state._broughtCountries || []).filter((c) => c !== countryName);
   if (idx !== -1) {
     state.managedCountries.splice(idx, 1);
     // Uncheck portals of this country
@@ -312,8 +306,8 @@ window.toggleManagedCountry = function (countryName) {
       countryPortals.forEach(p => _selectedPortals.add(p.id));
     }
   }
-  lsSet(LS_MANAGED_COUNTRIES, state.managedCountries);
-  savePrefsToServer({ managed_countries: JSON.stringify(state.managedCountries) });
+  lsSet(LS_MANAGED_COUNTRIES, ownCountries());
+  savePrefsToServer({ managed_countries: JSON.stringify(ownCountries()) });
   savePortalSelection();
 
   renderManageCountriesList("");
@@ -331,8 +325,12 @@ function savePortalSelection() {
   if (_selectedPortals && _selectedPortals.size === PORTALS.length) {
     _selectedPortals = null;
   }
-  lsSet(LS_PORTAL, _selectedPortals ? [..._selectedPortals] : null);
-  savePrefsToServer({ selected_portals: _selectedPortals ? JSON.stringify([..._selectedPortals]) : "null" });
+  // Portals that came with a link or a saved search are for that search. Ticking a country or saving the settings on such
+  // a page used to keep them as the reader's own, and the next plain search left the reader's portals out.
+  if (!state._portalsOfSearch) {
+    lsSet(LS_PORTAL, _selectedPortals ? [..._selectedPortals] : null);
+    savePrefsToServer({ selected_portals: _selectedPortals ? JSON.stringify([..._selectedPortals]) : "null" });
+  }
   syncNativeScope();
   updateSearchPanelSummary();
   if (typeof rerunIfSearchWidened === "function") rerunIfSearchWidened();
@@ -342,11 +340,10 @@ function loadPortalPrefs() {
   // A shared link names its portals (or portals=all): they win over what this account saved (Re-test 5 TN5). A link that
   // names none searches every portal, not the reader's own choice (TF-R3).
   if (_isSearchLink()) {
-    const want = SearchUrl.fromSearch(location.search, PORTALS.map((p) => p.id));
-    _selectedPortals = want.portals && want.portals.length < PORTALS.length ? new Set(want.portals) : null;
-    syncNativeScope();
+    useSearchPortals(SearchUrl.fromSearch(location.search, PORTALS.map((p) => p.id)).portals);
     return;
   }
+  state._portalsOfSearch = false;
   const savedPortals = lsGet(LS_PORTAL, null);
   if (Array.isArray(savedPortals) && savedPortals.length > 0) {
     const validIds = new Set(PORTALS.map(p => p.id));

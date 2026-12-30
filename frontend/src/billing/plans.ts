@@ -104,6 +104,11 @@ export function defaultPackId(packs: Pack[]): string | null {
   return packs.length ? packs[Math.min(1, packs.length - 1)].id : null;
 }
 
+/** The pack to show as chosen: the one the customer picked while it is still sold, else the usual first choice */
+export function chosenPackId(packs: Pack[], picked: string | null): string | null {
+  return packs.some((p) => p.id === picked) ? picked : defaultPackId(packs);
+}
+
 /** Remaining of the monthly allowance, or null when there is nothing to show (free plan, unknown balance) */
 export function allowanceMeter(account: Pick<Account, "plan" | "balance">, subs: Subscription[]): { text: string; percent: number } | null {
   const mine = normPlan(account.plan);

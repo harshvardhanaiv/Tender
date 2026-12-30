@@ -49,7 +49,9 @@ function syncSearchUrl() {
     // every portal on offer ticked is "all" (portals=all), not a list: a list written while the account's countries were
     // still loading left Ireland eTenders out, and a reload showed "8 of 9 portals selected" (8 Dec)
     const allOffered = !_selectedPortals || offered.every((p) => _selectedPortals.has(p.id));
-    const want = SearchUrl.toParams({ ...state, q: asked }, ticked.length && !allOffered && ticked.length < PORTALS.length ? ticked : null, true);
+    // "all" means all of the reader's own countries, so a search with a country a link brought is always written as a list
+    const named = (state._broughtCountries || []).length > 0 || (!allOffered && ticked.length < PORTALS.length);
+    const want = SearchUrl.toParams({ ...state, q: asked }, ticked.length && named ? ticked : null, true);
     want.forEach((v, k) => u.searchParams.set(k, v));
     // and the filters, so a shared link shows the same search (re-test C3). Not written while a link's own filters are
     // still being applied, or they would be wiped by the first redraw.
@@ -105,7 +107,7 @@ async function search() {
   _resetCollapsedMatchGroups();
   state.scope = getScopeValue();
   syncNativeScope();
-  pushRecentSearch(q, state.scope);
+  if (ownScope()) pushRecentSearch(q, ownScope());
   syncSearchUrl();
   state.activeKey = null;
   state.sort = null;

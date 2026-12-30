@@ -108,6 +108,20 @@ test("Billing & credits shows the credit history", async () => {
   await page.evaluate(() => document.getElementById("navBilling").click());
   await page.waitForTimeout(1500);
   assert.doesNotMatch(await box.textContent(), /could not be loaded/);
+  // opened again on a slow line: the cards of the last opening can be clicked until the balance arrives, and the redraw
+  // must keep the pack picked meanwhile (it went back to the usual pack, so the Buy button sold another one)
+  await closeDialogs();
+  const slow = async (r) => { await new Promise((s) => setTimeout(s, 1200)); await r.continue().catch(() => {}); };
+  await page.route("**/api/me", slow);
+  try {
+    await page.evaluate(() => document.getElementById("navBilling").click());
+    const last = packs.last(), n = (await last.locator(".bl-pack__n").textContent()).trim();
+    await page.evaluate(() => { document.querySelector("#pricingModalPackGrid .bl-pack").dataset.old = "1"; });
+    await last.click();
+    await page.waitForFunction(() => { const p = document.querySelector("#pricingModalPackGrid .bl-pack"); return p && !p.dataset.old; }, null, { timeout: 10000 });
+    assert.match(await packs.last().getAttribute("class"), /is-on/, "the redraw keeps the pack that was picked");
+    assert.match(await page.locator("#btnBuySelectedPack").textContent(), new RegExp(`Buy ${n} credits for £`));
+  } finally { await page.unroute("**/api/me", slow); }
   noNewErrors(from, "opening Billing & credits");
   await closeDialogs();
 });
@@ -291,6 +305,56 @@ test("a reload never shows the first-run Welcome form to someone who has a compa
   noNewErrors(from, "reloading the page");
 });
 
+test("a large value stays on one line in the results table", async () => {
+  await closeDialogs();
+  try {
+    for (const width of [1920, 1366, 1100, 900]) {
+      await page.setViewportSize({ width, height: 820 });
+      await page.waitForTimeout(300);
+      const bad = await page.evaluate(() => {
+        const table = document.querySelector(".app-layout .table"), body = document.createElement("tbody"), out = [];
+        table.appendChild(body);
+        for (const v of ["£7,600,000", "£30,000,000", "€250,000,000", "£9,999,999,999", "£60,000,000,000", "£150,000,000,000"]) {
+          const tr = body.appendChild(document.createElement("tr"));
+          for (const col of table.querySelectorAll("colgroup col")) {
+            const cls = [...col.classList].find((c) => c.startsWith("col-")) || "", td = tr.appendChild(document.createElement("td"));
+            td.className = cls === "col-value" ? valueCellClass(v) : cls;
+            if (cls === "col-value") td.textContent = v;
+          }
+          const td = tr.querySelector(".td--value"), r = document.createRange();
+          if (!td) { out.push("no value column"); break; }
+          r.selectNodeContents(td);
+          const lines = new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size, text = r.getBoundingClientRect(), cell = td.getBoundingClientRect();
+          if (lines !== 1 || text.right > cell.right || text.left < cell.left) out.push(`${v}: ${lines} lines`);
+        }
+        body.remove();
+        return out;
+      });
+      assert.deepEqual(bad, [], `at ${width}px`);
+    }
+  } finally { await page.setViewportSize({ width: 1366, height: 820 }); }
+});
+
+test("with every optional column on, the titles stay readable and the table scrolls sideways", async () => {
+  await closeDialogs();
+  const was = await page.evaluate(() => { const v = lsGet(LS_TABLE_COLUMNS, null); lsSet(LS_TABLE_COLUMNS, [...OPTIONAL_COLUMNS]); renderRows(); applyColumnChoice("all"); return v; });
+  try {
+    for (const width of [1920, 1366, 1280, 1180, 1024]) {
+      await page.setViewportSize({ width, height: 820 });
+      await page.waitForTimeout(300);
+      const r = await page.evaluate(() => {
+        const th = (c) => document.querySelector(`.app-layout .table thead th.${c}`)?.offsetWidth || 0;
+        return { title: th("col-title"), hidden: OPTIONAL_COLUMNS.filter((id) => !th("col-" + id)) };
+      });
+      assert.ok(r.title >= 155, `at ${width}px the title column is ${r.title}px wide`);
+      assert.deepEqual(r.hidden, [], `at ${width}px a ticked column is missing`);
+    }
+  } finally {
+    await page.evaluate((v) => { if (v === null) localStorage.removeItem(LS_TABLE_COLUMNS); else lsSet(LS_TABLE_COLUMNS, v); renderRows(); applyColumnChoice("all"); }, was);
+    await page.setViewportSize({ width: 1366, height: 820 });
+  }
+});
+
 test("on a phone every top-bar button is on screen and Logout can be reached", async () => {
   const from = errors.length;
   await closeDialogs();
@@ -324,4 +388,31 @@ test("on a phone every top-bar button is on screen and Logout can be reached", a
     await page.setViewportSize({ width: 1366, height: 820 });
   }
   noNewErrors(from, "the phone-width top bar");
+});
+
+test("a long company name and a big credit balance push no top-bar button off the screen", async () => {
+  const from = errors.length;
+  await closeDialogs();
+  try {
+    for (const width of [320, 420, 421, 430, 480, 481, 560, 640, 641, 700, 760, 761, 800, 801, 900, 901, 1024]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.waitForTimeout(300);
+      const off = await page.evaluate(() => {
+        document.querySelector("#tfCompanyPill .tf-company-pill__v").textContent = "Buckinghamshire & Surrey Facilities Management Holdings Limited";
+        const label = document.querySelector("#btnCredits .topbar-btn__credits-label");
+        const number = [...label.querySelectorAll("*")].find((e) => !e.children.length && /^[\d,]+$/.test(e.textContent.trim()));
+        if (!number) return ["the credits number was not found"];
+        number.textContent = "12,480";
+        const vw = document.documentElement.clientWidth;
+        return ["btnUploadCustomTender", "btnMessageCenter", "btnCredits", "btnLangDropdown", "btnProfileDropdown"]
+          .filter((id) => { const r = document.getElementById(id).getBoundingClientRect(); return r.left < 0 || r.right > vw || r.width === 0; });
+      });
+      assert.deepEqual(off, [], `at ${width}px these top-bar buttons are off screen`);
+    }
+  } finally {
+    await page.setViewportSize({ width: 1366, height: 820 });
+    await page.reload();   // the company's own name and balance again
+    await page.waitForTimeout(1500);
+  }
+  noNewErrors(from, "the top bar with a long company name");
 });

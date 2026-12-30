@@ -194,6 +194,37 @@ function aboutSearch(row, query) {
   return !judged;
 }
 
+// Do the words of one phrase stand together in the text, in any order ("development of 40 residential units" for
+// "residential development")? Words are stems, so "developments" counts.
+function wordsTogether(text, words) {
+  if (!words.every((w) => text.includes(w))) return false;   // cheap first test: most rows stop here
+  const at = words.map(() => -1);
+  const tokens = text.match(/[a-z0-9]+/g) || [];
+  for (let i = 0; i < tokens.length; i++) {
+    let hit = false;
+    for (let j = 0; j < words.length; j++) {
+      if (words[j].length > 4 ? tokens[i].startsWith(words[j]) : stemInText(tokens[i], words[j])) { at[j] = i; hit = true; }
+    }
+    if (hit && at.every((p) => p >= 0) && Math.max(...at) - Math.min(...at) <= 7) return true;
+  }
+  return false;
+}
+
+// "Find tenders for <company>" picked these words itself, so a tender is listed only when it is about one of them: a phrase
+// counts when its words stand together, not when one of them turns up somewhere ("OpenText Support (Development, ...)" was
+// listed for "estate development", client report 29 Dec). A title-only row the portal found for a one-word trade keeps the
+// portal's say-so. The rest stay one click away, with the weaker matches.
+function fitsProfileSearch(row, terms) {
+  const mine = Array.isArray(row.matched_terms) ? row.matched_terms : terms;
+  const titleOnly = extractTextFromField(row.description || row.abstract || row.summary || row.scope).length <= 40;
+  const text = rowSearchText(row);
+  return terms.some((term) => {
+    const words = queryAlternatives(term)[0] || [];
+    if (words.length > 1) return wordsTogether(text, words);
+    return words.length === 1 && (stemInText(text, words[0]) || (titleOnly && mine.includes(term)));
+  });
+}
+
 // Does this row belong to one term of a comma search? The server lists the terms it found in
 // `matched_terms`; otherwise the row's own text decides.
 function rowHasTerm(row, term) {
@@ -410,7 +441,9 @@ function _filteredAndSortedRows() {
   const qStr = (state.q || "").trim();
   const parsedKeyword = parseKeywordQuery(qStr, state.keywordScope || "all");
   if (parsedKeyword.query && parsedKeyword.query.toLowerCase() !== "all" && parsedKeyword.query !== "*") {
-    rows = rows.filter((row) => {
+    const profileTerms = parsedKeyword.scope === "all" && typeof profileSearchFor === "function" && profileSearchFor(qStr)
+      ? (typeof SearchCache !== "undefined" ? SearchCache.splitTerms(parsedKeyword.query) : [parsedKeyword.query]) : null;
+    const listed = (row) => {
       row._loose = false;
       row._partial = false;
       row._unchecked = false;
@@ -480,6 +513,14 @@ function _filteredAndSortedRows() {
         return true;
       }
       return false;
+    };
+    rows = rows.filter((row) => {
+      if (!listed(row)) return false;
+      if (profileTerms && !row._loose && !fitsProfileSearch(row, profileTerms)) {
+        if (!state.showLooseMatches) return false;
+        row._loose = true;
+      }
+      return true;
     });
   } else {
     for (const r of rows) {

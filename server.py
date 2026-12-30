@@ -5928,7 +5928,8 @@ def create_app() -> Flask:
             # Query database master store for stored tenders matching query q
             db_rows = search_tenders_db(q, limit=500)
             if db_rows:
-                db_rows = translate_row_list(db_rows)
+                from etenders_scraper.sources.world_portals import old_undated_copy
+                db_rows = translate_row_list([r for r in db_rows if not old_undated_copy(r)])
                 db_rows = [r for r in db_rows if not _is_invalid_tender_row(r, q)]
                 from tender_app.tender_index import is_about as _is_about
                 _terms = split_terms(q)

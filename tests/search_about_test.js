@@ -88,7 +88,7 @@ test("the page lists passing mentions and description rows without the word with
   const block = appSrc.slice(appSrc.indexOf("if (matchRowToKeyword(row, parsedKeyword.query, parsedKeyword.scope)) {"), appSrc.indexOf("} else {\n    for (const r of rows) {"));
   assert.ok(block.includes('row._match_reason === "scope text" && !aboutSearch(row, parsedKeyword.query)'));
   assert.ok(block.includes("its own description lacks the word"));
-  assert.equal((block.match(/row\._loose = true;/g) || []).length, 3);
+  assert.equal((block.match(/row\._loose = true;/g) || []).length, 4);   // the fourth is the rule for the words of a company profile (29 Dec, v3)
 });
 
 test("the page and the server know the same other senses", () => {

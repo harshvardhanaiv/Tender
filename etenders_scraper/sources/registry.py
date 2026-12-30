@@ -11,6 +11,7 @@ from ..filters import SearchFilters
 from ..scraper import EtendersScraper
 from .bravo_search import search_bravo_portal
 from .etenders_portal import ni_manual_search_message, search_etenders_portal, _NI_SEARCH_TIMEOUT_SEC
+from .world_portals import WORLD_PORTALS, search_world_portal
 
 # Page size for eTenders-style portals (Ireland / NI).
 _ETENDERS_PAGE_SIZE = 100
@@ -92,31 +93,31 @@ SOURCES: dict[str, dict[str, str]] = {
     },
     "sam_gov": {
         "label": "USA (SAM.gov)",
-        "type": "meta",
+        "type": "world",
         "domain": "sam.gov",
-        "confidence": "lower",
-        "source_type_label": "Web Indexed",
+        "confidence": "high",
+        "source_type_label": "Direct Portal API",
     },
     "canadabuys": {
         "label": "CanadaBuys",
-        "type": "meta",
+        "type": "world",
         "domain": "canadabuys.canada.ca",
-        "confidence": "lower",
-        "source_type_label": "Web Indexed",
+        "confidence": "high",
+        "source_type_label": "Direct Portal API",
     },
     "eu_ted": {
         "label": "EU Tenders (TED)",
-        "type": "meta",
+        "type": "world",
         "domain": "ted.europa.eu",
-        "confidence": "lower",
-        "source_type_label": "Web Indexed",
+        "confidence": "high",
+        "source_type_label": "Direct Portal API",
     },
     "austender": {
         "label": "Australia AusTender",
-        "type": "meta",
+        "type": "world",
         "domain": "tenders.gov.au",
-        "confidence": "lower",
-        "source_type_label": "Web Indexed",
+        "confidence": "high",
+        "source_type_label": "Direct Portal API",
     },
     "gebiz": {
         "label": "Singapore (GeBIZ)",
@@ -460,37 +461,12 @@ def _fetch_source_batch_one(
             max_results=None,
         )
         return source_id, batch, None
-    elif source_id == "sam_gov":
-        from .sam_gov_api import search_sam_gov_api
-        batch, err = search_sam_gov_api(keyword=keyword)
-        return source_id, batch, err
-    elif source_id == "eu_ted":
-        from .ted_api import search_eu_ted_api
-        batch, err = search_eu_ted_api(keyword=keyword)
-        return source_id, batch, err
-    elif source_id == "canadabuys":
-        from .canadabuys_api import search_canadabuys_api
-        batch, err = search_canadabuys_api(keyword=keyword)
-        return source_id, batch, err
-    elif source_id == "austender":
-        from .austender_api import search_austender_api
-        batch, err = search_austender_api(keyword=keyword)
-        return source_id, batch, err
-    elif source_id == "gets_nz" or cfg.get("type") == "gets":
-        from .gets_api import search_gets_api
-        batch, err = search_gets_api(keyword=keyword)
-        return source_id, batch, err
-    elif source_id == "gebiz" or cfg.get("type") == "gebiz":
-        from .gebiz_api import search_gebiz_api
-        batch, err = search_gebiz_api(keyword=keyword)
+    elif source_id in WORLD_PORTALS:
+        batch, err = search_world_portal(source_id, keyword, notes)
         return source_id, batch, err
     elif source_id == "boamp" or cfg.get("type") == "boamp":
         from .boamp_api import search_boamp_api
         batch, err = search_boamp_api(keyword=keyword)
-        return source_id, batch, err
-    elif source_id == "bund" or cfg.get("type") == "bund":
-        from .bund_api import search_bund_api
-        batch, err = search_bund_api(keyword=keyword)
         return source_id, batch, err
     elif cfg["type"] == "meta":
         from .meta_search import search_meta_portal

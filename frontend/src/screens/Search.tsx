@@ -203,6 +203,8 @@ function AllScopeBuyer({ m }: { m: any }) {
   );
 }
 
+// as valueCellClass() in web/js/app/15-row-fields-table.js
+const valueCls = (text: unknown) => "col-value td--value" + (/^\S{15,}$/.test(String(text || "")) ? " td--value-long" : "");
 const NaCell = ({ cls, text }: { cls: string; text: string }) => <td className={cls}>{text === "Not available" ? <NotAvailable /> : s(text)}</td>;
 
 function rowClass(m: any, prefix: string, base?: string): string | undefined {
@@ -225,7 +227,7 @@ function ResultRow({ m }: { m: any }) {
             : <td className="col-supplier td--supplier-cell">{m.supplier.name
               ? <div className="col-authority__wrap"><button type="button" className="btn-intel-badge btn-intel-badge--supplier" title={"View Supplier Intelligence & BD Playbook for " + s(m.supplier.name)} data-open-supplier={s(m.supplier.name)}>{` ${s(m.supplier.name)} `}</button></div>
               : <FindSuppliers auth={m.supplier.find} title={m.supplier.title}> Search suppliers </FindSuppliers>}</td>}
-          <NaCell cls="col-value td--value" text={m.cells[0]} />
+          <NaCell cls={valueCls(m.cells[0])} text={m.cells[0]} />
           <NaCell cls="col-duration td--duration" text={m.cells[1]} />
           <NaCell cls="col-award-date td--award-date" text={m.cells[2]} />
           <NaCell cls="col-procurement-route td--procurement-route" text={m.cells[3]} />
@@ -235,7 +237,7 @@ function ResultRow({ m }: { m: any }) {
           <td className="col-fit"><FitBarView f={m.fit} /></td>
           <TitleCell m={m} />
           <td className="col-authority td--authority"><AllScopeBuyer m={m} /></td>
-          <td className="col-value td--value">{s(m.value.text)}{m.value.fromDesc ? <FromDescription /> : null}{m.value.vat ? <VatNote vat={m.value.vat} /> : null}</td>
+          <td className={valueCls(m.value.text)}>{s(m.value.text)}{m.value.fromDesc ? <FromDescription /> : null}{m.value.vat ? <VatNote vat={m.value.vat} /> : null}</td>
           <td className="col-procedure td--procedure">{s(m.procedure)}</td>
           <td className="col-published td--published">{s(m.published)}{m.edited ? <div className="td--deadline-raw">last updated</div> : null}</td>
           <td className="col-days td--days"><DaysBadge d={m.days} />{m.deadline ? <div className="td--deadline-raw">{s(m.deadline)}</div> : null}</td>

@@ -524,8 +524,10 @@ def find_best_fit_tenders_for_user(
     from concurrent.futures import ThreadPoolExecutor, as_completed
     from etenders_scraper.sources import SOURCES, search_single_source
     from etenders_scraper.sources.registry import PAUSED_SOURCES
+    from etenders_scraper.sources.world_portals import WORLD_PORTALS
 
-    all_source_ids = [s for s in SOURCES.keys() if s != "etenders_ni" and s not in PAUSED_SOURCES]
+    # with no portals chosen, the ones the search page starts with: a tender in Canada or Singapore is for whoever picked it
+    all_source_ids = [s for s in SOURCES.keys() if s != "etenders_ni" and s not in PAUSED_SOURCES and s not in WORLD_PORTALS]
     if preferred_portals:
         target_portals = [p for p in preferred_portals if p in SOURCES and p not in PAUSED_SOURCES]
         if not target_portals:

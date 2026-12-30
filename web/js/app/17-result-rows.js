@@ -203,13 +203,13 @@ function resultRowHtml(m) {
         </button>
       `}</td>`;
     }
-    html += _naCell("col-value td--value", m.cells[0]) + _naCell("col-duration td--duration", m.cells[1])
+    html += _naCell(valueCellClass(m.cells[0]), m.cells[0]) + _naCell("col-duration td--duration", m.cells[1])
       + _naCell("col-award-date td--award-date", m.cells[2]) + _naCell("col-procurement-route td--procurement-route", m.cells[3]);
   } else {
     html += `<td class="col-fit">${fitBarViewHtml(m.fit)}</td>`
       + resultTitleCellHtml(m)
       + `<td class="col-authority td--authority">${allScopeBuyerHtml(m)}</td>`
-      + `<td class="col-value td--value">${esc(m.value.text)}${m.value.fromDesc ? VALUE_FROM_DESC_HTML : ""}${m.value.vat ? valueVatNoteHtml(m.value.vat) : ""}</td>`
+      + `<td class="${valueCellClass(m.value.text)}">${esc(m.value.text)}${m.value.fromDesc ? VALUE_FROM_DESC_HTML : ""}${m.value.vat ? valueVatNoteHtml(m.value.vat) : ""}</td>`
       + `<td class="col-procedure td--procedure">${esc(m.procedure)}</td>`
       + `<td class="col-published td--published">${esc(m.published)}${m.edited ? `<div class="td--deadline-raw">last updated</div>` : ""}</td>`
       + `<td class="col-days td--days">${daysLeftHtml(m.days)}${m.deadline ? `<div class="td--deadline-raw">${esc(m.deadline)}</div>` : ""}</td>`
@@ -398,15 +398,74 @@ const PHRASE_JUNK = new Set(("the a an and or of for to in on with by from our w
   + "has have had having was were been being became become began grew grown traces traced roots who whom whose what when where how not but if so than then "
   + "there here they them his her him she you your can could should may might must does did done only since until while about after before between "
   + "over out per yet still now today always often many much some few same own though although because during through throughout against").split(/\s+/));
+// How a company is organised, who owns it and who it works for: never something it sells ("estate division" came from "the
+// group's real estate division", client report 29 Dec), and verbs and labels that only join a sentence together.
+const ORG_WORDS = new Set(("division divisions department departments branch branches unit units arm arms brand brands segment segments "
+  + "sector sectors portfolio conglomerate headquarters operation operations operating activity activities entity entities venture ventures "
+  + "affiliate affiliates corporate corporation firm firms practice market markets marketplace history reputation presence vision values strategy "
+  + "board chairman founder founders owner owners shareholder shareholders investor investors stakeholder stakeholders roots "
+  + "trusts school schools adults local recent project projects scheme schemes programme programmes regulation regulations legislation "
+  + "workmanship materials standards associated complementary specialised specialises specialising specialist subsector responsible "
+  + "planned typical delivers delivered leads employs supplies supplied builds build built works working manages managed carries carrying "
+  + "advises advising undertakes undertaking performs installs maintains develops developed owns owned focuses focused serving served "
+  + "liability handover relevant uk compliance").split(/\s+/));
+// Who a company works for: the words in front of these describe the customer ("for social housing landlords"), not a service.
+const CUSTOMER_WORDS = new Set("landlord landlords association associations authority authorities council councils homeowner homeowners resident residents tenant tenants".split(" "));
+// Trades that name themselves in a tender title, so the one word is a search of its own: "construction" finds what "construction
+// activities" never does.
+const TRADE_WORDS = new Set(("construction refurbishment demolition roofing plumbing heating electrical ventilation scaffolding plastering "
+  + "painting decorating flooring glazing joinery carpentry bricklaying groundworks earthworks piling surfacing resurfacing paving driveways "
+  + "landscaping drainage highways surveying architecture cleaning security cctv catering recruitment training logistics haulage "
+  + "transport recycling printing signage software cybersecurity telecoms telecare translation interpreting advertising marketing auditing "
+  + "payroll laundry fencing lifts furniture uniforms housebuilding homecare nursing childcare archaeology ecology forestry arboriculture "
+  + "horticulture playgrounds lighting asbestos insulation solar boilers stationery photography conveyancing").split(/\s+/));
+// Of those, the ones any company mentions about itself ("staff training", "recycling our waste").
+const SIDE_TRADES = new Set("training recruitment security transport logistics marketing advertising recycling software furniture lighting printing".split(" "));
+// The last word of a service as buyers write it ("grounds maintenance", "flood defence", "data analytics"). A phrase ending in one
+// of these, or in a trade, is a service; any other pair of words may only be two words that stood side by side.
+const SERVICE_ENDS = new Set(("maintenance management replacement installation repair repairs renovation design engineering development consultancy "
+  + "consulting support systems control infrastructure migration transformation analytics intelligence planning surveys inspection testing "
+  + "monitoring removal clearance treatment care living property hire rental storage collection disposal guarding hosting networks integration "
+  + "housing learning education modelling conversion fabrication windows doors detection prevention protection defence alarms preparation").split(/\s+/));
+// Countries are where a company is, not what it sells. Read with their capital letter, so "china" and "turkey" stay words.
+const COUNTRY_RX = /\b(?:United Arab Emirates|Saudi Arabia|South Africa|Sri Lanka|Hong Kong|New Zealand|South Korea|Czech Republic|UAE|USA|India|China|Thailand|Singapore|Malaysia|Indonesia|Vietnam|Philippines|Japan|Pakistan|Bangladesh|Nepal|Australia|Canada|Mexico|Brazil|Argentina|Chile|Nigeria|Ghana|Kenya|Uganda|Tanzania|Egypt|Morocco|Qatar|Kuwait|Bahrain|Oman|Jordan|Israel|Turkey|Cyprus|Greece|Malta|Portugal|Poland|Romania|Bulgaria|Hungary|Austria|Switzerland|Sweden|Norway|Denmark|Finland|Iceland|Estonia|Latvia|Lithuania|Ukraine|Russia|Croatia|Serbia|Slovakia|Slovenia|Luxembourg|Monaco|Dubai|Abu Dhabi|Asia|Africa|Middle East)\b/g;
+
+// A profile's sentences written the way a buyer names the service, before phrases are read from them. "realestate" stands for
+// "real estate" while the words are counted: it is one word there, and "real" alone ("real time") is not.
+function _serviceWording(text) {
+  return text
+    .replace(/\breal[\s-]+estate\b/gi, "realestate")
+    .replace(COUNTRY_RX, " , ")
+    // "residential and commercial complexes" is two things: residential complexes, commercial complexes
+    .replace(/\b(residential|commercial|industrial|retail)\s*(?:,|and|&|or)\s*(residential|commercial|industrial|retail)\s+([a-z]+)/gi, "$1 $3 , $2 $3")
+    .replace(/\bresidential (?:complex(?:es)?|tower(?:s)?|township(?:s)?|apartment(?:s)?|building(?:s)?|propert(?:y|ies)|unit(?:s)?|real ?estate|project(?:s)?|development(?:s)?)\b/gi, " , residential development , ")
+    .replace(/\bcommercial (?:complex(?:es)?|tower(?:s)?|premises|space(?:s)?|building(?:s)?|propert(?:y|ies)|unit(?:s)?|real ?estate|development(?:s)?)\b/gi, " , commercial property , ")
+    // who does it -> what is done
+    .replace(/\b(realestate|property|land|software|web|housing) developers?\b/gi, "$1 development")
+    .replace(/\bhouse ?builders?\b/gi, "housebuilding");
+}
+
+// The words "Find tenders for <company>" searches: the strongest suggestions, at most four.
+// A phrase that holds a word already searched adds nothing ("window cleaning" beside "cleaning").
+function profileSearchTerms(words, limit = 4) {
+  const out = [];
+  for (const w of words) {
+    const mine = w.split(" ");
+    if (!out.some((o) => o.split(" ").every((x) => mine.includes(x)))) out.push(w);
+  }
+  return out.slice(0, limit);
+}
+
 function suggestedSearchTerms(meta, limit = 5) {
   if (!meta) return [];
   const clean = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ");
   // contact people, staff, references, turnover, addresses and web/email details are not what the company sells
   // ("Contact: Diana Solworth. Reference SOL-7X1." gave "diana solworth"; "Key Personnel: Caroline Corrigan, Bid Manager")
   let text = String(meta._text || "")
-    .replace(/\b(key personnel|personnel|contact|reference|ref|tel|telephone|phone|email|e-mail|address|registered office|turnover)\b\s*[:\-]?[^.\n]*/gi, " . ")
+    .replace(/\b(key personnel|personnel|contact|recent projects?(?=\s*:)|reference marker|reference|ref|tel|telephone|phone|email|e-mail|address|registered office|turnover)\b\s*[:\-]?[^.\n]*/gi, " . ")
     .replace(/\S+@\S+|https?:\/\/\S+|www\.\S+/gi, " ")
     .replace(/\bdemo data\b/gi, " ")
+    .replace(/\breal[\s-]+estate\b/gi, "real estate")
     // brackets hold abbreviations and product names ("(BI)", "AIV (Active Intelligence Visualization)")
     .replace(/\([^)]*\)/g, " , ")
     // a hyphenated word ("self-service", "real-time") is one idea: it neither starts nor ends a phrase
@@ -424,6 +483,7 @@ function suggestedSearchTerms(meta, limit = 5) {
   for (const n of [name, bare]) {
     if (n.length >= 3) text = text.split(new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi")).join(" , ");
   }
+  text = _serviceWording(text);
   const ownName = new Set(clean(name).split(/\s+/).filter((w) => w && !new RegExp(`\\b${w}\\b`).test(text)));
   // where the company works is the county filter's job, not a search word; nor is its street or town
   const places = new Set((typeof UK_COUNTIES !== "undefined" && Array.isArray(UK_COUNTIES)
@@ -431,35 +491,78 @@ function suggestedSearchTerms(meta, limit = 5) {
     .concat(clean([meta.addr1, meta.addr2, meta.city, meta.county, meta.cov_city, meta.postcode].join(" ")).split(/\s+/))
     .filter(Boolean));
   const notHere = (w) => !w || ownName.has(w) || NOT_SOLD_WORDS.has(w) || places.has(w) || /^\d+$/.test(w);
-  const okWord = (w) => w.length >= 5 && !STOPWORDS.has(w) && !PHRASE_JUNK.has(w) && !notHere(w);
-  // phrases never run across a full stop, comma or bracket: split the text there first
-  const parts = text.split(/[.,;:!?()\[\]\n]+/).map((p) => clean(p).split(/\s+/).filter(Boolean));
-  const single = new Map(), pairs = new Map();
+  const finance = meta.business_type === "K";
+  const inPhraseOk = (w) => w.length >= 2 && !PHRASE_JUNK.has(w) && !(ORG_WORDS.has(w) && !(finance && /^markets?$/.test(w))) && !CUSTOMER_WORDS.has(w) && !notHere(w);
+  const okWord = (w) => w.length >= 5 && w !== "realestate" && !STOPWORDS.has(w) && inPhraseOk(w);
+  const service = (w) => SERVICE_ENDS.has(w) || TRADE_WORDS.has(w);
+  // "fire door" and "fire doors", "boiler repair" and "boiler repairs" are one phrase, shown as it is first written
+  const same = (key) => key.split(" ").map((w) => (w.length > 4 ? w.replace(/([^s])s$/, "$1") : w)).join(" ");
+  const single = new Map(), found = new Map(), firstAt = new Map();
   let at = 0;
-  for (const words of parts) {
-    for (let i = 0; i < words.length; i++) {
-      const w = words[i]; at++;
-      if (okWord(w)) single.set(w, (single.get(w) || 0) + 1);
-      const v = words[i + 1];
-      if (!v || w.length < 3 || v.length < 3 || PHRASE_JUNK.has(w) || PHRASE_JUNK.has(v) || notHere(w) || notHere(v)) continue;
-      if (STOPWORDS.has(w) && STOPWORDS.has(v)) continue;   // "support services" alone says nothing a buyer searches for
-      const key = `${w} ${v}`;
-      const p = pairs.get(key) || { n: 0, first: at };
-      p.n++; pairs.set(key, p);
+  const add = (words, isService) => {
+    const text = words.join(" "), key = same(text);
+    const p = found.get(key) || { text, n: 0, first: at, service: isService, size: words.length };
+    p.n++; found.set(key, p);
+  };
+  // Phrases never run across a full stop, comma or bracket, nor across a word that is no part of a service: what is left are runs
+  // of words that belong together ("fire alarm maintenance").
+  for (const part of text.split(/[.,;:!?()\[\]\n]+/)) {
+    const runs = [[]];
+    let joined = false;   // the word before this one was "and"
+    for (const w of clean(part).split(/\s+/).filter(Boolean)) {
+      at++;
+      if (okWord(w) || TRADE_WORDS.has(w)) { single.set(w, (single.get(w) || 0) + 1); if (!firstAt.has(w)) firstAt.set(w, at); }
+      if (inPhraseOk(w)) {
+        runs[runs.length - 1].push(w);
+        if (joined) { runs[runs.length - 1].afterAnd = true; joined = false; }
+      } else {
+        if (CUSTOMER_WORDS.has(w)) runs[runs.length - 1] = [];
+        joined = w === "and" && runs[runs.length - 1].length > 0;
+        runs.push([]);
+      }
     }
+    runs.forEach((run, r) => {
+      // "support services" alone says nothing a buyer searches for
+      const says = (ws) => ws.length > 1 && ws.some((w) => !STOPWORDS.has(w)) && ws.some((w) => w.length > 2);
+      let whole = null;
+      let end = run.length;
+      while (end > 0 && !service(run[end - 1])) end--;
+      if (end === 3 && says(run.slice(0, 3)) && !STOPWORDS.has(run[0])) { whole = run.slice(0, 3); add(whole, true); }
+      for (let i = 0; i + 1 < run.length; i++) {
+        const pair = [run[i], run[i + 1]];
+        if (says(pair)) add(pair, service(pair[1]));
+      }
+      // "window and door replacement" is window replacement too
+      const other = run.afterAnd && run.length === 2 && service(run[1]) ? runs[r - 1] : null;
+      if (other && other.length === 1 && !service(other[0]) && !STOPWORDS.has(other[0])) add([other[0], run[1]], true);
+    });
   }
-  const weight = (key) => key.split(" ").reduce((s, w) => s + (single.get(w) || 0), 0);
-  const byUse = (a, b) => b[1].n - a[1].n || weight(b[0]) - weight(a[0]) || a[1].first - b[1].first;
-  const all = [...pairs.entries()].sort(byUse);
-  // a phrase written twice is clearly what the company does; in a long description a phrase used once may be a passing
-  // remark, so those only fill up the list after the repeated ones, ranked by how much the profile uses their words
-  let out = all.filter(([, p]) => p.n >= 2).map(([k]) => k);
-  if (out.length < limit) out = out.concat(all.filter(([, p]) => p.n < 2).map(([k]) => k));
-  // one word stands alone only when no chosen phrase already holds it
-  const inPhrase = new Set(out.slice(0, limit).flatMap((k) => k.split(" ")));
-  const words = [...single.entries()].filter(([w]) => !inPhrase.has(w)).sort((a, b) => b[1] - a[1] || b[0].length - a[0].length).map(([w]) => w);
-  let picked = out.slice(0, limit);
-  if (picked.length < limit) picked = picked.concat(words.slice(0, limit - picked.length));
+  // a longer phrase stands for the pairs inside it, unless the profile uses the pair more often on its own
+  const all = [...found.values()];
+  const within = (short, long) => ` ${same(long)} `.includes(` ${same(short)} `);
+  for (const long of all.filter((p) => p.size === 3)) {
+    for (const p of all) if (p.size === 2 && within(p.text, long.text)) { if (p.n > long.n) long.drop = true; else p.drop = true; }
+  }
+  const weight = (text) => text.split(" ").reduce((s, w) => s + (single.get(w) || 0), 0);
+  const byUse = (a, b) => b.n - a.n || weight(b.text) - weight(a.text) || a.first - b.first;
+  const phrases = all.filter((p) => !p.drop).sort(byUse);
+  // a trade the profile names more often than any one phrase that holds it is a search of its own ("cleaning" beside "window
+  // cleaning"); otherwise the phrase says it better
+  const trades = [...single.entries()].filter(([w]) => TRADE_WORDS.has(w))
+    .filter(([w, n]) => !phrases.some((p) => p.service && p.n >= n && p.text.split(" ").includes(w)))
+    .map(([w, n]) => ({ text: w, n, first: firstAt.get(w), service: true }));
+  // Most used first; at the same count a main trade leads. A trade is a main one when the opening lines name it or the profile
+  // repeats it: one mentioned in passing ("waste segregated for recycling", "minimal training") takes its place among the rest.
+  const main = (p) => p.n >= 2 && TRADE_WORDS.has(p.text) && (p.first <= 25 || p.n >= 3 || !SIDE_TRADES.has(p.text));
+  const passing = (p) => p.first > 25 && p.n < 3 && SIDE_TRADES.has(p.text);
+  const services = [...trades, ...phrases.filter((p) => p.service)].filter((p) => !passing(p))
+    .sort((a, b) => b.n - a.n || main(b) - main(a) || byUse(a, b));
+  let picked = services.map((p) => p.text).slice(0, limit);
+  // too little to go on: other phrases the profile uses, then its most used words
+  const fill = (list, upTo) => { for (const t of list) if (picked.length < upTo && !picked.some((p) => within(t, p))) picked.push(t); };
+  fill(phrases.filter((p) => !p.service).map((p) => p.text), 3);
+  fill([...single.entries()].filter(([w]) => okWord(w)).sort((a, b) => b[1] - a[1] || b[0].length - a[0].length).map(([w]) => w), 2);
+  picked = picked.map((t) => t.replace("realestate", "real estate"));
   // a profile with almost no description: the words of its chosen sector
   if (picked.length < 2 && meta.business_type && typeof NACE_KEYWORDS !== "undefined" && NACE_KEYWORDS[meta.business_type]) {
     for (const kw of NACE_KEYWORDS[meta.business_type]) {
@@ -562,7 +665,7 @@ function emptyStateModel() {
     const name = String((getActiveProfile() || {}).name || "");
     // One click for the whole profile: the top words searched together (a comma means "or"), so a new user gets a result list
     // from one button instead of having to guess which single word to try first.
-    const terms = words.slice(0, 3).join(", ");
+    const terms = profileSearchTerms(words).join(", ");
     suggest = {
       name, words: words.map(String),
       cta: words.length > 1 ? { terms, label: tl("find_tenders_for", { name: name || "my profile" }), note: tl("find_tenders_note", { terms }) } : null,

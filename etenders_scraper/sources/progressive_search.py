@@ -23,6 +23,7 @@ from .registry import (
     merge_term_rows,
     _sort_key,
 )
+from .world_portals import WORLD_PORTALS, search_world_portal
 
 _FIRST_PAGE_SIZE = 100
 
@@ -96,7 +97,8 @@ AUTO_RETRY_PAUSE_SEC = 10.0
 AUTO_RETRY_RATE_LIMIT_PAUSE_SEC = 60.0
 AUTO_GRACE_CAP_SEC = 90.0
 _RATE_LIMITED = re.compile(r"429|rate.?limit|limiting requests", re.I)
-_BOT_CHECK = re.compile(r"captcha|bot check", re.I)
+# asking again by itself would not help: a bot check, a planned shutdown, a portal with no key
+_BOT_CHECK = re.compile(r"captcha|bot check|switched off by its owner|not set up on this site", re.I)
 
 
 # A comma-separated search asks a portal once per phrase, two at a time, so it gets longer (3 Dec 2026, three phrases: Sell2Wales
@@ -479,6 +481,9 @@ def _fetch_source_first_page_one(
             source_label=cfg["label"],
         )
         return source_id, batch, None, None
+    elif source_id in WORLD_PORTALS:
+        batch, err = search_world_portal(source_id, keyword, notes)
+        return source_id, batch, err, None
     elif cfg["type"] == "meta":
         from .meta_search import search_meta_portal
         batch = search_meta_portal(
@@ -488,21 +493,9 @@ def _fetch_source_first_page_one(
             domain=cfg["domain"],
         )
         return source_id, batch, None, None
-    elif source_id == "gets_nz" or cfg.get("type") == "gets":
-        from .gets_api import search_gets_api
-        batch, err = search_gets_api(keyword=keyword)
-        return source_id, batch, err, None
-    elif source_id == "gebiz" or cfg.get("type") == "gebiz":
-        from .gebiz_api import search_gebiz_api
-        batch, err = search_gebiz_api(keyword=keyword)
-        return source_id, batch, err, None
     elif source_id == "boamp" or cfg.get("type") == "boamp":
         from .boamp_api import search_boamp_api
         batch, err = search_boamp_api(keyword=keyword)
-        return source_id, batch, err, None
-    elif source_id == "bund" or cfg.get("type") == "bund":
-        from .bund_api import search_bund_api
-        batch, err = search_bund_api(keyword=keyword)
         return source_id, batch, err, None
 
     batch = search_bravo_first_page(
@@ -789,7 +782,8 @@ def _portal_worker(
         # NI, Meta and ProContract are each already a complete fetch in phase 1 above
         # (captcha/time/domain for NI and Meta; ProContract's own small page cap) -- skip a
         # second, duplicate full pass.
-        if source_id == "etenders_ni" or cfg.get("type") in ("meta", "procontract", "eu_supply_ctm", "nepo_open"):
+        if (source_id == "etenders_ni" or source_id in WORLD_PORTALS
+                or cfg.get("type") in ("meta", "procontract", "eu_supply_ctm", "nepo_open")):
             if not err and (job.meta.get("_kept") or {}).get(source_id):
                 # a retry that read everything: the fresh list replaces the one kept from before
                 _update_job_portal(job, sources, sid, preview, progress="complete")

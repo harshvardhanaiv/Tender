@@ -594,6 +594,14 @@ function openSavedSearch(searchId, q, scope) {
 }
 
 function openRecentSearch(searchId, q, scope) {
+  // It opens with the portals chosen now. When none of its own are among them (it came from a link), every row of it
+  // would be hidden, so it opens with its own.
+  const ids = String(scope || "").split(",").filter((id) => PORTALS.some((p) => p.id === id));
+  const now = getScopeValue().split(",");
+  if (ids.length && !now.includes("all") && !ids.some((id) => now.includes(id))) {
+    useSearchPortals(ids);
+    if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
+  }
   return _openCachedSearch("recent", searchId, q, scope);
 }
 

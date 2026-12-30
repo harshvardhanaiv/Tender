@@ -368,8 +368,7 @@ function initAll() {
       const want = SearchUrl.fromSearch(location.search, PORTALS.map((p) => p.id));
       state.statusFilter = want.mode;
       syncStatusFilterUI();
-      _selectedPortals = want.portals && want.portals.length < PORTALS.length ? new Set(want.portals) : null;
-      syncNativeScope();
+      useSearchPortals(want.portals);
       if (typeof renderRightmoveFocusFilters === "function") renderRightmoveFocusFilters();
       if (typeof applyLinkFilters === "function") applyLinkFilters(SearchUrl.filtersFromSearch(location.search), true);
       if (want.scope) {

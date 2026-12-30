@@ -106,10 +106,8 @@ function applySavedSearchFilters(entry) {
     if (typeof syncStatusFilterUI === "function") syncStatusFilterUI();
   }
   if (Array.isArray(snap.portals) || exact) {
-    const valid = new Set(PORTALS.map((p) => p.id));
-    const ids = (snap.portals || []).filter((id) => valid.has(id));
-    _selectedPortals = ids.length && ids.length < PORTALS.length ? new Set(ids) : null;
-    if (typeof syncNativeScope === "function") syncNativeScope();
+    // its list can name portals of a country that was off; entry.scope has the ones that were really searched
+    useSearchPortals(snap.portals, String(entry.scope || "").split(","));
   }
   // older saved searches: date, value and distance (date and value were always kept), the counties left as they are
   applyLinkFilters(filters, true, !exact);

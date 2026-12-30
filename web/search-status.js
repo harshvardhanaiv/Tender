@@ -159,8 +159,11 @@
     const m = String(message || "");
     if (/429|rate.?limit/i.test(m)) return "rate-limited";
     if (/captcha/i.test(m)) return "captcha";
+    if (/switched off by its owner/i.test(m)) return "switched off for now";
+    if (/not set up on this site/i.test(m)) return "not set up yet";
     if (/did not respond|timed? ?out|did not answer/i.test(m)) return "no answer";
-    if (/something went wrong|error page|could not read/i.test(m)) return "error page";
+    if (/refused the request/i.test(m)) return "refused";
+    if (/something went wrong|error page|could not (be )?read/i.test(m)) return "error page";
     return "failed";
   }
 

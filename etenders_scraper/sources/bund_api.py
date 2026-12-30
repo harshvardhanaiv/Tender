@@ -1,67 +1,63 @@
-"""Germany Bund.de / e-Vergabe Direct Portal Integration Module.
-Portal URL: https://www.evergabe-online.de
-"""
+"""Germany (Bund.de): the federal e-Vergabe platform's public search. https://www.evergabe-online.de/search.html"""
 from __future__ import annotations
 
-import requests
-import hashlib
+import re
 from typing import Any
-from datetime import datetime
+from urllib.parse import urljoin
+
+import requests
 from bs4 import BeautifulSoup
 
-def search_bund_api(keyword: str, timeout: int = 15) -> tuple[list[dict[str, Any]], str | None]:
-    """Fetch structured public procurement notices directly for Germany Bund.de / e-Vergabe."""
-    kw_clean = (keyword or "").strip()
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7",
-    }
+from .world_portals import HEADERS, Answer, changed_page, checked, day, row, says_why, when
 
-    rows = []
-    try:
-        url = "https://www.evergabe-online.de/search.html"
-        params = {"searchString": kw_clean} if kw_clean else {}
-        resp = requests.get(url, params=params, headers=headers, timeout=timeout)
-        if resp.status_code == 200:
-            soup = BeautifulSoup(resp.content, "html.parser")
-            items = soup.find_all(["tr", "div", "li"], class_=lambda c: c and any(k in c.lower() for k in ["bekanntmachung", "ausschreibung", "result", "item", "row"]))
-            for idx, item in enumerate(items):
-                text_content = item.get_text(separator=" ", strip=True)
-                if not text_content or len(text_content) < 20:
-                    continue
+LABEL = "Germany (Bund.de)"
+SITE = "https://www.evergabe-online.de/"
+# ten to a page, newest first, about 1.5 s each
+MAX_PAGES = 5
 
-                title_el = item.find(["h1", "h2", "h3", "h4", "a", "strong"])
-                title = title_el.get_text(strip=True) if title_el else text_content[:80]
-                if len(title) < 5:
-                    continue
-                if any(p in title.lower() for p in ["passwort vergessen", "benutzername vergessen", "anmelden mit", "login", "anmeldung", "registrieren"]):
-                    continue
-                if kw_clean and kw_clean != "all" and kw_clean.lower() not in text_content.lower() and kw_clean.lower() not in title.lower():
-                    continue
 
-                link_el = item.find("a", href=True)
-                link = "https://www.evergabe-online.de/" + link_el["href"].lstrip("/") if link_el and not link_el["href"].startswith("http") else (link_el["href"] if link_el else "https://www.evergabe-online.de")
-                res_id = hashlib.md5(f"bund_{title}_{idx}".encode("utf-8")).hexdigest()[:12].upper()
+@says_why(LABEL)
+def search_bund_api(keyword: str, timeout: int = 15, notes: dict[str, Any] | None = None) -> Answer:
+    rows: dict[str, dict[str, Any]] = {}
+    more = False
+    with requests.Session() as session:  # the page numbers belong to the visit that made the search
+        session.headers.update({**HEADERS, "Accept-Language": "de-DE,de;q=0.9,en;q=0.7"})
+        resp = checked(session.get(SITE + "search.html", params={"searchString": keyword.replace('"', "")}, timeout=timeout))
+        for number in range(1, MAX_PAGES + 1):
+            page = BeautifulSoup(resp.content, "html.parser")
+            if page.find(id="ausschreibungssuche") is None:
+                raise changed_page()
+            rows.update(_rows(page))
+            if number == 1 and not rows and page.select('a[href*="tenderdetails"]'):
+                raise changed_page()
+            following = next((a for a in page.select('a[href*="topToolbars"][href*="pageLink"]')
+                              if a.get_text(strip=True) == str(number + 1)), None)
+            more = following is not None
+            if not more or number == MAX_PAGES:
+                break
+            resp = checked(session.get(urljoin(resp.url, following["href"]), headers={"Referer": resp.url}, timeout=timeout))
+    return list(rows.values()), f"{LABEL} has more than these {len(rows)} newest notices: narrow the keyword to see the others" if more else None
 
-                rows.append({
-                    "resource_id": res_id,
-                    "title": title,
-                    "description": text_content[:250],
-                    "contracting_authority": "Bundesrepublik Deutschland (e-Vergabe)",
-                    "estimated_value_eur": "N/A",
-                    "cpv_codes": "N/A",
-                    "procedure": "Öffentliche Ausschreibung",
-                    "procurement_type": "Services",
-                    "submission_deadline": "Siehe Bekanntmachung",
-                    "date_published": datetime.now().strftime("%Y-%m-%d"),
-                    "detail_url": link,
-                    "source": "bund",
-                    "source_label": "Germany (Bund.de)",
-                    "confidence": "high",
-                    "source_type_label": "Direct Portal API",
-                })
-    except Exception as e:
-        return rows, None
 
-    return rows, None
+def _rows(page: BeautifulSoup) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for link in page.select('a[data-evid="search_list_result"]'):
+        found, line = re.search(r"[?&]id=(\d+)", link["href"]), link.find_parent("tr")
+        # title, reference, buyer, place, procedure, next deadline, published
+        cells = [" ".join(td.get_text(" ").split()) for td in line.find_all("td")] if line else []
+        if not found or len(cells) < 7:
+            continue
+        out[found.group(1)] = row(
+            "bund", LABEL,
+            resource_id=found.group(1),
+            title=cells[0],
+            reference=cells[1],
+            description=f"Reference {cells[1]}. Place of performance: {cells[3]}",
+            contracting_authority=cells[2],
+            location=f"{cells[3]}, Germany" if cells[3] else "Germany",
+            procedure=cells[4],
+            submission_deadline=day(when(cells[5], "%d.%m.%y, %H:%M", "%d.%m.%y"), with_time=True),
+            date_published=day(when(cells[6], "%d.%m.%y")),
+            detail_url=f"{SITE}tenderdetails.html?id={found.group(1)}",
+        )
+    return out

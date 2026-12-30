@@ -74,7 +74,7 @@
     [/^All permissions · (\d+) (?:person|people)$/, "Toutes les autorisations · $1 pers.", "Alle rechten · $1 pers."], [/^(\d+) permissions? · (\d+) (?:person|people)$/, "$1 autorisations · $2 pers.", "$1 rechten · $2 pers."],
     [/^(.+) · (\d+) credits this month$/, "$1 · $2 crédits ce mois-ci", "$1 · $2 credits deze maand"], [/^Comments \((\d+)\)$/, "Commentaires ($1)", "Opmerkingen ($1)"],
     [/^(\d+) suppliers?$/, "$1 fournisseur(s)", "$1 leverancier(s)"], [/^Follow-up (.+)$/, "Relance $1", "Opvolgen $1"], [/^(Quote|Email|Call|Note) · (\d+) days? ago$/, "{1} · il y a $2 j", "{1} · $2 d geleden"], [/^(Quote|Email|Call|Note) · today$/, "{1} · aujourd'hui", "{1} · vandaag"],
-    [/^Won (\d+) public contracts? matching (.+)$/, "$1 marchés publics remportés : $2", "$1 overheidsopdrachten gewonnen: $2"], [/^For example: (.+)$/, "Par exemple : $1", "Bijvoorbeeld: $1"], [/^Do not contact: on$/, "Ne pas contacter : oui", "Niet benaderen: aan"], [/^Do not contact: off$/, "Ne pas contacter : non", "Niet benaderen: uit"]
+    [/^Won (\d+) public contracts? matching (.+)$/, "$1 marchés publics remportés : $2", "$1 overheidsopdrachten gewonnen: $2"], [/^For example: (.+) \((\d{1,2} [A-Z][a-z]{2} \d{4})\)$/, "Par exemple : $1 ({2})", "Bijvoorbeeld: $1 ({2})"], [/^For example: (.+)$/, "Par exemple : $1", "Bijvoorbeeld: $1"], [/^Do not contact: on$/, "Ne pas contacter : oui", "Niet benaderen: aan"], [/^Do not contact: off$/, "Ne pas contacter : non", "Niet benaderen: uit"]
   ];
   var EXTRA = { Quote: ["Devis", "Offerte"], Note: ["Note", "Notitie"] };
   // the supplier, quote and set-up forms: team-i18n-forms.js

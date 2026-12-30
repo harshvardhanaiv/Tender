@@ -4,7 +4,7 @@
 // The modal's frame (header, Manage subscription, Close) stays in the old code.
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  allowanceMeter, bestPackId, billingDay, defaultPackId, FALLBACK_CATALOG, pendingText, perCredit, planBadgeClass,
+  allowanceMeter, bestPackId, billingDay, chosenPackId, FALLBACK_CATALOG, pendingText, perCredit, planBadgeClass,
   planButton, planFeatures, planLabel, planPrice, normPlan,
   type Account, type Catalog, type Pack, type Subscription,
 } from "../billing/plans";
@@ -21,6 +21,10 @@ export type BillingHost = {
 export type CheckoutResult = { url?: string; error?: string };
 
 let catalogCache: Catalog | null = null;
+// The pack the customer picked. Kept outside the screen: each opening draws it afresh once the balance has arrived, and
+// until then the cards of the last opening can be clicked. The redraw put the usual pack back, so someone who had picked
+// "100 credits for £25" was shown, and could buy, "300 credits for £65" (30 Dec).
+let pickedPack: string | null = null;
 
 export async function fetchCatalog(): Promise<Catalog> {
   if (catalogCache) return catalogCache;
@@ -56,7 +60,7 @@ export function Billing({ host, loadCatalog = fetchCatalog, checkout = postCheck
     loadCatalog().then((c) => {
       if (!live) return;
       setCatalog(c);
-      setPackId(defaultPackId(c.packs || []));
+      setPackId(chosenPackId(c.packs || [], pickedPack));
     });
     return () => { live = false; };
   }, [loadCatalog]);
@@ -144,7 +148,7 @@ export function Billing({ host, loadCatalog = fetchCatalog, checkout = postCheck
       <div id="pricingModalPackGrid" className="bl-packs" role="radiogroup" aria-label="Credit packs">
         {packs.map((pk: Pack) => (
           <button key={pk.id} type="button" role="radio" aria-checked={pk.id === packId}
-            className={"bl-card bl-pack" + (pk.id === packId ? " is-on" : "")} data-pack={pk.id} onClick={() => setPackId(pk.id)}>
+            className={"bl-card bl-pack" + (pk.id === packId ? " is-on" : "")} data-pack={pk.id} onClick={() => { pickedPack = pk.id; setPackId(pk.id); }}>
             {best === pk.id && <span className="bl-tag">Best value</span>}
             <b className="bl-pack__n">{Number(pk.credits).toLocaleString()}</b>
             <span className="bl-pack__u">credits</span>

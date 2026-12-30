@@ -344,10 +344,13 @@ function pipelineBoardModel(now) {
     // closed tenders nobody bid for are folded away under the column; later stages keep them in place
     const lapsed = stage === "watching" ? stageItems.filter(hasClosed) : [];
     const liveItems = stageItems.filter(i => !lapsed.includes(i));
-    // the number counts tenders; watched buyers and suppliers are named beside it, not added into it
-    const watchedHere = stage === "watching" && entities.length;
+    // the number counts tenders; watched buyers and suppliers are counted beside it, not added into it ("23 + 1"). In words
+    // ("23 + 1 watched") it broke onto a second line in English and not in Dutch, and was never translated (live test 30 Dec);
+    // how many are watched is in the heading above the board.
+    const watchedHere = stage === "watching" && !entityOnly && entities.length;
     return { stage, label: STAGE_LABEL[stage], color: STAGE_COLOR[stage],
-      count: entityOnly ? entities.length : `${liveItems.length}${watchedHere ? ` + ${entities.length} watched` : ""}`,
+      count: entityOnly ? entities.length : `${liveItems.length}${watchedHere ? ` + ${entities.length}` : ""}`,
+      countTitle: watchedHere ? `${liveItems.length} tenders + ${entities.length} watched buyers or suppliers` : "",
       cards: liveItems.map(i => card(i, stage)), entities: stage === "watching" ? entities.map(ent) : [], lapsed: lapsed.map(i => card(i, stage)) };
   });
   return { kind, entityOnly, banner: entityOnly ? null : deepAlertsBannerModel(), noCompany: entityOnly ? null : pipelineNoCompanyModel(),
@@ -456,7 +459,7 @@ function pipelineBoardHtml(m) {
       <div class="dash-col" data-stage="${esc(col.stage)}">
         <div class="dash-col__head ${col.color}">
           <span>${col.label}</span>
-          <span class="dash-col__count">${col.count}</span>
+          <span class="dash-col__count"${col.countTitle ? ` title="${esc(col.countTitle)}"` : ""}>${col.count}</span>
         </div>
         <div class="dash-col__body">${inner || `<div class="dash-col__empty">${col.lapsed.length ? "No open tenders" : "No tenders"}</div>`}${lapsedHtml}</div>
       </div>`;

@@ -23,7 +23,7 @@ const consts = ["PORTAL_ISSUE_HTML", "NOT_AVAILABLE_HTML", "_naCell", "VALUE_FRO
 const V = fromAppJs(["resultsListHtml", "matchGroupHeaderHtml", "resultRowHtml", "resultCardHtml", "resultCardMetaHtml", "resultTitleCellHtml",
   "resultSelectHtml", "supplierScopeBuyerHtml", "allScopeBuyerHtml", "findSuppliersAttrs", "correctsLinkViewHtml", "sourceBadgeHtml", "emptyStateHtml",
   "paginationHtml", "possibleDuplicatesHtml", "daysLeftHtml", "watchlistBtnViewHtml", "trackBtnViewHtml", "deepAlertChipHtml", "distanceBadgeViewHtml",
-  "fitBarViewHtml", "fitBadgeViewHtml", "valueVatNoteHtml", "valueUnstatedBadgeHtml", "editedAfterDeadlineBadgeHtml"], consts);
+  "fitBarViewHtml", "fitBadgeViewHtml", "valueCellClass", "valueVatNoteHtml", "valueUnstatedBadgeHtml", "editedAfterDeadlineBadgeHtml"], consts);
 const F: any = require(path.join(here, "..", "test", "search.fixtures.cjs"));
 
 const draw = (m: any) => renderToStaticMarkup(m.view === "card" ? <SearchCards {...m} /> : <SearchRows {...m} />);
@@ -47,6 +47,14 @@ test("every row and every card on its own", () => {
   for (const [i, c] of F.cards.entries()) {
     const m = { view: "card", cols: 12, items: [{ row: c }], empty: null };
     sameHtml(draw(m), asOld(m), `card ${i}`, { space: true });
+  }
+});
+
+test("a value of £10bn or more gets the smaller figures that keep it on one line, in both drawings", () => {
+  for (const [text, long] of [["£60,000,000,000", true], ["£9,999,999,999", false], ["£30,000,000", false], ["Not available", false], ["750 000 000.00 NOK a year", false], ["", false]] as const) {
+    const m = { view: "table", cols: 12, items: [{ row: { ...F.rows[0], value: { text, fromDesc: false, vat: "" } } }], empty: null };
+    sameHtml(draw(m), asOld(m), text, { space: true });
+    assert.equal(draw(m).includes("td--value-long"), long, text);
   }
 });
 

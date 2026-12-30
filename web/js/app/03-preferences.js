@@ -76,6 +76,43 @@ function sanitizeManagedCountries(list) {
   return cleaned.length > 0 ? cleaned : [...DEFAULT_MANAGED_COUNTRIES];
 }
 
+// The reader's own countries, without the ones a search brought with it (useSearchPortals). Only these are ever saved.
+function ownCountries() {
+  const all = Array.isArray(state.managedCountries) && state.managedCountries.length ? state.managedCountries : DEFAULT_MANAGED_COUNTRIES;
+  const own = all.filter((c) => !(state._broughtCountries || []).includes(c));
+  return own.length ? own : [...all];
+}
+
+function setOwnCountries(list) {
+  state._broughtCountries = (state._broughtCountries || []).filter((c) => !list.includes(c));
+  state.managedCountries = [...list, ...state._broughtCountries];
+}
+
+// The portals of a link, a saved search or a recent one (null: every portal). A portal whose country is not ticked used to
+// be dropped, and the reader's own portals were searched instead without a word (30 Dec). Its country is now on while that
+// search is on the page, and is not saved as the reader's choice. searched: the ones really asked, when not all of ids were.
+function useSearchPortals(ids, searched) {
+  const known = new Set(PORTALS.map((p) => p.id));
+  const picked = (ids || []).filter((id) => known.has(id));
+  _selectedPortals = picked.length && picked.length < PORTALS.length ? new Set(picked) : null;
+  state._portalsOfSearch = !!_selectedPortals; // this search's, so savePortalSelection leaves the reader's own as they were
+  const asked = (searched || picked).filter((id) => !picked.length || picked.includes(id));
+  const own = ownCountries();
+  state._broughtCountries = [...new Set(PORTALS.filter((p) => asked.includes(p.id)).map((p) => p.country))].filter((c) => !own.includes(c));
+  state.managedCountries = [...own, ...state._broughtCountries];
+  if (typeof syncNativeScope === "function") syncNativeScope();
+  if (typeof updateUkCountyFilterVisibility === "function") updateUkCountyFilterVisibility();
+}
+
+// The portals of this search that are the reader's own, which is what Recent searches keep ("" when there are none). An
+// e-mail alert on the same words watches the portals kept there, and the recommendation e-mails look there too: a link
+// from somebody else must not move them to another country.
+function ownScope() {
+  const brought = state._broughtCountries || [];
+  if (!brought.length) return state.scope;
+  return state.scope.split(",").filter((id) => !brought.includes(PORTALS.find((p) => p.id === id)?.country)).join(",");
+}
+
 // TF-R3 (F2/C.3): the search page opened from a link (?q=..., or only filters such as ?days=60&counties=Kent). Such a visit
 // uses exactly the link's filters; the reader's remembered ones are for a plain visit and are left as they were.
 function _isSearchLink() {
@@ -87,7 +124,7 @@ function _isSearchLink() {
 function loadPrefs() {
   const savedCountries = lsGet(LS_MANAGED_COUNTRIES, null);
   const cleanedCountries = sanitizeManagedCountries(savedCountries);
-  state.managedCountries = cleanedCountries;
+  setOwnCountries(cleanedCountries);
   if (JSON.stringify(cleanedCountries) !== JSON.stringify(savedCountries)) {
     lsSet(LS_MANAGED_COUNTRIES, cleanedCountries);
     savePrefsToServer({ managed_countries: JSON.stringify(cleanedCountries) });
@@ -343,10 +380,11 @@ async function loadPrefsFromServer() {
         const parsed = typeof p.managed_countries === "string"
           ? JSON.parse(p.managed_countries)
           : p.managed_countries;
-        state.managedCountries = sanitizeManagedCountries(parsed);
-        localStorage.setItem(storageKey(LS_MANAGED_COUNTRIES), JSON.stringify(state.managedCountries));
-        if (JSON.stringify(state.managedCountries) !== JSON.stringify(parsed)) {
-          savePrefsToServer({ managed_countries: JSON.stringify(state.managedCountries) });
+        const own = sanitizeManagedCountries(parsed);
+        setOwnCountries(own);
+        localStorage.setItem(storageKey(LS_MANAGED_COUNTRIES), JSON.stringify(own));
+        if (JSON.stringify(own) !== JSON.stringify(parsed)) {
+          savePrefsToServer({ managed_countries: JSON.stringify(own) });
         }
       } catch { /* ignore parse error */ }
     }

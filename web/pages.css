@@ -179,7 +179,7 @@ body.tf-shell #historyModal .modal__body { background: transparent !important; b
 .hs-card__title { margin: 0; font-size: 14.5px; font-weight: 800; color: var(--pg-ink); }
 .hs-card__sub { margin: 3px 0 8px; font-size: 12px; color: var(--pg-mute); }
 .hs-row { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 13px 0; border-top: 1px solid var(--pg-line); cursor: default; background: transparent !important; border-radius: 0 !important; box-shadow: none !important; }
-.hs-badge { display: inline-block; text-align: center; padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #E9ECF3; color: var(--pg-ink); }
+.hs-badge { display: inline-block; text-align: center; padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #E9ECF3; color: #0C1D30; }
 .hs-badge--proposal { background: #E7E0FA; color: #4B2FA8; }
 .hs-badge--analysis { background: #DCEBFA; color: #14508F; }
 .hs-badge--summary { background: #DDF2E8; color: #0F6B47; }
@@ -471,7 +471,7 @@ body.tf-shell .sp-row.supplier-item-card.active { background: var(--pg-gold-soft
 .sp-name small { font-size: 11.5px; color: var(--pg-mute); }
 .sp-region { font-size: 12.5px; color: var(--pg-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sp-size { display: flex; gap: 4px; flex-wrap: wrap; }
-.sp-badge { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: #EDEFF5; color: var(--pg-ink); white-space: nowrap; }
+.sp-badge { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: #EDEFF5; color: #0C1D30; white-space: nowrap; }  /* pale in dark mode too, so its ink does not follow the theme */
 .sp-badge--sme { background: #DDF2E8; color: #0F6B47; }
 .sp-badge--vcse { background: #E7E0FA; color: #4B2FA8; }
 .sp-faint { color: var(--pg-mute); }
@@ -778,7 +778,7 @@ body.tf-shell .app-layout .table col.col-fit, body.tf-shell .app-layout .table t
 body.tf-shell .app-layout .table col.col-ai-score, body.tf-shell .app-layout .table th.col-ai-score { width: 64px !important; }
 body.tf-shell .app-layout .table col.col-title, body.tf-shell .app-layout .table th.col-title { width: 168px !important; }
 body.tf-shell .app-layout .table col.col-authority, body.tf-shell .app-layout .table th.col-authority { width: 138px !important; }
-body.tf-shell .app-layout .table col.col-value, body.tf-shell .app-layout .table th.col-value { width: 76px !important; }
+body.tf-shell .app-layout .table col.col-value, body.tf-shell .app-layout .table th.col-value { width: 100px !important; }   /* 76px broke every value of £10m or more inside the number: "£30,000,00" over "0" (30 Dec) */
 body.tf-shell .app-layout .table col.col-procedure, body.tf-shell .app-layout .table th.col-procedure { width: 82px !important; }
 body.tf-shell .app-layout .table col.col-published, body.tf-shell .app-layout .table th.col-published { width: 84px !important; }
 body.tf-shell .app-layout .table col.col-days, body.tf-shell .app-layout .table th.col-days { width: 76px !important; }
@@ -786,6 +786,8 @@ body.tf-shell .app-layout .table col.col-status, body.tf-shell .app-layout .tabl
 body.tf-shell .app-layout .table col.col-track, body.tf-shell .app-layout .table th.col-track { width: 84px !important; }
 body.tf-shell .app-layout .table th { padding-left: 8px !important; padding-right: 8px !important; font-size: 10.5px !important; }
 body.tf-shell .app-layout .table td { padding-left: 8px !important; padding-right: 8px !important; font-size: 12.5px; }
+body.tf-shell .app-layout .table td.col-value { padding-left: 4px !important; }
+body.tf-shell .app-layout .table td.td--value-long { font-size: 11px; }   /* £10bn and more */
 
 /* ══ Tender search: more room for the table (compact header, one row for the count and the Table / Cards switch) ══ */
 body.tf-shell .pg-pagehead { padding: 8px 28px 2px; }
@@ -979,12 +981,11 @@ body.tf-shell .app-layout .table col.col-procedure, body.tf-shell .app-layout .t
 body.tf-shell .app-layout .table col.col-published, body.tf-shell .app-layout .table th.col-published { width: 92px !important; }
 body.tf-shell .app-layout .table col.col-track, body.tf-shell .app-layout .table th.col-track { width: 78px !important; }
 body.tf-shell .app-layout .table th { padding-left: 6px !important; padding-right: 6px !important; }
-/* Beside the open details panel there is room for the main columns only; the panel shows the rest */
+/* Beside the open details panel there is room for the main columns only. Procedure, Published and Status were hidden here too,
+   but they are shown only when the reader ticks them (S10): a ticked column stays, and the table scrolls sideways. Hiding them
+   also left an empty column behind, because the group rows still span every ticked one, and it took half the title's room. */
 @container results (max-width: 1000px) {
-  body.tf-shell .app-layout .table :is(col, th, td):is(.col-procedure, .col-ai-score) { display: none !important; }
-}
-@container results (max-width: 860px) {
-  body.tf-shell .app-layout .table :is(col, th, td):is(.col-published, .col-status) { display: none !important; }
+  body.tf-shell .app-layout .table :is(col, th, td).col-ai-score { display: none !important; }
 }
 
 /* Buyer intelligence: the show/hide buyers control is a button, not a text link */
@@ -1132,11 +1133,12 @@ body.tf-shell :is(#expandModal, #analyseModal) .btn--summary { white-space: norm
    the language button and the account menu (with Logout) sat past the right edge, where the page cannot be scrolled;
    on a tablet a long company name and a 4-digit balance did the same. The buttons never shrink, so the page name and
    then the company name give way (with "…"), and below 640px the bar drops words the icons already say. ══ */
-body.tf-shell .tf-masthead > .tf-crumb { flex: 0 10 auto; }
+body.tf-shell .tf-masthead > .tf-crumb { flex: 0 1000 auto; }   /* gives all its room before the buttons lose any (at 10 it kept some while the account button was cut off) */
 body.tf-shell .tf-masthead .tf-masthead__right { flex: 0 1 auto; min-width: 0; }
 body.tf-shell .tf-masthead .tf-masthead__right > * { flex: none; }
 body.tf-shell .tf-masthead .tf-masthead__right > .tf-company-pill { flex: 0 1 auto; flex-shrink: 1 !important; min-width: 0; }
-body.tf-shell .tf-masthead .tf-company-pill__v { min-width: 0; }
+body.tf-shell .tf-masthead .tf-company-pill__v { min-width: 0; line-height: 1.5; }   /* at the bar's own line height the tails of g and y were cut off */
+body.tf-shell .tf-masthead .tf-company-pill svg { flex: none; }
 @media (max-width: 640px) {
   body.tf-shell .tf-masthead { padding-left: 10px !important; padding-right: 10px !important; gap: 6px; }
   body.tf-shell .tf-masthead > .tf-brand { display: none; }
@@ -1153,8 +1155,13 @@ body.tf-shell .tf-masthead .tf-company-pill__v { min-width: 0; }
   body.tf-shell .tf-masthead .topbar-dropdown__menu { max-width: calc(100vw - 16px); }
 }
 /* the narrowest phones: a company pill squeezed to a few letters says nothing */
-@media (max-width: 420px) {
+@media (max-width: 480px) {
   body.tf-shell .tf-masthead .tf-masthead__right > .tf-company-pill { display: none !important; }
+}
+/* above that the company name gives way to the buttons: 372px is all of them with five-figure credits and a scroll bar
+   (30 Dec: from 421 to 640px a long name pushed the account button, and others, off the screen) */
+@media (min-width: 481px) and (max-width: 640px) {
+  body.tf-shell .tf-masthead .tf-masthead__right > .tf-company-pill { max-width: calc(100vw - 372px); }
 }
 /* Live test 22 Dec: below 640px the button group could shrink under its buttons' width, and with flex-end they
    spilled left over the page name ("+" on top of "Find w…"). The group now keeps its width and the page name gives
@@ -1162,7 +1169,7 @@ body.tf-shell .tf-masthead .tf-company-pill__v { min-width: 0; }
 @media (max-width: 640px) {
   body.tf-shell .tf-masthead .tf-masthead__right { flex: 1 0 auto; }
 }
-@media (max-width: 420px) {
+@media (max-width: 760px) {   /* was 420px: between the two it was cut in the middle of a letter */
   body.tf-shell .tf-masthead > .tf-crumb { display: none; }
 }
 
@@ -1240,6 +1247,13 @@ body.tf-shell .app-layout .table.tf-hide-status :is(col, th, td).col-status { di
 body.tf-shell .app-layout .table col.col-title, body.tf-shell .app-layout .table th.col-title { width: auto !important; }
 body.tf-shell .app-layout .table.tf-hide-source col.col-authority, body.tf-shell .app-layout .table.tf-hide-source th.col-authority { width: 24% !important; }
 body.tf-shell .app-layout .table col.col-days, body.tf-shell .app-layout .table th.col-days { width: 98px !important; }
+/* With optional columns on, the title took what was left: 33 to 57px in a 1180px window. It keeps 160px and the table scrolls
+   sideways instead. 428px is every fixed column that is always shown; the buyer's is 118px, or 24% when Source is off. */
+body.tf-shell .app-layout .table.tf-more-columns { --opt: calc(var(--w-procedure, 86px) + var(--w-published, 92px) + var(--w-status, 74px)); min-width: calc(428px + 118px + 160px + 94px + var(--opt)); }
+body.tf-shell .app-layout .table.tf-more-columns.tf-hide-source { min-width: calc((428px + 160px + var(--opt)) / 0.76); }
+body.tf-shell .app-layout .table.tf-hide-procedure { --w-procedure: 0px; }
+body.tf-shell .app-layout .table.tf-hide-published { --w-published: 0px; }
+body.tf-shell .app-layout .table.tf-hide-status { --w-status: 0px; }
 .tf-columns__menu label { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 6px; font-size: 13px; cursor: pointer; }
 .tf-columns__menu label:hover { background: var(--paper); }
 body.tf-shell .app-layout .tf-cardhead .results-export + .results-export { margin-left: 0; }
@@ -1306,12 +1320,18 @@ body.tf-shell .btn-resume-search:hover:not(:disabled) { background: var(--pg-gol
 }
 
 /* an upright tablet: the account button was cut off at the right edge */
-@media (min-width: 641px) and (max-width: 800px) {
+@media (min-width: 641px) and (max-width: 900px) {
   body.tf-shell #btnCredits { padding-left: 8px !important; padding-right: 8px !important; }
   body.tf-shell .tf-masthead :is(#btnLangDropdown, #btnMessageCenter, #btnSupport) { padding-left: 6px !important; padding-right: 6px !important; }
   /* with a scroll bar on the page there was still 5 to 11 px too little (live test 29 Dec) */
   body.tf-shell .tf-masthead .topbar-btn--credits { min-width: 0; }
   body.tf-shell .tf-masthead .topbar-btn--credits [data-i18n="credits_suffix"] { display: none; }
+}
+/* the narrowest of them: the flag alone and a shorter company name */
+@media (min-width: 641px) and (max-width: 760px) {
+  body.tf-shell .tf-masthead { padding-left: 14px !important; padding-right: 14px !important; }
+  body.tf-shell .tf-masthead #btnLangDropdown #currentLangLabel { display: none; }
+  body.tf-shell #tfCompanyPill { min-width: 90px; }
 }
 /* Live test 28 Dec (L3): in a narrow results area the other columns give way, so the title keeps room to be read */
 @container results (max-width: 780px) {

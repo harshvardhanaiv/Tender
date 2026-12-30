@@ -515,7 +515,7 @@
             '<div class="ts-sub">' + esc([r.company_number ? "No. " + r.company_number : "", r.region && r.region !== "UK" ? r.region : ""].filter(Boolean).join(" · ")) +
               (r.near ? ' <span class="ts-chip ts-near">Near you</span>' : "") + (r.sme ? ' <span class="ts-chip ts-sme">SME</span>' : "") + "</div>" +
             '<div class="ts-why">' + esc(suggestReason(r)) + "</div>" +
-            (r.example ? '<div class="ts-eg">For example: ' + esc(r.example) + (r.latest ? " (" + esc(r.latest) + ")" : "") + "</div>" : "") + "</td>" +
+            (r.example ? '<div class="ts-eg">For example: ' + esc(r.example) + (r.latest ? " (" + esc(shortDate(r.latest) || r.latest) + ")" : "") + "</div>" : "") + "</td>" +
             '<td class="ts-hide-sm"><span class="ts-reach">' + (reach || '<span class="tm-muted">None on record</span>') + "</span></td>" +
             '<td style="text-align:right">' + (can("edit") ? '<button type="button" class="tm-btn" data-sgadd="' + r.supplier_id + '"' + (S.sugg.adding === r.supplier_id ? " disabled aria-busy=\"true\"" : "") + ' aria-label="Add ' + esc(r.name) + ' to your list">Add</button>' : "") + "</td></tr>";
         }).join("") + "</tbody></table>";

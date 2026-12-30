@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-  allowanceMeter, bestPackId, defaultPackId, normPlan, pendingText, planButton, planFeatures, planLabel, FALLBACK_CATALOG,
+  allowanceMeter, bestPackId, chosenPackId, defaultPackId, normPlan, pendingText, planButton, planFeatures, planLabel, FALLBACK_CATALOG,
   type Account,
 } from "../src/billing/plans";
 import { Billing, type BillingHost } from "../src/screens/Billing";
@@ -49,6 +49,14 @@ test("packs: best value and the one chosen at first", () => {
   assert.equal(defaultPackId(packs), "pack_150");
   assert.equal(defaultPackId(packs.slice(0, 1)), "pack_50");
   assert.equal(defaultPackId([]), null);
+});
+
+test("a pack the customer picked stays chosen when the screen is drawn again", () => {
+  const packs = FALLBACK_CATALOG.packs!;
+  assert.equal(chosenPackId(packs, "pack_50"), "pack_50");
+  assert.equal(chosenPackId(packs, null), "pack_150", "nothing picked yet: the usual first choice");
+  assert.equal(chosenPackId(packs, "pack_gone"), "pack_150", "a pack that is no longer sold is never kept");
+  assert.equal(chosenPackId([], "pack_50"), null);
 });
 
 test("allowance meter: only on a paid plan with a known balance", () => {

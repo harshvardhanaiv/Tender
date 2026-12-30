@@ -37,6 +37,15 @@ test("portalList reads the server's typed results in the order it sent them", ()
   assert.deepEqual(S.portalList(null, labelOf), []);
 });
 
+test("a portal outside the UK that cannot be read says why, in a few words (live test 30 Dec)", () => {
+  const chip = (message) => S.chipText(S.portalList({ portal_results: { austender: { status: "error", message } } }, labelOf)[0]);
+  assert.match(chip("Australia AusTender is switched off by its owner until 5pm Sunday 3 January 2027"), /switched off for now/);
+  assert.match(chip("USA (SAM.gov) is not set up on this site yet: it needs an access key from SAM.gov"), /not set up yet/);
+  assert.match(chip("Singapore (GeBIZ) refused the request"), /refused/);
+  assert.match(chip("Germany (Bund.de) has changed its page, so its tenders could not be read"), /error page/);
+  assert.match(chip("New Zealand (GETS) did not answer in time"), /no answer/);
+});
+
 test("saved results say from when, then Updated once the live answer lands (client feedback R1.2)", () => {
   const savedAt = Date.now() / 1000;
   const running = S.portalList({ portal_results: { find_tender: { status: "running", count: 4, savedAt } } }, labelOf)[0];

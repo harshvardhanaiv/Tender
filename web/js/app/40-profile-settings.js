@@ -340,7 +340,7 @@ function captureInitialProfileState() {
     fitScoreThreshold: getVal("fitScoreThreshold"),
     txtAddRecipientEmail: "",
     profileColor: (selectedProfileColor || savedProfileColor || "#8E7CC3").toUpperCase(),
-    managedCountries: JSON.stringify([...(_profileSelectedCountries || state.managedCountries || DEFAULT_MANAGED_COUNTRIES)].sort())
+    managedCountries: JSON.stringify([...(_profileSelectedCountries || ownCountries())].sort())
   };
 
   updateProfileSaveButtonState(false);
@@ -369,7 +369,7 @@ function checkProfileDirty() {
     fitScoreThreshold: getVal("fitScoreThreshold"),
     txtAddRecipientEmail: getVal("txtAddRecipientEmail"),
     profileColor: (selectedProfileColor || savedProfileColor || "#8E7CC3").toUpperCase(),
-    managedCountries: JSON.stringify([...(_profileSelectedCountries || state.managedCountries || DEFAULT_MANAGED_COUNTRIES)].sort())
+    managedCountries: JSON.stringify([...(_profileSelectedCountries || ownCountries())].sort())
   };
 
   let dirty = false;
@@ -440,11 +440,7 @@ function openProfile(targetSection = "") {
   applyColorPreview(savedProfileColor);
   selectedProfileColor = (savedProfileColor || "#8E7CC3").toUpperCase();
 
-  _profileSelectedCountries = new Set(
-    Array.isArray(state.managedCountries) && state.managedCountries.length > 0
-      ? state.managedCountries
-      : DEFAULT_MANAGED_COUNTRIES
-  );
+  _profileSelectedCountries = new Set(ownCountries());
   renderProfileCountries();
 
   // Fill user details in "My Account"

@@ -221,6 +221,12 @@ function getProcurementRoute(row) {
 // S3: the value field was empty, so the figure was read from the notice's description (tender_app/value_text.py)
 const VALUE_FROM_DESC_HTML = ` <span class="value-from-desc" title="The notice gives no value; this figure is from its description">(from description)</span>`;
 
+// "£60,000,000,000" is wider than the column at its usual size: those get smaller figures, so a number is never split over two lines.
+// The same rule is in frontend/src/screens/Search.tsx.
+function valueCellClass(text) {
+  return "col-value td--value" + (/^\S{15,}$/.test(String(text || "")) ? " td--value-long" : "");
+}
+
 function getContractValue(row) {
   if (!row) return "Not available";
   const v = row.contract_value || row.awarded_can_value || row.estimated_value_eur || row.estimated_value;
@@ -337,6 +343,8 @@ function applyColumnChoice(scope) {
   if (!table) return;
   const hidden = hiddenColumns(scope || _lastRenderedTableScope || "all");
   OPTIONAL_COLUMNS.forEach((id) => table.classList.toggle("tf-hide-" + id, hidden.includes(id)));
+  // with optional columns on, the table scrolls sideways before its titles get too narrow to read (pages.css)
+  table.classList.toggle("tf-more-columns", hidden.length > 0 ? hidden.length < OPTIONAL_COLUMNS.length : (scope || _lastRenderedTableScope || "all") === "all");
 }
 function setOptionalColumn(id, on) {
   const next = OPTIONAL_COLUMNS.filter((x) => (x === id ? on : shownOptionalColumns().includes(x)));

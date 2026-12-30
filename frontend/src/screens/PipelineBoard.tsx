@@ -239,7 +239,7 @@ export function PipelineBoard(m: BoardModel) {
         const empty = !col.cards.length && !col.entities.length;
         return (
           <div key={col.stage} className="dash-col" data-stage={str(col.stage)}>
-            <div className={`dash-col__head ${str(col.color)}`}><span>{col.label}</span><span className="dash-col__count">{col.count}</span></div>
+            <div className={`dash-col__head ${str(col.color)}`}><span>{col.label}</span><span className="dash-col__count" title={col.countTitle || undefined}>{col.count}</span></div>
             <div className="dash-col__body">
               {col.cards.map((c: Card, i: number) => <TenderCard key={"c" + i} c={c} />)}
               {col.entities.map((w: Ent, i: number) => <EntityCard key={"e" + i} w={w} />)}

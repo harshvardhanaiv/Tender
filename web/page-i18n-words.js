@@ -209,6 +209,7 @@
     [/^Within (\d+) mi of (.+)$/, "À moins de $1 mi de {2}", "Binnen $1 mijl van {2}"], [/^Spend (.+)$/, "Dépenses $1", "Besteding $1"],
     [/^Good fit \((\d+)\+\)$/, "Bonne adéquation ($1+)", "Goede match ($1+)"], [/^All (\d+)$/, "Tous $1", "Alle $1"],
     [/^All portals \((\d+)\)$/, "Tous les portails ($1)", "Alle portalen ($1)"], [/^All companies \((\d+)\)$/, "Toutes les entreprises ($1)", "Alle bedrijven ($1)"],
+    [/^(\d+) watched$/, "$1 suivi(s)", "$1 gevolgd"],
     [/^Deadline passed \((\d+)\)$/, "Échéance dépassée ($1)", "Deadline verstreken ($1)"], [/^Outreach: (\d+) of (\d+) channels set up$/, "Outreach : $1 canal(aux) sur $2 configuré(s)", "Outreach: $1 van $2 kanalen ingesteld"],
     [/^In (\d+) days?$/, "Dans $1 jour(s)", "Over $1 dag(en)"], [/^Awarded: All Time$/, "Attribué : toute la période", "Gegund: alle jaren"], [/^Awarded: Last (\d) Years?$/, "Attribué : $1 dernière(s) année(s)", "Gegund: laatste $1 jaar"],
     [/^([\d,]+) matching buyers$/, "$1 acheteurs correspondants", "$1 passende kopers"], [/^Personalised for (.+) — using your company profile$/, "Personnalisé pour $1, selon votre profil d'entreprise", "Afgestemd op $1, volgens uw bedrijfsprofiel"],

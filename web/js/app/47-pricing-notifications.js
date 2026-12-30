@@ -254,10 +254,11 @@ async function renderPricingModalContent() {
         <b class="bl-pack__p">£${pack.amount_gbp}</b>
         <span class="bl-pack__pc">${(perCredit(pack) * 100).toFixed(1)}p per credit</span>
       `;
-      pDiv.addEventListener("click", () => select(pack));
+      pDiv.addEventListener("click", () => { packGrid.dataset.picked = pack.id; select(pack); });
       packGrid.appendChild(pDiv);
     });
-    if (packs.length) select(packs[Math.min(1, packs.length - 1)]);
+    // a pack the customer picked stays chosen when the screen is drawn again (as in Billing.tsx)
+    if (packs.length) select(packs.find((pk) => pk.id === packGrid.dataset.picked) || packs[Math.min(1, packs.length - 1)]);
   }
 
   // Handle plan & pack action clicks

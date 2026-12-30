@@ -28,6 +28,17 @@ _STANDARD = re.compile(r"\b(?:JCT|NEC\d?|FIDIC|Procurement Act|Regulations \d{4}
 _STOP = {"the", "and", "of", "for", "a", "an", "to", "in", "this", "with", "our", "your", "document", "documents", "doc",
          "issued", "final", "v1", "v2", "v3", "draft", "docx", "pdf", "xlsx", "xls", "copy", "2", "including"}
 
+# "Appendix Q", "Annex I-03", "Schedule 1": the kind and the letter or number. "Schedule of Rates" has none.
+_CODE_ID = r"(?-i:[A-Z]{1,2}\d{0,3}|[IVX]{1,4}|\d{1,3}[A-Za-z]?)(?:[-.]\d{1,3})?"
+_CODED = re.compile(rf"^\W*(appendix|annex|schedule|section|part)\s+({_CODE_ID})(?![\w])", re.I)
+_CODE_IN_FILE = re.compile(rf"(?<![A-Za-z])(appendix|annex|schedule|section|part)[\s_-]*({_CODE_ID})(?![A-Za-z0-9])", re.I)
+_KINDS = {"appendix", "annex", "schedule", "section", "part"}
+
+
+def _code(line: str) -> tuple[str, str] | None:
+    m = _CODED.match(str(line or ""))
+    return (m.group(1).lower(), m.group(2).lower()) if m else None
+
 
 def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]+", str(text).lower()) if w not in _STOP and len(w) > 1
@@ -47,6 +58,14 @@ def _title_words(files: list[str]) -> set[str]:
 
 def _received(name: str, files: list[str], title: set[str]) -> bool:
     want = _words(name) - title
+    code = _code(name)
+    if code:
+        if any(code == (k.lower(), n.lower()) for f in files for k, n in _CODE_IN_FILE.findall(f)):
+            return True
+        # "Appendix Q - Drawings" is not an uploaded "Appendix B - Pricing": the word they share says nothing
+        want -= _KINDS
+        if not want:
+            return False
     if not want:
         return True  # the name is only the tender's title: it is one of the uploaded files
     for f in files:
@@ -77,11 +96,41 @@ def _is_name(line: str) -> bool:
     return bool(re.search(r"[A-Za-z]{2}", t))
 
 
-def _lists(text: str) -> list[tuple[str, list[str]]]:
-    """(the line that introduced it, [names]) for each list of documents in a text."""
-    lines = [l for l in str(text or "").split("\n")]
+def _carried_on(chunks: list, at: int) -> list[str]:
+    """The lines after chunk `at` that may still belong to a list it introduces. The pack is cut where a line starts with
+    "Appendix Q" or "Schedule of Rates", so a list of such names is cut away from the line that introduces it, one chunk
+    to a name, and none of them was reported (live test 30 Dec)."""
+    from tender_app.tender_pack import _PART
+    lines: list[str] = []
+    for _page, _section, text in chunks[at + 1: at + 41]:
+        own = str(text or "").split("\n")
+        if not _PART.match(own[0]) or not _is_name(own[0]):
+            break
+        lines += own
+    return lines
+
+
+def _bound_in(name: str, chunks: list, at: int) -> bool:
+    """True when the document that lists "Appendix A" also holds it: a part of its own under that heading, with text in it.
+    Its line in the list introduced by chunk `at` is not that part."""
+    code, in_list = _code(name), False
+    for i, (_page, _section, text) in enumerate(chunks):
+        head, _, body = str(text or "").partition("\n")
+        if not code or _code(head) != code:
+            continue
+        if not in_list and at < i <= at + 40 and _tidy(head) == name:
+            in_list = True
+        elif len(body.strip()) > 200:
+            return True
+    return False
+
+
+def _lists(text: str, after: list[str] | None = None) -> list[tuple[str, list[str]]]:
+    """(the line that introduced it, [names]) for each list of documents in a text. `after`: the lines that follow the text."""
+    own = str(text or "").split("\n")
+    lines = own + list(after or [])
     out = []
-    for i, line in enumerate(lines):
+    for i, line in enumerate(own):
         # the line introduces a list ("... the following documents:", "... means the following documents: -")
         if not _LIST_CUE.search(line) or len(line) > 200 or not re.search(r"(?::\s*-?|[-–]|as follows)\s*$", line.strip()):
             continue
@@ -93,6 +142,9 @@ def _lists(text: str) -> list[tuple[str, list[str]]]:
                 continue
             if not _is_name(nxt):
                 break
+            code = _code(nxt)
+            if code and any(code == _code(n) for n in names):
+                break  # the list is over: this is the heading of Appendix A itself, further on in the same document
             names.append(_tidy(nxt))
         if len(names) >= 2:
             out.append((line.strip(), names))
@@ -123,10 +175,12 @@ def referenced_missing(documents: list[dict[str, Any]], file_names: list[str] | 
         src = (q.get("source") or [{}])[0]
         add(q.get("quote") or q.get("issue", ""), f"{src.get('doc', '')} {src.get('section', '')}".strip())
     for d in documents or []:
-        for page, section, text in d.get("chunks") or []:
+        chunks = d.get("chunks") or []
+        for at, (page, section, text) in enumerate(chunks):
             from tender_app.clarify_packs import short_doc
             where = f"{short_doc(d.get('name', ''))}{f' {section}' if section else ''}".strip()
-            for _cue, names in _lists(f"{section or ''}\n{text or ''}"):
+            for _cue, names in _lists(f"{section or ''}\n{text or ''}", _carried_on(chunks, at)):
+                names = [n for n in names if not _bound_in(n, chunks, at)]
                 for n in names:
                     head, _, part = n.partition(", including ")
                     if part and _received(head, files, title):
