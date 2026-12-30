@@ -21,6 +21,14 @@ from typing import Any
 _LIST_CUE = re.compile(r"(?:following documents|documents (?:comprise|include|are(?: as follows)?)|tender documents\s*:|"
                        r"enclosed (?:within|with) this|this (?:itt|pack|invitation) (?:comprises|includes)|"
                        r"list of (?:tender )?documents|document register)", re.I)
+_LIST_CUE_PARTS = re.compile(r"(?:following (?:[a-z]+ )?(?:appendices|annexes|annexures|schedules|attachments|enclosures|files)|"
+                             r"(?:appendices|annexes|annexures|attachments|enclosures) (?:comprise|include|are)\b)", re.I)
+# "Please upload the following attachments:" asks for the bidder's own papers, which the buyer never sent
+_ASKED_OF_BIDDER = re.compile(r"\b(?:submit|return|upload|provide|supply|send|attach)(?:s|ed|ted|ing|ting)?\b", re.I)
+# a heading that is the whole line, with or without a colon: "Appendices", "7. List of Appendices", "Appendices and Annexes"
+_KIND_WORD = r"(?:documents|appendices|annexes|annexures|schedules|attachments|enclosures)"
+_LIST_HEADING = re.compile(rf"^\W*(?:\d{{1,2}}(?:\.\d{{1,2}})*[.)]?\s+)?(?P<list>(?:list|index|register) of )?(?:the )?(?:(?:tender|itt|contract|supporting|"
+                           rf"enclosed|attached|associated) )?{_KIND_WORD}(?:\s*(?:,|and|&|/)\s*{_KIND_WORD})*(?: (?:list|register|index))?\W*$", re.I)
 _BULLET = re.compile(r"^\s*(?:[*•·▪◦\-–—]+\s*|\(?(?:\d{1,2}|[a-z])[.)]\s+)", re.I)
 _SENTENCE = re.compile(r"\b(?:must|should|shall|will|please|may|can|is|are|be|been|not)\b", re.I)
 # published standard forms and law: not something the buyer has to send
@@ -33,6 +41,9 @@ _CODE_ID = r"(?-i:[A-Z]{1,2}\d{0,3}|[IVX]{1,4}|\d{1,3}[A-Za-z]?)(?:[-.]\d{1,3})?
 _CODED = re.compile(rf"^\W*(appendix|annex|schedule|section|part)\s+({_CODE_ID})(?![\w])", re.I)
 _CODE_IN_FILE = re.compile(rf"(?<![A-Za-z])(appendix|annex|schedule|section|part)[\s_-]*({_CODE_ID})(?![A-Za-z0-9])", re.I)
 _KINDS = {"appendix", "annex", "schedule", "section", "part"}
+# words so many documents' names share that one of them on its own says nothing: "Form of Tender" is not "Invitation to Tender"
+_WEAK = {"tender", "form", "schedule"}
+_INVITATION = re.compile(r"\binvitation to tender\b|^\W*itt\W*$", re.I)
 
 
 def _code(line: str) -> tuple[str, str] | None:
@@ -68,10 +79,13 @@ def _received(name: str, files: list[str], title: set[str]) -> bool:
             return False
     if not want:
         return True  # the name is only the tender's title: it is one of the uploaded files
+    if _INVITATION.search(name) and any(h & {"itt", "invitation"} or "tender" in h and "form" not in h for h in map(_words, files)):
+        return True  # the invitation goes by "ITT", "Invitation to Tender" or just "Tender document"
     for f in files:
-        have = _words(f)
-        hit = len(want & have)
-        if hit >= 2 or hit >= max(1, math.ceil(len(want) / 2)):
+        have = _words(f) & want
+        if not have - _WEAK and have != want:
+            continue
+        if len(have) >= 2 or len(have) >= max(1, math.ceil(len(want) / 2)):
             return True
     return False
 
@@ -131,21 +145,32 @@ def _lists(text: str, after: list[str] | None = None) -> list[tuple[str, list[st
     lines = own + list(after or [])
     out = []
     for i, line in enumerate(own):
-        # the line introduces a list ("... the following documents:", "... means the following documents: -")
-        if not _LIST_CUE.search(line) or len(line) > 200 or not re.search(r"(?::\s*-?|[-–]|as follows)\s*$", line.strip()):
+        # the line introduces a list ("... the following documents:", "... means the following documents: -", "List of Appendices")
+        heading = _LIST_HEADING.match(line)
+        ends_as_list = len(line) <= 200 and re.search(r"(?::\s*-?|[-–]|as follows)\s*$", line.strip())
+        cue, parts = _LIST_CUE.search(line), _LIST_CUE_PARTS.search(line)
+        if not heading and not (ends_as_list and (cue or parts)):
             continue
+        # A bare heading ("Appendices", "Supporting documents") is also the title page before Appendix A itself, or a list of
+        # what the bidder sends: only names with a letter or number ("Appendix B - ...") are read under it
+        coded_only = not (cue and ends_as_list) and (not heading.group("list") if heading else bool(_ASKED_OF_BIDDER.search(line)))
         names = []
         for nxt in lines[i + 1: i + 40]:
             if not nxt.strip():
                 if names:
                     break
                 continue
-            if not _is_name(nxt):
+            if not _is_name(nxt) or _LIST_HEADING.match(nxt):
                 break
             code = _code(nxt)
+            if coded_only and not code:
+                break
             if code and any(code == _code(n) for n in names):
                 break  # the list is over: this is the heading of Appendix A itself, further on in the same document
             names.append(_tidy(nxt))
+        pages = [int(m.group(1)) for m in (re.search(r"[\s.](\d{1,3})$", n) for n in names) if m]
+        if heading and len(pages) == len(names) and pages == sorted(pages):
+            continue  # a contents page ("Appendix A - Specification 21"): these are inside this document
         if len(names) >= 2:
             out.append((line.strip(), names))
     return out

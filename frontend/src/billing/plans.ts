@@ -14,6 +14,8 @@ export type Account = {
   plan: string;
   pendingChange: { plan: string; date: string } | null;
   periodEnd: string;
+  /** the credits that run out first */
+  nextExpiry?: { amount: number | string; expires_at: string } | null;
   proposalCost: number;
 };
 
@@ -120,6 +122,13 @@ export function allowanceMeter(account: Pick<Account, "plan" | "balance">, subs:
     text: `${Math.min(left, allowance).toLocaleString()} of ${allowance.toLocaleString()}`,
     percent: Math.max(2, Math.min(100, (left / allowance) * 100)),
   };
+}
+
+/** "5,069 credits expire on 19 January 2027"; "" when nothing is known to expire */
+export function expiryText(account: Pick<Account, "nextExpiry">): string {
+  const n = Number(account.nextExpiry?.amount) || 0;
+  const day = billingDay(String(account.nextExpiry?.expires_at || "").slice(0, 10));
+  return n > 0 && day ? `${n.toLocaleString()} ${n === 1 ? "credit expires" : "credits expire"} on ${day}` : "";
 }
 
 export function pendingText(account: Pick<Account, "plan" | "pendingChange">): string {

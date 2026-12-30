@@ -258,6 +258,7 @@ function initLangDropdown() {
 
   menu.querySelectorAll("[data-lang]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      rememberPick("lang", btn.getAttribute("data-lang"));
       setLanguage(btn.getAttribute("data-lang"));
       closeDropdown();
     });

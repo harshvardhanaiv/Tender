@@ -1366,7 +1366,7 @@ body.tf-shell .cp-profile-card__btn--set-default {
   align-items: center !important;
   font-size: 11.5px !important;
   font-weight: 600 !important;
-  color: var(--ink-soft, #475569) !important;
+  color: var(--slate, #475569) !important;
 }
 body.tf-shell .cp-profile-card__btn--set-default:hover {
   border-color: var(--accent, #3730A3) !important;

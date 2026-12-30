@@ -1,0 +1,125 @@
+# All screens: look and feel plan
+
+30 December 2026. Based on every main screen of the local app, captured at desktop (1366 px) and phone (390 px) size, and on
+the UX review of 28 December. Nothing here is built yet.
+
+Designs: https://claude.ai/artifact/4qNUVTVg7dmuJoZ5RFeDSk (30 screens: 20 desktop pages, 8 phone screens, a dark version and
+the shared style). Company setup has its own designs and plan: `ORGANISATION_SETUP_PLAN.md`.
+
+## Recommendation
+
+Fix the shared style and the page frame first, then move the screens over in groups. Most of what feels untidy is not one bad
+screen. It is that each screen was styled on its own.
+
+| Found in the app today | Count |
+|---|---|
+| Text sizes in the stylesheets | 35 |
+| Different colours (six-digit codes) | 350 |
+| Corner sizes | 22 |
+| Rules forced with `!important` | about 1,670 |
+| Page header styles | 4 (large on grey, large on white, small with a close button, Team's own) |
+| Places to choose the company | 5 (top bar, search filter, Funding, Growth Studio, Answer bank) |
+
+## What changes on every screen
+
+1. **One page layout.** Title, one line of explanation, main button on the right, one filter row, then the content.
+2. **One accent colour** for buttons and for whatever is selected. Today purple, green, navy and amber all do this job. Each user
+   can still choose their own accent.
+3. **The company is chosen once**, at the top of the menu. The top bar goes; messages, credits, account and help move into the
+   menu. This gives every page about 50 px more height.
+4. **List on the left, detail on the right** for tenders, buyers, planning and funding. Learn one and you know the rest.
+5. **Fit in words first:** Good fit 86, Possible 71, Poor fit 42. Poor fit is grey. Red is kept for things that are late or missing.
+6. **No rows of zeros.** Counters appear only when they say something.
+7. **Every empty page gives one next step.**
+8. **Six text sizes, one corner style, drawn icons instead of emoji.**
+
+## Screen by screen
+
+| Screen | Problem today | In the design |
+|---|---|---|
+| Today (new) | No home page; people land on an empty search | Carry on with your bid, what needs you, new tenders that fit, dates coming up |
+| Find tenders | Two filter rows, two status rows and a table; about 5 tenders fit | One filter row, one status line, clear rows, and a preview with "Should you bid?" |
+| Tender | Narrow side panel with four buttons competing | A full page: the answer first, then what the buyer wants, key dates and the buyer |
+| Your bid | A company pop-up, six setup cards and a preview at once | A short checklist, then a list of questions marked Ready, Please check or Needs you |
+| Pipeline | Five counters, mostly 0, push the board down; five narrow columns | One attention line, four wider columns; Won and Lost become Decided |
+| Team | Opens on an empty "Shared pipeline" tab; six tabs | Opens on tasks and shared tenders; four tabs |
+| Buyers | Search, eight type buttons, three tabs, three filters and five more buttons before any buyer | One filter row and a buyer panel with contract end dates and spending |
+| Suppliers | Two filter rows and a table inside two boxes | One filter row, one table, bars to compare wins |
+| Planning leads | Filters take the whole left side; the detail starts empty | The first scheme is open, with its planning stage shown |
+| Funding | All four grants on the first view say "Check eligibility" | "You can apply", "Check first" or "Not for you", with the reasons |
+| Growth Studio | Seven tabs and three "not connected" labels | Four tabs and one clear setup step |
+| Answers | Fourteen topic buttons, most of them empty | Progress bar, topics at the side, status and owner for each answer |
+| Companies | "0 documents, 0 answers" on each card | "Ready to bid" and what would help most |
+| Documents | Four ways to add a file above an empty list | Expiry warning first, then the list with valid dates |
+| History | Red Delete on every row | Open and Download; Delete moves under More |
+| Connections | Long setup text and nested boxes | One row for each app, with one button |
+| Settings | One long page; "Save changes" at the bottom | Sections at the side; changes save as they are made |
+| Plan and credits | Large dark box with one number | Credits left, how many bids that is, and what they were used on |
+| Messages | A pop-up over the page; each update is its own message, so one quote can fill the list; four controls on every message | A full page: list on the left, the message on the right, one main button; updates on the same quote are joined |
+| Help and support | A separate blue "AIV Support Hub" pop-up that does not look like TenderFlow. The local test account got "Account Not Registered" and could not ask for help | One page in the app: a short form, your requests with replies, short guides and the tour |
+| Phone | Five separate counter boxes; tabs wrap to three rows; no company shown | Cards, filters in a slide-up sheet, bid gaps answered one at a time |
+
+Kept as they are, because the review found they build trust: progress for each portal, the check before a bid is written, credit
+costs on buttons, and wording that says exactly what a delete removes.
+
+## Not only a restyle
+
+These parts need new data or new logic, so they cost more than they look:
+
+| Part | What is needed |
+|---|---|
+| Today page | Most data exists (attention list, bid history, fit scores). Certificate expiry and "carry on" need joining to it |
+| "Your evidence" for each scoring part | New: match the buyer's scoring to approved answers |
+| "8 of 10 questions ready" | A stored status for each bid question |
+| "Ready to bid" percentage | An agreed rule. It must list what is missing, not only show a number |
+| "Asked for in 3 of your last 4 tenders" | New: count requirements across tenders already analysed |
+| Answer owner, approval and review date | New fields, planned in phase 3 of the organisation plan |
+| Joined messages | Group messages about the same quote request or tender. Today each one is stored on its own |
+| Help page | Support runs in a separate system (the AIV support portal). TenderFlow can open it and receive reply notices, but it cannot yet list requests, send one or post a reply. The portal must offer those three, or its own window must take the TenderFlow style |
+| Short guides | Someone has to write them. Leave the box out until they exist |
+| Funding "You can apply" | Only when every rule could be checked. Otherwise "Check first" |
+
+If one of these is not ready, leave that part off the screen. Never show a guess.
+
+## Order of work
+
+| Phase | What | Size | Done when |
+|---|---|---|---|
+| 1 | Shared style: colours, text sizes, corners, buttons, labels, empty, loading and error states | Medium | Every page uses the shared parts; light, dark and the user's accent all read well |
+| 2 | Page frame: new menu, company switcher, no top bar, one page header, phone menu | Medium | Every page opens in the new frame and every old address still works |
+| 3 | Find tenders, Tender, Your bid, Pipeline, Today | Large | A person can go from search to a downloaded bid on a computer and on a phone |
+| 4 | Buyers, Suppliers, Planning, Funding, Growth Studio | Medium | All use the list and detail layout, or the shared table |
+| 5 | Team, Answers, Companies, Documents, History, Connections, Settings, Plan and credits, Messages, Help | Medium | No page has its own header, filter or button style |
+
+Phases 1 and 2 improve every screen at once, so users see a difference early. Phase 5 should follow or join phase 3 of the
+organisation plan, because Answers and Companies change in both.
+
+## Working safely
+
+- Put the new look behind a switch, off by default. Turn it on for test accounts, then for everyone.
+- Move one screen at a time. Do not rewrite the stylesheets in one go: 1,670 forced rules mean one change can break a page far
+  from it. Delete a screen's old rules only after it has moved.
+- Many screens are drawn twice, by plain scripts and by React, and must match. Change both, or finish moving a screen to React first.
+- Each finished screen: run the project's tests, then compare it before and after at 1366, 768 and 390 px, light and dark, in
+  English, French and Dutch.
+- The single company switcher changes behaviour, not only looks. A saved search or an open bid must keep its own company.
+- Keep every feature. Columns, table view, full screen, export, recent searches, portal choice and the awarded notices move into
+  View, Saved searches or More filters.
+
+## Not drawn
+
+Sign-in, the public pricing and home pages, Admin, the buyer workspace, the supplier quote page, the "Add your own tender" steps,
+map views, and the inside of Deep analysis and Questions to the buyer. They take the shared style in phases 1 and 2. AIV dashboard
+stays in the menu for accounts that have it.
+
+## Check first: support access
+
+Before any redesign, check on the live site that every customer can open Support. "Account Not Registered" was seen with the local
+test account, on the older support setup, so live may be fine. If a real customer can see it, fix that now: it stops people asking
+for help. An unregistered person should still get a form or an email address.
+
+## Decisions needed
+
+1. **Home page:** should people land on Today or on Find tenders? Recommended: Today, with Find tenders for brand new accounts.
+2. **Top bar:** remove it as drawn, or keep a slim one? Recommended: remove it.
+3. **Menu names:** "Buyers" and "Suppliers" in place of "Buyer intelligence" and "Supplier intelligence"? Recommended: yes.

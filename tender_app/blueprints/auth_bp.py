@@ -203,6 +203,7 @@ def api_me():
         "monthly_credits": billing.get("monthly_credits", 0),
         "pending_change": billing.get("pending_change"),
         "current_period_end": billing.get("current_period_end"),
+        "next_expiry": billing.get("next_expiry"),  # {amount, expires_at} of the credits that run out first
         "role": role,
         "is_admin": role == "admin",
         "csrf_token": ensure_csrf_token(),

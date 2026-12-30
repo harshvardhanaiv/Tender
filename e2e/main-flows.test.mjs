@@ -245,6 +245,50 @@ test("Back and Forward step through the pages that were opened", async () => {
   noNewErrors(from, "going Back and Forward");
 });
 
+test("a page whose data arrives late does not take the address of the page opened after it", async () => {
+  // live test 30 Dec: Funding, then Growth Studio half a second later: Growth Studio on screen, "/funding" in the address
+  const from = errors.length;
+  const tab = await ctx.newPage();
+  try {
+    await tab.route("**/api/funding?*", async (r) => { await new Promise((ok) => setTimeout(ok, 1500)); await r.continue().catch(() => {}); });
+    await tab.goto(BASE + "/");
+    await tab.waitForTimeout(2000);
+    await tab.evaluate(() => document.getElementById("btnFunding").click());
+    await tab.waitForTimeout(300);
+    assert.equal(await tab.evaluate(() => location.pathname), "/funding", "the address is Funding's at once");
+    await tab.evaluate(() => document.getElementById("btnGrowthStudio").click());
+    await tab.waitForTimeout(3000);
+    assert.equal(await tab.evaluate(() => location.pathname), "/growth");
+  } finally {
+    await tab.close();
+  }
+  noNewErrors(from, "opening two pages quickly");
+});
+
+test("a language and theme picked before the saved settings arrive are kept and saved", async () => {
+  const saved = [];
+  const tab = await ctx.newPage();
+  try {
+    await tab.route("**/api/user-prefs*", async (r) => {   // nothing of this test reaches the account
+      if (r.request().method() === "POST") { Object.assign(saved, r.request().postDataJSON()?.prefs || {}); return r.fulfill({ json: { ok: true } }); }
+      await new Promise((ok) => setTimeout(ok, 2000));
+      await r.fulfill({ json: { ok: true, prefs: { lang: "en", theme: "light" } } });
+    });
+    await tab.goto(BASE + "/", { waitUntil: "domcontentloaded" });
+    await tab.waitForFunction(() => document.getElementById("currentLangLabel")?.textContent && document.querySelector('[data-lang="fr"]'));
+    await tab.waitForTimeout(300);
+    await tab.evaluate(() => { document.documentElement.dataset.theme = "light"; document.querySelector('[data-lang="fr"]').click(); document.getElementById("btnThemeToggle").click(); });
+    await tab.waitForTimeout(5000);
+    assert.deepEqual(await tab.evaluate(() => [document.documentElement.lang, document.documentElement.dataset.theme]), ["fr", "dark"]);
+    assert.deepEqual([saved.lang, saved.theme], ["fr", "dark"], "saved to the account");
+    // back as they were: this browser keeps the choice for the tests that follow
+    await tab.evaluate(() => { document.querySelector('[data-lang="en"]').click(); document.getElementById("btnThemeToggle").click(); });
+    await tab.waitForTimeout(800);
+  } finally {
+    await tab.close();
+  }
+});
+
 test("closing Saved searches keeps the search in the address, and Back returns to it", async () => {
   const from = errors.length;
   await closeDialogs();

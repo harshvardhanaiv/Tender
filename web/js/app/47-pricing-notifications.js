@@ -77,6 +77,7 @@ async function renderPricingModalContent() {
           plan: currentPlan,
           pendingChange: state.pendingChange || null,
           periodEnd: state.periodEnd || "",
+          nextExpiry: state.nextExpiry || null,
           proposalCost: Number(state.creditCosts && state.creditCosts.proposal) || 0,
         },
         confirm: (msg, title, opts) => window.showConfirm(msg, title, opts),
@@ -133,6 +134,14 @@ async function renderPricingModalContent() {
   const expiryDays = Number(catalog.credit_expiry_days) || 90;
   const expiryNote = $("pricingModalExpiryNote");
   if (expiryNote) expiryNote.textContent = `One-off packs. Credits expire ${expiryDays} days after they are added.`;
+
+  const nextExpiry = $("pricingModalNextExpiry");
+  if (nextExpiry) {
+    const amount = Number(state.nextExpiry && state.nextExpiry.amount) || 0;
+    const day = billingDay(String((state.nextExpiry && state.nextExpiry.expires_at) || "").slice(0, 10));
+    nextExpiry.hidden = !(amount > 0 && day);
+    nextExpiry.textContent = amount > 0 && day ? `${amount.toLocaleString()} ${amount === 1 ? "credit expires" : "credits expire"} on ${day}` : "";
+  }
 
   const pending = state.pendingChange;
   const pendingNorm = pending ? norm(pending.plan) : "";

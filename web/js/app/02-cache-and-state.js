@@ -95,6 +95,7 @@ const state = {
   selectedKeys: new Set(), // rowKey()s ticked in the results list, for Export
   pendingChange: null,  // { plan, date } for a downgrade that has not started yet
   periodEnd: "",        // yyyy-mm-dd the current billing period ends
+  nextExpiry: null,     // {amount, expires_at} of the credits that run out first
   lowCredit: false,
   lang: "en", // loaded from user-scoped storage after identity resolves
   managedCountries: ["United Kingdom"],

@@ -1,0 +1,234 @@
+/* The new look (docs/SCREENS_REDESIGN_PLAN.md, phases 1 and 2). Every rule starts with html.tf-new, the class the switch at the
+   top of index.html sets, so nothing here touches the old look. Loaded last. new-look.js moves the top bar's buttons.
+   Many of the rules it replaces are forced (!important), so the ones here have to be as well. */
+
+/* ══ 1. Shared style: one accent (the user's own), one ground, one set of corners and text sizes ══ */
+html.tf-new {
+  --user-accent: var(--pg-gold);   /* styles.css has teal here until the user picks a colour, which index.html sets on <html> itself */
+  --nl-accent: var(--user-accent);   /* text and lines in the accent */
+  --accent: var(--nl-accent); --filterbar: var(--nl-ground); --surface-2: var(--nl-ground);
+  --nl-soft: var(--pg-gold-soft);
+  --nl-on-soft: color-mix(in srgb, var(--nl-accent) 72%, var(--ink));   /* text on the soft accent: at least 4.5:1 */
+  --nl-ground: #F4F6F9; --nl-line: #DCE2E9; --nl-field: #C6D0DA;
+  --nl-r: 8px; --nl-r-card: 12px;
+  --teal: var(--nl-accent); --teal-soft: var(--nl-soft);   /* the second accent: tabs, links, selected rows */
+  --paper: var(--nl-ground); --pg-ground: var(--nl-ground); --line: var(--nl-line); --pg-line: var(--nl-line); --pg-field: var(--panel);
+  --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px;
+}
+html.tf-new[data-theme="dark"] { --user-accent: #B7A9E0; --surface-2: #15263A; --nl-ground: #0A1521; --nl-line: #243548; --nl-field: #3A4E64; }
+
+/* 1a. Page titles: one size, one weight, on the page's own ground */
+html.tf-new body.tf-shell :is(#tenderSearchHead .pg-title, #dashboardTitle, #abModalTitle, #cpModalTitle, #historyModalTitle, #pricingModalTitle,
+  #userDocumentsModalTitle, #profileModalTitle, #buyerIntelTitle, #supplierIntelTitle, #planningLeadsTitle, #fundingTitle, #growthStudioTitle, #connectionsTitle),
+html.tf-new body.tf-shell #teamModal.tm-page .tm-head h2 {
+  margin: 0 !important; font-size: 26px !important; font-weight: 600 !important; line-height: 1.25 !important; letter-spacing: 0 !important; color: var(--ink) !important;
+}
+html.tf-new body.tf-shell :is(#historyModal > .modal > .modal__header, #pricingModal > .modal > .modal__header, #fundingModal .profile-header, #growthStudioModal .profile-header,
+  #abModal .ab-header, #connectionsModal .cx-head, #dashboardModal .modal__header--dashboard, #userDocumentsModal .profile-header, #profileModal .profile-header,
+  #growthStudioModal :is(.gs-tabs, .gs-tabrow, .gs-filterbar, .tf-filterbar)),
+html.tf-new body.tf-shell #teamModal.tm-page :is(.tm-head, .tm-tabs) { background: transparent !important; border-bottom-color: transparent !important; box-shadow: none !important; }
+html.tf-new body.tf-shell .pg-pagehead { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 28px 8px; }
+
+/* the four pages that sat 8px further left than the rest */
+html.tf-new body.tf-shell :is(#fundingModal .funding-page, #growthStudioModal .growth-page, #abModal .ab-modal) { box-sizing: border-box; padding-left: 8px !important; padding-right: 8px !important; background: var(--nl-ground) !important; }
+html.tf-new body.tf-shell :is(#fundingModal .profile-header, #growthStudioModal .profile-header, #abModal .ab-header, #connectionsModal .cx-head) { padding-top: 14px !important; }
+html.tf-new body.tf-shell :is(#userDocumentsModal, #profileModal) .profile-header,
+html.tf-new body.tf-shell :is(#historyModal, #pricingModal) > .modal > .modal__header { padding: 14px 28px 10px !important; }
+html.tf-new body.tf-shell #connectionsModal .cx-panel { padding-left: 28px !important; padding-right: 28px !important; }
+@media (max-width: 640px) { html.tf-new body.tf-shell #connectionsModal .cx-panel { padding-left: 16px !important; padding-right: 16px !important; } }
+/* a page is left by the menu, so it has no cross. Connections keeps its own when it was opened over Growth Studio */
+html.tf-new body.tf-shell :is(#fundingClose, #growthStudioClose),
+html.tf-new body.tf-shell:not(:has(#growthStudioModal:not(.hidden))) #connectionsModal .cx-head .cx-x { display: none !important; }
+
+/* 1b. Buttons and fields */
+html.tf-new body.tf-shell :is(.btn, .pg-btn, .tm-btn, .gs-btn, .cx-btn, .funding-btn, .tf-chip, .rm-pill, .topbar-btn--cta) { border-radius: var(--nl-r) !important; }
+html.tf-new body.tf-shell :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { border-radius: var(--nl-r) !important; }
+html.tf-new body.tf-shell :is(input[type="checkbox"], input[type="radio"], input[type="range"]) { accent-color: var(--pg-gold); }
+html.tf-new body.tf-shell :is(button, a, input, select, textarea, summary, [tabindex="0"]):focus-visible { outline: 3px solid color-mix(in srgb, var(--nl-accent) 55%, transparent) !important; outline-offset: 2px; }
+
+/* 1c. What is chosen: the soft accent, not navy, teal or amber */
+html.tf-new body.tf-shell .app-layout #focusPillBar .rm-pill.active,
+html.tf-new body.tf-shell #dashboardModal #pipelineFilterBar .pill.active,
+html.tf-new body.tf-shell .app-layout .pill.active,
+html.tf-new body.tf-shell :is(.pg-chip.is-on, .pg-chipbtn.is-on, .ct-step.is-active, .pg-btn--active),
+html.tf-new body.tf-shell #historyModal #historyFilterPills .pill.active,
+html.tf-new body.tf-shell #buyerIntelligenceModal :is(.buyer-chip, .pill).active,
+html.tf-new body.tf-shell #supplierIntelligenceModal :is(.buyer-tab-btn.active, #supplierFilterBar .tf-chip.is-on, #supplierFilterBar .tf-chip[aria-pressed="true"]),
+html.tf-new body.tf-shell #profileModal .profile-country-card.active,
+html.tf-new body.tf-shell .supplier-pager__num[aria-current],
+html.tf-new body.tf-shell .supplier-pager__num.active,
+html.tf-new body.tf-shell .supplier-pager__num.is-active,
+html.tf-new body.tf-shell .mc-tab.is-on { background: var(--nl-soft) !important; border-color: var(--nl-accent) !important; color: var(--nl-on-soft) !important; font-weight: 600 !important; }
+/* the count inside a chosen pill was white, for the navy it used to stand on */
+html.tf-new body.tf-shell :is(.pg-chip.is-on, .pg-chipbtn.is-on, #historyFilterPills .pill.active) :is(span, small, b) { color: inherit !important; opacity: 1; }
+html.tf-new body.tf-shell .app-layout #focusPillBar #chipProfile { border-color: var(--nl-line) !important; background: var(--panel) !important; font-weight: 400 !important; }
+
+html.tf-new body.tf-shell #profileModal .profile-country-card.active :is(b, strong, small, div, span):not([class*="check"], [class*="badge"], [class*="tag"]) { color: inherit; }
+html.tf-new body.tf-shell .sp-bar > i { background: var(--pg-gold); }
+html.tf-new body.tf-shell :is(.tm-hicon, .cx-ico) { background: var(--nl-soft) !important; color: var(--nl-accent) !important; }
+/* a filter that is set: the accent, not amber */
+html.tf-new body.tf-shell #historyModal .tf-filterbar select.tf-chip--select.is-set,
+html.tf-new body.tf-shell :is(.tf-chip.is-set, .tf-chip--select.is-set, .pg-chip.is-set) { background-color: var(--nl-soft) !important; border-color: var(--nl-accent) !important; color: var(--ink) !important; }
+
+/* 1d. Cards and the results list */
+html.tf-new body.tf-shell .app-layout :is(.card--main, #focusPillBar.tf-filterbar) { border-radius: var(--nl-r-card) !important; }
+html.tf-new body.tf-shell .app-layout .table thead th { font-size: 13px !important; font-weight: 600 !important; letter-spacing: 0 !important; text-transform: none !important; }
+html.tf-new body.tf-shell .app-layout .table tbody td { font-size: 13px; }
+/* the filters and the list start under the title, not 14px to its right */
+@media (min-width: 641px) { html.tf-new body.tf-shell .app-layout #mainContent.main-content { margin: 0 !important; padding: 0 0 12px !important; } }
+/* Answers: one solid button, the other two plain */
+html.tf-new body.tf-shell #abModal .ab-add-btn { border-color: var(--pg-gold) !important; border-radius: var(--nl-r) !important; }
+html.tf-new body.tf-shell #abModal .ab-add-btn--ghost { background: var(--panel) !important; border-color: var(--nl-field) !important; color: var(--ink) !important; }
+html.tf-new body.tf-shell #abModal :is(.ab-card, .ab-list, .ab-body) { border-radius: var(--nl-r-card); }
+/* Plan and credits: a light card, and one colour of button */
+html.tf-new body.tf-shell .bl-balance { background: var(--panel) !important; border: 1px solid var(--nl-line) !important; color: var(--ink) !important; }
+html.tf-new body.tf-shell .bl-balance :not(button, a) { color: inherit !important; }
+html.tf-new body.tf-shell .bl-btn--dark { background: var(--pg-gold) !important; border-color: var(--pg-gold) !important; color: var(--pg-gold-ink) !important; }
+/* a poor fit is grey: red is kept for what is late or missing */
+html.tf-new body.tf-shell .fit-bar--weak { background: var(--mute) !important; }
+
+/* ══ 2. The frame: no top bar; company, pages, messages, support, credits and account in the menu ══ */
+@media (min-width: 641px) {
+  /* -3px: the pages start at calc(var(--tf-head) + 3px), so this puts them at the very top of the window */
+  html.tf-new { --tf-head: -3px; }
+  html.tf-new body.tf-shell .tf-masthead { display: none !important; }
+}
+@media (min-width: 1025px) { html.tf-new { --tf-rail: 236px; } }
+
+html.tf-new body.tf-shell .tf-rail { margin-top: 0; border-right: 1px solid var(--nl-line); }
+html.tf-new body.tf-shell .tf-rail .tf-brand { flex: none; min-height: 0; padding: 14px 12px 10px 20px; gap: 10px; }
+html.tf-new body.tf-shell .tf-rail .tf-brand .brand__logo { width: 30px; height: 30px; }
+html.tf-new body.tf-shell .tf-rail .tf-brand__name { font-size: 17px; font-weight: 600; }
+html.tf-new body.tf-shell .tf-rail .tf-brand__sub { display: none; }
+html.tf-new body.tf-shell .tf-rail .tf-rail__collapse-btn { margin-left: auto; width: 32px; height: 32px; }
+html.tf-new body.tf-shell .tf-rail .tf-rail__group { font-size: 13px; letter-spacing: 0; text-transform: none; color: var(--mute); padding: clamp(6px, 1.3vh, 14px) 22px 4px; }
+html.tf-new body.tf-shell .tf-rail :is(.tf-rail__group--top, .tf-rail__group:has(> [data-i18n="group_account"]), #navGrowthGroup) { display: none !important; }
+
+/* one row style for the pages above and the buttons that came from the top bar */
+html.tf-new body.tf-shell .tf-rail .tf-nav,
+html.tf-new body.tf-shell .tfn-foot > .topbar-btn {
+  display: flex; align-items: center; justify-content: flex-start; gap: 11px; box-sizing: border-box; width: calc(100% - 24px); min-width: 0; height: 36px; margin: 0 12px 2px !important; padding: 0 10px !important;
+  border: 0 !important; border-radius: var(--nl-r) !important; background: none !important; box-shadow: none !important; color: var(--ink) !important; font: 400 14px/1.3 var(--font-sans) !important; letter-spacing: 0; text-transform: none; text-align: left; cursor: pointer; }
+html.tf-new body.tf-shell .tf-rail .tf-rail__list > .tf-nav { flex: 0 1 36px; min-height: 26px; }
+html.tf-new body.tf-shell .tf-rail :is(.tf-nav, .topbar-btn).hidden,
+html.tf-new body.tf-shell .tfn-foot > .topbar-btn[hidden],
+html.tf-new body.tf-shell .tf-rail .tf-nav--merged { display: none !important; }
+html.tf-new body.tf-shell .tf-rail :is(.tf-nav, .tfn-foot > .topbar-btn) > svg { width: 19px; height: 19px; flex: none; opacity: 1; color: var(--slate); stroke: currentColor; stroke-width: 1.7; }
+html.tf-new body.tf-shell .tf-rail :is(.tf-nav, .tfn-foot > .topbar-btn):hover { background: var(--nl-ground) !important; }
+html.tf-new body.tf-shell .tf-rail :is(.tf-nav.is-active, .topbar-btn[aria-expanded="true"]) { background: var(--nl-soft) !important; color: var(--nl-on-soft) !important; font-weight: 600 !important; }
+html.tf-new body.tf-shell .tf-rail :is(.tf-nav.is-active, .topbar-btn[aria-expanded="true"]) > svg { color: var(--nl-accent); }
+html.tf-new body.tf-shell .tfn-foot .topbar-btn__credits-label { position: static; display: inline; max-width: none; width: auto; margin: 0; padding: 0; opacity: 1; transform: none; }
+html.tf-new body.tf-shell .tfn-foot > .topbar-btn :is(.mc-btn__label, .sw-btn__label, .topbar-btn__credits-label, .topbar-btn__credits-label span) { font: inherit !important; letter-spacing: 0 !important; text-transform: none !important; color: inherit !important; }
+html.tf-new body.tf-shell .tfn-foot { flex: none; padding: 8px 0 10px; border-top: 1px solid var(--nl-line); }
+html.tf-new body.tf-shell .tfn-foot .mc-btn__badge { position: static; margin: 0 0 0 auto; box-shadow: none; }
+
+/* 2a. The company switcher */
+html.tf-new .tfn-co { flex: none; padding: 0 12px 10px; }
+html.tf-new .tfn-co__btn { display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; min-height: 48px; padding: 5px 10px; border: 1px solid var(--nl-field); border-radius: var(--nl-r); background: var(--panel); color: var(--ink); font: 14px/1.35 var(--font-sans); text-align: left; cursor: pointer; }
+html.tf-new .tfn-co__btn:hover { border-color: var(--nl-accent); }
+html.tf-new .tfn-co__av { display: none; }
+html.tf-new .tfn-co__text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+html.tf-new .tfn-co__k { font-size: 13px; color: var(--mute); }
+html.tf-new .tfn-co__k:empty { display: none; }
+html.tf-new .tfn-co__v { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.tf-new .tfn-co__car { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; }
+html.tf-new .tfn-co__list { position: fixed; z-index: 470; box-sizing: border-box; width: min(320px, calc(100vw - 16px)); max-height: min(60vh, 460px); overflow-y: auto; padding: 6px; border: 1px solid var(--nl-line); border-radius: var(--nl-r-card); background: var(--panel); color: var(--ink); box-shadow: 0 12px 32px rgba(12, 29, 48, .18); }
+html.tf-new .tfn-co__list[hidden] { display: none; }
+html.tf-new .tfn-co__note { margin: 4px 10px 8px; font-size: 13px; color: var(--slate); }
+html.tf-new .tfn-co__item { display: block; box-sizing: border-box; width: 100%; min-height: 40px; padding: 8px 10px; border: 0; border-radius: var(--nl-r); background: none; color: var(--ink); font: 14px/1.4 var(--font-sans); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+html.tf-new .tfn-co__item:hover { background: var(--nl-ground); }
+html.tf-new .tfn-co__item[aria-checked="true"] { background: var(--nl-soft); color: var(--nl-on-soft); font-weight: 600; }
+html.tf-new .tfn-co__item--manage { margin-top: 6px; border-top: 1px solid var(--nl-line); border-radius: 0 0 var(--nl-r) var(--nl-r); color: var(--nl-accent); font-weight: 600; }
+
+/* 2b. The account row and its menu, which opens upwards beside the menu */
+html.tf-new body.tf-shell .tfn-foot .topbar-dropdown { position: static; display: block; }
+html.tf-new body.tf-shell .tfn-foot #btnProfileDropdown { display: flex; align-items: center; justify-content: flex-start; gap: 10px; box-sizing: border-box; width: calc(100% - 24px); height: 44px; margin: 4px 12px 0; padding: 0 8px; border: 0; border-radius: var(--nl-r); background: none; box-shadow: none; color: var(--ink); font: 400 14px/1.3 var(--font-sans); cursor: pointer; }
+html.tf-new body.tf-shell .tfn-foot #btnProfileDropdown:hover { background: var(--nl-ground); transform: none; }
+html.tf-new body.tf-shell #navProfileInitials { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #0C1A33; color: #FFFFFF; font-size: 13px; font-weight: 600; }
+html.tf-new .tfn-user__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.tf-new body.tf-shell .tfn-foot #profileDropdownMenu { position: fixed; top: auto; right: auto; left: 12px; bottom: 60px; z-index: 460; box-sizing: border-box; width: 268px; max-height: calc(100vh - 80px); overflow-y: auto; border: 1px solid var(--nl-line); border-radius: var(--nl-r-card); }
+html.tf-new body.tf-shell .tfn-foot .topbar-dropdown__item { min-height: 38px; border-radius: var(--nl-r); font-size: 14px; }
+html.tf-new .tfn-lang { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; }
+html.tf-new .tfn-lang__t { flex: 1; font-size: 14px; }
+html.tf-new body.tf-shell .tfn-lang .tfn-lang__list { position: static; display: flex; gap: 4px; min-width: 0; width: auto; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; opacity: 1; visibility: visible; transform: none; pointer-events: auto; animation: none; }
+html.tf-new body.tf-shell .tfn-lang .topbar-dropdown__item { width: auto; min-height: 34px; padding: 0 9px; border: 1px solid transparent; font-size: 13px; }
+html.tf-new body.tf-shell .tfn-lang :is(.flag-icon, small) { display: none; }
+html.tf-new body.tf-shell .tfn-lang [aria-current="true"] { border-color: var(--nl-accent); background: var(--nl-soft); color: var(--nl-on-soft); font-weight: 600; }
+
+/* 2c. Messages and Support open beside the menu, in the same style */
+html.tf-new body.tf-shell .mc-panel { top: 12px; bottom: 12px; right: auto; left: calc(var(--tf-rail) + 12px); max-height: none; border-color: var(--nl-line); border-radius: var(--nl-r-card); background: var(--panel); color: var(--ink); }
+html.tf-new body.tf-shell .mc-head h2 { font-size: 17px; font-weight: 600; }
+html.tf-new body.tf-shell :is(.mc-tab, .mc-act) { min-height: 32px; border-radius: var(--nl-r); font-size: 13px; }
+html.tf-new body.tf-shell .mc-item--unread { background: var(--nl-soft); border-color: transparent; }
+html.tf-new .sw-panel { background: var(--panel); color: var(--ink); border-left-color: var(--nl-line); }
+html.tf-new .sw-panel__head { padding: 14px 16px; font: 600 17px/1.3 var(--font-sans); color: var(--ink); border-bottom-color: var(--nl-line); }
+html.tf-new .sw-panel__note { font: 14px/1.5 var(--font-sans); color: var(--slate); }
+
+/* 2d. "Add your own tender" sits beside the title of Find tenders */
+html.tf-new body.tf-shell #tenderSearchHead #btnUploadCustomTender { flex: none; width: auto; min-height: 40px; padding: 0 16px !important; border: 1px solid var(--nl-field) !important; background: var(--panel) !important; color: var(--ink) !important; font: 400 14px/1.3 var(--font-sans); }
+html.tf-new body.tf-shell #tenderSearchHead #btnUploadCustomTender:hover { border-color: var(--nl-accent) !important; }
+
+/* ══ 3. The menu as icons only: when folded, and between phone and desktop width ══ */
+html.tf-new body.tf-rail-collapsed { --tf-rail: 60px; }
+html.tf-new body.tf-shell.tf-rail-collapsed .tf-rail { width: 60px; }
+@media (min-width: 641px) and (max-width: 1024px) {
+  html.tf-new { --tf-rail: 60px; }
+  html.tf-new body.tf-shell .tf-rail .tf-rail__collapse-btn { display: none; }
+  html.tf-new body.tf-shell:not(.tf-rail-open) .tf-rail .tf-brand { justify-content: center; padding: 12px 0 8px; }
+  html.tf-new body.tf-shell:not(.tf-rail-open) .tf-rail :is(.tf-brand__text, .tfn-co__text, .tfn-co__car, .tfn-user__name, .mc-btn__label, .sw-btn__label, .topbar-btn__credits-label) { display: none; }
+  html.tf-new body.tf-shell:not(.tf-rail-open) .tf-rail .tfn-co { padding: 0 8px 8px; }
+  html.tf-new body.tf-shell:not(.tf-rail-open) .tf-rail .tfn-co__btn { justify-content: center; padding: 0; min-height: 44px; }
+  html.tf-new body.tf-shell:not(.tf-rail-open) .tf-rail .tfn-co__av { display: inline; font-weight: 600; }
+  html.tf-new body.tf-shell:not(.tf-rail-open) .tf-rail :is(.tf-nav, .tfn-foot > .topbar-btn, #btnProfileDropdown) { position: relative; justify-content: center; width: calc(100% - 16px) !important; margin-left: 8px !important; margin-right: 8px !important; padding: 0 !important; }
+  html.tf-new body.tf-shell:not(.tf-rail-open) .tf-rail .mc-btn__badge { position: absolute; top: -2px; right: -2px; }
+  html.tf-new body.tf-shell.tf-rail-open .tf-rail .tf-nav { padding: 0 10px !important; }
+}
+html.tf-new body.tf-rail-collapsed .tf-rail .tf-brand { flex-direction: column; gap: 4px; padding: 12px 0 6px; }
+html.tf-new body.tf-rail-collapsed .tf-rail .tf-rail__collapse-btn { margin: 0; }
+html.tf-new body.tf-rail-collapsed .tf-rail :is(.tfn-co__text, .tfn-co__car, .tfn-user__name, .mc-btn__label, .sw-btn__label, .topbar-btn__credits-label) { display: none !important; }
+html.tf-new body.tf-rail-collapsed .tf-rail .tfn-co { padding: 0 8px 8px; }
+html.tf-new body.tf-rail-collapsed .tf-rail .tfn-co__btn { justify-content: center; padding: 0; min-height: 44px; }
+html.tf-new body.tf-rail-collapsed .tf-rail .tfn-co__av { display: inline; font-weight: 600; }
+html.tf-new body.tf-shell.tf-rail-collapsed .tf-rail :is(.tf-nav, .tfn-foot > .topbar-btn, #btnProfileDropdown) { position: relative; justify-content: center; width: calc(100% - 16px) !important; margin-left: 8px !important; margin-right: 8px !important; padding: 0 !important; }
+html.tf-new body.tf-shell.tf-rail-collapsed .tf-rail .mc-btn__badge { position: absolute; top: -2px; right: -2px; }
+
+/* ══ 4. Phones: one slim bar with the company and Messages; the whole menu, with its foot, behind More ══ */
+@media (max-width: 640px) {
+  html.tf-new body.tf-shell .tf-masthead { margin-left: 0; padding: 0 8px !important; gap: 8px; justify-content: space-between; }
+  html.tf-new body.tf-shell .tf-masthead :is(.tf-crumb, .tf-masthead__right) { display: none !important; }
+  html.tf-new body.tf-shell .tf-masthead .tfn-co { flex: 0 1 auto; min-width: 0; padding: 0; }
+  html.tf-new body.tf-shell .tf-masthead .tfn-co__btn { min-height: 44px; border-color: transparent; background: none; }
+  html.tf-new body.tf-shell .tf-masthead .tfn-co__k { display: none; }
+  html.tf-new body.tf-shell .tf-masthead #btnMessageCenter { position: relative; flex: none; width: 44px; height: 44px; min-width: 44px; justify-content: center; padding: 0 !important; border: 0 !important; background: none !important; }
+  html.tf-new body.tf-shell .tf-masthead #btnMessageCenter svg { width: 21px; height: 21px; }
+  html.tf-new body.tf-shell .tf-masthead .mc-btn__badge { position: absolute; top: 1px; right: 0; margin: 0; }
+  html.tf-new body.tf-shell.tf-rail-open .tf-rail :is(.tf-rail__menu-btn, .tf-rail__collapse-btn) { display: none; }
+  html.tf-new body.tf-shell.tf-rail-open .tf-rail .tf-nav { padding: 0 10px !important; }
+  html.tf-new body.tf-shell .tf-rail .tf-rail__list > .tf-nav { flex: none; height: 44px; }
+  html.tf-new body.tf-shell .tfn-foot > :is(.topbar-btn, .tf-nav) { height: 44px; }
+  html.tf-new body.tf-shell .tfn-foot #profileDropdownMenu { bottom: calc(var(--tf-tabbar) + 60px); }
+  html.tf-new body.tf-shell .mc-panel { top: 56px; left: 6px; right: 6px; bottom: calc(var(--tf-tabbar) + 6px); }
+  html.tf-new .tf-tabbar button { font-size: 13px; font-weight: 400; }
+  html.tf-new .tf-tabbar button[aria-current="page"] { box-shadow: none; color: var(--nl-accent); font-weight: 600; }
+  html.tf-new body.tf-shell .pg-pagehead { padding: 14px 16px 8px; }
+}
+
+/* the opened menu lies over the page (theme.css asks for this, but pages.css puts the menu back in the row, which squeezed the page) */
+@media (max-width: 1024px) {
+  html.tf-new body.tf-shell.tf-rail-open .tf-rail { position: fixed; top: 0; bottom: 0; left: 0; height: auto; margin: 0; width: min(300px, 86vw) !important; z-index: 450; }
+  html.tf-new body.tf-shell .tfn-foot .sw-btn__label { display: inline; }
+  html.tf-new body.tf-shell:not(.tf-rail-open) .tfn-foot .sw-btn__label { display: none; }
+}
+@media (max-width: 640px) {
+  html.tf-new body.tf-shell.tf-rail-open .tf-body::before { content: none; }
+  /* one scroll for the whole menu: a fixed foot left room for only seven pages */
+  html.tf-new body.tf-shell.tf-rail-open .tf-rail { overflow-y: auto; }
+  html.tf-new body.tf-shell.tf-rail-open .tf-rail .tf-rail__list { flex: none; overflow: visible; }
+  html.tf-new body.tf-shell.tf-rail-open .tf-rail .tfn-foot { flex: none; }
+}
+
+/* dark: the picture is dark blue on dark blue, and two bits of teal come from rules of their own */
+html.tf-new[data-theme="dark"] body.tf-shell .tfn-foot #navProfileInitials { background: var(--pg-gold); color: var(--pg-gold-ink); }
+html.tf-new body.tf-shell :is(.tf-nav__pin.is-on, .tf-clearall) { color: var(--nl-accent) !important; }
+@media (max-width: 1024px) { html.tf-new body.tf-shell.tf-rail-open .tfn-foot #btnProfileDropdown { width: calc(100% - 24px) !important; height: 44px !important; } }
+html.tf-new body.tf-shell .tfn-foot .tfn-user__name { font: 400 14px/1.3 var(--font-sans); }

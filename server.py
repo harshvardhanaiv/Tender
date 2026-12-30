@@ -4443,8 +4443,14 @@ def create_app() -> Flask:
     @app.after_request
     def add_cache_headers(response):
         path = request.path
+        image = path.startswith("/flags/") or path.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff", ".woff2", ".ttf"))
+        if (image or path.endswith((".js", ".css"))) and response.status_code not in (200, 206, 304):
+            # Only the file itself may be kept. The "go to the login page" answer to a signed-out request was marked good for
+            # a year too, so Cloudflare stored it under the file's address and handed it to signed-in people instead of the
+            # file (live test 30 Dec).
+            response.headers["Cache-Control"] = "no-store"
         # Long-lived cache for versioned/static assets
-        if path.startswith("/flags/") or path.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff", ".woff2", ".ttf")):
+        elif image:
             response.cache_control.max_age = 86400  # 1 day
             response.cache_control.public = True
         # Short cache for JS/CSS - allows normal refresh to be instant

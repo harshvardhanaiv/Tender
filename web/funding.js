@@ -322,8 +322,15 @@
     return p;
   }
 
+  const isOpen = () => !byId("fundingModal")?.classList.contains("hidden");
+
   function syncUrl() {
-    if (state.restoring) return;
+    // The grants can arrive after another page has been opened: the address is that page's by then (live test 30 Dec)
+    if (!isOpen()) return;
+    if (state.restoring) {  // the filters are not back yet: the page's plain address for now
+      try { if (!parseHash()) history.replaceState(null, "", "/funding"); } catch (err) { /* no history */ }
+      return;
+    }
     const qs = urlState().toString();
     const path = "/funding" + (state.detail ? "/" + encodeURIComponent(state.detail) : "") + (qs ? "?" + qs : "");
     try { history.replaceState(null, "", path); } catch (err) { /* no history */ }
@@ -564,6 +571,7 @@
     }
     state.initialised = true;
     const fromUrl = parseHash();
+    if (!fromUrl) syncUrl();  // the address at once, not when the grants have arrived
     state.restoring = true;
     if (fromUrl) state.wantProfile = fromUrl.params.get("profile") || "";
     await loadProfiles();
@@ -571,7 +579,7 @@
     state.restoring = false;
     await load();
     loadWeekly();
-    if (fromUrl && fromUrl.label) openDetail(fromUrl.label);
+    if (fromUrl && fromUrl.label && isOpen()) openDetail(fromUrl.label);
   }
 
   function closeFunding() {

@@ -1,6 +1,8 @@
 """Billing blueprint — Stripe checkout, portal, webhooks."""
 from __future__ import annotations
 
+import re
+
 from flask import Blueprint, jsonify, request, session
 
 from tender_app.billing import (
@@ -67,6 +69,11 @@ _ITEM = [("refund", "Refund"),
          ("expir", "Expired"), ("admin", "Adjustment"), ("grant", "Adjustment")]
 
 
+# A top-up or the monthly credits are booked against Stripe's own number ("sub_1U6...", "in_1U6..."), which was shown in the
+# "For" column of the credit history (live test 30 Dec)
+_STRIPE_ID = re.compile(r"^(?:sub|in|cs|pi|ch|cus|evt|price|si|il|re)_[A-Za-z0-9_]{6,}$")
+
+
 def ledger_item(reason: str, delta: int) -> str:
     r = str(reason or "").lower()
     for key, label in _ITEM:
@@ -95,7 +102,8 @@ def api_billing_history():
         conn.close()
     for r in rows:
         r["item"] = ledger_item(r.get("reason"), int(r.get("delta") or 0))
-        r["tender"] = r.get("ref_id") or ""
+        ref = str(r.get("ref_id") or "")
+        r["tender"] = "" if _STRIPE_ID.match(ref) else ref
     return jsonify({"ok": True, "history": rows})
 
 

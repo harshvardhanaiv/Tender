@@ -79,6 +79,20 @@
       } catch (e) { /* ignore */ }
     })();
   </script>
+  <script>
+    /* The switch for the new look (docs/SCREENS_REDESIGN_PLAN.md). /?look=new turns it on in this browser, /?look=old turns it off.
+       To turn it on for everyone, change LOOK_DEFAULT to "new". The buyer view and embedded pages keep the old look for now. */
+    (function () {
+      var LOOK_DEFAULT = "old";
+      try {
+        var q = /[?&]look=(new|old)(&|$)/.exec(location.search);
+        if (q) localStorage.setItem("tf_look", q[1]);
+        if ((localStorage.getItem("tf_look") || LOOK_DEFAULT) !== "new") return;
+        if (localStorage.getItem("tf_role") === "buyer" || window.top !== window) return;
+        document.documentElement.classList.add("tf-new");
+      } catch (e) { /* storage blocked: the old look */ }
+    })();
+  </script>
   <link rel="prefetch" href="/pricing.html" />
   <link rel="prefetch" href="/pricing.js" />
   <!-- Was missing the /dist/ segment, so this 404'd and every <i class="ti ti-..."> icon
@@ -136,8 +150,9 @@
   <link rel="stylesheet" href="/funding.css?v=25" />
   <link rel="stylesheet" href="/tooltips.css?v=1" />
   <link rel="stylesheet" href="/connections.css?v=11" />
+  <link rel="stylesheet" href="/new-look.css?v=1" />
   <script src="/role.js?v=8"></script>
-  <script src="/translations.js?v=10"></script>
+  <script src="/translations.js?v=11"></script>
 </head>
 
 <body class="tf-shell">
@@ -1959,6 +1974,7 @@
             <div class="bl-eyebrow">Credits remaining</div>
             <div class="bl-balance__num" id="pricingModalBalanceAmt">—</div>
             <div class="bl-balance__sub">Plan: <span id="pricingModalPlanName">—</span> <span id="pricingModalPlanBadge" class="plan-badge plan-badge--free" hidden>Free</span></div>
+            <div class="bl-balance__sub" id="pricingModalNextExpiry" hidden></div>
             <div class="bl-balance__sub" id="pricingModalPending" role="status" hidden></div>
           </div>
           <div class="bl-meter" id="pricingModalMeter" hidden>
@@ -3546,6 +3562,7 @@
   <script src="/email-outreach.js?v=6"></script>
   <script src="/pages.js?v=18" defer></script>
   <script src="/shell.js?v=10"></script>
+  <script src="/new-look.js?v=1"></script>
   <script src="/search-filters.js?v=20"></script>
   <script src="/getting-started.js?v=3"></script>
   <script src="/team-i18n-forms.js?v=1"></script>

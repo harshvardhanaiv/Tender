@@ -4,7 +4,7 @@
 // The modal's frame (header, Manage subscription, Close) stays in the old code.
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  allowanceMeter, bestPackId, billingDay, chosenPackId, FALLBACK_CATALOG, pendingText, perCredit, planBadgeClass,
+  allowanceMeter, bestPackId, billingDay, chosenPackId, expiryText, FALLBACK_CATALOG, pendingText, perCredit, planBadgeClass,
   planButton, planFeatures, planLabel, planPrice, normPlan,
   type Account, type Catalog, type Pack, type Subscription,
 } from "../billing/plans";
@@ -69,6 +69,7 @@ export function Billing({ host, loadCatalog = fetchCatalog, checkout = postCheck
   const packs = catalog?.packs || [];
   const meter = allowanceMeter(account, subs);
   const pending = pendingText(account);
+  const expires = expiryText(account);
   const expiryDays = Number(catalog?.credit_expiry_days) || 90;
   const best = bestPackId(packs);
   const pack = packs.find((p) => p.id === packId) || null;
@@ -107,6 +108,7 @@ export function Billing({ host, loadCatalog = fetchCatalog, checkout = postCheck
             Plan: <span id="pricingModalPlanName">{planLabel(account.plan)}</span>{" "}
             <span id="pricingModalPlanBadge" className={planBadgeClass(account.plan)} hidden>{planLabel(account.plan)}</span>
           </div>
+          {expires && <div className="bl-balance__sub" id="pricingModalNextExpiry">{expires}</div>}
           {pending && <div className="bl-balance__sub" id="pricingModalPending" role="status">{pending}</div>}
         </div>
         {meter && (

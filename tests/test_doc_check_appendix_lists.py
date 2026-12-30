@@ -57,6 +57,44 @@ def test_parts_that_follow_something_else_are_not_a_list():
     assert missing([CUE, "ITT", "2. Evaluation", BODY, "Appendix A - Specification", BODY]) == []
 
 
+# ---- live test 30 Dec (8a85ce6): "Form of Tender" counted as uploaded because of "Invitation to Tender"; lists headed
+# "Appendices" or "List of Appendices" were not read ----
+LISTED = ["Appendix A - Pricing Schedule", "Appendix B - Specification", "Appendix C - Form of Tender"]
+A = ["Appendix A - Pricing Schedule.docx"]
+B_AND_C = ["Appendix B - Specification", "Appendix C - Form of Tender"]
+
+
+def test_form_of_tender_is_not_the_invitation_to_tender():
+    assert missing([CUE, *LISTED], A, name="Invitation to Tender.docx") == B_AND_C
+
+    def got(name, *files):
+        return doc_check._received(name, list(files), doc_check._title_words(list(files)))
+    assert not got("Form of Tender", "Invitation to Tender.docx") and not got("Schedule of Condition", "Pricing Schedule.xlsx")
+    assert got("Form of Tender", "Tender Form.docx") and got("Form of Tender", "Form of Tender.docx", "Invitation to Tender.docx")
+    assert got("Pricing Schedule", "Windows Pricing Document.xlsx") and got("Appendix C - Form of Tender", "Appendix C.docx")
+    # the invitation goes by several names
+    assert got("Invitation to Tender", "ITT v2.docx") and got("Invitation to Tender", "Tender Document.docx") and got("ITT", "Invitation to Tender.docx")
+    assert not got("Invitation to Tender", "Form of Tender.docx")
+
+
+def test_lists_headed_appendices_are_read():
+    for cue in ("Appendices", "Appendices:", "List of Appendices", "7. List of Appendices", "Annexes", "Appendices and Annexes",
+                "List of Documents", "Tender Documents", "The following appendices:", "This ITT contains the following appendices:"):
+        for headings in ((), (cue,)):
+            got = missing([cue, *LISTED, "The closing date is 14 January 2027."], A, headings, "Invitation to Tender.docx")
+            assert got == B_AND_C, (cue, headings, got)
+
+
+def test_headings_that_do_not_introduce_a_list_of_enclosures():
+    # a contents page: these parts are inside the document
+    assert missing(["Contents", "Appendices", "Appendix A - Specification 21", "Appendix B - Site Plans 25", "1. Introduction", BODY]) == []
+    # the title page before Appendix A itself
+    assert missing(["2. Evaluation", BODY, "Appendices", "Appendix A - Pricing Schedule", "Price per window", BODY, "Appendix B - Lease", BODY]) == []
+    # what the bidder has to send
+    for cue in ("Please upload the following attachments:", "Supporting documents", "Supporting documents:"):
+        assert missing([cue, "Insurance Certificate", "Health and Safety Policy"]) == [], cue
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

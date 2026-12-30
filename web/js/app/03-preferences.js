@@ -221,6 +221,7 @@ function toggleTheme() {
   document.documentElement.setAttribute("data-theme", next);
   if (typeof refreshAccentForTheme === "function") refreshAccentForTheme();
   localStorage.setItem(storageKey(LS_THEME), next);
+  rememberPick("theme", next);
   const label = $("themeLabel");
   if (label) label.textContent = next === "dark" ? "Light mode" : "Dark mode";
   savePrefsToServer({ theme: next });
@@ -332,13 +333,20 @@ function savePrefsToServer(prefs, immediate = false) {
 let _accountPrefsDone;
 const accountPrefsReady = new Promise((done) => { _accountPrefsDone = done; });
 
+// A language or theme picked on this page is newer than the saved one. Picked in the first seconds, before the saved settings
+// had arrived, it was put back to the old one (live test 30 Dec).
+const _pickedHere = {};
+function rememberPick(key, value) { _pickedHere[key] = value; }
+
 async function loadPrefsFromServer() {
   try {
     const res = await fetch("/api/user-prefs");
     if (!res.ok) return;
     const data = await res.json();
     if (!data.ok || !data.prefs) return;
-    const p = data.prefs;
+    const p = { ...data.prefs, ..._pickedHere };
+    const unsaved = Object.keys(_pickedHere).filter((k) => data.prefs[k] !== _pickedHere[k]);
+    if (unsaved.length) savePrefsToServer(Object.fromEntries(unsaved.map((k) => [k, _pickedHere[k]])));
 
     // Initialize state.userPrefs to hold all preferences in memory
     if (!state.userPrefs) state.userPrefs = {};

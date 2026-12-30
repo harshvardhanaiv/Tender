@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-  allowanceMeter, bestPackId, chosenPackId, defaultPackId, normPlan, pendingText, planButton, planFeatures, planLabel, FALLBACK_CATALOG,
+  allowanceMeter, bestPackId, chosenPackId, defaultPackId, expiryText, normPlan, pendingText, planButton, planFeatures, planLabel, FALLBACK_CATALOG,
   type Account,
 } from "../src/billing/plans";
 import { Billing, type BillingHost } from "../src/screens/Billing";
@@ -65,6 +65,15 @@ test("allowance meter: only on a paid plan with a known balance", () => {
   assert.equal(allowanceMeter(acct({ plan: "standard", balance: 0 }), subs)!.percent, 2);
   assert.equal(allowanceMeter(acct({ plan: "free" }), subs), null);
   assert.equal(allowanceMeter(acct({ plan: "standard", balance: null }), subs), null);
+});
+
+test("the credits that run out first are named with their date", () => {
+  assert.equal(expiryText(acct({ nextExpiry: { amount: 5069, expires_at: "2027-01-19 09:30:00" } })), "5,069 credits expire on 19 January 2027");
+  assert.equal(expiryText(acct({ nextExpiry: { amount: 1, expires_at: "2027-01-19 09:30:00" } })), "1 credit expires on 19 January 2027");
+  for (const none of [undefined, null, { amount: 0, expires_at: "2027-01-19" }, { amount: 50, expires_at: "" }]) assert.equal(expiryText(acct({ nextExpiry: none })), "");
+  const html = (o: Partial<Account>) => renderToStaticMarkup(<Billing host={host(acct(o))} loadCatalog={never} history={null} />);
+  assert.match(html({ nextExpiry: { amount: 50, expires_at: "2027-01-19 09:30:00" } }), /id="pricingModalNextExpiry"[^>]*>50 credits expire on 19 January 2027</);
+  assert.doesNotMatch(html({}), /pricingModalNextExpiry/);
 });
 
 const host = (account: Account): BillingHost => ({ account, confirm: async () => true, alert: () => {}, go: () => {} });
