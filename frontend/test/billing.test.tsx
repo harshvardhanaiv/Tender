@@ -6,7 +6,7 @@ import {
   allowanceMeter, bestPackId, chosenPackId, defaultPackId, expiryText, normPlan, pendingText, planButton, planFeatures, planLabel, FALLBACK_CATALOG,
   type Account,
 } from "../src/billing/plans";
-import { Billing, type BillingHost } from "../src/screens/Billing";
+import { Billing, MonthlyAllowance, type BillingHost } from "../src/screens/Billing";
 
 const subs = FALLBACK_CATALOG.subscriptions!;
 const solo = subs[0], teams = subs[1];
@@ -59,12 +59,31 @@ test("a pack the customer picked stays chosen when the screen is drawn again", (
   assert.equal(chosenPackId([], "pack_50"), null);
 });
 
-test("allowance meter: only on a paid plan with a known balance", () => {
-  assert.deepEqual(allowanceMeter(acct({ plan: "standard", balance: 250 }), subs), { text: "250 of 500", percent: 50 });
-  assert.equal(allowanceMeter(acct({ plan: "standard", balance: 900 }), subs)!.text, "500 of 500");
-  assert.equal(allowanceMeter(acct({ plan: "standard", balance: 0 }), subs)!.percent, 2);
-  assert.equal(allowanceMeter(acct({ plan: "free" }), subs), null);
-  assert.equal(allowanceMeter(acct({ plan: "standard", balance: null }), subs), null);
+const monthly = (o = {}) => ({ received: 500, left: 250, added_on: "2026-12-12", current: true, ...o });
+
+test("allowance meter: what is left of the plan's credits added last, whatever the balance", () => {
+  assert.deepEqual(allowanceMeter(acct({ plan: "standard", balance: 900, monthlyAllowance: monthly() }), subs),
+    { label: "Remaining of monthly allowance", text: "250 of 500", percent: 50, note: "" });
+  // an upgrade in the middle of the month: both parts
+  assert.equal(allowanceMeter(acct({ plan: "advance", balance: 5000, monthlyAllowance: monthly({ received: 1500, left: 1420 }) }), subs)!.text, "1,420 of 1,500");
+  assert.equal(allowanceMeter(acct({ plan: "standard", balance: 40, monthlyAllowance: monthly({ left: 0 }) }), subs)!.text, "0 of 500");
+  assert.equal(allowanceMeter(acct({ plan: "standard", balance: 40, monthlyAllowance: monthly({ left: 0 }) }), subs)!.percent, 2);
+});
+
+test("allowance meter: a full balance does not hide that no monthly credits came in (31 Dec)", () => {
+  const late = allowanceMeter(acct({ plan: "advance", balance: 5093, monthlyAllowance: monthly({ received: 1500, left: 0, added_on: "2026-08-21", current: false }) }), subs)!;
+  assert.deepEqual(late, { label: "Monthly allowance", text: "1,500 credits", percent: null, note: "Monthly credits were last added on 21 August 2026." });
+  const html = renderToStaticMarkup(<MonthlyAllowance meter={late} />);
+  assert.match(html, /last added on 21 August 2026/);
+  assert.doesNotMatch(html, /bl-meter__bar|1,500 of 1,500/);
+  assert.equal(allowanceMeter(acct({ plan: "advance", balance: 5093, monthlyAllowance: null }), subs)!.note, "No monthly credits have been added yet.");
+  assert.match(renderToStaticMarkup(<MonthlyAllowance meter={allowanceMeter(acct({ plan: "standard", monthlyAllowance: monthly() }), subs)!} />), /250 of 500.*width:50%/);
+});
+
+test("allowance meter: nothing on the free plan or before the account is read", () => {
+  assert.equal(allowanceMeter(acct({ plan: "free", monthlyAllowance: monthly() }), subs), null);
+  assert.equal(allowanceMeter(acct({ plan: "standard", balance: null, monthlyAllowance: monthly() }), subs), null);
+  assert.equal(allowanceMeter(acct({ plan: "standard", balance: 900 }), subs), null);
 });
 
 test("the credits that run out first are named with their date", () => {

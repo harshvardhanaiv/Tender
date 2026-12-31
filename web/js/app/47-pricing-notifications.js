@@ -34,6 +34,20 @@ function openPricingModal() {
   renderPricingModalContent();
 }
 
+// The plan's monthly credits: what is left of the ones added last, or since when none have come in. Same rule as
+// allowanceMeter() in frontend/src/billing/plans.ts. null: nothing to show.
+function monthlyAllowanceView(allowance, balance, last) {
+  if (!(allowance > 0) || balance == null || last === undefined) return null;
+  if (last && last.current) {
+    const received = Number(last.received) || 0, left = Math.max(0, Math.min(Number(last.left) || 0, received));
+    return { label: "Remaining of monthly allowance", text: `${left.toLocaleString()} of ${received.toLocaleString()}`,
+      percent: Math.max(2, received ? (left / received) * 100 : 0), note: "" };
+  }
+  const day = last ? billingDay(last.added_on) : "";
+  return { label: "Monthly allowance", text: `${allowance.toLocaleString()} credits`, percent: null,
+    note: day ? `Monthly credits were last added on ${day}.` : "No monthly credits have been added yet." };
+}
+
 async function renderPricingModalContent() {
   const planGrid = $("pricingModalPlanGrid");
   const packGrid = $("pricingModalPackGrid");
@@ -78,6 +92,7 @@ async function renderPricingModalContent() {
           pendingChange: state.pendingChange || null,
           periodEnd: state.periodEnd || "",
           nextExpiry: state.nextExpiry || null,
+          monthlyAllowance: state.monthlyAllowance,
           proposalCost: Number(state.creditCosts && state.creditCosts.proposal) || 0,
         },
         confirm: (msg, title, opts) => window.showConfirm(msg, title, opts),
@@ -154,17 +169,20 @@ async function renderPricingModalContent() {
   }
   const planWeight = { free: 0, standard: 1, advance: 2 };
 
-  // Monthly allowance meter: the current plan's credits per month against what is left
+  // Monthly allowance meter: what is left of the plan's credits added last
   const meter = $("pricingModalMeter");
   const curSub = subs.find((p) => userPlanNorm !== "free" && norm(p.plan) === userPlanNorm);
   const allowance = curSub ? Number(curSub.credits) || 0 : 0;
   if (meter) {
-    const left = Number(state.creditBalance);
-    const show = allowance > 0 && Number.isFinite(left) && left >= 0;
-    meter.hidden = !show;
-    if (show) {
-      $("pricingModalMeterText").textContent = `${Math.min(left, allowance).toLocaleString()} of ${allowance.toLocaleString()}`;
-      $("pricingModalMeterFill").style.width = Math.max(2, Math.min(100, (left / allowance) * 100)) + "%";
+    const view = monthlyAllowanceView(allowance, state.creditBalance, state.monthlyAllowance);
+    meter.hidden = !view;
+    if (view) {
+      $("pricingModalMeterLabel").textContent = view.label;
+      $("pricingModalMeterText").textContent = view.text;
+      $("pricingModalMeterFill").parentElement.hidden = view.percent == null;
+      $("pricingModalMeterFill").style.width = (view.percent || 0) + "%";
+      $("pricingModalMeterNote").hidden = !view.note;
+      $("pricingModalMeterNote").textContent = view.note;
     }
   }
 

@@ -132,7 +132,8 @@ def search_bravo_portal(
             )
         else:
             html = _pcs_initial_search(session, search_url, keyword, timeout)
-            rows = _pcs_collect_all_pages(session, search_url, html, site_root, timeout, max_pages=_PCS_MAX_PAGES)
+            rows = _pcs_collect_all_pages(session, search_url, html, site_root, timeout, max_pages=_PCS_MAX_PAGES,
+                                          should_stop=should_stop)
 
         return _finalize_bravo_rows(
             rows,
@@ -349,8 +350,10 @@ def _pcs_collect_all_pages(
     site_root: str,
     timeout: int,
     max_pages: int | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> list[dict[str, Any]]:
-    """Fetch PCS result pages (up to _PCS_MAX_PAGES in parallel using essential form state)."""
+    """Fetch PCS result pages (up to _PCS_MAX_PAGES in parallel using essential form state). should_stop() drops the
+    pages not asked for yet."""
     rows = _parse_results_html(first_html, site_root)
     limit = max_pages if max_pages is not None else _PCS_MAX_PAGES
     total_pages = min(_total_pages(first_html) or 1, limit)
@@ -383,6 +386,10 @@ def _pcs_collect_all_pages(
                 rows.extend(fut.result())
             except Exception:
                 pass
+            if should_stop and should_stop():
+                for f in futures:
+                    f.cancel()
+                break
     return rows
 
 

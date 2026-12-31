@@ -1136,11 +1136,15 @@ def trade_search(cur: Any, q: str, limit: int = TRADE_SEARCH_LIMIT) -> list[dict
     """Suppliers that won public contracts for the work typed ("scaffolding", "data analytics"), best match first: the
     same matching and ranking as the suggestions, for the "Add from Supplier intelligence" box, whose text says it
     searches by trade (live test 23 Dec: "data analytics" found 1 company by name)."""
-    words = trade_words(q)
+    from tender_app.place_query import split_trade_place
+    trade, place = split_trade_place(q)
+    words = trade_words(trade)
     if not words:
         return []
     out, seen = [], set()
-    for r in rank_suggestions(_award_matches(cur, words)):
+    if place:
+        limit = PLACE_SEARCH_LIMIT
+    for r in place_matches(cur, words, place) if place else rank_suggestions(_award_matches(cur, words)):
         key = name_key(r["name"])
         if key in seen:
             continue
@@ -1148,9 +1152,33 @@ def trade_search(cur: Any, q: str, limit: int = TRADE_SEARCH_LIMIT) -> list[dict
         out.append({"id": r["supplier_id"], "name": r["name"], "company_number": r["company_number"], "region": r["region"],
                     "email": r["email"], "phone": r["phone"], "total_awards": r["total_awards"] or r["awards"],
                     "matching_awards": r["awards"], "example": r["example"], "matched": r["matched"], "sme": r["sme"]})
+        if place:
+            out[-1].update(located=r["located"], based=r["based"], here=r["here"])
         if len(out) >= limit:
             break
     return out
+
+
+PLACE_SEARCH_LIMIT = 40
+
+
+def place_matches(cur: Any, words: list[str], place: Any) -> list[dict]:
+    """suppliers_in_place, kept like the other award scans; the ones whose location is not on record come last, five at most."""
+    from tender_app.place_query import suppliers_in_place
+    key = ("@" + place.label.lower() + "|" + _words_key(words))[:400]
+    hit = _SUGGEST_CACHE.get(key)
+    if hit and time.time() - hit[0] < _SUGGEST_TTL:
+        rows = hit[1]
+    else:
+        stored = _cache_read(cur, key)
+        if stored and stored[1] < SUGGEST_REFRESH_S:
+            rows = stored[0]
+        else:
+            rows = suppliers_in_place(cur, words, place)
+            _cache_write(cur, key, rows)
+        _remember(key, rows)
+    known = [r for r in rows if r["located"]]
+    return [dict(r) for r in known[:PLACE_SEARCH_LIMIT - 5] + [r for r in rows if not r["located"]][:5]]
 
 
 # ── Phase 2: contacting suppliers (21 Dec 2026) ──────────────────────────────────────────────────────────────────────

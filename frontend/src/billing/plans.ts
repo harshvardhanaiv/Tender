@@ -16,6 +16,8 @@ export type Account = {
   periodEnd: string;
   /** the credits that run out first */
   nextExpiry?: { amount: number | string; expires_at: string } | null;
+  /** the plan's credits added last; null: none were ever added; left out: not known */
+  monthlyAllowance?: { received: number | string; left: number | string; added_on: string; current: boolean } | null;
   proposalCost: number;
 };
 
@@ -111,16 +113,31 @@ export function chosenPackId(packs: Pack[], picked: string | null): string | nul
   return packs.some((p) => p.id === picked) ? picked : defaultPackId(packs);
 }
 
-/** Remaining of the monthly allowance, or null when there is nothing to show (free plan, unknown balance) */
-export function allowanceMeter(account: Pick<Account, "plan" | "balance">, subs: Subscription[]): { text: string; percent: number } | null {
+export type Meter = { label: string; text: string; percent: number | null; note: string };
+
+/**
+ * The plan's monthly credits: what is left of the ones added last, or since when none have come in. null when there is
+ * nothing to show (free plan, account not read yet). It was the balance up to the plan's credits, so top-ups read as a full
+ * allowance (31 Dec).
+ */
+export function allowanceMeter(account: Pick<Account, "plan" | "balance" | "monthlyAllowance">, subs: Subscription[]): Meter | null {
   const mine = normPlan(account.plan);
   const cur = subs.find((p) => mine !== "free" && normPlan(p.plan) === mine);
   const allowance = cur ? Number(cur.credits) || 0 : 0;
-  const left = Number(account.balance);
-  if (!(allowance > 0) || account.balance == null || !Number.isFinite(left) || left < 0) return null;
+  const last = account.monthlyAllowance;
+  if (!(allowance > 0) || account.balance == null || last === undefined) return null;
+  if (last?.current) {
+    const received = Number(last.received) || 0;
+    const left = Math.max(0, Math.min(Number(last.left) || 0, received));
+    return {
+      label: "Remaining of monthly allowance", text: `${left.toLocaleString()} of ${received.toLocaleString()}`,
+      percent: Math.max(2, received ? (left / received) * 100 : 0), note: "",
+    };
+  }
+  const day = last ? billingDay(last.added_on) : "";
   return {
-    text: `${Math.min(left, allowance).toLocaleString()} of ${allowance.toLocaleString()}`,
-    percent: Math.max(2, Math.min(100, (left / allowance) * 100)),
+    label: "Monthly allowance", text: `${allowance.toLocaleString()} credits`, percent: null,
+    note: day ? `Monthly credits were last added on ${day}.` : "No monthly credits have been added yet.",
   };
 }
 

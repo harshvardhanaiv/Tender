@@ -4246,6 +4246,8 @@ def verify_and_clean_bid_claims(bid_response: dict, ground_truth_str: str, check
 
 # The stored-notice, index and CPV reads of one search, kept briefly so the many polls of one search do not repeat them (item 12).
 _SEARCH_DB_PART: dict = {}
+# These reads keep several database processors busy each, so a few run at a time (18 at once used all of them, 31 Dec 2026).
+_SEARCH_DB_TURN = threading.Semaphore(3)
 # Measured live: with 90 s the copy expired while Find a Tender was still running (up to 150 s), and the next poll stalled 14.5 s
 # on the repeated reads. It must outlast a whole search; a new search (no job named) always reads afresh.
 SEARCH_DB_PART_TTL_SEC = float(os.environ.get("SEARCH_DB_PART_TTL_SEC", "600"))
@@ -5869,12 +5871,15 @@ def create_app() -> Flask:
             if request.args.get("resume") == "1" and not refresh:
                 from etenders_scraper.sources.progressive_search import RESULTS_FRESH_SEC
                 known = get_job(_JOB_BY_CACHE_KEY.get(cache_key, ""))
-                if known and not known.cancelled and (known.status == "loading" or time.monotonic() - known.started_at < RESULTS_FRESH_SEC):
+                if known and (not known.cancelled or getattr(known, "paused", None) is not None) and (known.status == "loading" or time.monotonic() - known.started_at < RESULTS_FRESH_SEC):
                     job_id = known.job_id
                 else:
                     refresh = True
+            from etenders_scraper.sources.progressive_search import follow_search, settle_time
+            _reader, _tab = session.get("username") or "", (request.args.get("tab") or "").strip()[:40]
             if refresh or cache_key not in _JOB_BY_CACHE_KEY:
-                job = start_progressive_search(q, scope)
+                _settle = settle_time(_reader, _tab)
+                job = start_progressive_search(q, scope, **({"settle_sec": _settle} if _settle else {}))
                 _JOB_BY_CACHE_KEY[cache_key] = job.job_id
                 job_id = job.job_id
             elif job_id:
@@ -5890,9 +5895,11 @@ def create_app() -> Flask:
                 _JOB_BY_CACHE_KEY[cache_key] = job.job_id
                 job_id = job.job_id
 
+            # Who is following which search: a tab that starts a new one lets go of its last, and a search nobody follows stops.
+            follow_search(job, _reader, _tab)
             job_id = job.job_id  # also when this request joined a search already known: the page needs it to follow, stop or retry it
             rows, meta, phase = job_snapshot(job)
-            if phase == "complete":
+            if phase == "complete" and not getattr(job, "cancelled", False):  # a stopped search is not the whole answer
                 SEARCH_CACHE[cache_key] = (rows, meta)
             total = meta.get("total", len(rows))
             total_exact = bool(meta.get("totalExact"))
@@ -6016,7 +6023,11 @@ def create_app() -> Flask:
 
         def _read_in_background():
             try:
-                _store_part(_read_stored_part())
+                with _SEARCH_DB_TURN:
+                    if getattr(job, "paused", None) is not None:
+                        return  # its reader has moved on; coming back reads them then
+                    _SEARCH_DB_INFLIGHT[_part_key] = _time_mod.time()  # its time counts from its turn
+                    _store_part(_read_stored_part())
             except Exception as exc:  # the stored rows are a top-up: an empty part ends the wait instead of holding the search
                 print(f"[Search] stored notices skipped: {exc}", flush=True)
                 _store_part({"at": _time_mod.time(), "db": [], "index": [], "fresh": {}, "cpv": [], "saved": []})

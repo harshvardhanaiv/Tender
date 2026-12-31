@@ -254,6 +254,7 @@ async function refreshCredits() {
     state.pendingChange = data.pending_change || null;
     state.periodEnd = String(data.current_period_end || "").slice(0, 10);
     state.nextExpiry = data.next_expiry || null;
+    state.monthlyAllowance = data.monthly_allowance;
     updateCreditDisplay();
     if (!state.lowCredit) $("lowCreditBanner")?.classList.add("hidden");   // it stayed after a top-up until a reload (29 Dec)
   } catch {/* ignore */ }

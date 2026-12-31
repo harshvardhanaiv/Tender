@@ -90,6 +90,9 @@ If one of these is not ready, leave that part off the screen. Never show a guess
 | 3 | Find tenders, Tender, Your bid, Pipeline, Today | Large | A person can go from search to a downloaded bid on a computer and on a phone |
 | 4 | Buyers, Suppliers, Planning, Funding, Growth Studio | Medium | All use the list and detail layout, or the shared table |
 | 5 | Team, Answers, Companies, Documents, History, Connections, Settings, Plan and credits, Messages, Help | Medium | No page has its own header, filter or button style |
+| 6 | Website and sign-in: home, plans and prices, sign in, create account, reset password | Medium | A new visitor can go from the home page to a new account on a computer and on a phone |
+
+Phase 6 does not depend on phases 3 to 5, so it can come at any point.
 
 Phases 1 and 2 improve every screen at once, so users see a difference early. Phase 5 should follow or join phase 3 of the
 organisation plan, because Answers and Companies change in both.
@@ -111,9 +114,32 @@ own company pickers until phases 3 to 5.
 - Keep every feature. Columns, table view, full screen, export, recent searches, portal choice and the awarded notices move into
   View, Saved searches or More filters.
 
+## Website and sign-in
+
+Designs: the private canvas "TenderFlow website and sign-in" (https://claude.ai/artifact/73jWCAA32f1vC5toe5KekF), 7 screens.
+
+| Today | New |
+|---|---|
+| Teal, navy and an orange logo; the app is purple with a purple logo | One logo, one colour and one style from the website into the app |
+| The main buttons on the home page are both "sign-in" | "Create a free account" is the main button; one "Sign in" at the top |
+| Three home page sections cover similar ground, each with its own supplier and buyer switch | One switch at the top changes the page; three steps, then the rest of the workspace |
+| No picture of what the app does | An example of real search results, marked as an example |
+| Main menu links are missing on a phone | A menu button |
+| Plans and prices has no website menu, and says "Back to app" to people who are signed out | Same header and footer as the home page |
+| Separate supplier and buyer sign-in pages | One sign-in page. Supplier or buyer is asked once, when the account is created |
+
+Two changes are more than looks:
+
+- **Supplier or buyer** is saved only in the browser today (`tf_role`), so a buyer on a new computer lands on the supplier side. Save it
+  on the account. Existing accounts have no saved choice: keep the browser's choice for them and save it at the next sign-in.
+- **Reset password** tells anyone whether an email has an account. Show the same message for every address.
+
+Keep: Google sign-in, "Keep me signed in", three languages, the live figures and latest awards, the company and privacy text, and the
+old addresses (`/login.html#signup`, `/login.html#forgot`, `/pricing.html`). Build it behind the same `?look=new` switch.
+
 ## Not drawn
 
-Sign-in, the public pricing and home pages, Admin, the buyer workspace, the supplier quote page, the "Add your own tender" steps,
+Admin, the buyer workspace, the supplier quote page, the "Add your own tender" steps,
 map views, and the inside of Deep analysis and Questions to the buyer. They take the shared style in phases 1 and 2. AIV dashboard
 stays in the menu for accounts that have it.
 

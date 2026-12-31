@@ -83,6 +83,69 @@ FIND_TENDER_LATE_SEC = float(os.environ.get("SEARCH_FIND_TENDER_LATE_SEC", "180"
 # parallel windows, roughly 3 to 4 minutes, streaming matches into the results as they arrive.
 _FULL_LIST_BUDGET_OVERRIDES = {"pcs": 600.0, "contracts_finder": 420.0}
 WATCHDOG_TICK_SEC = 0.5
+
+# Searches used to run to the end whether or not anyone still wanted them: 18 opened within minutes kept every portal
+# request going, took all the processor and stopped the site answering (test, 31 Dec 2026). So:
+#  - a tab that starts a new search lets go of its last one, and a search nobody follows any more is paused;
+#  - a search nobody has asked about for this long is paused too (a closed tab). A hidden tab still asks about once a
+#    minute, so it must stay well above 60 s. Coming back to a paused search carries on with the portals it was missing;
+UNWATCHED_PAUSE_SEC = float(os.environ.get("SEARCH_UNWATCHED_PAUSE_SEC", "120"))
+UNWATCHED_TICK_SEC = 5.0
+#  - one portal is asked by at most this many searches at once; the others wait their turn, and the wait does not count
+#    against the portal's own limit. After a wait as long as that limit the portal is given up on, saying why.
+PORTAL_SLOTS = max(1, int(os.environ.get("SEARCH_PORTAL_SLOTS", "6")))
+#    A request already sent cannot be cut off. One whose search was paused, or whose time ran out, no longer takes a place
+#    from a live search, but both kinds together stay under PORTAL_SLOTS times this.
+PORTAL_SLOTS_ALL_FACTOR = 2
+#  - someone flicking through searches (a new one within FLICK_SEC of the last): the portals are asked only once they have
+#    stayed on one for SETTLE_SEC. Saved results are on screen meanwhile.
+FLICK_SEC = 10.0
+SETTLE_SEC = 2.0
+
+
+class _PortalQueue:
+    """First come, first served places for each portal."""
+
+    def __init__(self):
+        self._cv = threading.Condition()
+        self._busy: dict[str, dict[object, Callable[[], bool]]] = {}  # place -> is its search still waiting for it?
+        self._line: dict[str, list[object]] = {}
+
+    def wanted(self, source_id: str) -> bool:
+        """True when a search is waiting for a place on this portal."""
+        return bool(self._line.get(source_id))
+
+    def _full(self, source_id: str) -> bool:
+        places = self._busy.get(source_id, {})
+        return (len(places) >= PORTAL_SLOTS * PORTAL_SLOTS_ALL_FACTOR
+                or sum(1 for awaited in places.values() if awaited()) >= PORTAL_SLOTS)
+
+    def enter(self, source_id: str, wait_sec: float, give_up: Callable[[], bool], awaited: Callable[[], bool]) -> object | None:
+        """A place on the portal (hand it back with leave), or None when the wait ran out or give_up() said so."""
+        ticket = object()
+        end = time.monotonic() + wait_sec
+        with self._cv:
+            line = self._line.setdefault(source_id, [])
+            line.append(ticket)
+            try:
+                while line[0] is not ticket or self._full(source_id):
+                    left = end - time.monotonic()
+                    if left <= 0 or give_up():
+                        return None
+                    self._cv.wait(min(left, 0.5))
+                self._busy.setdefault(source_id, {})[ticket] = awaited
+                return ticket
+            finally:
+                line.remove(ticket)
+                self._cv.notify_all()
+
+    def leave(self, source_id: str, place: object) -> None:
+        with self._cv:
+            self._busy[source_id].pop(place, None)
+            self._cv.notify_all()
+
+
+_PORTAL_QUEUE = _PortalQueue()
 # Each Retry the user presses on a portal stopped by the 30 s limit gives it twice its limit longer (60 s), up to 8 times
 RETRY_EXTRA_FACTOR = 2.0
 RETRY_EXTRA_MAX_FACTOR = 8.0
@@ -266,6 +329,13 @@ class SearchJob:
     upserted_ids: set[str] = field(default_factory=set)
     # True while a watchdog thread is timing this job's portals (see _watch_job)
     watchdog_running: bool = False
+    # Who follows this search ("user:tab" -> when they last asked), see follow_search
+    viewers: dict[str, float] = field(default_factory=dict)
+    last_seen: float = field(default_factory=time.monotonic)
+    # Paused because nobody follows it: the portals that were still working. None = not paused (Stop is not a pause).
+    paused: list[str] | None = None
+    # Its portals are not asked before this time (see SETTLE_SEC)
+    ask_from: float = 0.0
 
 
 _JOBS: dict[str, SearchJob] = {}
@@ -671,6 +741,11 @@ def _portal_worker(
     def unwanted() -> bool:
         return replaced() or job.cancelled or source_id in job.cancelled_sources
 
+    def awaited() -> bool:
+        return not unwanted() and source_id not in job.meta.get("_gave_up", ())
+
+    place = None
+
     with job.lock:
         # when this portal was first asked: an automatic second try is part of the same wait, for the limit and the time shown
         first_asked = job.meta.setdefault("_first_asked", {}).setdefault(source_id, time.monotonic())
@@ -685,7 +760,8 @@ def _portal_worker(
         if unwanted():
             return True
         if source_id == "find_tender" and FIND_TENDER_LATE_SEC > 0:
-            return time_left() <= -FIND_TENDER_LATE_SEC   # read on past the limit; the rows come in as late results
+            # read on past the limit; the rows come in as late results. Another search waiting for its turn goes first.
+            return time_left() <= -FIND_TENDER_LATE_SEC or (time_left() <= 0 and _PORTAL_QUEUE.wanted(source_id))
         return source_id in QUICK_PORTALS and time_left() <= min(_STOP_EARLY_SEC, limit * 0.15)
 
     with job.lock:
@@ -719,6 +795,25 @@ def _portal_worker(
                 _set_state(job, source_id, "stopped")
                 _finalize_job_meta(job, sources, _rows_by_source(job.rows, sources))
             return
+
+        asked_for_place = time.monotonic()
+        while time.monotonic() < job.ask_from and not unwanted():
+            time.sleep(0.1)
+        if not unwanted():
+            place = _PORTAL_QUEUE.enter(source_id, first_page_budget(source_id), unwanted, awaited)
+        waited = time.monotonic() - asked_for_place
+        if unwanted():
+            return
+        if place is None:
+            with job.lock:
+                _give_up_on_portal(job, sources, source_id, waited, "was not asked, because many searches are running at the moment",
+                                   asked=False)
+            return
+        if waited > 0.2:
+            with job.lock:  # the wait for a turn is not the portal's time
+                began += waited
+                job.meta["_first_asked"][source_id] = job.meta["_first_asked"].get(source_id, began) + waited
+                job.meta["_portal_times"][source_id] = {"start": began}
 
         with job.lock:
             _set_state(job, source_id, "loading")
@@ -823,7 +918,7 @@ def _portal_worker(
                 cfg,
                 keyword,
                 on_progress=_push_partial,
-                should_stop=lambda: job.cancelled or source_id in job.cancelled_sources,
+                should_stop=unwanted,
             )
             full_err = None
             if not completed:
@@ -839,8 +934,10 @@ def _portal_worker(
                 sid, full_batch, full_err = _fetch_source_batch(
                     source_id, cfg, keyword, full_notes,
                     on_progress=_push_cf_partial,
-                    should_stop=lambda: job.cancelled or source_id in job.cancelled_sources,
+                    should_stop=unwanted,
                 )
+                if unwanted():
+                    return  # stopped part-way: what was read is not the whole answer, so it is not kept for the next search
             elif cfg.get("type") == "find_tender":
                 def _push_full(rows: list[dict[str, Any]]) -> None:
                     if not replaced():
@@ -875,6 +972,10 @@ def _portal_worker(
                     return
                 if stop_reading():
                     return  # stopped part-way at the limit: the rows read stay on screen, the watchdog says so
+            elif source_id == "pcs":
+                sid, full_batch, full_err = _fetch_source_batch(source_id, cfg, keyword, full_notes, should_stop=unwanted)
+                if unwanted():
+                    return
             else:
                 sid, full_batch, full_err = _fetch_source_batch(source_id, cfg, keyword, full_notes)
             if full_notes:
@@ -914,6 +1015,8 @@ def _portal_worker(
             _set_state(job, source_id, "error")  # one the search already gave up on stays "timeout"
             _finalize_job_meta(job, sources, _rows_by_source(job.rows, sources))
     finally:
+        if place is not None:
+            _PORTAL_QUEUE.leave(source_id, place)
         with job.lock:
             if replaced():
                 pass  # the newer attempt reports how this portal ends
@@ -1112,7 +1215,7 @@ def _complete_if_settled(job: SearchJob, sources: dict[str, dict[str, str]]) -> 
 
 # ── trying again without being asked ─────────────────────────────────────────────────────────
 
-def _reset_portal(job: SearchJob, source_id: str, sources: dict[str, dict[str, str]]) -> None:
+def _reset_portal(job: SearchJob, source_id: str, sources: dict[str, dict[str, str]], forget_answer: bool = True) -> None:
     """Put one portal back to "pending" for a fresh attempt, keeping the rows it had (job.lock held)."""
     job.cancelled_sources.discard(source_id)
     job.meta.setdefault("errors", {}).pop(source_id, None)
@@ -1124,7 +1227,8 @@ def _reset_portal(job: SearchJob, source_id: str, sources: dict[str, dict[str, s
     job.meta.setdefault("_spent_before", {}).pop(source_id, None)
     job.meta.setdefault("_kept", {})[source_id] = list(_rows_by_source(job.rows, sources).get(source_id) or [])
     job.meta["source_progress"][source_id] = "pending"
-    _PORTAL_RESULTS_CACHE.pop((job.query.strip().lower(), source_id), None)
+    if forget_answer:
+        _PORTAL_RESULTS_CACHE.pop((job.query.strip().lower(), source_id), None)
 
 
 def _auto_retry_pause(job: SearchJob, source_id: str) -> float | None:
@@ -1176,10 +1280,13 @@ def _run_auto_retry(job: SearchJob, source_id: str, sources: dict[str, dict[str,
 
 # ── time limits ──────────────────────────────────────────────────────────────────────────────
 
-def _give_up_on_portal(job: SearchJob, sources: dict[str, dict[str, str]], source_id: str, waited: float, why: str) -> None:
-    """Mark one portal "timeout" (job.lock held). Its rows so far stay in the results."""
+def _give_up_on_portal(job: SearchJob, sources: dict[str, dict[str, str]], source_id: str, waited: float, why: str,
+                       asked: bool = True) -> None:
+    """Mark one portal "timeout" (job.lock held). Its rows so far stay in the results. asked=False: it never had its turn,
+    so nothing more will come from it."""
     label = sources.get(source_id, {}).get("label", source_id)
-    job.meta.setdefault("_gave_up", set()).add(source_id)  # its worker is still out: what it brings is still wanted
+    if asked:
+        job.meta.setdefault("_gave_up", set()).add(source_id)  # its worker is still out: what it brings is still wanted
     rows_now = _rows_by_source(job.rows, sources)
     stale =None if rows_now.get(source_id) else _stale_answer(job.query, source_id)
     if stale:
@@ -1188,7 +1295,7 @@ def _give_up_on_portal(job: SearchJob, sources: dict[str, dict[str, str]], sourc
         job.meta.setdefault("_saved_at", {})[source_id] = stale[1]
         job.meta.setdefault("source_progress", {})[source_id] = "complete"
         msg = _stale_message(label, stale[1], f"{label} {why} just now")
-        if source_id == "find_tender" and FIND_TENDER_LATE_SEC > 0:
+        if asked and source_id == "find_tender" and FIND_TENDER_LATE_SEC > 0:
             # live re-test 12.1: with saved rows for the query it said "Retry this portal", though it reads on and adds
             # what it finds by itself, as it says when there are no saved rows
             msg = (msg.replace(" Retry this portal to refresh them.", "")
@@ -1202,7 +1309,9 @@ def _give_up_on_portal(job: SearchJob, sources: dict[str, dict[str, str]], sourc
     job.meta.setdefault("source_progress", {})[source_id] = "timeout"
     # Re-test 9 Dec: the Retry hint was only on the message a portal writes itself; one stopped here had none
     hint = ". Press Retry to read further (each Retry waits longer), or narrow the keyword" if rows_now.get(source_id) else ""
-    if source_id == "find_tender" and FIND_TENDER_LATE_SEC > 0:
+    if not asked:
+        hint = ". Press Retry to ask it now"
+    elif source_id == "find_tender" and FIND_TENDER_LATE_SEC > 0:
         # v5 T5: it reads on in the background, and what it finds is added to the list by itself
         hint = f". It is still reading and adds what it finds here in the next {int(FIND_TENDER_LATE_SEC // 60)} minutes; press Retry only if nothing arrives"
     job.meta.setdefault("errors", {})[source_id] = f"{label} {why} (waited {int(waited)} s){hint}"
@@ -1290,8 +1399,131 @@ def _start_worker(job: SearchJob, source_id: str, cfg: dict[str, str], sources: 
     ).start()
 
 
-def start_progressive_search(keyword: str, scope: str) -> SearchJob:
-    """Return immediately; each portal updates the job on its own schedule (parallel)."""
+# ── searches nobody is following ─────────────────────────────────────────────────────────────
+
+def _pause_search(job: SearchJob, why: str) -> None:
+    """Stop the portals still working for this search, remembering which, so that following it again carries on."""
+    with job.lock:
+        if job.cancelled or (job.status != "loading" and not job.meta.get("_working")):
+            return
+        progress = job.meta.get("source_progress", {})
+        stopped = job.paused = [sid for sid, state in progress.items() if state in UNSETTLED_STATES]
+        job.cancelled = True
+        for sid in stopped:
+            progress[sid] = "stopped"
+        job.status = "complete"
+        sources = _sources_for_scope(job.scope)
+        _finalize_job_meta(job, sources, _rows_by_source(job.rows, sources))
+    _log(job, f"paused, {why}: {', '.join(stopped) or 'only late answers were still coming'}")
+
+
+def _carry_on(job: SearchJob) -> None:
+    """Undo a pause: ask the portals it stopped again, keeping the rows each had until the new answer is complete."""
+    with job.lock:
+        if job.paused is None:
+            return
+        missing, job.paused = job.paused, None
+        job.cancelled = False
+        sources = _sources_for_scope(job.scope)
+        missing = [sid for sid in missing if sid in sources and sid not in job.cancelled_sources]
+        if not missing:
+            return
+        job.status = "loading"
+        for sid in missing:
+            _reset_portal(job, sid, sources, forget_answer=False)
+        _finalize_job_meta(job, sources, _rows_by_source(job.rows, sources))
+        for sid in missing:
+            _start_worker(job, sid, sources[sid], sources)
+    _log(job, f"followed again, asking {', '.join(missing)}")
+    _ensure_watchdog(job, sources)
+
+
+def follow_search(job: Any, username: str, tab: str) -> None:
+    """A page asked about this search. A tab follows one search at a time: the one it followed before is paused, unless
+    someone else is still following it (two people searching the same words share one search).
+
+    `tab` is "name.number", the number going up with each search the tab starts. On a busy server requests are answered out
+    of order: one from an earlier search must not pause the search the reader is on now (31 Dec 2026: it did, and the page
+    said "complete, 0 tenders")."""
+    if not isinstance(job, SearchJob):
+        return
+    now = time.monotonic()
+    viewer, number = _viewer(username, tab)
+    unfollowed: list[SearchJob] = []
+    with _JOBS_LOCK:
+        outdated = bool(tab) and number < _TABS.get(viewer, (0, 0.0))[0]
+        if outdated:
+            if not job.viewers:
+                unfollowed.append(job)
+        else:
+            job.viewers[viewer] = job.last_seen = now
+            for other in _JOBS.values() if tab else ():
+                if other is not job and other.viewers.pop(viewer, None) is not None and not any(
+                        now - seen < UNWATCHED_PAUSE_SEC for seen in other.viewers.values()):
+                    unfollowed.append(other)
+    for other in unfollowed:
+        _pause_search(other, "its reader started another search")
+    if not outdated:
+        _carry_on(job)
+
+
+# tab -> (the number of its newest search, when that started)
+_TABS: dict[str, tuple[int, float]] = {}
+
+
+def _viewer(username: str, tab: str) -> tuple[str, int]:
+    name, _, number = tab.partition(".")
+    return f"{username}:{name}", int(number) if number.isdecimal() else 0
+
+
+def settle_time(username: str, tab: str) -> float:
+    """Called as this tab starts a search: how long to wait before asking portals. 0, unless its last one only just started
+    (or a newer one already has)."""
+    if not tab:
+        return 0.0
+    now = time.monotonic()
+    viewer, number = _viewer(username, tab)
+    with _JOBS_LOCK:
+        newest, at = _TABS.get(viewer, (0, float("-inf")))
+        if number >= newest:
+            _TABS.pop(viewer, None)
+            _TABS[viewer] = (number, now)  # last in, so the oldest tabs are the first forgotten
+            while len(_TABS) > 500:
+                _TABS.pop(next(iter(_TABS)))
+    return SETTLE_SEC if now - at < FLICK_SEC else 0.0
+
+
+def _pause_unwatched() -> None:
+    now = time.monotonic()
+    with _JOBS_LOCK:
+        idle = [j for j in _JOBS.values() if now - j.last_seen >= UNWATCHED_PAUSE_SEC]
+    for job in idle:
+        _pause_search(job, "nobody has asked about it for a while")
+
+
+def _unwatched_loop() -> None:
+    while True:
+        time.sleep(UNWATCHED_TICK_SEC)
+        try:
+            _pause_unwatched()
+        except Exception as exc:  # noqa: BLE001 - this check must outlive one odd search
+            print(f"[search] unwatched check failed: {exc}", flush=True)
+
+
+_unwatched_check_started = False
+
+
+def _ensure_unwatched_check() -> None:
+    global _unwatched_check_started
+    with _JOBS_LOCK:
+        if _unwatched_check_started:
+            return
+        _unwatched_check_started = True
+    threading.Thread(target=_unwatched_loop, daemon=True, name="search-unwatched").start()
+
+
+def start_progressive_search(keyword: str, scope: str, settle_sec: float = 0.0) -> SearchJob:
+    """Return immediately; each portal updates the job on its own schedule (parallel), after settle_sec (see SETTLE_SEC)."""
     sources = _sources_for_scope(scope)
     job_id = str(uuid.uuid4())
     job = SearchJob(
@@ -1315,13 +1547,20 @@ def start_progressive_search(keyword: str, scope: str) -> SearchJob:
             "soon_count": 0,
             "deadline_alert_days": 10,
         },
+        ask_from=time.monotonic() + settle_sec,
     )
     with _JOBS_LOCK:
         _JOBS[job_id] = job
         if len(_JOBS) > 50:
-            oldest = sorted(_JOBS.values(), key=lambda j: j.started_at)[:10]
-            for old in oldest:
+            # the ones nobody has asked about for longest; once forgotten here a search can no longer be followed or stopped
+            dropped = sorted((j for j in _JOBS.values() if j is not job), key=lambda j: j.last_seen)[:10]
+            for old in dropped:
                 _JOBS.pop(old.job_id, None)
+        else:
+            dropped = []
+    for old in dropped:
+        _pause_search(old, "too many searches are remembered")
+    _ensure_unwatched_check()
 
     if not sources:  # nothing to wait for
         with job.lock:
@@ -1413,6 +1652,7 @@ def build_portal_results(
 def job_snapshot(job: SearchJob) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
     """(rows, meta, status) as one consistent view. meta carries `portal_results`; the job's private
     bookkeeping (keys starting with "_") is left out."""
+    job.last_seen = time.monotonic()
     with job.lock:
         rows = list(job.rows)
         meta = {k: v for k, v in job.meta.items() if not k.startswith("_")}
@@ -1439,6 +1679,7 @@ def stop_all_search(job_id: str) -> bool:
     if not job:
         return False
     with job.lock:
+        job.paused = None  # the reader stopped it: only Resume starts it again
         job.cancelled = True
         for sid in job.meta.get("source_progress", {}):
             progress = job.meta["source_progress"][sid]
@@ -1487,6 +1728,7 @@ def resume_all_search(job_id: str) -> bool:
     with job.lock:
         if not job.cancelled and not job.cancelled_sources:
             return True
+        job.paused = None
         job.cancelled = False
         sources_to_resume = []
         for sid, progress in job.meta.get("source_progress", {}).items():
@@ -1549,6 +1791,7 @@ def retry_source_search(job_id: str, source_id: str) -> bool | None:
     cfg = sources.get(source_id)
     if cfg is None:
         return False
+    _carry_on(job)  # a search paused while nobody looked would stop the retry at once
     with job.lock:
         state = job.meta.get("source_progress", {}).get(source_id)
         if state in UNSETTLED_STATES:

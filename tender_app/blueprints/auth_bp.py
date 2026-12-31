@@ -201,6 +201,7 @@ def api_me():
         "subscription_legacy": billing.get("subscription_legacy", False),
         "billing_interval": billing.get("billing_interval"),
         "monthly_credits": billing.get("monthly_credits", 0),
+        "monthly_allowance": billing.get("monthly_allowance"),  # {received, left, added_on, current}; None: never added
         "pending_change": billing.get("pending_change"),
         "current_period_end": billing.get("current_period_end"),
         "next_expiry": billing.get("next_expiry"),  # {amount, expires_at} of the credits that run out first

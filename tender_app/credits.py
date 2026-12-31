@@ -215,6 +215,49 @@ def consume_credits(
     return new_balance
 
 
+# How a plan's monthly credits are booked; packs, refunds and admin credits have other reasons. Nothing writes
+# "plan_switch" any more, but live has such entries from August 2026 (a plan's full credits)
+MONTHLY_REASONS = ["subscription_start", "subscription_upgrade", "subscription_renewal", "plan_switch"]
+MONTHLY_CURRENT_DAYS = 35  # a month, and a few days for a renewal that comes in late
+
+
+def get_monthly_allowance(conn, username: str) -> dict | None:
+    """The plan credits added last: {received, left, added_on, current}, or None when none were ever added. `current` is
+    False once a renewal is overdue. Billing worked this out from the whole balance, so an account with top-ups read
+    "1,500 of 1,500" four months after its last monthly credits (live test 31 Dec)."""
+    ph = "%s"
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            f"""SELECT delta, reason, created_at,
+                       created_at > CURRENT_TIMESTAMP - ({ph} * INTERVAL '1 day')
+                FROM credit_ledger
+                WHERE username = {ph} AND delta > 0 AND reason = ANY({ph})
+                ORDER BY created_at DESC, id DESC LIMIT 12""",
+            (MONTHLY_CURRENT_DAYS, username, MONTHLY_REASONS),
+        )
+        month: list = []
+        for row in cursor.fetchall():
+            if month and (month[-1][2] - row[2]).days > MONTHLY_CURRENT_DAYS:
+                break
+            month.append(row)
+            if row[1] != "subscription_upgrade":  # an upgrade only adds the difference to the month it falls in
+                break
+        if not month:
+            return None
+        cursor.execute(
+            f"""SELECT COALESCE(SUM(amount_left), 0) FROM credit_lots
+                WHERE username = {ph} AND source = ANY({ph}) AND granted_at >= {ph}
+                  AND expires_at > CURRENT_TIMESTAMP""",
+            (username, MONTHLY_REASONS, month[-1][2]),
+        )
+        left = int(cursor.fetchone()[0])
+    finally:
+        cursor.close()
+    return {"received": sum(int(r[0]) for r in month), "left": left, "added_on": str(month[0][2])[:10],
+            "current": bool(month[0][3])}
+
+
 def refund_credits(
     conn,
     username: str,

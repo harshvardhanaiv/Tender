@@ -64,13 +64,18 @@ export function SupplierState({ kind, text }: { kind: string; text?: string }) {
   );
 }
 
-type Hints = { query: string; wide?: boolean; widened?: boolean; suggest: string; buyers: { name: string; contracts: string }[] };
+type Hints = { query: string; wide?: boolean; widened?: boolean; place?: { trade: string; name: string; unknown: number } | null; suggest: string; buyers: { name: string; contracts: string }[] };
 
 /** supplierHintsHtml() */
-export function SupplierHints({ query, wide, widened, suggest, buyers }: Hints) {
+export function SupplierHints({ query, wide, widened, place, suggest, buyers }: Hints) {
   return (
     <>
-      {widened ? (
+      {place ? (
+        <div className="supplier-hint">
+          {`Suppliers of "${s(place.trade)}" in or near ${s(place.name)}, or with contracts there.${place.unknown ? ` ${s(place.unknown)} with no location on record ${place.unknown === 1 ? "is" : "are"} listed last.` : ""} `}
+          <button type="button" className="fai-link" data-supplier-names="">Company names only</button>
+        </div>
+      ) : widened ? (
         <div className="supplier-hint">
           {'Suppliers that won contracts matching "' + s(query) + '", as well as names that match. '}
           <button type="button" className="fai-link" data-supplier-names="">Company names only</button>

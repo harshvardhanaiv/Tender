@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable
 
 from tender_app.config import get_app_base_url, PACK_CREDITS, PLAN_CREDITS
-from tender_app.credits import CREDIT_EXPIRY_DAYS, grant_credits, get_balance, get_expiring_lots
+from tender_app.credits import CREDIT_EXPIRY_DAYS, grant_credits, get_balance, get_expiring_lots, get_monthly_allowance
 
 logger = logging.getLogger(__name__)
 
@@ -665,6 +665,7 @@ def get_billing_status(conn, username: str, *, fresh: bool = True, with_invoice:
         "plan": sub[0] if sub else "free",
         "status": sub[1] if sub else "trialing",
         "monthly_credits": sub[2] if sub else 0,
+        "monthly_allowance": get_monthly_allowance(conn, username) if sub and (sub[0] or "free") != "free" else None,
         "current_period_end": str(sub[3]) if sub and sub[3] else _day(sub_info.get("period_end")),
         "balance": int(bal[0]) if bal else 0,
         "next_expiry": expiring[0] if expiring else None,

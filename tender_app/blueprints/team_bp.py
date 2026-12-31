@@ -662,10 +662,12 @@ def api_team_suppliers_by_trade():
     if not _can(team, "intel.suppliers", True):
         return _fail(conn, cur, tp.refusal("intel.suppliers", team.get("role_name", "")), 403)
     q = (request.args.get("q") or "").strip()[:100]
-    words = ts.trade_words(q)
+    from tender_app.place_query import split_trade_place
+    trade, place = split_trade_place(q)
+    words = ts.trade_words(trade)
     results = ts.trade_search(cur, q) if words else []
     conn.commit(); cur.close(); conn.close()
-    return jsonify({"ok": True, "query": q, "words": words, "suppliers": results})
+    return jsonify({"ok": True, "query": q, "words": words, "suppliers": results, "trade": trade, "place": place.label if place else ""})
 
 
 @team_bp.get("/api/team/suppliers/<int:sid>")

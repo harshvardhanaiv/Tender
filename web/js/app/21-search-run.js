@@ -71,6 +71,35 @@ function syncSearchUrl() {
   } catch (_) { /* no history */ }
 }
 
+// "cleaning in berkshire": the County filter is set to Berkshire for this search only. The reader's own selection is neither
+// saved over nor lost: the next search without that place puts it back.
+function useCountiesForThisSearch(counties) {
+  const was = state._applyingFilters;
+  state._applyingFilters = true;   // not remembered as the reader's choice, and no search of its own
+  try {
+    state.selectedUkCounties = counties.slice();
+    if (typeof updateUkCountyFilterVisibility === "function") updateUkCountyFilterVisibility();
+    if (typeof onCountySelectionChanged === "function") onCountySelectionChanged();
+  } finally {
+    state._applyingFilters = was;
+  }
+}
+function startPlaceFilter(tidied) {
+  const on = state.managedCountries || [];
+  const country = (name) => ((UK_COUNTIES.find((c) => c.name === name) || {}).region === "Ireland" ? "Ireland" : "United Kingdom");
+  if (on.length && !tidied.counties.every((c) => on.includes(country(c)))) return;   // that country is off: the note offers the move
+  state._placeFilter = { before: (state.selectedUkCounties || []).slice(), applied: tidied.counties.slice(), tidied };
+  useCountiesForThisSearch(tidied.counties);
+}
+function endPlaceFilter() {
+  const f = state._placeFilter;
+  if (!f) return;
+  state._placeFilter = null;
+  const now = state.selectedUkCounties || [];
+  // counties the reader has picked since are theirs
+  if (now.length === f.applied.length && f.applied.every((c) => now.includes(c))) useCountiesForThisSearch(f.before);
+}
+
 async function search() {
   state._cacheOpenToken++; // invalidate any in-flight background refresh from a cached-search open
   let q = ($("rmSearchKeywordInput")?.value || state.q || "").trim();
@@ -79,12 +108,15 @@ async function search() {
   q = capped.text;
   // v5 D4: filler words ("include") are not searched, and county names typed as keywords belong in the County filter
   const tidy = typeof SearchCache !== "undefined" && SearchCache.tidyQuery && typeof UK_COUNTIES !== "undefined"
-    ? SearchCache.tidyQuery(q, UK_COUNTIES, state._tidyKeep) : null;
+    ? SearchCache.tidyQuery(q, UK_COUNTIES, state._tidyKeep, window.COUNTY_ALIASES) : null;
+  const samePlace = state._placeFilter && state._placeFilter.tidied.q === q;   // Search pressed again on "cleaner" in Berkshire
+  if (!samePlace) endPlaceFilter();
   if (tidy && (tidy.fillers.length || tidy.places.length)) {
     state._tidied = { q: tidy.text, typed: q, fillers: tidy.fillers, places: tidy.places, counties: tidy.counties };
     q = tidy.text;
+    if (tidy.after) startPlaceFilter(state._tidied);
   } else {
-    state._tidied = null;
+    state._tidied = samePlace ? state._placeFilter.tidied : null;
   }
   if (!q || (q.length < 2 && !/^[\u0080-\uFFFF]$/.test(q))) {
     const qEl = $("rmSearchKeywordInput");
@@ -434,6 +466,8 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
   const refresh = isNewSearch ? (state._resumeOnLoad ? "&resume=1" : "&refresh=1") : "";
   state._resumeOnLoad = false;
   const jobParam = state.jobId && !isNewSearch ? `&jobId=${encodeURIComponent(state.jobId)}` : "";
+  // the number says which of this tab's searches is asking: a busy server can get two starts in the wrong order
+  const tabParam = state.tabId ? `&tab=${encodeURIComponent(state.tabId)}.${myGeneration}` : "";
   const langParam = state.lang ? `&lang=${state.lang}` : "";
   const parsedKeyword = parseKeywordQuery(state.q, state.keywordScope || "all");
   const cleanQ = parsedKeyword.query;
@@ -446,7 +480,7 @@ async function loadPage(isNewSearch = false, isPoll = false, hasTurn = false) {
   const countiesParam = (searchCounties.length > 0 && isUkActive)
     ? `&counties=${encodeURIComponent(searchCounties.join(','))}${wholeNations.length ? `&nations=${encodeURIComponent(wholeNations.join(','))}` : ''}`
     : '';
-  const url = `/api/search?q=${encodeURIComponent(engQ)}&scope=${encodeURIComponent(scope)}&progressive=1${jobParam}${refresh}${langParam}${countiesParam}`;
+  const url = `/api/search?q=${encodeURIComponent(engQ)}&scope=${encodeURIComponent(scope)}&progressive=1${jobParam}${tabParam}${refresh}${langParam}${countiesParam}`;
   const cacheCountiesKey = `${searchCounties.join(",")}/${wholeNations.join(",")}`;
   if (isNewSearch) {
     document.body.classList.remove("search-quiet");

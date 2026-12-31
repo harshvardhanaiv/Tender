@@ -309,8 +309,8 @@ function tfLocationNote(el, m) {
 window.tfLocationNote = tfLocationNote;
 
 // Shared "use my location" handler for the Buyer/Supplier/Planning distance filters
-// (planning.js calls this too — it loads after app.js, so this top-level function is
-// already on window by the time it runs).
+// (planning.js calls this too, so it is put on window below: the parts of app.js share one closed
+// scope, and nothing in them is global by itself).
 //
 // Once a site's geolocation permission is set to "denied" in the browser, calling
 // getCurrentPosition() again never re-shows the native prompt — it just fails immediately
@@ -319,6 +319,7 @@ window.tfLocationNote = tfLocationNote;
 // and how to unblock it, instead of implying the prompt just appeared and got declined.
 // The button stays enabled either way, so clicking it again after fixing the browser
 // setting re-checks permission state fresh and retries.
+window.tfRequestGpsLocation = tfRequestGpsLocation;
 function tfRequestGpsLocation(btn, statusEl, onSuccess) {
   if (!navigator.geolocation) {
     window.showToast?.("Geolocation is not supported by your browser", "warning");
@@ -893,6 +894,8 @@ function formatCurrencyVal(amount, currency = "GBP") {
 
 // Newest request wins: a slow response to an earlier query must never overwrite a later one.
 let _supplierListToken = 0;
+// the search the reader asked to match company names only: it stays so while paging
+let _supplierNamesQuery = null;
 // ...and it is also cancelled: a superseded search used to keep running on the server (the slow pass takes seconds), so a
 // few quick filter changes stacked up several heavy requests.
 let _supplierListAbort = null;
@@ -920,6 +923,8 @@ function supplierHintsModel(data, query) {
     query: String(query == null ? "" : query),
     // S12: a typed search looks at company names, numbers and regions; the same words can be looked up in what suppliers won
     wide: !!(data && data.can_widen), widened: !!(data && data.widened),
+    // "cleaner in berkshire": read as a trade and a place
+    place: data && data.place ? { trade: String(data.place.trade || ""), name: String(data.place.name || ""), unknown: Number(data.place.unknown) || 0 } : null,
     suggest: data && data.did_you_mean && data.did_you_mean.name ? String(data.did_you_mean.name) : "",
     buyers: ((data && data.buyers) || []).map((b) => ({ name: String(b.name == null ? "" : b.name), contracts: Number(b.contracts || 0).toLocaleString() })),
   };
@@ -927,7 +932,9 @@ function supplierHintsModel(data, query) {
 
 function supplierHintsHtml(m) {
   const parts = [];
-  if (m.widened) {
+  if (m.place) {
+    parts.push(`<div class="supplier-hint">Suppliers of "${esc(m.place.trade)}" in or near ${esc(m.place.name)}, or with contracts there.${m.place.unknown ? ` ${esc(m.place.unknown)} with no location on record ${m.place.unknown === 1 ? "is" : "are"} listed last.` : ""} <button type="button" class="fai-link" data-supplier-names>Company names only</button></div>`);
+  } else if (m.widened) {
     parts.push(`<div class="supplier-hint">Suppliers that won contracts matching "${esc(m.query)}", as well as names that match. <button type="button" class="fai-link" data-supplier-names>Company names only</button></div>`);
   } else if (m.wide) {
     parts.push(`<div class="supplier-hint">Looking for a trade, not a company name? <button type="button" class="fai-link" data-supplier-widen>Find companies that won "${esc(m.query)}" contracts</button></div>`);
@@ -946,7 +953,7 @@ function renderSupplierSearchHints(data, query) {
   if (!box) return;
   const m = supplierHintsModel(data, query);
   if (!window.TFDraw || !window.TFDraw("supplierHints", box, m)) box.innerHTML = supplierHintsHtml(m);
-  box.classList.toggle("hidden", !m.suggest && !m.buyers.length && !m.wide && !m.widened);
+  box.classList.toggle("hidden", !m.suggest && !m.buyers.length && !m.wide && !m.widened && !m.place);
 }
 
 // The supplier list and the profile panel while they load or after an error: { kind, text }, drawn by supplierStateHtml()
@@ -989,6 +996,9 @@ async function fetchAndRenderSuppliersList(query = "", options = {}) {
   // a plain typed search never sends this, so it can never unexpectedly balloon in size.
   if (options.skipFastPreview) _supplierWideQuery = query || null;
   else if (options.namesOnly || (query || "") !== _supplierWideQuery) _supplierWideQuery = null;
+  if (options.namesOnly) _supplierNamesQuery = query || null;
+  else if ((query || "") !== _supplierNamesQuery) _supplierNamesQuery = null;
+  if (_supplierNamesQuery !== null) url += "&names=1";
   const widened = _supplierWideQuery !== null;
   if (widened) url += "&widen=1";
   if (_currentSupplierFilterSme) url += "&sme=1";

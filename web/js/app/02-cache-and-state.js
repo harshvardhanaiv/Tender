@@ -40,6 +40,8 @@ function setRefreshing(el, on) {
 }
 
 const state = {
+  // names this tab to the server, so a new search here stops the last one it was following (and nobody else's)
+  tabId: Math.random().toString(36).slice(2, 12),
   q: "",
   keywordScope: "all",
   scope: "all",
@@ -96,6 +98,7 @@ const state = {
   pendingChange: null,  // { plan, date } for a downgrade that has not started yet
   periodEnd: "",        // yyyy-mm-dd the current billing period ends
   nextExpiry: null,     // {amount, expires_at} of the credits that run out first
+  monthlyAllowance: undefined,  // {received, left, added_on, current} of the plan's credits added last; null: never added
   lowCredit: false,
   lang: "en", // loaded from user-scoped storage after identity resolves
   managedCountries: ["United Kingdom"],

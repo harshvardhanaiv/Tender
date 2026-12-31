@@ -1049,6 +1049,24 @@ def warm_supplier_search_cache(app, every_s: float = 540.0, first_delay_s: float
     threading.Thread(target=loop, daemon=True, name="SupplierSearchWarm").start()
 
 
+def _place_rows(cursor, conn, q: str, start_date=None, end_date=None):
+    """(trade, place, the suppliers of that trade there) when q is "trade in place" and no supplier has that name; else None.
+    "Company names only" (names=1) and a supplier really called that ("Mind in Berkshire") keep the search by name."""
+    from tender_app.place_query import split_trade_place, suppliers_in_place
+    from tender_app.team_suppliers import trade_words
+    if not q or request.args.get("names") == "1":
+        return None
+    trade, place = split_trade_place(q)
+    words = trade_words(trade) if place else []
+    if not words:
+        return None
+    if request.args.get("widen", "").lower() not in ("1", "true", "yes"):
+        _execute(cursor, conn, "SELECT 1 FROM suppliers WHERE LOWER(name) LIKE LOWER(?) LIMIT 1", [f"%{q}%"])
+        if cursor.fetchone():
+            return None
+    return trade, place, suppliers_in_place(cursor, words, place, since=start_date or "", until=end_date or "", large=True)
+
+
 @suppliers_bp.route("/api/suppliers/search", methods=["GET"])
 def search_suppliers():
     _key = _search_cache_key()
@@ -1177,6 +1195,10 @@ def _search_suppliers_uncached():
             page_mode = False
         raw_limit, raw_offset = (min(1500, max(200, page_end * 4)), 0) if page_mode else (limit, offset)
 
+        in_place = _place_rows(cursor, conn, q, start_date, end_date) if can_use_stats else None
+        if in_place:
+            return _place_answer(cursor, conn, q, in_place, sme_only, vcse_only, only_awarded, geo, opts, page, per_page, offset or 0, page_end)
+
         if use_stats:
             raw_rows, total_count = _supplier_page_from_stats(
                 cursor, conn, q_patterns, sme_only, vcse_only, only_awarded, raw_limit, raw_offset, geo=geo, exact_q=q or None, opts=opts)
@@ -1253,6 +1275,45 @@ def _search_suppliers_uncached():
         conn.close()
 
 
+def _place_answer(cursor, conn, q, in_place, sme_only, vcse_only, only_awarded, geo, opts, page, per_page, offset, page_end):
+    """The page for "cleaner in berkshire": the usual cards, best match for the trade and place first (or by the sort chosen)."""
+    trade, place, found = in_place
+    rank = {r["supplier_id"]: i for i, r in enumerate(found)}
+    located = {r["supplier_id"] for r in found if r["located"]}
+    suppliers = []
+    if rank:
+        raw_rows, _n = _supplier_page_from_stats(cursor, conn, None, sme_only, vcse_only, only_awarded, None, None, geo=geo,
+                                                 id_filter=list(rank), opts={**opts, "q_key": ""})
+        suppliers = _shape_supplier_rows(cursor, raw_rows, sme_only, vcse_only)
+        try:
+            from tender_app.entity_merge import merge_duplicate_suppliers
+            suppliers = merge_duplicate_suppliers(suppliers)
+        except Exception:
+            pass   # never fail a search over the tidy-up
+        for sp in suppliers:
+            if sp.get("sme_status") == "SME" and _implausible_sme(sp.get("total_value"), sp.get("total_awards")):
+                sp["sme_status"], sp["sme_source"] = "Non-SME Enterprise", "Too much public contract value or too many awards for a small or medium business"
+        if sme_only:
+            suppliers = [sp for sp in suppliers if sp.get("sme_status") == "SME"]
+        suppliers = _order_merged(suppliers, opts)
+        members = {id(sp): (sp.get("merged_ids") or [sp.get("id")]) for sp in suppliers}
+        if opts["sort"] == "value":   # the default order says nothing about the trade or the place
+            suppliers.sort(key=lambda sp: min(rank.get(i, len(rank)) for i in members[id(sp)]))
+        suppliers.sort(key=lambda sp: not any(i in located for i in members[id(sp)]))   # location not on record: last
+        unknown = sum(1 for sp in suppliers if not any(i in located for i in members[id(sp)]))
+    else:
+        unknown = 0
+    total = len(suppliers)
+    shown = suppliers[offset:page_end]
+    return jsonify({
+        "ok": True, "query": q, "suppliers": shown, "total": len(shown), "total_count": total, "page": page, "per_page": per_page,
+        "total_pages": (total + per_page - 1) // per_page if per_page > 0 else 1, "fast": True, "approximate": False, "sort": opts["sort"],
+        "buyers": [], "widened": False, "can_widen": False, "did_you_mean": None,
+        "place": {"trade": trade, "name": place.label, "unknown": unknown},
+        "attribution": OGL_V3_ATTRIBUTION,
+    })
+
+
 # Enough pins to see the pattern across the whole (unpaginated) match set, few enough to render
 # instantly -- mirrors MAP_MAX_POINTS in planning_bp.
 SUPPLIER_MAP_MAX_POINTS = 500
@@ -1297,7 +1358,11 @@ def suppliers_map():
     try:
         where = ["st.listable", "s.latitude IS NOT NULL", "s.longitude IS NOT NULL"]
         params: list[Any] = []
-        if q_patterns:
+        in_place = _place_rows(cursor, conn, q)
+        if in_place:   # the same companies as the list
+            where.append("s.id = ANY(?::int[])")
+            params.append([r["supplier_id"] for r in in_place[2] if r["located"]])
+        elif q_patterns:
             q_pattern, q_clean_pattern = q_patterns
             where.append("(LOWER(s.name) LIKE LOWER(?) OR s.company_number LIKE ? OR LOWER(s.region) LIKE LOWER(?))")
             params += [q_clean_pattern, q_pattern, q_clean_pattern]

@@ -176,6 +176,7 @@ function applyLinkFilters(f, exact, keepCounties) {
   if (!exact && !Object.keys(f).length) return;
   state._linkFilters = true;
   state._applyingFilters = true;
+  state._placeFilter = null;   // these filters replace a "cleaning in berkshire" search's own county
   try {
     if ((f.counties || exact) && !keepCounties && typeof UK_COUNTIES !== "undefined") {
       const known = new Set(UK_COUNTIES.map((c) => (typeof c === "object" ? c.name : c)));

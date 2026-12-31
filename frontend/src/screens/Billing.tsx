@@ -6,7 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   allowanceMeter, bestPackId, billingDay, chosenPackId, expiryText, FALLBACK_CATALOG, pendingText, perCredit, planBadgeClass,
   planButton, planFeatures, planLabel, planPrice, normPlan,
-  type Account, type Catalog, type Pack, type Subscription,
+  type Account, type Catalog, type Meter, type Pack, type Subscription,
 } from "../billing/plans";
 import { CreditHistory } from "./CreditHistory";
 
@@ -46,6 +46,16 @@ type Props = {
   checkout?: (plan: string) => Promise<CheckoutResult>;
   history?: ReactNode;
 };
+
+export function MonthlyAllowance({ meter }: { meter: Meter }) {
+  return (
+    <div className="bl-meter" id="pricingModalMeter">
+      <div className="bl-meter__row"><span>{meter.label}</span><b id="pricingModalMeterText">{meter.text}</b></div>
+      {meter.percent != null && <div className="bl-meter__bar"><i id="pricingModalMeterFill" style={{ width: meter.percent + "%" }} /></div>}
+      {meter.note && <div className="bl-balance__sub" id="pricingModalMeterNote">{meter.note}</div>}
+    </div>
+  );
+}
 
 export function Billing({ host, loadCatalog = fetchCatalog, checkout = postCheckout, history }: Props) {
   const { account } = host;
@@ -111,12 +121,7 @@ export function Billing({ host, loadCatalog = fetchCatalog, checkout = postCheck
           {expires && <div className="bl-balance__sub" id="pricingModalNextExpiry">{expires}</div>}
           {pending && <div className="bl-balance__sub" id="pricingModalPending" role="status">{pending}</div>}
         </div>
-        {meter && (
-          <div className="bl-meter" id="pricingModalMeter">
-            <div className="bl-meter__row"><span>Remaining of monthly allowance</span><b id="pricingModalMeterText">{meter.text}</b></div>
-            <div className="bl-meter__bar"><i id="pricingModalMeterFill" style={{ width: meter.percent + "%" }} /></div>
-          </div>
-        )}
+        {meter && <MonthlyAllowance meter={meter} />}
       </section>
 
       <h3 className="bl-h" data-i18n="bl_plan">Plan</h3>

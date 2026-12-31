@@ -1188,7 +1188,7 @@
     };
     (nameOk ? byName.suppliers || [] : []).forEach(function (r) { add(r, "name"); });
     (tradeOk ? byTrade.suppliers || [] : []).forEach(function (r) { add(r, "trade"); });
-    return { ok: true, results: out.slice(0, 40) };
+    return { ok: true, results: out.slice(0, tradeOk && byTrade.place ? 50 : 40), place: tradeOk && byTrade.place ? String(byTrade.place) : "", trade: tradeOk && byTrade.trade ? String(byTrade.trade) : "" };
   }
 
   function drawIntel() {
@@ -1198,21 +1198,27 @@
     var h = '<button type="button" class="tm-btn tm-btn--link ts-back" data-go="list">← All suppliers</button>' +
       '<div class="ts-head"><h3>Add from Supplier intelligence</h3></div>' +
       '<p class="tm-muted" style="margin-top:0">Search the companies that have won public contracts, by name, trade or Companies House number. Their public contact details are copied in.</p>' +
-      '<div class="ts-bar"><input class="tm-in" id="tsIQ" type="search" placeholder="e.g. scaffolding, roofing, 01234567" value="' + esc(I.q) + '" aria-label="Search Supplier intelligence">' +
+      '<div class="ts-bar"><input class="tm-in" id="tsIQ" type="search" placeholder="e.g. scaffolding, roofing in Kent, 01234567" value="' + esc(I.q) + '" aria-label="Search Supplier intelligence">' +
       '<button type="button" class="tm-btn tm-btn--p" id="tsIGo">Search</button>' +
       (profs.length ? '<select class="tm-sel" id="tsIProf" aria-label="Works for company"><option value="">Works for any company</option>' + profileOptions(I.profile || "", false) + "</select>" : "") +
       "</div>" + msgHtml() + '<div id="tsIRes">';
     if (I.busy) h += '<p class="tm-muted">Searching…</p>';
     else if (I.error) h += '<p class="tm-err">' + esc(I.error) + "</p>";
-    else if (I.results && !I.results.length) h += '<p class="tm-muted">No supplier found. Try one word, such as the trade.</p>';
+    else if (I.results && !I.results.length) h += '<p class="tm-muted">' + esc(I.place ? "No supplier of " + I.trade + " found in or near " + I.place + ". Try the trade on its own." : "No supplier found. Try one word, such as the trade.") + "</p>";
     else if (I.results) {
+      if (I.place) h += '<p class="tm-muted" id="tsIPlace">' + esc("Suppliers of " + I.trade + " in or near " + I.place + ", or with contracts there") + "</p>";
+      var restAt = I.place ? I.results.findIndex(function (r) { return r.located === false; }) : -1;
       h += '<table class="tm-tbl ts-tbl"><thead><tr><th>Supplier</th><th class="ts-hide-sm">Region</th><th>Contact on record</th><th class="ts-hide-sm">Awards</th><th></th></tr></thead><tbody>' +
         I.results.map(function (r, i) {
           var cnum = r.company_number && r.company_number !== "Not available" ? r.company_number : "";
           var have = inList[r.id] || (cnum && inList["c" + cnum]);
           var won = r.why === "trade" && r.example
             ? '<div class="ts-sub">' + (+r.matching_awards || 0) + " matching contract" + (+r.matching_awards === 1 ? "" : "s") + ", e.g. " + esc(r.example) + "</div>" : "";
-          return "<tr><td><div class=\"ts-name\">" + esc(r.name) + '</div><div class="ts-sub">' + esc(cnum ? "No. " + cnum : "No Companies House number") + "</div>" + won + "</td>" +
+          // why a company is in a "trade in place" list: where it is, and what it won there
+          if (r.based) won += '<div class="ts-sub">' + esc("Based in or near " + I.place) + "</div>";
+          if (r.here) won += '<div class="ts-sub">' + esc(r.here + (r.here === 1 ? " contract" : " contracts") + " in " + I.place) + "</div>";
+          return (i === restAt ? '<tr><td colspan="5"><b>Location not on record</b><div class="ts-sub">These won work of this kind, but nothing says where they are based.</div></td></tr>' : "") +
+            "<tr><td><div class=\"ts-name\">" + esc(r.name) + '</div><div class="ts-sub">' + esc(cnum ? "No. " + cnum : "No Companies House number") + "</div>" + won + "</td>" +
             '<td class="ts-hide-sm">' + esc(r.region || "") + "</td>" +
             "<td>" + esc([r.email, r.phone].filter(Boolean).join(" · ") || "None on record") + "</td>" +
             '<td class="ts-hide-sm">' + (+r.total_awards || 0) + "</td>" +
@@ -1230,12 +1236,13 @@
       // Names and numbers from Supplier intelligence, and the trade from the work suppliers won (live test 23 Dec: the text
       // promises "by name, trade or Companies House number", but "data analytics" found 1 company by its name).
       Promise.all([
-        call("/api/suppliers/search?fast=1&per_page=25&q=" + encodeURIComponent(asked)),
+        call("/api/suppliers/search?fast=1&per_page=25&q=" + encodeURIComponent(asked) + "&names=1"),
         call("/api/team/suppliers/by-trade?q=" + encodeURIComponent(asked))
       ]).then(function (both) {
         if (asked !== I.q) return;   // a newer search is on its way
         I.busy = false;
         var merged = mergeIntelResults(both[0], both[1]);
+        I.place = merged.place || ""; I.trade = merged.trade || "";
         if (merged.ok) I.results = merged.results; else { I.results = null; I.error = merged.error; }
         if (stillHere() && S.view === "intel") drawIntel();
       });

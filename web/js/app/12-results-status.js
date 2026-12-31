@@ -73,7 +73,10 @@ document.addEventListener("click", (ev) => {
   if (tidyBtn && state._tidied) {
     ev.preventDefault();
     const t = state._tidied;
-    if (tidyBtn.dataset.tidy === "county") {
+    if (tidyBtn.dataset.tidy === "all") {
+      endPlaceFilter();
+      updateResultsTotal();
+    } else if (tidyBtn.dataset.tidy === "county") {
       // the place goes into the County filter; the search on screen stays as it is
       state.selectedUkCounties = t.counties.slice();
       if (typeof updateUkCountyFilterVisibility === "function") updateUkCountyFilterVisibility();
@@ -335,6 +338,7 @@ function tidyNoteModel() {
     fillers: t.fillers.length ? t.fillers.map((f) => `“${f}”`).join(", ") : "",
     places: t.places.length ? t.places.map((f) => `“${f}”`).join(", ") : "",
     inFilter,
+    only: inFilter && state._placeFilter && state._placeFilter.tidied === t ? (t.counties.length > 3 ? t.places.join(", ") : t.counties.join(", ")) : "",
     manyFillers: t.fillers.length > 1,
     manyPlaces: t.counties.length > 1,
   };
@@ -342,7 +346,11 @@ function tidyNoteModel() {
 function tidyNoteViewHtml(t) {
   let html = "";
   if (t.fillers) html += `<div class="results-advice" role="note">Not searched: ${esc(t.fillers)}, ${t.manyFillers ? "filler words rather than keywords" : "a filler word rather than a keyword"}.</div>`;
-  if (t.places) {
+  if (t.places && t.only) {
+    html += `<div class="results-advice" role="note">${esc(t.places)} was read as a place: showing ${esc(t.only)} only, for this search.`
+      + ` <button type="button" class="results-total__btn" data-tidy="all">Show all areas</button>`
+      + ` <button type="button" class="results-total__btn" data-tidy="keep">Search it as words</button></div>`;
+  } else if (t.places) {
     const said = t.inFilter ? (t.manyPlaces ? "are already in your County filter" : "is already in your County filter")
       : (t.manyPlaces ? "look like places" : "looks like a place");
     html += `<div class="results-advice" role="note">${esc(t.places)} ${said}, so ${t.manyPlaces ? "they were" : "it was"} not searched as ${t.manyPlaces ? "keywords" : "a keyword"}.`

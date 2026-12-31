@@ -278,7 +278,83 @@
   // they are part of the phrase ("supply of energy", "health and safety").
   const LIST_WORDS = new Set(["include", "includes", "including", "incl", "etc", "also", "plus", "misc", "various", "e.g", "eg"]);
   const PLACE_LEAD_IN = new Set(["in", "across", "around", "near", "within", "throughout", "and", "&"]);
-  function tidyPhrase(typed, byWords, keep) {
+  // The towns of each county, so "cleaning in reading" is read as Berkshire (the same list as tender_app/place_suggest.py)
+  const COUNTY_TOWNS = {
+    "essex": "chelmsford, colchester, southend, basildon, brentwood, leigh-on-sea, braintree, harlow, maldon, clacton-on-sea, billericay, witham, harwich, thurrock",
+    "kent": "maidstone, canterbury, dover, ashford, tunbridge wells, dartford, gravesend, medway, margate, folkestone, sevenoaks",
+    "hertfordshire": "watford, st albans, stevenage, hemel hempstead, welwyn garden city, hertford, bishop's stortford",
+    "suffolk": "ipswich, bury st edmunds, lowestoft, sudbury, felixstowe",
+    "norfolk": "norwich, great yarmouth, king's lynn, thetford",
+    "cambridgeshire": "cambridge, peterborough, huntingdon, ely",
+    "bedfordshire": "bedford, luton, dunstable",
+    "buckinghamshire": "milton keynes, aylesbury, high wycombe",
+    "berkshire": "reading, slough, maidenhead, bracknell, wokingham, newbury, windsor",
+    "surrey": "guildford, woking, epsom, redhill, camberley",
+    "hampshire": "southampton, portsmouth, basingstoke, winchester, andover, fareham",
+    "west sussex": "crawley, worthing, chichester, horsham",
+    "east sussex": "brighton, eastbourne, hastings, lewes",
+    "oxfordshire": "oxford, banbury, abingdon",
+    "northamptonshire": "northampton, kettering, corby, wellingborough",
+    "leicestershire": "leicester, loughborough, hinckley",
+    "warwickshire": "warwick, rugby, nuneaton, stratford-upon-avon",
+    "derbyshire": "derby, chesterfield",
+    "nottinghamshire": "nottingham, mansfield, newark",
+    "lincolnshire": "lincoln, grantham, boston, skegness",
+    "staffordshire": "stoke-on-trent, stafford, lichfield, tamworth",
+    "shropshire": "shrewsbury, telford",
+    "worcestershire": "worcester, redditch, kidderminster",
+    "gloucestershire": "gloucester, cheltenham, stroud",
+    "somerset": "bath, taunton, yeovil, frome, weston-super-mare",
+    "wiltshire": "swindon, salisbury, chippenham",
+    "dorset": "bournemouth, poole, weymouth, dorchester",
+    "devon": "exeter, plymouth, torbay, barnstaple",
+    "cornwall": "truro, penzance, st austell",
+    "cheshire": "chester, crewe, macclesfield, warrington",
+    "lancashire": "preston, blackburn, blackpool, burnley, lancaster",
+    "cumbria": "carlisle, kendal, barrow-in-furness",
+    "greater manchester": "manchester, salford, bolton, stockport, wigan, oldham, rochdale, bury",
+    "merseyside": "liverpool, southport, st helens",
+    "west yorkshire": "leeds, bradford, wakefield, huddersfield, halifax",
+    "south yorkshire": "sheffield, doncaster, rotherham, barnsley",
+    "north yorkshire": "york, harrogate, scarborough",
+    "east riding of yorkshire": "hull, beverley, bridlington",
+    "tyne and wear": "newcastle upon tyne, sunderland, gateshead",
+    "durham": "darlington, hartlepool, chester-le-street",
+    "west midlands": "birmingham, coventry, wolverhampton, walsall, dudley, solihull",
+  };
+  // Someone who does the work, for the work: tenders say "cleaning", hardly ever "cleaner" (the same list as tender_app/place_query.py)
+  const WORK_OF = {
+    electrician: "electrical", electricians: "electrical", carpenter: "carpentry", carpenters: "carpentry", joiner: "joinery",
+    joiners: "joinery", glazier: "glazing", glaziers: "glazing", architect: "architectural", architects: "architectural",
+    solicitor: "legal", solicitors: "legal", accountant: "accountancy", accountants: "accountancy", caterer: "catering",
+    caterers: "catering", plasterer: "plastering", plasterers: "plastering", surveyor: "surveying", surveyors: "surveying",
+    decorator: "decorating", decorators: "decorating", roofer: "roofing", roofers: "roofing", builder: "building", builders:
+    "building", plumber: "plumbing", plumbers: "plumbing", cleaner: "cleaning", cleaners: "cleaning", painter: "painting",
+    painters: "painting", gardener: "grounds maintenance", gardeners: "grounds maintenance", landscaper: "landscaping",
+    landscapers: "landscaping", scaffolder: "scaffolding", scaffolders: "scaffolding",
+  };
+  const PLACE_AFTER = new Set(["in", "across", "around", "near", "within", "throughout"]);
+  // What follows the last "in" / "near" when it is a town or a nation: { at, place, counties }, or null. Only there: "reading
+  // books" and "software in education" are not places.
+  function placeAfterIn(tokens, low, places, aliases) {
+    let at = tokens.length - 1;
+    while (at > 0 && !PLACE_AFTER.has(low(tokens[at]))) at--;
+    if (at < 1) return null;
+    const tail = tokens.slice(at + 1);
+    if (tail.length > 1 && low(tail[0]) === "the") tail.shift();
+    const name = tail.map(low).join(" ");
+    if (!name) return null;
+    const known = (c) => (places || []).map((p) => String(p && p.name ? p.name : p)).find((p) => p.toLowerCase() === c.toLowerCase());
+    let counties = (places || []).filter((p) => p && p.region && p.region.toLowerCase() === name && name !== "england").map((p) => p.name);
+    if (!counties.length) {
+      const byTown = Object.keys(COUNTY_TOWNS).find((c) => COUNTY_TOWNS[c].split(", ").some((t) => t.replace(/[^a-z0-9. ]/g, "") === name));
+      const byAlias = byTown ? "" : Object.keys(aliases || {}).find((c) => (aliases[c] || []).some((t) => t.replace(/[^a-z0-9. ]/g, "") === name));
+      const county = known(byTown || byAlias || "");
+      if (county) counties = [county];
+    }
+    return counties.length ? { at, place: tail.join(" "), counties } : null;
+  }
+  function tidyPhrase(typed, byWords, keep, places, aliases) {
     let tokens = typed.split(/\s+/).filter(Boolean);
     const low = (t) => t.toLowerCase().replace(/[^a-z0-9.&]/g, "");
     const fillers = [];
@@ -304,17 +380,26 @@
     }
     let cut = found.length && end > 0 ? plainAt[end] : -1;
     const ambiguous = found.length === 1 && found[0].words.length === 1 && PLACE_WORDS_TOO.has(found[0].words[0]);
+    // "in reading", "in West Berkshire", "in Cork": all of what follows "in" is the place
+    const after = placeAfterIn(tokens, low, places, aliases)
+      || (ambiguous && cut > 1 && PLACE_AFTER.has(low(tokens[cut - 1])) ? { at: cut - 1, place: tokens.slice(cut).join(" "), counties: [found[0].name] } : null);
+    if (after) {
+      if (keep.has(after.place.toLowerCase())) return { text: tokens.join(" "), fillers, place: "", counties: [] };
+      return { text: tokens.slice(0, after.at).join(" "), fillers, place: after.place, counties: after.counties, after: true };
+    }
     if (cut > 0 && !ambiguous) {
       const place = tokens.slice(cut).join(" ");
       if (!keep.has(place.toLowerCase())) {
         let stop = cut;
         while (stop > 1 && PLACE_LEAD_IN.has(low(tokens[stop - 1]))) stop--;
-        return { text: tokens.slice(0, stop).join(" "), fillers, place, counties: found.map((f) => f.name) };
+        return { text: tokens.slice(0, stop).join(" "), fillers, place, counties: found.map((f) => f.name), after: stop < cut && PLACE_AFTER.has(low(tokens[stop])) };
       }
     }
     return { text: tokens.join(" "), fillers, place: "", counties: [] };
   }
-  function tidyQuery(query, places, keep) {
+  // `after` is true when a place followed "in" or "near": the reader asked for that place, so the search can be limited to it.
+  // aliases: { county: [its towns and councils] } (window.COUNTY_ALIASES).
+  function tidyQuery(query, places, keep, aliases) {
     const raw = cleanText(query);
     const names = (places || []).map((n) => String(n && n.name ? n.name : n || "")).filter(Boolean);
     const byWords = names.map((n) => ({ name: n, words: n.toLowerCase().replace(/&/g, " and ").split(/[^a-z]+/).filter((w) => w && w !== "and") }))
@@ -323,6 +408,7 @@
     const fillers = [];
     const placeTerms = [];
     const counties = [];
+    let after = false;
     const kept_ = new Set((keep || []).map((t) => String(t).trim().toLowerCase()));
     raw.split(/[,;]+/).forEach((part, i) => {
       const typed = part.trim();
@@ -348,7 +434,8 @@
       }
       // Typed without commas ("cleaning include schools", "cleaning essex kent suffolk"): list words such as "include"
       // are dropped from inside the phrase, and county names at its end are split off (local re-test 2.1, 2.2, 2.5)
-      const inner = tidyPhrase(typed, byWords, kept_);
+      const inner = tidyPhrase(typed, byWords, kept_, places, aliases);
+      if (inner.after) after = true;
       inner.fillers.forEach((f) => { if (!fillers.includes(f)) fillers.push(f); });
       if (inner.place) {
         placeTerms.push(inner.place);
@@ -357,11 +444,17 @@
       kept.push(inner.text);
     });
     if (!kept.length || (!fillers.length && !placeTerms.length)) return { text: raw, fillers: [], places: [], counties: [] };
-    return { text: kept.join(", "), fillers, places: placeTerms, counties };
+    const out = { text: kept.join(", "), fillers, places: placeTerms, counties };
+    if (after) {
+      out.after = true;
+      const work = kept.length === 1 && WORK_OF[kept[0].toLowerCase()];
+      if (work) out.text = `${kept[0]}, ${work}`;   // both are searched, each with its own count
+    }
+    return out;
   }
 
   const api = {
-    tidyQuery, FILLER_WORDS,
+    tidyQuery, FILLER_WORDS, COUNTY_TOWNS, WORK_OF,
     MAX_TERMS, cleanText, capQuery, countTerms, splitTerms, queryAdvice, pastedList, hiddenMessage, entryKey, rowIdentity, mergeRows, lookup, store, init, clear, combineChips, termCounts,
     _lookupIn: lookupIn, _storeIn: storeIn, MAX_AGE_MS, MAX_ENTRIES,
   };

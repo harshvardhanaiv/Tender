@@ -113,7 +113,7 @@ test("the supplier list's and profile's loading, error and no-match boxes are dr
 });
 
 test("the search hints, the name group and the pager are drawn exactly as 41-profile-page.js draws them", () => {
-  for (const [data, q] of [[{}, "x"], [{ did_you_mean: { name: bad } }, bad], [{ buyers: [{ name: "Kent CC", contracts: 1234 }, { name: bad, contracts: 0 }] }, "kent"],
+  for (const [data, q] of [[{}, "x"], [{ did_you_mean: { name: bad } }, bad], [{ place: { trade: bad, name: "Kent", unknown: 2 } }, "x"], [{ place: { trade: "roofing", name: "Kent", unknown: 0 } }, "x"], [{ buyers: [{ name: "Kent CC", contracts: 1234 }, { name: bad, contracts: 0 }] }, "kent"],
     [{ did_you_mean: { name: "Serco" }, buyers: [{ name: "Serco", contracts: 2 }] }, "serc"]] as [any, string][]) {
     const m = S.supplierHintsModel(data, q);
     sameHtml(renderToStaticMarkup(<SupplierHints {...m} />), S.supplierHintsHtml(m), `hints ${JSON.stringify(data)}`);
