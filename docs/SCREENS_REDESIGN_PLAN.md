@@ -94,6 +94,11 @@ If one of these is not ready, leave that part off the screen. Never show a guess
 Phases 1 and 2 improve every screen at once, so users see a difference early. Phase 5 should follow or join phase 3 of the
 organisation plan, because Answers and Companies change in both.
 
+**Phases 1 and 2 were built on 30 Dec 2026** (`web/new-look.css`, `web/new-look.js`), off by default. To see them, open the app
+with `/?look=new`; "Go back to the old look" in the account menu, or `/?look=old`, turns them off. The choice is kept in that
+browser. To turn them on for everyone, set `LOOK_DEFAULT` to `"new"` in `web/index.html`. Pages keep their own content and their
+own company pickers until phases 3 to 5.
+
 ## Working safely
 
 - Put the new look behind a switch, off by default. Turn it on for test accounts, then for everyone.
@@ -117,6 +122,10 @@ stays in the menu for accounts that have it.
 Before any redesign, check on the live site that every customer can open Support. "Account Not Registered" was seen with the local
 test account, on the older support setup, so live may be fine. If a real customer can see it, fix that now: it stops people asking
 for help. An unregistered person should still get a form or an email address.
+
+How people open Support in the new menu: "Help and support" at the bottom of the menu, or More, then Help and support, on a phone.
+It opens over the page they are on. With `SUPPORT_API_KEY` set, it is a panel inside TenderFlow and accounts are registered
+automatically; without it, the portal's own window opens. Which one live uses has not been checked.
 
 ## Decisions needed
 
