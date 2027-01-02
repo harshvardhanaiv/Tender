@@ -135,7 +135,7 @@
       ".rq-tone-ok{color:#166534}.rq-tone-warn{color:#92400e}.rq-tone-err{color:#991b1b}.rq-tone-info{color:#075985}.rq-tone-muted{color:var(--muted,#64748b)}" +
       ".rq-pick{max-height:360px;overflow:auto;border:1px solid var(--line,#e2e8f0);border-radius:10px;padding:4px 10px}" +
       ".rq-pick label{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--line,#f1f5f9);font-size:13.5px;color:var(--ink,#0f172a)}" +
-      ".rq-pick input[type=checkbox]{margin-top:3px}.rq-pick .ts-sub{margin:0}" +
+      ".rq-pick label>span{min-width:0;overflow-wrap:anywhere}.rq-pick input[type=checkbox]{margin-top:3px;flex:none}.rq-pick .ts-sub{margin:0}" +
       ".rq-panel{border:1px solid var(--line,#e2e8f0);border-radius:10px;padding:10px 12px;margin:10px 0;background:var(--ground,#f8fafc)}" +
       ".rq-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}";
     document.head.appendChild(st);

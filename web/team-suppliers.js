@@ -252,7 +252,7 @@
       ".ts-reach a{margin-right:10px;font-size:13px;color:var(--teal,#0f766e);text-decoration:none;white-space:nowrap}.ts-reach a:hover{text-decoration:underline}" +
       ".ts-dnc{display:inline-block;font-size:11.5px;font-weight:600;color:#991b1b;background:#fee2e2;border-radius:6px;padding:2px 6px}" +
       ".ts-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}" +
-      "@media (max-width:820px){.ts-grid{grid-template-columns:1fr}.ts-hide-sm{display:none}}" +
+      "@media (max-width:820px){.ts-grid{grid-template-columns:minmax(0,1fr)}.ts-hide-sm{display:none}}" +
       // phones: the contact goes under the name, so Add is on the screen without scrolling sideways
       "@media (max-width:560px){.ts-intel thead{display:none}.ts-intel,.ts-intel tbody{display:block}" +
       ".ts-intel tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;border-bottom:1px solid var(--line,#eef2f7);padding:10px 0}" +
