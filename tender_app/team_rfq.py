@@ -903,17 +903,41 @@ def mark_used_in_bid(cur: Any, rfq_id: int, username: str) -> None:
     cur.execute("UPDATE team_rfqs SET used_in_bid_at = NOW() AT TIME ZONE 'utc', used_in_bid_by = %s WHERE id = %s", (username, rfq_id))
 
 
+def tender_day(text: Any) -> str:
+    """A pipeline deadline as "2027-02-05", or "". Portals also write "31-Dec-26", which parse_deadline does not read."""
+    from tender_app.integrations import parse_deadline
+    d = parse_deadline(text)
+    if not d:
+        m = re.match(r"\s*(\d{1,2})-([A-Za-z]{3})-(\d{2}|\d{4})(?!\d)", str(text or ""))
+        if m:
+            year = m.group(3) if len(m.group(3)) == 4 else "20" + m.group(3)
+            d = parse_deadline(f"{m.group(1)} {m.group(2)} {year}")
+    return d.isoformat() if d else ""
+
+
 def tender_options(cur: Any, team_id: int, username: str) -> list[dict]:
-    """Tenders a request can be for: the team's shared pipeline, then the person's own pipeline. [{key, title}]"""
-    out, seen = [], set()
-    cur.execute("SELECT tender_key, title FROM team_items WHERE team_id = %s ORDER BY updated_at DESC LIMIT 200", (team_id,))
+    """Tenders and projects a request can be for: the team's shared pipeline, then the person's own pipeline.
+    [{key, title, buyer, deadline, value, stage, company}]; company is the one the tender was tracked for, when known."""
+    out: list[dict] = []
+    seen: dict[str, dict] = {}
+    cur.execute("""SELECT tender_key, title, contracting_authority, submission_deadline, estimated_value, stage, ''
+                   FROM team_items WHERE team_id = %s ORDER BY updated_at DESC LIMIT 200""", (team_id,))
     rows = list(cur.fetchall())
-    cur.execute("SELECT tender_key, title FROM pipeline WHERE username = %s ORDER BY updated_at DESC LIMIT 200", (username,))
+    cur.execute("""SELECT tender_key, title, contracting_authority, submission_deadline, estimated_value, stage, company
+                   FROM pipeline WHERE username = %s ORDER BY updated_at DESC LIMIT 200""", (username,))
     rows += list(cur.fetchall())
-    for key, title in rows:
-        if key and key not in seen and len(key) <= 200:
-            seen.add(key)
-            out.append({"key": key, "title": _one_line(title, 200) or key})
+    for key, title, buyer, deadline, value, stage, company in rows:
+        if not key or len(key) > 200:
+            continue
+        company = _one_line(company, 200)
+        if key in seen:
+            seen[key]["company"] = seen[key]["company"] or company
+            continue
+        value = _one_line(value, 60)
+        seen[key] = {"key": key, "title": _one_line(title, 200) or key, "buyer": _one_line(buyer, 200),
+                     "deadline": tender_day(deadline), "value": value if re.search(r"[1-9]", value) else "",
+                     "stage": str(stage or "watching").lower(), "company": company}
+        out.append(seen[key])
     return out
 
 

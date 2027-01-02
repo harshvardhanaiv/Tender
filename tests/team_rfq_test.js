@@ -27,6 +27,28 @@ t("the reply-by line counts days from today", () => {
   assert.strictEqual(rq.deadlineText("", now), "No reply-by date");
 });
 
+t("tenders and projects are grouped for the company's work", () => {
+  const now = new Date(2027, 0, 2, 12, 0);
+  const T = (key, stage, deadline, company) => ({ key, title: "Job " + key, buyer: "QA Council", stage, deadline, company: company || "A Ltd" });
+  const list = [T("w1", "watching", "2027-02-05"), T("w2", "watching", ""), T("w3", "watching", "2027-01-08"), T("b", "bidding", "2027-03-01"), T("old", "bidding", "2026-12-18"),
+                T("s", "submitted", "2026-12-18"), T("won", "won", "2026-11-01", "B Ltd"), T("lost", "lost", "2027-01-08")];
+  const g = rq.tenderGroups(list, [{ id: 1, tender_key: "w1" }, { id: 2, tender_key: "" }, { id: 3, tender_key: "w1" }], {}, now);
+  const keys = (x) => x.map((r) => r.t.key);
+  assert.deepStrictEqual(keys(g.open), ["b", "w3", "w1", "w2"], "bidding first, then the soonest to close, no date last");
+  assert.deepStrictEqual([keys(g.won), keys(g.submitted), keys(g.ended)], [["won"], ["s"], ["old", "lost"]]);
+  assert.deepStrictEqual(g.open[2].rfqs.map((r) => r.id), [1, 3], "each with its own quote requests");
+  assert.deepStrictEqual(keys(rq.tenderGroups(list, [], { company: "B Ltd" }, now).won), ["won"]);
+  assert.deepStrictEqual(keys(rq.tenderGroups(list, [], { q: "council w3" }, now).open), ["w3"]);
+  assert.strictEqual(rq.closesText(list[0], now), "Tender closes 5 Feb 2027 (34 days)");
+  assert.strictEqual(rq.closesText(list[4], now), "Tender closed 18 Dec 2026");
+  assert.strictEqual(rq.closesText(list[6], now), "", "a project already won has no closing date to meet");
+  assert.strictEqual(rq.replyByNote(list[0], "2027-02-05", now).late, true, "prices on the closing day are too late");
+  assert.strictEqual(rq.replyByNote(list[0], "2027-02-04", now).late, false);
+  assert.strictEqual(rq.replyByNote(null, "2027-02-04", now).text, "");
+  assert.strictEqual(rq.profileFor(list[6], [{ id: 4, name: "b ltd" }]), "4");
+  assert.strictEqual(rq.profileFor({ company: "" }, [{ id: 4, name: "" }]), "");
+});
+
 t("money shows pounds or euros with pence", () => {
   assert.strictEqual(rq.money("1234.5"), "£1,234.50");
   assert.strictEqual(rq.money(10, "EUR"), "€10.00");

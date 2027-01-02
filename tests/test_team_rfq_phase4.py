@@ -85,7 +85,8 @@ def run_api():
             cur.execute("INSERT INTO users (username, password_hash) VALUES (%s, 'x') ON CONFLICT DO NOTHING", (u,))
         cur.execute("INSERT INTO company_profiles (username, name, profile_text) VALUES (%s, %s, '') RETURNING id", (OWNER, f"QA Builders {RUN}"))
         profile = cur.fetchone()[0]
-        cur.execute("INSERT INTO pipeline (username, tender_key, title, source) VALUES (%s, %s, %s, 'qa_src')", (MEMBER, tk, f"QA School roof {RUN}"))
+        cur.execute("INSERT INTO pipeline (username, tender_key, title, source, contracting_authority, submission_deadline, estimated_value, stage, company) "
+                    "VALUES (%s, %s, %s, 'qa_src', 'QA Council', '31-Dec-26', '—', 'bidding', 'QA Builders')", (MEMBER, tk, f"QA School roof {RUN}"))
     conn.commit()
     o, m, x, lone = (_client(app, u) for u in (OWNER, MEMBER, OUTSIDER, LONER))
     team_id = other_team = None
@@ -104,7 +105,11 @@ def run_api():
 
         # the tender a request is for: from the pipeline only
         lst = m.get("/api/team/rfqs").get_json()
-        assert {"key": tk, "title": f"QA School roof {RUN}"} in lst["tenders"], lst["tenders"]
+        mine = [t for t in lst["tenders"] if t["key"] == tk]
+        assert mine == [{"key": tk, "title": f"QA School roof {RUN}", "buyer": "QA Council", "deadline": "2026-12-31", "value": "",
+                         "stage": "bidding", "company": "QA Builders"}], lst["tenders"]
+        assert [rq.tender_day(x) for x in ("18/12/2026 16:00:00", "2027-02-05 23:59", "08-Jan-27", "1 March 2027", "", None, "soon")] == \
+            ["2026-12-18", "2027-02-05", "2027-01-08", "2027-03-01", "", "", ""]
         due = date.today() + timedelta(days=1)
         body = {"title": f"Scaffold {RUN}", "profile_id": profile, "deadline": due.isoformat(), "scope": "Scaffold to the north side.",
                 "lines": [{"text": "Hire", "qty": "4", "unit": "weeks"}]}

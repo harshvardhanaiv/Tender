@@ -355,7 +355,7 @@
              go: go, call: call, ask: ask, can: can, sup: sup, data: function () { return S.data; }, stillHere: stillHere,
              mail: function () { return S.mail; }, loadMail: loadMail, pickContact: pickContact, mergeValues: mergeValues,
              MERGE_FIELDS: MERGE_FIELDS, FIELD_LABEL: FIELD_LABEL, openCompose: openCompose,
-             sendInParts: sendInParts, unselect: function (id) { delete S.sel[id]; }, replaceSup: replaceSup,
+             sendInParts: sendInParts, selIds: selIds, unselect: function (id) { delete S.sel[id]; }, replaceSup: replaceSup,
              me: function () { return (root.TFTeam && root.TFTeam.data && root.TFTeam.data() && root.TFTeam.data().me) || ""; },
              redrawHistory: function (sid) { if (stillHere() && S.view === "card" && S.openId === sid) { var box = BODY.querySelector("#tsHist"); if (box) { box.outerHTML = historyHtml(sup(sid)); wireHistory(sup(sid)); } } },
              setActivity: function (s, r, msg) { afterActivity(s, r, msg); },
@@ -417,8 +417,7 @@
   // ── List ───────────────────────────────────────────────────────────────────────────────────────────────────
   function drawList() {
     var d = S.data, f = S.f, rows = filterSuppliers(d.suppliers, f), trades = allTrades(d.suppliers), mayPick = can("contact") || can("rfq");
-    var h = (root.TFTeamRfq ? '<div class="ts-subnav" role="group" aria-label="Suppliers area"><button type="button" data-go="list" aria-pressed="true">Suppliers</button>' +
-        '<button type="button" data-go="rfqs" aria-pressed="false">Quote requests</button></div>' : "") +
+    var h = (root.TFTeamRfq ? root.TFTeamRfq.subnav("list") + '<div id="tsFor"></div>' : "") +
       '<div class="ts-bar">' +
       '<input class="tm-in" id="tsQ" type="search" placeholder="Search name, trade, contact, notes…" aria-label="Search suppliers" value="' + esc(f.q) + '">' +
       '<select class="tm-sel" id="tsStatus" aria-label="Status"><option value="">Any status</option>' + d.statuses.map(function (s) { return '<option value="' + s + '"' + (f.status === s ? " selected" : "") + ">" + STATUS_LABEL[s] + "</option>"; }).join("") + "</select>" +
@@ -470,6 +469,7 @@
     }
     if (!suggFirst) h += '<section class="ts-sugg" id="tsSugg" aria-label="Suggested suppliers"></section>';
     BODY.innerHTML = h;
+    if (root.TFTeamRfq) root.TFTeamRfq.forBar(ctx(), BODY.querySelector("#tsFor"));
     drawSugg();
     var q = BODY.querySelector("#tsQ");
     q.addEventListener("input", function () { S.f.q = q.value; var pos = q.selectionStart; drawList(); var n = BODY.querySelector("#tsQ"); n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) { /* search inputs */ } });
@@ -1322,7 +1322,7 @@
     var profs = S.data.profiles || [];
     var h = '<button type="button" class="tm-btn tm-btn--link ts-back" data-go="list">← All suppliers</button>' +
       '<div class="ts-head"><h3>Add from Supplier intelligence</h3></div>' +
-      '<p class="tm-muted" style="margin-top:0">Search the companies that have won public contracts, by name, trade or Companies House number. Their public contact details are copied in.</p>' +
+      '<p class="tm-muted" style="margin-top:0">Search the companies that have won public contracts, by name, trade or Companies House number. Their public contact details are copied in.</p><div id="tsFor"></div>' +
       '<div class="ts-bar"><input class="tm-in" id="tsIQ" type="search" placeholder="e.g. scaffolding, roofing in Kent, 01234567" value="' + esc(I.q) + '" aria-label="Search Supplier intelligence">' +
       '<button type="button" class="tm-btn tm-btn--p" id="tsIGo">Search</button>' +
       (profs.length ? '<select class="tm-sel" id="tsIProf" aria-label="Works for company"><option value="">Works for any company</option>' + profileOptions(I.profile || "", false) + "</select>" : "") +
@@ -1351,6 +1351,7 @@
         }).join("") + "</tbody></table>";
     }
     BODY.innerHTML = h + "</div>";
+    if (root.TFTeamRfq) root.TFTeamRfq.forBar(ctx(), BODY.querySelector("#tsFor"));
     S.msg = ""; S.err = "";   // shown once: ticking a box draws the page again
     wireGo();
     wirePick(BODY, intelRows, function () { return I.profile; }, drawIntel);

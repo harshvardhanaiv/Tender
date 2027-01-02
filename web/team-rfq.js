@@ -5,7 +5,8 @@
    where they read the scope, download the documents and send a price or decline. The team compares the latest quote
    from each supplier and chooses one. Server: team_bp.py /api/team/rfqs*, team_rfq.py.
 
-   team-suppliers.js owns the tab and calls TFTeamRfq.draw(ctx) for the views "rfqs", "rfq", "rfqedit" and "rfqsend".
+   team-suppliers.js owns the tab and calls TFTeamRfq.draw(ctx) for the views "rfqs", "rfq", "rfqedit", "rfqsend" and
+   "rfqtenders" (the tenders and projects in the pipeline with the supplier quotes asked for each).
    The pure helpers at the top are exported for tests/team_rfq_test.js. */
 (function (root) {
   "use strict";
@@ -90,6 +91,47 @@
     return r.tender_ref || "";
   }
 
+  // Tenders and projects, as the chooser and the "Tenders and projects" tab list them: what the company is working on now
+  // (bidding first, then the soonest to close), projects won, bids submitted, and those closed or lost.
+  var GROUPS = [["open", "Tenders you are working on"], ["won", "Projects you won"], ["submitted", "Bids submitted"], ["ended", "Closed or lost"]];
+  function tenderGroups(tenders, rfqs, f, now) {
+    var by = Object.create(null), g = { open: [], won: [], submitted: [], ended: [] }, want = f || {};
+    var words = String(want.q || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+    (rfqs || []).forEach(function (r) { if (r.tender_key) (by[r.tender_key] = by[r.tender_key] || []).push(r); });
+    (tenders || []).forEach(function (t) {
+      if (want.company && t.company !== want.company) return;
+      var hay = [t.title, t.buyer, t.company].join(" ").toLowerCase();
+      if (!words.every(function (w) { return hay.indexOf(w) >= 0; })) return;
+      var n = daysLeft(t.deadline, now), past = n !== null && n < 0;
+      g[t.stage === "won" ? "won" : t.stage === "submitted" ? "submitted" : t.stage === "lost" || past ? "ended" : "open"].push({ t: t, left: n, rfqs: by[t.key] || [] });
+    });
+    g.open.sort(function (a, b) {
+      var s = (b.t.stage === "bidding") - (a.t.stage === "bidding");
+      return s || (a.left === null ? 1e6 : a.left) - (b.left === null ? 1e6 : b.left);
+    });
+    return g;
+  }
+  // "Tender closes 5 Feb 2027 (34 days)". Nothing for a project already won: its tender date no longer matters.
+  function closesText(t, now) {
+    var n = t && t.stage !== "won" ? daysLeft(t.deadline, now) : null;
+    if (n === null) return "";
+    if (n < 0) return "Tender closed " + shortDay(t.deadline);
+    return n === 0 ? "Tender closes today" : "Tender closes " + shortDay(t.deadline) + " (" + n + (n === 1 ? " day)" : " days)");
+  }
+  // Under "Reply by": when the tender closes, as a warning when the suppliers' prices would come too late for it
+  function replyByNote(t, reply, now) {
+    var n = t && t.stage !== "won" ? daysLeft(t.deadline, now) : null;
+    if (n === null) return { text: "", late: false };
+    if (n >= 0 && reply && String(reply) >= t.deadline) return { text: "The tender closes " + shortDay(t.deadline) + ". Ask for prices before that day, so there is time to put them in the bid.", late: true };
+    return { text: closesText(t, now), late: false };
+  }
+  // The team's company profile with the name the tender was tracked for
+  function profileFor(t, profiles) {
+    var name = String((t && t.company) || "").trim().toLowerCase();
+    var p = name ? (profiles || []).filter(function (x) { return String(x.name || "").trim().toLowerCase() === name; })[0] : null;
+    return p ? String(p.id) : "";
+  }
+
   // Phase 4 B: what the AI scope draft's failure says (402 / 403 come from the credit check, not the route)
   function aiScopeError(d) {
     if (d && d.code === "INSUFFICIENT_CREDITS") return "Not enough credits: the draft needs " + d.required + " and you have " + d.balance + ".";
@@ -106,12 +148,13 @@
 
   var api = { esc: esc, longDate: longDate, shortDay: shortDay, money: money, daysLeft: daysLeft, deadlineText: deadlineText,
               recipientLabel: recipientLabel, waiting: waiting, linesForSave: linesForSave, previewText: previewText, missingFields: missingFields,
-              tenderChoices: tenderChoices, tenderLine: tenderLine, aiScopeError: aiScopeError, autoRemindText: autoRemindText };
+              tenderChoices: tenderChoices, tenderLine: tenderLine, tenderGroups: tenderGroups, closesText: closesText, replyByNote: replyByNote, profileFor: profileFor, aiScopeError: aiScopeError, autoRemindText: autoRemindText };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof document === "undefined") return;
 
   // ── State ───────────────────────────────────────────────────────────────────────────────────────────────────
-  var R = { list: null, listBusy: false, detail: null, detailId: null, edit: null, send: null, remind: null, manual: null, msg: "", err: "", uploading: false };
+  var R = { list: null, listBusy: false, detail: null, detailId: null, edit: null, send: null, remind: null, manual: null, msg: "", err: "", uploading: false,
+            forKey: "", tf: { q: "", company: "" } };   // forKey = the tender or project suppliers are being chosen for; tf = filters of the tenders tab
   var X = null;   // the context team-suppliers.js passes in: body, call, ask, can, sup, data, go, mail, loadMail, pickContact, ...
   var STATUS_TONE = { draft: "new", sent: "approved", closed: "blocked", awarded: "preferred" };
 
@@ -137,6 +180,11 @@
       ".rq-pick label{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--line,#f1f5f9);font-size:13.5px;color:var(--ink,#0f172a)}" +
       ".rq-pick label>span{min-width:0;overflow-wrap:anywhere}.rq-pick input[type=checkbox]{margin-top:3px;flex:none}.rq-pick .ts-sub{margin:0}" +
       ".rq-panel{border:1px solid var(--line,#e2e8f0);border-radius:10px;padding:10px 12px;margin:10px 0;background:var(--ground,#f8fafc)}" +
+      ".rq-for{margin:0 0 14px}.rq-for .tm-row{margin:0;flex-wrap:wrap;align-items:center;gap:8px}.rq-for label{font-weight:600;font-size:14px}.rq-for select{flex:1 1 260px;min-width:0;max-width:520px}.rq-for p{margin:6px 0 0}" +
+      ".rq-tn{overflow-wrap:anywhere}.rq-tn .ts-sub{margin:2px 0 0}.rq-q1{margin:0 0 4px;font-size:13px}.rq-q1 .tm-btn{height:auto;min-height:0;padding:0;text-align:left;white-space:normal}" +
+      "@media (min-width:821px){.rq-tt{table-layout:fixed}.rq-tt th:nth-child(2){width:18%}.rq-tt th:nth-child(3){width:20%}.rq-tt th:nth-child(4){width:225px}}" +
+      ".rq-grp{margin:18px 0 6px;font-size:15px}.rq-ended{margin-top:18px}.rq-ended>summary{cursor:pointer;font-weight:600;font-size:15px}" +
+      "@media (max-width:820px){.rq-tt,.rq-tt tbody,.rq-tt tr,.rq-tt td{display:block;width:auto}.rq-tt thead{display:none}.rq-tt tr{padding:8px 0;border-bottom:1px solid var(--line,#e2e8f0)}.rq-tt td{border:0;padding:3px 0}.rq-tt td.ts-hide-sm{display:none}}" +
       ".rq-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}";
     document.head.appendChild(st);
   }
@@ -152,6 +200,7 @@
   }
   function subnav(active) {
     return '<div class="ts-subnav" role="group" aria-label="Suppliers area"><button type="button" data-go="list" aria-pressed="' + (active === "list") + '">Suppliers</button>' +
+      '<button type="button" data-go="rfqtenders" aria-pressed="' + (active === "rfqtenders") + '">Tenders and projects</button>' +
       '<button type="button" data-go="rfqs" aria-pressed="' + (active === "rfqs") + '">Quote requests' + (R.list ? " (" + R.list.rfqs.length + ")" : "") + "</button></div>";
   }
   function wireGo(el) {
@@ -170,6 +219,7 @@
     if (v === "rfq") return drawDetail();
     if (v === "rfqedit") return drawEdit();
     if (v === "rfqsend") return drawSend();
+    if (v === "rfqtenders") return drawTenders();
     return drawList();
   }
 
@@ -178,8 +228,88 @@
     return call("/api/team/rfqs").then(function (d) {
       R.listBusy = false;
       R.list = d.ok ? d : { error: d.error || "The quote requests could not load.", rfqs: [] };
-      if (X.stillHere() && X.view().indexOf("rfq") === 0) draw(X);
+      if (!X.stillHere()) return;
+      if (X.view().indexOf("rfq") === 0) draw(X);
+      else forBar(X, body().querySelector("#tsFor"));
     });
+  }
+
+  // ── Tenders and projects ────────────────────────────────────────────────────────────────────────────────────
+  function tenderOf(key) { return (key && ((R.list || {}).tenders || []).filter(function (t) { return t.key === key; })[0]) || null; }
+  function tenderOptionsHtml(key, ref) {
+    var g = tenderGroups(tenderChoices((R.list || {}).tenders, key, ref), []);
+    return GROUPS.map(function (G) {
+      return g[G[0]].length ? '<optgroup label="' + esc(G[1]) + '">' + g[G[0]].map(function (x) {
+        return '<option value="' + esc(x.t.key) + '"' + (x.t.key === key ? " selected" : "") + ">" + esc(String(x.t.title).slice(0, 90)) + "</option>";
+      }).join("") + "</optgroup>" : "";
+    }).join("");
+  }
+  function factsText(t) { return [t.buyer, closesText(t), t.value].filter(Boolean).join(" · "); }
+
+  // The chooser above the supplier list and the supplier search: the request then starts for that tender or project
+  function forBar(ctx, el) {
+    if (!el) return;
+    X = ctx;
+    css();
+    if (!can("rfq")) return;
+    if (!R.list) { if (!R.listBusy) loadList(); return; }
+    if (!(R.list.tenders || []).length) return;
+    var t = tenderOf(R.forKey), facts = t ? factsText(t) : "";
+    el.innerHTML = '<div class="rq-panel rq-for"><div class="tm-row"><label for="rqFor">Ask for quotes for</label><select class="tm-sel" id="rqFor"><option value="">Any job (no tender chosen)</option>' + tenderOptionsHtml(t ? t.key : "") + "</select>" +
+      '<button type="button" class="tm-btn tm-btn--link" id="rqForAll">See tenders and projects</button></div>' +
+      (facts ? '<p class="ts-sub">' + esc(facts) + "</p>" : "") +
+      (t ? '<p class="ts-sub">Tick the suppliers to ask, or find new ones in Supplier intelligence, then send your requirements. The request is linked to this tender.</p>' : "") + "</div>";
+    el.querySelector("#rqFor").addEventListener("change", function (e) { R.forKey = e.target.value; forBar(X, el); var n = el.querySelector("#rqFor"); if (n) n.focus(); });
+    el.querySelector("#rqForAll").addEventListener("click", function () { X.go("rfqtenders"); });
+  }
+
+  function drawTenders() {
+    var L = R.list, B = body(), F = R.tf;
+    var h = subnav("rfqtenders") + '<p class="tm-muted" style="margin:0 0 12px">The tenders your company is bidding for and the projects it has won, from your pipeline. Choose one to ask suppliers for a price, and see the quotes you have for it.</p>' + msgHtml();
+    if (!L || R.listBusy) h += '<p class="tm-muted">Loading your tenders…</p>';
+    else if (L.error) h += '<p class="tm-err">' + esc(L.error) + "</p>";
+    else if (!(L.tenders || []).length) h += '<div class="ts-empty"><h3>No tenders or projects yet</h3><p class="tm-muted">Track a tender from the search page and it shows here, ready to ask suppliers for quotes.</p></div>';
+    else {
+      var cos = L.tenders.map(function (t) { return t.company; }).filter(function (c, i, a) { return c && a.indexOf(c) === i; }).sort();
+      if (F.company && cos.indexOf(F.company) < 0) F.company = "";
+      var g = tenderGroups(L.tenders, L.rfqs, F), any = GROUPS.some(function (G) { return g[G[0]].length; });
+      h += '<div class="ts-bar"><input class="tm-in" id="rqTQ" type="search" placeholder="Search tender or buyer…" aria-label="Search tenders and projects" value="' + esc(F.q) + '">' +
+        (cos.length > 1 ? '<select class="tm-sel" id="rqTCo" aria-label="Company"><option value="">All companies</option>' + cos.map(function (c) { return "<option" + (F.company === c ? " selected" : "") + ">" + esc(c) + "</option>"; }).join("") + "</select>" : "") + "</div>";
+      if (!any) h += '<p class="tm-muted">No tender or project matches.</p>';
+      GROUPS.forEach(function (G) {
+        var rows = g[G[0]], title = esc(G[1] + " (" + rows.length + ")");
+        if (!rows.length) return;
+        h += G[0] === "ended" ? '<details class="rq-ended"' + (F.q || F.endedOpen ? " open" : "") + "><summary>" + title + "</summary>" + tenderTable(rows) + "</details>"
+          : '<h3 class="rq-grp">' + title + "</h3>" + tenderTable(rows);
+      });
+    }
+    B.innerHTML = h;
+    wireGo(B);
+    var q = B.querySelector("#rqTQ"), co = B.querySelector("#rqTCo"), en = B.querySelector(".rq-ended");
+    if (q) q.addEventListener("input", function () { F.q = q.value; var pos = q.selectionStart; drawTenders(); var n = B.querySelector("#rqTQ"); n.focus(); try { n.setSelectionRange(pos, pos); } catch (_) { /* search inputs */ } });
+    if (co) co.addEventListener("change", function () { F.company = co.value; drawTenders(); var n = B.querySelector("#rqTCo"); if (n) n.focus(); });
+    if (en) en.addEventListener("toggle", function () { if (!F.q) F.endedOpen = en.open; });
+    Array.prototype.forEach.call(B.querySelectorAll("[data-rqopen]"), function (b) { b.addEventListener("click", function () { openDetail(+b.getAttribute("data-rqopen")); }); });
+    Array.prototype.forEach.call(B.querySelectorAll("[data-askfor]"), function (b) {
+      b.addEventListener("click", function () {
+        R.forKey = b.getAttribute("data-askfor");
+        var ids = X.selIds();   // suppliers already ticked in the list are asked straight away
+        if (ids.length) start(X, ids); else X.go("list");
+      });
+    });
+  }
+  function tenderTable(rows) {
+    return '<table class="tm-tbl rq-tt"><thead><tr><th>Tender or project</th><th class="ts-hide-sm">Company</th><th>Supplier quotes</th><th></th></tr></thead><tbody>' + rows.map(function (x) {
+      var facts = factsText(x.t);
+      return '<tr><td class="rq-tn"><div class="ts-name">' + esc(x.t.title) + "</div>" + (facts ? '<div class="ts-sub">' + esc(facts) + "</div>" : "") +
+        (x.t.stage === "bidding" ? '<span class="ts-chip">Bidding</span>' : "") + "</td>" +
+        '<td class="ts-hide-sm">' + (esc(x.t.company) || '<span class="tm-muted">–</span>') + "</td><td>" +
+        (x.rfqs.length ? x.rfqs.map(function (r) {
+          return '<div class="rq-q1"><button type="button" class="tm-btn tm-btn--link" data-rqopen="' + r.id + '">' + esc(r.title) + '</button><div class="ts-sub">' +
+            esc([r.asked ? r.quoted + " of " + r.asked + " quoted" : "Not sent", r.lowest ? "Lowest " + money(r.lowest.total, r.lowest.currency) : ""].filter(Boolean).join(" · ")) + "</div></div>";
+        }).join("") : '<span class="tm-muted">None asked yet</span>') + "</td>" +
+        "<td>" + (can("rfq") ? '<button type="button" class="tm-btn' + (x.rfqs.length ? "" : " tm-btn--p") + '" data-askfor="' + esc(x.t.key) + '" aria-label="' + esc("Ask suppliers to quote for " + x.t.title) + '">Ask suppliers to quote</button>' : "") + "</td></tr>";
+    }).join("") + "</tbody></table>";
   }
 
   // Start a new request; ids = suppliers chosen in the list or just found, asked once it is saved
@@ -187,7 +317,8 @@
     var o = opts || {};
     X = ctx;
     if (o.note) R.err = o.note;
-    R.edit = { id: null, title: "", profile: o.profile ? String(o.profile) : (X.data().profiles || [])[0] ? String(X.data().profiles[0].id) : "", tender_key: "", tender_ref: "", deadline: "", site: "", scope: "",
+    var t = ids && ids.length ? tenderOf(R.forKey) : null, own = t ? profileFor(t, X.data().profiles) : "";
+    R.edit = { id: null, title: t ? String(t.title).slice(0, 200) : "", profile: own ? own : o.profile ? String(o.profile) : (X.data().profiles || [])[0] ? String(X.data().profiles[0].id) : "", tender_key: t ? t.key : "", tender_ref: t ? t.title : "", deadline: "", site: "", scope: "",
                lines: [], pre: (ids || []).slice() };
     X.go("rfqedit");
   }
@@ -205,6 +336,7 @@
       h += '<table class="tm-tbl ts-tbl"><thead><tr><th>Request</th><th class="ts-hide-sm">Company</th><th>Replies</th><th class="ts-hide-sm">Lowest price</th><th>Status</th></tr></thead><tbody>' +
         L.rfqs.map(function (r) {
           return '<tr data-rq="' + r.id + '" tabindex="0" aria-label="Open ' + esc(r.title) + '"><td><div class="ts-name">' + esc(r.title) + "</div>" +
+            (r.tender_ref && r.tender_ref !== r.title ? '<div class="ts-sub">' + esc("Tender: " + r.tender_ref) + "</div>" : "") +
             '<div class="ts-sub">' + esc([r.status === "sent" ? deadlineText(r.deadline) : (r.deadline ? "Reply by " + shortDay(r.deadline) : ""), r.files ? r.files + " document" + (r.files === 1 ? "" : "s") : ""].filter(Boolean).join(" · ")) + "</div></td>" +
             '<td class="ts-hide-sm">' + (esc(r.company) || '<span class="tm-muted">–</span>') + "</td>" +
             "<td>" + (r.asked ? r.quoted + " of " + r.asked + " quoted" + (r.declined ? ", " + r.declined + " declined" : "") : '<span class="tm-muted">Not sent</span>') + "</td>" +
@@ -263,13 +395,12 @@
       (E.pre && E.pre.length ? '<p class="tm-muted" style="margin-top:0">' + E.pre.length + " supplier" + (E.pre.length === 1 ? " is" : "s are") + " ready to be asked once the request is saved.</p>" + cantMailHtml(E.pre) : "") +
       msgHtml() +
       '<div class="tm-card"><div class="ts-form">' +
+        '<label class="ts-wide">Tender or project (optional)<select class="tm-sel" id="rqTender"><option value="">Not one in my pipeline</option>' + tenderOptionsHtml(E.tender_key, E.tender_ref) + "</select></label>" +
+        (E.tender_key ? '<p class="ts-sub ts-wide" style="margin:0" id="rqTFacts">' + esc([factsText(tenderOf(E.tender_key) || {}), (tenderOf(E.tender_key) || {}).stage === "won" ? "" : "When you choose a quote, its price can go straight into this tender's bid."].filter(Boolean).join(" · ")) + "</p>" : "") +
         '<label class="ts-wide">Title<input class="tm-in" id="rqTitle" maxlength="200" value="' + esc(E.title) + '" placeholder="e.g. Scaffolding for Colchester school roof"></label>' +
         (profs.length ? '<label>On behalf of<select class="tm-sel" id="rqProf"><option value="">No company</option>' + profs.map(function (p) { return '<option value="' + p.id + '"' + (String(E.profile) === String(p.id) ? " selected" : "") + ">" + esc(p.name) + "</option>"; }).join("") + "</select></label>" : "") +
-        '<label>Reply by<input class="tm-in" type="date" id="rqDeadline" value="' + esc(E.deadline || "") + '"></label>' +
-        '<label>Tender (optional)<select class="tm-sel" id="rqTender"><option value="">Not one in my pipeline</option>' +
-          tenderChoices((R.list || {}).tenders, E.tender_key, E.tender_ref).map(function (t) { return '<option value="' + esc(t.key) + '"' + (t.key === E.tender_key ? " selected" : "") + ">" + esc(String(t.title).slice(0, 90)) + "</option>"; }).join("") +
-          "</select></label>" +
-        (E.tender_key ? '<p class="ts-sub" style="margin:0;align-self:end">When you choose a quote, its price can go straight into this tender\'s bid.</p>'
+        '<label>Reply by<input class="tm-in" type="date" id="rqDeadline" value="' + esc(E.deadline || "") + '"><span class="ts-sub" id="rqDlNote" role="status"></span></label>' +
+        (E.tender_key ? ""
           : '<label>Tender name or reference<input class="tm-in" id="rqRef" maxlength="200" value="' + esc(E.tender_ref) + '" placeholder="If it is not in your pipeline"></label>') +
         '<label>Site or location<input class="tm-in" id="rqSite" maxlength="300" value="' + esc(E.site) + '" placeholder="e.g. Colchester, CO4"></label>' +
         '<label class="ts-wide">What you need priced<textarea id="rqScope" rows="8" maxlength="20000" placeholder="The work, the standards to meet, access, dates, what to include and what not to.">' + esc(E.scope) + "</textarea></label>" +
@@ -298,9 +429,15 @@
       } else if (v("#rqRef") !== null) E.tender_ref = v("#rqRef");
       Array.prototype.forEach.call(B.querySelectorAll("[data-lf]"), function (n) { E.lines[+n.getAttribute("data-li")][n.getAttribute("data-lf")] = n.value; });
     };
+    var dlNote = function () {
+      var n = replyByNote(tenderOf(E.tender_key), B.querySelector("#rqDeadline").value), el = B.querySelector("#rqDlNote");
+      el.textContent = n.late ? n.text : ""; el.className = "ts-sub" + (n.late ? " rq-tone-warn" : "");
+    };
+    dlNote();
+    B.querySelector("#rqDeadline").addEventListener("change", dlNote);
     B.querySelector("#rqBack").addEventListener("click", function () { read(); if (E.id) openDetail(E.id); else { R.edit = null; X.go("rfqs"); } });
     // Picking a tender fills an empty title with its name (live test 23 Dec: the title stayed blank); a typed title is kept.
-    B.querySelector("#rqTender").addEventListener("change", function () { read(); if (E.tender_key && !String(E.title || "").trim()) E.title = String(E.tender_ref || "").slice(0, 200); drawEdit(); var s = B.querySelector("#rqTender"); if (s) s.focus(); });
+    B.querySelector("#rqTender").addEventListener("change", function () { var was = E.tender_ref; read(); if (was && String(E.title || "") === String(was).slice(0, 200)) E.title = ""; var own = E.id ? "" : profileFor(tenderOf(E.tender_key), profs); if (own) E.profile = own; if (E.tender_key && !String(E.title || "").trim()) E.title = String(E.tender_ref || "").slice(0, 200); drawEdit(); var s = B.querySelector("#rqTender"); if (s) s.focus(); });
     var ai = B.querySelector("#rqAi");
     if (ai) ai.addEventListener("click", function () {
       read();
@@ -859,10 +996,10 @@
     if (v("#rqSMsg") !== null) S.message = v("#rqSMsg");
   }
 
-  function reset() { R.list = null; R.listBusy = false; R.detail = null; R.detailId = null; R.edit = null; R.send = null; R.remind = null; R.manual = null; }
+  function reset() { R.list = null; R.listBusy = false; R.detail = null; R.detailId = null; R.edit = null; R.send = null; R.remind = null; R.manual = null; R.forKey = ""; R.tf = { q: "", company: "" }; }
 
   // Phase 4: Team Tasks opens a request before the Suppliers tab draws (team-suppliers.js openRfq)
   function focus(id) { if (R.detailId !== id) R.detail = null; R.detailId = id; R.remind = null; R.manual = null; }
 
-  root.TFTeamRfq = { draw: draw, start: start, open: function (ctx, id) { X = ctx; openDetail(id); }, focus: focus, reset: reset, _api: api };
+  root.TFTeamRfq = { draw: draw, start: start, open: function (ctx, id) { X = ctx; openDetail(id); }, focus: focus, reset: reset, subnav: subnav, forBar: forBar, _api: api };
 })(typeof window !== "undefined" ? window : globalThis);
