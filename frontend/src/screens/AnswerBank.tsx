@@ -31,7 +31,7 @@ type Card = { id: number | string; category: string; profileName: string | null;
   flags: { code: string; label: string; detail: string }[] };
 type List =
   | { mode: "checklist"; checklist: Checklist }
-  | { mode: "empty"; isEmpty: boolean; filter: string }
+  | { mode: "empty"; isEmpty: boolean; filter: string; search?: string }
   | { mode: "cards"; flagged: number; attentionOnly: boolean; cards: Card[] };
 
 const STATE: Record<string, string> = { covered: "In your bank", attention: "Needs attention", missing: "Missing" };
@@ -95,13 +95,15 @@ function AnswerCard({ item }: { item: Card }) {
 export function AnswerBankList(v: List) {
   if (v.mode === "checklist") return <ChecklistView c={v.checklist} />;
   if (v.mode === "empty") {
+    const where = v.filter ? ` in "${str(v.filter)}"` : "";
+    const none = v.search ? `No answers match "${str(v.search)}"${where}` : where ? `No answers${where}` : "No answers to show";
     return (
       <div className="ab-empty">
         <div className="ab-empty__icon">🗂</div>
-        <div className="ab-empty__title">{v.isEmpty ? "Your Answer Bank is empty" : `No answers in "${str(v.filter)}"`}</div>
+        <div className="ab-empty__title">{v.isEmpty ? "Your Answer Bank is empty" : none}</div>
         <div className="ab-empty__sub">{v.isEmpty
           ? "Add pre-written answers to common tender questions. The AI will use them verbatim when drafting bid responses."
-          : "Try a different category or add an answer."}</div>
+          : v.search ? "Try other words, or add an answer." : "Try a different category or add an answer."}</div>
         {v.isEmpty ? <button type="button" className="ab-btn ab-btn--primary" id="abEmptyNewBtn"
           style={{ background: "var(--pg-gold)", color: "var(--pg-gold-ink)", border: "none", borderRadius: "6px", padding: "6px 12px", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}>＋ Add your first answer</button> : null}
       </div>

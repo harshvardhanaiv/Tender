@@ -27,7 +27,12 @@
   </div>
   <div id="saved" class="saved" role="status" aria-live="polite"></div>
   <script src="/bid-plan-tracker.js?v=3"></script>
-  <script src="/support-widget.js?v=4" defer></script>
+  <script>
+    // Support is for signed-in people: a visitor without an account cannot load the script, and the browser reported an error
+    window.loadSupportWidget = function () {
+      var s = document.createElement("script"); s.src="/support-widget.js?v=4"; document.body.appendChild(s);
+    };
+  </script>
   <script>
   (function () {
     "use strict";
@@ -91,7 +96,7 @@
       });
     }
     if (!token) { root.innerHTML = '<div class="err">This link is incomplete. Open it again from your email.</div>'; return; }
-    api("").then(function (d) { data = d; document.title = (d.title || "Bid plan") + " · TenderFlow"; draw(); })
+    api("").then(function (d) { data = d; document.title = (d.title || "Bid plan") + " · TenderFlow"; draw(); if (d.signed_in) window.loadSupportWidget(); })
       .catch(function (e) { root.innerHTML = '<div class="err">' + esc(e.message) + "</div>"; });
   })();
   </script>

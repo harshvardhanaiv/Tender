@@ -465,6 +465,7 @@
         subscriptionLegacy = !!me.subscription_legacy;
         billingInterval = me.billing_interval || null;
         document.getElementById("balanceBar").style.display = "block";
+        window.loadSupportWidget?.();
         updateBalanceUI(me.balance ?? 0, userPlan);
         document.getElementById("planName").textContent = planLabel(userPlan);
         if (subscriptionLegacy) {

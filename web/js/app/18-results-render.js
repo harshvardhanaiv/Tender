@@ -273,6 +273,25 @@ function _listedRowAt(el, target) {
   return row ? { item, row } : null;
 }
 
+// A click opens the tender in the side panel; the second click of a double click shows that same tender full screen. By then
+// the panel has opened and moved the list, so the second click can land on another row or on a button of the panel: it is
+// caught on its way down (secondClickOfRow), wherever it lands.
+let _rowClick = null; // the click that opened a tender last: { key, x, y, at }
+function openListedRow(row, e) {
+  _rowClick = e.detail ? { key: rowKey(row), x: e.clientX, y: e.clientY, at: Date.now() } : null; // detail 0: opened with the keyboard
+  loadDetails(row);
+}
+function secondClickOfRow(e) {
+  const first = _rowClick;
+  _rowClick = null;
+  if (!first || !e.detail || Date.now() - first.at > 500 || Math.abs(e.clientX - first.x) > 5 || Math.abs(e.clientY - first.y) > 5) return;
+  if (state.activeKey !== first.key) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openExpandModal();
+}
+window.addEventListener("click", secondClickOfRow, true);
+
 // Clicks in the results list, handled once for the table body and once for the cards (both are drawn again on every change)
 function wireResultsList(el) {
   if (!el || el._tfWired) return;
@@ -312,7 +331,7 @@ function wireResultsList(el) {
     if (title && !title.classList.contains("corrects-link")) {
       if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return;
       e.preventDefault();
-      loadDetails(row);
+      openListedRow(row, e);
       return;
     }
     if (t.closest("input, button, a")) return;
@@ -320,13 +339,7 @@ function wireResultsList(el) {
       window.open(tenderPermalink(row), "_blank");
       return;
     }
-    loadDetails(row);
-  });
-  el.addEventListener("dblclick", (e) => {
-    const hit = e.target.closest && _listedRowAt(el, e.target);
-    // the first click of a double click has opened it already (the old list was drawn again by that click, so its
-    // double click never fired: opening it again would only fetch the same details twice)
-    if (hit && rowKey(hit.row) !== state.activeKey) loadDetails(hit.row);
+    openListedRow(row, e);
   });
   el.addEventListener("change", (e) => {
     const box = e.target;
@@ -377,7 +390,7 @@ function initTableColumnResizing() {
 
   const ths = table.querySelectorAll("thead th");
   const cols = table.querySelectorAll("colgroup col");
-  const savedWidths = JSON.parse(localStorage.getItem("tf_column_widths") || "{}");
+  const savedWidths = JSON.parse(localStorage.getItem("tf_column_widths_v2") || "{}");
 
   ths.forEach((th, i) => {
     const col = cols[i];
@@ -397,12 +410,42 @@ function initTableColumnResizing() {
 }
 
 const COL_MIN_WIDTH = {
-  "col-title": 240, "col-authority": 150, "col-supplier": 150, "col-source": 110, "col-value": 85, "col-duration": 95,
-  "col-award-date": 90, "col-procurement-route": 100, "col-procedure": 95, "col-published": 90, "col-days": 85,
+  "col-select": 30, "col-watchlist": 30, "col-title": 120, "col-authority": 80, "col-supplier": 80,
 };
 
+// The stylesheet sets every column's width with !important, so a width written on the <col> or <th> did nothing (2 Jan).
+// The widths a person has dragged go in a rule of their own that is stronger. cols: the columns on show, [{ key, px }].
+// One column takes up the rest of the table: the title, or the last column once the title has a width of its own.
+function columnWidthRules(cols, widths) {
+  const shown = cols.filter((c) => c.px > 0);
+  if (!shown.some((c) => widths[c.key])) return "";
+  const rest = widths["col-title"] ? shown[shown.length - 1].key : "col-title";
+  const table = "html body.tf-shell .app-layout .table.table.table.table";
+  const rules = shown.filter((c) => widths[c.key] || c.key === rest)
+    .map((c) => `${table} :is(col, th).${c.key} { width: ${c.key === rest ? "auto" : Math.round(widths[c.key]) + "px"} !important; }`);
+  const least = shown.reduce((sum, c) => sum + (c.key === rest ? (rest === "col-title" ? 160 : 90) : widths[c.key] || c.px), 0);
+  return rules.concat(`${table} { min-width: ${Math.round(least)}px !important; }`).join("\n");
+}
+function applyColumnWidths() {
+  let widths = {};
+  try { widths = JSON.parse(localStorage.getItem("tf_column_widths_v2") || "{}") || {}; } catch (_) { /* the standard widths */ }
+  widths = { ...widths, ..._colLive };
+  let style = $("tfColumnWidths");
+  if (!style && !Object.keys(widths).length) return;
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "tfColumnWidths";
+    document.head.appendChild(style);
+  }
+  const ths = Object.keys(widths).length ? [...document.querySelectorAll(".table thead th")] : [];
+  const cols = ths.map((th, i) => ({ key: tableColumnKey({ className: th.className }, i), px: th.offsetWidth }));
+  if (ths.length && !cols.some((c) => c.px)) return; // the table is not on show (cards): nothing to measure
+  const css = columnWidthRules(cols, widths);
+  if (style.textContent !== css) style.textContent = css;
+}
+
 // Dragging a column's handle, for React's header and the old one alike. React's header is redrawn with the width being
-// dragged (_colLive, _thWidths); the old one has its <col> and <th> widths set in place.
+// dragged (_colLive); applyColumnWidths() makes the width count.
 document.addEventListener("mousedown", (e) => {
   const resizer = e.target.closest && e.target.closest(".table thead .col-resizer");
   if (!resizer) return;
@@ -421,6 +464,10 @@ document.addEventListener("mousedown", (e) => {
   const startX = e.pageX;
   const targetCol = cols[i] || th;
   const startWidth = targetCol.offsetWidth || th.offsetWidth;
+  // The buyer's width is a share of the table, which a drag changes: it is fixed at what it is now
+  const buyer = ths.find((x) => x.classList.contains("col-authority"));
+  const buyerWidth = buyer ? buyer.offsetWidth : 0;
+  let moved = false;
 
   if (react) { _colDragKey = storageKeyName; drawTableHeader(); }
   else resizer.classList.add("is-resizing");
@@ -431,16 +478,10 @@ document.addEventListener("mousedown", (e) => {
   const onMouseMove = (moveEvent) => {
     const deltaX = moveEvent.pageX - startX;
     const newWidth = Math.max(minColWidth, startWidth + deltaX);
-    if (react) {
-      if (cols[i]) _colLive[storageKeyName] = newWidth;
-      _thWidths[storageKeyName] = newWidth;
-      drawTableHeader();
-      return;
-    }
-    if (cols[i]) {
-      cols[i].style.width = newWidth + "px";
-    }
-    th.style.width = newWidth + "px";
+    moved = true;
+    if (buyerWidth) _colLive["col-authority"] = buyerWidth;
+    _colLive[storageKeyName] = newWidth;
+    applyColumnWidths();
   };
 
   const onMouseUp = () => {
@@ -450,24 +491,28 @@ document.addEventListener("mousedown", (e) => {
     window.removeEventListener("mousemove", onMouseMove);
     window.removeEventListener("mouseup", onMouseUp);
 
-    const currentWidths = JSON.parse(localStorage.getItem("tf_column_widths") || "{}");
-    if (react) {
-      currentWidths[storageKeyName] = cols[i] ? parseInt(_colLive[storageKeyName] ?? cols[i].style.width) : th.offsetWidth;
-      localStorage.setItem("tf_column_widths", JSON.stringify(currentWidths));
-      delete _colLive[storageKeyName];
-      _colDragKey = null;
-      drawTableHeader();
-      return;
+    if (moved) {
+      const currentWidths = JSON.parse(localStorage.getItem("tf_column_widths_v2") || "{}");
+      localStorage.setItem("tf_column_widths_v2", JSON.stringify({ ...currentWidths, ..._colLive }));
+      Object.keys(_colLive).forEach((k) => { delete _colLive[k]; });
     }
-    resizer.classList.remove("is-resizing");
-    currentWidths[storageKeyName] = cols[i] ? parseInt(cols[i].style.width) : th.offsetWidth;
-    localStorage.setItem("tf_column_widths", JSON.stringify(currentWidths));
+    if (react) { _colDragKey = null; drawTableHeader(); }
+    else resizer.classList.remove("is-resizing");
+    applyColumnWidths();
   };
 
   window.addEventListener("mousemove", onMouseMove);
   window.addEventListener("mouseup", onMouseUp);
 }, true); // on the way down, so stopping it keeps it from the header cell and everything above, as the handle's own listener did
 window.initTableColumnResizing = initTableColumnResizing;
+
+// A double click on a handle puts every column back to its standard width
+document.addEventListener("dblclick", (e) => {
+  if (!e.target.closest || !e.target.closest(".table thead .col-resizer")) return;
+  localStorage.removeItem("tf_column_widths_v2");
+  if (tableHeaderIsReact()) drawTableHeader();
+  applyColumnWidths();
+});
 
 function updateViewToggle() {
   const btnTable = $("btnViewTable");
@@ -498,15 +543,30 @@ if (typeof window.matchMedia === "function") {
   if (mq.addEventListener) mq.addEventListener("change", changed);
 }
 
+// The Columns and Export menus open under their button, above everything else. The results card hides what sticks out of it,
+// so a menu drawn inside it was cut off (2 Jan). Without the popover API the menu stays where the CSS puts it.
+function showBarMenu(btn, menu, on) {
+  menu.classList.toggle("hidden", !on);
+  btn.setAttribute("aria-expanded", String(on));
+  if (!menu.showPopover) return;
+  if (!on) { if (menu.matches(":popover-open")) menu.hidePopover(); return; }
+  menu.setAttribute("popover", "manual");
+  if (!menu.matches(":popover-open")) menu.showPopover();
+  const b = btn.getBoundingClientRect(), w = menu.offsetWidth, h = menu.offsetHeight;
+  const below = b.bottom + 4;
+  menu.style.left = `${Math.max(8, Math.min(b.right - w, window.innerWidth - w - 8))}px`;
+  menu.style.top = `${below + h > window.innerHeight - 8 ? Math.max(8, b.top - h - 4) : below}px`;
+}
+
 // S10: the "Columns" menu beside the view buttons
 (function initColumnsMenu() {
   const btn = $("btnColumns"), menu = $("columnsMenu");
   if (!btn || !menu) return;
   const show = (on) => {
     if (on) menu.querySelectorAll("input[data-col-toggle]").forEach((c) => { c.checked = shownOptionalColumns().includes(c.dataset.colToggle); });
-    menu.classList.toggle("hidden", !on);
-    btn.setAttribute("aria-expanded", String(on));
+    showBarMenu(btn, menu, on);
   };
+  window.addEventListener("resize", () => show(false));
   btn.addEventListener("click", (e) => { e.stopPropagation(); show(menu.classList.contains("hidden")); });
   menu.addEventListener("click", (e) => e.stopPropagation());
   menu.addEventListener("change", (e) => { const c = e.target.closest("input[data-col-toggle]"); if (c) setOptionalColumn(c.dataset.colToggle, c.checked); });

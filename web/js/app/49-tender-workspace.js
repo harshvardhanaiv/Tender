@@ -65,7 +65,7 @@ function wsExtraBlock(tag, cls, data, name, m, html) {
       placement: "bottom",
       icon: "🔍",
       title: "Search Keywords",
-      desc: "Type your keywords here — e.g. <em>software, cybersecurity, roads</em>. Press Enter or add multiple terms to narrow your results instantly.",
+      desc: "Type your keywords here — e.g. <em>software, cybersecurity, roads</em>. Separate terms with commas to find tenders that match <strong>any</strong> of them, then press Enter.",
     },
     {
       anchor: "#chipCountries",
@@ -79,7 +79,7 @@ function wsExtraBlock(tag, cls, data, name, m, html) {
       placement: "top",
       icon: "📋",
       title: "Results Table",
-      desc: "Every matching tender appears here. Click any row to open the detail panel, or double-click to expand it full-screen. Columns are resizable.",
+      desc: "Every matching tender appears here. Click any row to open the detail panel, or double-click to open it full screen. Drag the edge of a column heading to change its width.",
     },
     {
       anchor: "#btnDashboard",

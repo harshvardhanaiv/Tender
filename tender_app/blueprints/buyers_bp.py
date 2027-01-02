@@ -555,14 +555,15 @@ def search_buyers():
             # returning ALL CAPS) doesn't fragment into duplicate buyer rows — but
             # still display a real, naturally-cased name (prefer a non-all-caps
             # variant if one exists) rather than the normalized key itself.
-            # Rows the filters below would drop anyway are left out BEFORE the de-duplication, which sorts every award: a frameworks-only
-            # or date-limited search de-duplicated all ~500k awards, then threw most away (over 40 s on the live database).
+            # The de-duplicated awards are read from the award_values table, as the feed and the buyer's profile do. Only until that
+            # table has been built are they worked out here (15 s or more), and then the rows the filters below would drop anyway
+            # are left out BEFORE the de-duplication, which sorts every award.
             early = []
             if frameworks_only:
                 early.append("is_framework = 1")
             if date_preset != "all":
                 early.append(f"date_signed >= '{cutoff_date}'")
-            awards_cte = deduped_awards_cte_sql(" AND ".join(early)) if early else DEDUPED_AWARDS_CTE_SQL
+            awards_cte = _stats.deduped_cte(cursor, deduped_awards_cte_sql(" AND ".join(early)) if early else DEDUPED_AWARDS_CTE_SQL)
             query = f"""
                 WITH {awards_cte}
                 SELECT

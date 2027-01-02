@@ -574,19 +574,21 @@ const AB_FILE_NOTE = "Only the text of this file was read, to write this answer.
 
 // Pure view of the Answer Bank list (frontend/src/screens/AnswerBank.tsx draws the same markup). v is one of
 //   { mode: "checklist", checklist }                 the usual-documents checklist (abChecklistModel())
-//   { mode: "empty", isEmpty, filter }                no answers at all, or none in this category / search
+//   { mode: "empty", isEmpty, filter, search }        no answers at all, or none in this category / search
 //   { mode: "cards", flagged, attentionOnly, cards }  cards: [{ id, category, profileName (null = shared), flags, fileName, question, answer }]
 function abListHtml(v) {
   if (v.mode === "checklist") return abChecklistHtml(v.checklist);
   if (v.mode === "empty") {
     const isEmpty = v.isEmpty;
+    const where = v.filter ? ` in "${esc(v.filter)}"` : "";
+    const none = v.search ? `No answers match "${esc(v.search)}"${where}` : where ? `No answers${where}` : "No answers to show";
     return `
       <div class="ab-empty">
         <div class="ab-empty__icon">🗂</div>
-        <div class="ab-empty__title">${isEmpty ? "Your Answer Bank is empty" : `No answers in "${esc(v.filter)}"`}</div>
+        <div class="ab-empty__title">${isEmpty ? "Your Answer Bank is empty" : none}</div>
         <div class="ab-empty__sub">${isEmpty
         ? "Add pre-written answers to common tender questions. The AI will use them verbatim when drafting bid responses."
-        : "Try a different category or add an answer."}</div>
+        : v.search ? "Try other words, or add an answer." : "Try a different category or add an answer."}</div>
         ${isEmpty ? `<button type="button" class="ab-btn ab-btn--primary" id="abEmptyNewBtn" style="background:var(--pg-gold);color:var(--pg-gold-ink);border:none;border-radius:6px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;">＋ Add your first answer</button>` : ""}
       </div>`;
   }
@@ -674,7 +676,7 @@ function renderAnswerBank() {
   }
 
   if (items.length === 0) {
-    abDrawList(list, { mode: "empty", isEmpty: abState.items.length === 0, filter });
+    abDrawList(list, { mode: "empty", isEmpty: abState.items.length === 0, filter, search: ($("abSearchInput")?.value || "").trim() });
     $("abEmptyNewBtn")?.addEventListener("click", () => abShowForm());
     return;
   }

@@ -97,7 +97,8 @@ function exportResults(which) {
   const btn = $("btnExportResults");
   const menu = $("exportResultsMenu");
   if (!btn || !menu) return;
-  const close = () => { menu.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); };
+  const close = () => showBarMenu(btn, menu, false);
+  window.addEventListener("resize", close);
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
     const open = menu.classList.contains("hidden");
@@ -112,8 +113,7 @@ function exportResults(which) {
     sel.textContent = ticked ? `Selected tenders only · ${ticked}` : "Selected tenders only · tick the boxes first";
     sel.disabled = !ticked;
     if (clear) clear.hidden = !ticked;
-    menu.classList.remove("hidden");
-    btn.setAttribute("aria-expanded", "true");
+    showBarMenu(btn, menu, true);
   });
   menu.addEventListener("click", (e) => {
     if (e.target.closest("[data-clear-selection]")) {

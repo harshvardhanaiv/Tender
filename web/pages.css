@@ -1042,6 +1042,8 @@ body.tf-shell .app-layout .tf-tabs .search-progress-text { white-space: nowrap; 
 .results-export { position: relative; flex: 0 0 auto; }
 .results-export__menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 40; min-width: 210px; padding: 4px; background: #fff;
   border: 1px solid var(--border, #e2e8f0); border-radius: 10px; box-shadow: 0 12px 32px rgba(15, 23, 42, .14); }
+/* Opened in the browser's top layer (showBarMenu): inside the results card, which hides what sticks out, it was cut off */
+.results-export__menu[popover] { position: fixed; inset: auto; margin: 0; color: inherit; }
 .results-export__menu button { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; background: none; border-radius: 6px; font-size: 13px; cursor: pointer; }
 .results-export__menu button:hover, .results-export__menu button:focus-visible { background: #f1f5f9; }
 .results-export__menu button[disabled] { color: #64748b; cursor: default; background: none; }

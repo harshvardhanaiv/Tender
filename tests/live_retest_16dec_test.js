@@ -28,7 +28,7 @@ test("the Pricing page reads the invoice from the billing status, after the page
   assert.ok(src.includes("status?.invoice_pdf"));
   assert.ok(!src.includes("me?.invoice_pdf"), "/api/me has no invoice any more");
   const html = fs.readFileSync(path.join(__dirname, "..", "web", "pricing.html"), "utf8");
-  assert.ok(html.includes("/pricing.js?v=13"), "a new version so browsers fetch the new file");
+  assert.ok(html.includes("/pricing.js?v=14"), "a new version so browsers fetch the new file");
 });
 
 test("the same portals in any order are one recent search", () => {

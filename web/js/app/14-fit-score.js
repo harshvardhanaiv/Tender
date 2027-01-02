@@ -108,7 +108,12 @@ function profileKeywords(meta) {
   // people, addresses and references are not what the company sells
   const text = String(meta._text || "")
     .replace(/\b(key personnel|personnel|contact|reference|tel|telephone|phone|email|address|registered office|turnover)\b\s*[:\-]?[^.\n]*/gi, " ")
-    .replace(/\S+@\S+|https?:\/\/\S+|www\.\S+/gi, " ");
+    .replace(/\S+@\S+|https?:\/\/\S+|www\.\S+/gi, " ")
+    // "building AI applications" is not the building trade
+    .replace(/\bbuilding\s+(?=(?:[\w-]+\s+){0,2}(?:ai|software|apps?|applications?|websites?|web|mobile|digital|data|cloud|platforms?|tools|saas|dashboards?|chatbots?)\b)/gi, " ");
+  // "build" is what the company does only in the building trade: "We build AI applications" made a software company a
+  // possible fit (59) for "Building Cleaning Services" (2 Jan)
+  const builds = meta.business_type === "F" || /\b(construct\w*|building|builders?|housebuild\w*|refurb\w*|civil engineering|(design|build) (and|&) (design|build) contractors?)\b/i.test(`${meta._name || ""} ${text}`);
   const lists = [STOPWORDS, FIT_GENERIC];
   if (typeof PHRASE_JUNK !== "undefined") lists.push(PHRASE_JUNK, NOT_SOLD_WORDS);
   const places = new Set(fitWords([meta.city, meta.county, meta.cov_city, meta.cov_region].join(" ")));
@@ -116,6 +121,7 @@ function profileKeywords(meta) {
   const words = new Map(), seen = new Map();
   for (const w of [...name, ...fitWords(text)]) {
     if (w.length < 4 || /\d/.test(w) || places.has(w) || lists.some((l) => l.has(w))) continue;
+    if (!builds && /^buil(ds?|t)$/.test(w)) continue;
     const stem = fitStem(w), n = (seen.get(stem) || 0) + 1;
     seen.set(stem, n);
     words.set(stem, { word: words.get(stem)?.word || w, main: n >= 2 || name.includes(w) });

@@ -345,6 +345,7 @@ function applyColumnChoice(scope) {
   OPTIONAL_COLUMNS.forEach((id) => table.classList.toggle("tf-hide-" + id, hidden.includes(id)));
   // with optional columns on, the table scrolls sideways before its titles get too narrow to read (pages.css)
   table.classList.toggle("tf-more-columns", hidden.length > 0 ? hidden.length < OPTIONAL_COLUMNS.length : (scope || _lastRenderedTableScope || "all") === "all");
+  applyColumnWidths();
 }
 function setOptionalColumn(id, on) {
   const next = OPTIONAL_COLUMNS.filter((x) => (x === id ? on : shownOptionalColumns().includes(x)));
@@ -389,7 +390,7 @@ function sortHeaderBase(colId, scope, label) {
 function tableHeaderModel(scope, fitOn, labelScope = scope) {
   const cols = TABLE_COLUMNS[scope] || TABLE_COLUMNS.all;
   let saved = {};
-  try { saved = JSON.parse(localStorage.getItem("tf_column_widths") || "{}") || {}; } catch (_) { saved = {}; }
+  try { saved = JSON.parse(localStorage.getItem("tf_column_widths_v2") || "{}") || {}; } catch (_) { saved = {}; }
   return {
     cols: cols.map((c, i) => {
       const key = tableColumnKey(c, i);

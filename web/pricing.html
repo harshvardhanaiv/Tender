@@ -26,7 +26,6 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <link rel="prefetch" href="/" />
-    <link rel="prefetch" href="/app.js" />
     <link rel="stylesheet" href="/styles.css?v=40" />
     <style>
       /* Brand refresh: teal, navy and amber (matches the new sign-in and home pages). */
@@ -240,7 +239,12 @@
     </div>
 
     <script src="/react-draw.js?v=1"></script>
-    <script src="/pricing.js?v=13"></script>
-    <script src="/support-widget.js?v=4" defer></script>
+    <script>
+      // Support is for signed-in people: a visitor without an account cannot load the script, and the browser reported an error
+      window.loadSupportWidget = function () {
+        var s = document.createElement("script"); s.src="/support-widget.js?v=4"; document.body.appendChild(s);
+      };
+    </script>
+    <script src="/pricing.js?v=14"></script>
   </body>
 </html>

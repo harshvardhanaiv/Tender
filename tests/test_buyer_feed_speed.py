@@ -65,7 +65,7 @@ def test_a_frameworks_only_search_returns_buyers_and_a_repeat_is_instant():
     c = _client()
     first, data = _timed(c, "/api/buyers/search?frameworks_only=1")
     assert data["ok"] and data["buyers"] and data["total"] >= len(data["buyers"]), data.get("total")
-    assert first < 20, first
+    assert first < 20, first   # 4 s from the award_values table (2 Jan 2027); 16 to 40 s when every award was de-duplicated again
     again, data2 = _timed(c, "/api/buyers/search?frameworks_only=1")
     assert again < 0.5 and data2["total"] == data["total"], again
     _timed(c, "/api/buyers/search?date_range=2")

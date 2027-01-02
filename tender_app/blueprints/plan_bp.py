@@ -370,7 +370,7 @@ def share_get(token):
     return jsonify({"ok": True, "title": row[0] or "", "plan": json.loads(row[1]),
                     "state": _state_for_link(bp.load_state(row[2]), d["owner"], owner_label, d["email"]),
                     "owner": owner_label, "you": {"name": d["name"], "email": d["email"], "role": d["role"], "items": d["items"]},
-                    "delegates": others})
+                    "delegates": others, "signed_in": bool(session.get("logged_in"))})
 
 
 def _mask_email(email):
