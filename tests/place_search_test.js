@@ -90,4 +90,12 @@ t("Team: the place is passed on, and companies with no known location get their 
   assert.deepEqual(m.results.map((r) => [r.based, r.here, r.located]), [[true, 2, true], [undefined, undefined, false]]);
   assert.match(read("web/team-suppliers.js"), /Location not on record/);
 });
+t("2 Jan live test: Show all areas searches the other areas, nothing is cut off", () => {
+  const all = app.slice(app.indexOf('dataset.tidy === "all"'), app.indexOf('dataset.tidy === "county"'));
+  assert.ok(all.indexOf("endPlaceFilter()") > 0 && all.indexOf("rerunIfSearchWidened()") > all.indexOf("endPlaceFilter()"));
+  const css = read("web/pages.css");
+  assert.match(css, /#detailsPanel \.details-panel__btn-row \.btn \{ white-space: normal/);
+  assert.match(css, /#detailsPanel \.fit-cards-row \{ flex-wrap: wrap/);
+  assert.match(read("web/team-suppliers.js"), /max-width:560px\)\{\.ts-intel thead\{display:none\}/);
+});
 console.log(n + " passed");

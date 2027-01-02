@@ -844,6 +844,11 @@ body.tf-shell #detailsPanel #details { padding: 14px 16px 16px !important; }
 body.tf-shell #detailsPanel .fit-panel,
 body.tf-shell #detailsPanel .track-panel { border-radius: 14px !important; border: 1px solid var(--pg-line) !important; box-shadow: none !important; }
 body.tf-shell #detailsPanel .fit-card { border-radius: 12px !important; }
+/* a narrow panel (1366 px screens): button labels go onto a second line and the two fit boxes one under the other, instead of being cut */
+body.tf-shell #detailsPanel .details-panel__btn-row .btn { white-space: normal !important; height: auto !important; min-height: 34px; line-height: 1.2 !important; }
+body.tf-shell #detailsPanel .fit-cards-row { flex-wrap: wrap !important; gap: 8px !important; }
+body.tf-shell #detailsPanel .fit-cards-row .fit-card { flex: 1 1 190px !important; min-width: 0; height: auto !important; }
+body.tf-shell #detailsPanel .fit-cards-separator { display: none !important; }
 body.tf-shell #detailsPanel .track-panel .track-panel__view-pipeline { border-radius: 9px; }
 body.tf-shell #detailsPanel .kv { margin-top: 12px; }
 body.tf-shell #detailsPanel .kv .item { padding: 10px 0; border-bottom: 1px solid var(--pg-line); }

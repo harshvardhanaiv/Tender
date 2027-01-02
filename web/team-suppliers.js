@@ -224,6 +224,11 @@
       ".ts-dnc{display:inline-block;font-size:11.5px;font-weight:600;color:#991b1b;background:#fee2e2;border-radius:6px;padding:2px 6px}" +
       ".ts-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}" +
       "@media (max-width:820px){.ts-grid{grid-template-columns:1fr}.ts-hide-sm{display:none}}" +
+      // phones: the contact goes under the name, so Add is on the screen without scrolling sideways
+      "@media (max-width:560px){.ts-intel thead{display:none}.ts-intel,.ts-intel tbody{display:block}" +
+      ".ts-intel tr{display:grid;grid-template-columns:minmax(0,1fr) auto;border-bottom:1px solid var(--line,#eef2f7);padding:10px 0}" +
+      ".ts-intel tr td{border:0;padding:2px 8px 2px 0;grid-column:1;overflow-wrap:anywhere}" +
+      ".ts-intel tr td:last-child:not([colspan]){grid-column:2;grid-row:1/span 2;align-self:center;padding-right:0}.ts-intel tr td[colspan]{grid-column:1/-1}}" +
       ".ts-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}.ts-form .ts-wide{grid-column:1/-1}" +
       "@media (max-width:560px){.ts-form{grid-template-columns:1fr}}" +
       ".ts-form label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted,#64748b)}" +
@@ -1208,7 +1213,7 @@
     else if (I.results) {
       if (I.place) h += '<p class="tm-muted" id="tsIPlace">' + esc("Suppliers of " + I.trade + " in or near " + I.place + ", or with contracts there") + "</p>";
       var restAt = I.place ? I.results.findIndex(function (r) { return r.located === false; }) : -1;
-      h += '<table class="tm-tbl ts-tbl"><thead><tr><th>Supplier</th><th class="ts-hide-sm">Region</th><th>Contact on record</th><th class="ts-hide-sm">Awards</th><th></th></tr></thead><tbody>' +
+      h += '<table class="tm-tbl ts-tbl ts-intel"><thead><tr><th>Supplier</th><th class="ts-hide-sm">Region</th><th>Contact on record</th><th class="ts-hide-sm">Awards</th><th></th></tr></thead><tbody>' +
         I.results.map(function (r, i) {
           var cnum = r.company_number && r.company_number !== "Not available" ? r.company_number : "";
           var have = inList[r.id] || (cnum && inList["c" + cnum]);

@@ -74,8 +74,10 @@ document.addEventListener("click", (ev) => {
     ev.preventDefault();
     const t = state._tidied;
     if (tidyBtn.dataset.tidy === "all") {
+      // the search was asked about that place only: the other areas have to be searched for
       endPlaceFilter();
       updateResultsTotal();
+      rerunIfSearchWidened();
     } else if (tidyBtn.dataset.tidy === "county") {
       // the place goes into the County filter; the search on screen stays as it is
       state.selectedUkCounties = t.counties.slice();
