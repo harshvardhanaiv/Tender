@@ -198,6 +198,7 @@ def run_api():
     conn.commit()
     o, m, v, x = (_client(app, u) for u in (OWNER, MEMBER, VIEWER, OUTSIDER))
     team_id = other_team = None
+    intel_made = []
     try:
         assert o.get("/api/team/suppliers").status_code == 404, "not in a team yet"
         assert o.post("/api/team", json={"name": f"QA suppliers {RUN}"}, headers=H).status_code == 200
@@ -337,6 +338,32 @@ def run_api():
         assert m.post("/api/team/suppliers/from-intel", json={"supplier_id": 2_000_000_000}, headers=H).status_code == 404
         assert v.post("/api/team/suppliers/from-intel", json={"supplier_id": 1}, headers=H).status_code == 403
 
+        # several at once: new ones are added, ones already there come back with their id, a missing one doesn't stop the rest
+        many = "/api/team/suppliers/from-intel-many"
+        num = 100000 + int(RUN, 16) % 800000
+        with conn.cursor() as cur:
+            cur.execute("INSERT INTO suppliers (name, company_number, email) VALUES (%s,%s,'one@many.invalid'), (%s,%s,NULL), "
+                        "(%s,%s,'kml@many.invalid') RETURNING id",   # ZZ numbers: no real company has one
+                        (f"ZZ Many One {RUN}", f"ZZ{num}", f"ZZ Many Two {RUN}", f"ZZ{num + 1}", "KML Scaffolding Ltd", f"ZZ{num + 2}"))
+            intel_made.extend(r[0] for r in cur.fetchall())
+        conn.commit()
+        one, two, kml2 = intel_made
+        before = len(o.get("/api/team/suppliers").get_json()["suppliers"])
+        r = m.post(many, json={"supplier_ids": [one, two, one, kml2, 2_000_000_000], "profile_ids": [own_profile]}, headers=H)
+        d = r.get_json()
+        assert r.status_code == 200 and [x["state"] for x in d["results"]] == ["added", "added", "added", "failed"], d
+        assert d["results"][3]["error"] == "it was not found" and len(d["suppliers"]) == 3
+        assert d["suppliers"][0]["contacts"][0]["email"] == "one@many.invalid" and d["suppliers"][0]["profiles"][0]["id"] == own_profile
+        assert d["results"][2]["id"] != sid, "same name, another company number: not the company already in the list"
+        again = m.post(many, json={"supplier_ids": [two, one]}, headers=H).get_json()
+        assert [x["state"] for x in again["results"]] == ["existing", "existing"] and [x["id"] for x in again["results"]] == [d["results"][1]["id"], d["results"][0]["id"]]
+        assert len(o.get("/api/team/suppliers").get_json()["suppliers"]) == before + 3
+        for bad_ids in ([], ["x"], None, list(range(1, ts.MAX_INTEL_ADD + 2))):
+            assert m.post(many, json={"supplier_ids": bad_ids}, headers=H).status_code == 400, bad_ids
+        assert v.post(many, json={"supplier_ids": [one]}, headers=H).status_code == 403
+        r = m.post(many, json={"supplier_ids": [one], "profile_ids": [other_profile]}, headers=H).get_json()
+        assert r["results"][0]["state"] == "existing"
+
         assert o.get("/api/team").get_json()["supplier_count"] == len(o.get("/api/team/suppliers").get_json()["suppliers"])
 
         # suggested suppliers for a company: from its profile's words, leaving out the list and the company itself
@@ -452,6 +479,7 @@ def run_api():
             for t in (team_id, other_team):
                 if t:
                     cur.execute("DELETE FROM teams WHERE id = %s", (t,))
+            cur.execute("DELETE FROM suppliers WHERE id = ANY(%s)", (intel_made,))
             cur.execute("DELETE FROM company_profiles WHERE username LIKE %s", (f"zz_ts_{RUN}_%",))
             cur.execute("SELECT to_regclass('user_mail_accounts') IS NOT NULL")
             if cur.fetchone()[0]:

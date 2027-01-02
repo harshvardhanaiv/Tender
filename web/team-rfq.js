@@ -182,10 +182,12 @@
     });
   }
 
-  // Start a new request; ids = suppliers chosen in the list, asked once it is saved
-  function start(ctx, ids) {
+  // Start a new request; ids = suppliers chosen in the list or just found, asked once it is saved
+  function start(ctx, ids, opts) {
+    var o = opts || {};
     X = ctx;
-    R.edit = { id: null, title: "", profile: (X.data().profiles || [])[0] ? String(X.data().profiles[0].id) : "", tender_key: "", tender_ref: "", deadline: "", site: "", scope: "",
+    if (o.note) R.err = o.note;
+    R.edit = { id: null, title: "", profile: o.profile ? String(o.profile) : (X.data().profiles || [])[0] ? String(X.data().profiles[0].id) : "", tender_key: "", tender_ref: "", deadline: "", site: "", scope: "",
                lines: [], pre: (ids || []).slice() };
     X.go("rfqedit");
   }
@@ -198,7 +200,7 @@
     if (!L || R.listBusy) h += '<p class="tm-muted">Loading quote requests…</p>';
     else if (L.error) h += '<p class="tm-err">' + esc(L.error) + "</p>";
     else if (!L.rfqs.length) {
-      h += '<div class="ts-empty"><h3>No quote requests yet</h3><p class="tm-muted">' + (can("rfq") ? "Start one here, or tick suppliers in the list and press \"Request quotes\"." : "Ask a team member who can send quote requests to start one.") + "</p></div>";
+      h += '<div class="ts-empty"><h3>No quote requests yet</h3><p class="tm-muted">' + (can("rfq") ? "Start one here, or tick suppliers in your list or in search results and press \"Send requirements\"." : "Ask a team member who can send quote requests to start one.") + "</p></div>";
     } else {
       h += '<table class="tm-tbl ts-tbl"><thead><tr><th>Request</th><th class="ts-hide-sm">Company</th><th>Replies</th><th class="ts-hide-sm">Lowest price</th><th>Status</th></tr></thead><tbody>' +
         L.rfqs.map(function (r) {
@@ -247,13 +249,18 @@
                scope: r.scope, lines: (r.lines || []).map(function (l) { return { text: l.text, qty: l.qty, unit: l.unit }; }), pre: [] };
     X.go("rfqedit");
   }
+  // Chosen suppliers with nobody to email, by name, so an address can be added before sending
+  function cantMailHtml(ids) {
+    var bad = (ids || []).map(X.sup).filter(function (s) { return s && !X.pickContact(s).contact; });
+    return bad.length ? '<p class="ts-skip tm-muted" id="rqCant">' + esc(bad.length + " of them can't be emailed yet: " + bad.slice(0, 8).map(function (s) { return s.name; }).join(", ") + (bad.length > 8 ? " and " + (bad.length - 8) + " more" : "") + ". Add an email address on the supplier's card to include them.") + "</p>" : "";
+  }
   function drawEdit() {
     var E = R.edit, B = body();
     if (!E) { X.go("rfqs"); return; }
     var profs = X.data().profiles || [];
     var h = '<button type="button" class="tm-btn tm-btn--link ts-back" id="rqBack">← ' + (E.id ? "Back to the request" : "Quote requests") + "</button>" +
       '<div class="ts-head"><h3>' + (E.id ? "Edit the request" : "New request for quote") + "</h3></div>" +
-      (E.pre && E.pre.length ? '<p class="tm-muted" style="margin-top:0">' + E.pre.length + " supplier" + (E.pre.length === 1 ? " is" : "s are") + " ready to be asked once the request is saved.</p>" : "") +
+      (E.pre && E.pre.length ? '<p class="tm-muted" style="margin-top:0">' + E.pre.length + " supplier" + (E.pre.length === 1 ? " is" : "s are") + " ready to be asked once the request is saved.</p>" + cantMailHtml(E.pre) : "") +
       msgHtml() +
       '<div class="tm-card"><div class="ts-form">' +
         '<label class="ts-wide">Title<input class="tm-in" id="rqTitle" maxlength="200" value="' + esc(E.title) + '" placeholder="e.g. Scaffolding for Colchester school roof"></label>' +
@@ -333,7 +340,7 @@
         var pre = E.pre || [];
         R.edit = null;
         setDetail(d); R.detailId = d.rfq.id;
-        if (pre.length) R.send = { pre: pre };
+        R.send = pre.length ? { pre: pre, rid: d.rfq.id } : E.id ? R.send : null;
         R.msg = E.id ? "Saved." : "Saved as a draft. Add the documents suppliers need, then send it.";
         X.go("rfq", d.rfq.id);
       });
@@ -384,6 +391,10 @@
   }
 
   // ── One request ─────────────────────────────────────────────────────────────────────────────────────────────
+  // How many suppliers were ticked for this request before it was written
+  function preCount(rid) {
+    return R.send && R.send.rid === rid && !R.send.init ? (R.send.pre || []).filter(function (id) { return X.pickContact(X.sup(id)).contact; }).length : 0;
+  }
   function drawDetail() {
     var D = R.detail, B = body();
     var back = '<button type="button" class="tm-btn tm-btn--link ts-back" data-go="rfqs">← Quote requests</button>';
@@ -396,7 +407,7 @@
     var chosenId = r.chosen_quote_id;
     var h = back + '<div class="ts-head"><h3>' + esc(r.title) + " " + pill(r.status, r.status_label) + '</h3><div class="rq-acts">' +
       (mayEdit ? '<button type="button" class="tm-btn" id="rqEdit">Edit</button>' : "") +
-      (mayEdit ? '<button type="button" class="tm-btn tm-btn--p" id="rqSendBtn">' + (D.recipients.some(function (x) { return x.sent_at; }) ? "Ask more suppliers" : "Send to suppliers") + "</button>" : "") +
+      (mayEdit ? '<button type="button" class="tm-btn tm-btn--p" id="rqSendBtn">' + (D.recipients.some(function (x) { return x.sent_at; }) ? "Ask more suppliers" : preCount(r.id) ? "Send to " + preCount(r.id) + (preCount(r.id) === 1 ? " supplier" : " suppliers") : "Send to suppliers") + "</button>" : "") +
       (can("rfq") && r.status === "sent" && wait.length ? '<button type="button" class="tm-btn" id="rqRemind">Remind ' + wait.length + "</button>" : "") +
       (can("rfq") && open && r.status !== "draft" ? '<button type="button" class="tm-btn" id="rqClose">Close for prices</button>' : "") +
       (can("rfq") && r.status === "closed" ? '<button type="button" class="tm-btn" id="rqReopen">Reopen</button>' : "") +
@@ -559,7 +570,7 @@
     var B = body(), r = D.rfq;
     var on = function (sel, fn) { var n = B.querySelector(sel); if (n) n.addEventListener("click", fn); return n; };
     on("#rqEdit", function () { editFrom(D); });
-    on("#rqSendBtn", function () { R.send = R.send || { pre: [] }; X.go("rfqsend", r.id); });
+    on("#rqSendBtn", function () { if (!R.send || R.send.rid !== r.id) R.send = { pre: [], rid: r.id }; X.go("rfqsend", r.id); });
     on("#rqRemind", function () { R.remind = {}; X.loadMail(); drawDetail(); });
     on("#rqRemCancel", function () { R.remind = null; drawDetail(); });
     on("#rqAutoSave", function (e) {
@@ -702,10 +713,11 @@
     var D = R.detail, B = body(), M = X.mail();
     if (!D || !D.rfq) { if (R.detailId) openDetail(R.detailId); else X.go("rfqs"); return; }
     var r = D.rfq, L = R.list || {};
-    var S = R.send || (R.send = { pre: [] });
+    var S = R.send && R.send.rid === r.id ? R.send : (R.send = { pre: [], rid: r.id });
     if (!S.init) {
       S.init = true; S.q = ""; S.sel = {}; S.pick = {}; S.subject = L.default_subject || "Request for quote: {tender}"; S.message = L.default_message || "";
-      (S.pre || []).forEach(function (id) { S.sel[id] = true; });
+      S.first = {};
+      (S.pre || []).forEach(function (id) { S.sel[id] = true; if (X.pickContact(X.sup(id)).contact) S.first[id] = 1; });
     }
     if (!M) X.loadMail();
     var asked = {}; D.recipients.forEach(function (x) { if (x.sent_at && !x.revoked) asked[x.team_supplier_id] = x; });
@@ -714,22 +726,25 @@
       var hay = [s.name, s.region].concat(s.trades || []).join(" ").toLowerCase();
       return S.q.toLowerCase().split(/\s+/).every(function (w) { return hay.indexOf(w) >= 0; });
     });
+    sups.sort(function (x, y) { return (S.first[y.id] || 0) - (S.first[x.id] || 0); });   // the ones ticked before come first
     var chosen = Object.keys(S.sel).map(Number).filter(function (id) { return X.sup(id) && !asked[id]; });
     var targets = chosen.map(function (id) { var s = X.sup(id), p = X.pickContact(s, S.pick[id]); return { s: s, c: p.contact, why: p.why }; });
     var ok = targets.filter(function (t) { return t.c; });
+    var canAsk = sups.filter(function (s) { return !asked[s.id] && X.pickContact(s, S.pick[s.id]).contact; });
     var h = '<button type="button" class="tm-btn tm-btn--link ts-back" id="rqSBack">← ' + esc(r.title) + "</button>" +
       '<div class="ts-head"><h3>Send to suppliers</h3></div>' + msgHtml();
     if (S.result) { B.innerHTML = h + sendResultHtml(S.result); wireSend(); return; }
     var accounts = M && M.accounts ? M.accounts.filter(function (a) { return a.verified; }) : [];
     h += '<div class="ts-grid"><div><div class="tm-card"><h3>Who to ask</h3>' +
       '<input class="tm-in" id="rqSQ" type="search" placeholder="Search name, trade or region" aria-label="Search suppliers" value="' + esc(S.q) + '" style="width:100%;box-sizing:border-box;margin:0 0 8px">' +
+      (canAsk.length > 1 ? '<label class="tm-muted" style="display:flex;gap:8px;align-items:center;margin:0 0 8px"><input type="checkbox" id="rqSAll"' + (canAsk.every(function (s) { return S.sel[s.id]; }) ? " checked" : "") + "> <span>Select all (" + canAsk.length + ")</span></label>" : "") +
       '<div class="rq-pick">' + (sups.length ? sups.map(function (s) {
         var a = asked[s.id], p = X.pickContact(s, S.pick[s.id]);
-        return "<label><input type=\"checkbox\" data-ss=\"" + s.id + '"' + (S.sel[s.id] && !a ? " checked" : "") + (a || !p.contact ? " disabled" : "") + "><span><b>" + esc(s.name) + "</b>" +
+        return "<label><input type=\"checkbox\" data-ss=\"" + s.id + '"' + (S.sel[s.id] && !a && p.contact ? " checked" : "") + (a || !p.contact ? " disabled" : "") + "><span><b>" + esc(s.name) + "</b>" +
           '<div class="ts-sub">' + esc(a ? "Already asked" : p.contact ? (p.contact.name ? p.contact.name + " <" + p.contact.email + ">" : p.contact.email) : "Can't be emailed: " + p.why) +
           ((s.trades || []).length ? " · " + esc(s.trades.slice(0, 3).join(", ")) : "") + "</div></span></label>";
       }).join("") : '<p class="tm-muted">No supplier matches.</p>') + "</div>" +
-      '<p class="tm-muted" style="margin:8px 0 0">' + ok.length + " chosen" + (ok.length > ((L.limits && L.limits.max_bulk) || 25) ? ". Up to " + L.limits.max_bulk + " at a time." : ".") + "</p></div></div>";
+      '<p class="tm-muted" style="margin:8px 0 0">' + ok.length + " chosen.</p>" + cantMailHtml(chosen) + "</div></div>";
     // the message
     h += "<div>";
     if (!M) h += '<div class="tm-card tm-muted">Loading your email settings…</div>';
@@ -761,12 +776,14 @@
     var known = X.MERGE_FIELDS;
     var miss = first ? missingFields(S.subject, vals, known).concat(missingFields(S.message, vals, known)).filter(function (m, i, a) { return a.indexOf(m) === i; }) : [];
     var left = Math.max(0, (M.per_user_daily || 50) - (M.sent_today || 0));
+    var now = Math.max(0, Math.min(left, acc.daily_cap - acc.sent_today));
     var empty = !D.documents.length && !(r.lines || []).length && !String(r.scope || "").trim();
     return (miss.length ? '<div class="tm-err" role="alert" style="margin-top:8px">Fill in ' + miss.map(function (m) { return X.FIELD_LABEL[m] || m; }).join(", ") + (miss.indexOf("deadline") >= 0 ? " (set a reply-by date on the request)" : "") + ", or take it out of the message.</div>" : "") +
       (first ? '<div class="ts-prev" style="margin-top:12px"><div class="ts-sub">Preview for ' + esc(first.s.name) + (ok.length > 1 ? " (each supplier gets its own names and link)" : "") + "</div><div><strong>Subject:</strong> " + esc(previewText(S.subject, vals)) + '</div><div class="ts-ebody">' + esc(previewText(S.message, vals)) + "</div></div>"
         : '<p class="tm-muted" style="margin-top:10px">Tick the suppliers to ask.</p>') +
       '<div class="tm-row" style="margin-top:12px"><button type="button" class="tm-btn tm-btn--p" id="rqSGo"' + (ok.length && !S.busy && !miss.length && !empty ? "" : " disabled") + ">" + (S.busy ? "Sending…" : "Send to " + ok.length + " supplier" + (ok.length === 1 ? "" : "s")) + "</button>" +
       '<span class="tm-muted">You can send ' + left + " more supplier email" + (left === 1 ? "" : "s") + " today.</span></div>" +
+      (ok.length > now ? '<p class="tm-muted" style="margin:8px 0 0">' + (now ? "That is more than today's limit: the first " + now + " go now. Open this request tomorrow to send to the rest." : "Today's limit is used up. Open this request tomorrow to send it.") + "</p>" : "") +
       (empty ? '<p class="tm-err" style="margin-top:8px">Describe the work, add price lines or add documents before sending.</p>' : "");
   }
 
@@ -791,6 +808,11 @@
     Array.prototype.forEach.call(B.querySelectorAll("[data-ss]"), function (cb) {
       cb.addEventListener("change", function () { var id = +cb.getAttribute("data-ss"); if (cb.checked) S.sel[id] = true; else delete S.sel[id]; readSend(); drawSend(); var m = B.querySelector('[data-ss="' + id + '"]'); if (m) m.focus(); });
     });
+    var all = B.querySelector("#rqSAll");
+    if (all) all.addEventListener("change", function () {
+      Array.prototype.forEach.call(B.querySelectorAll("[data-ss]"), function (cb) { var id = +cb.getAttribute("data-ss"); if (cb.disabled) return; if (all.checked) S.sel[id] = true; else delete S.sel[id]; });
+      readSend(); drawSend(); var m = B.querySelector("#rqSAll"); if (m) m.focus();
+    });
     var accSel = B.querySelector("#rqSAcc");
     if (accSel) accSel.addEventListener("change", function () { readSend(); drawSend(); });
     ["#rqSSub", "#rqSMsg"].forEach(function (sel) {
@@ -813,9 +835,11 @@
       X.ask("Send the request to " + list.length + " supplier" + (list.length === 1 ? "" : "s") + "?", "Each gets its own email" + (acc ? " from " + acc.from_email : "") + " with a private link to the scope, the documents and a form for their price.", "Send", false).then(function (yes) {
         if (!yes) return;
         S.busy = true; drawSend();
-        call("/api/team/rfqs/" + r.id + "/send", "POST", {
-          account_id: S.account, subject: S.subject, message: S.message,
-          recipients: list.map(function (t) { return { supplier_id: t.s.id, contact_id: t.c.id }; })
+        X.sendInParts(list, (R.list && R.list.limits && R.list.limits.max_bulk) || 25, function (part) {
+          return call("/api/team/rfqs/" + r.id + "/send", "POST", {
+            account_id: S.account, subject: S.subject, message: S.message,
+            recipients: part.map(function (t) { return { supplier_id: t.s.id, contact_id: t.c.id }; })
+          });
         }).then(function (d) {
           S.busy = false;
           if (d.rfq) setDetail(d);

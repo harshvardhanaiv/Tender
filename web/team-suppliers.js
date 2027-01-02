@@ -132,6 +132,35 @@
     ok.sort(function (a, b) { return (b.is_primary ? 1 : 0) - (a.is_primary ? 1 : 0); });
     return { contact: ok[0], why: "" };
   }
+  // One press can go to more suppliers than the server takes in one call (2 Jan 2027: "share all suppliers together").
+  // list = [{s, c}], post(part) -> the server's answer. The parts go one after the other and come back as one answer;
+  // once the daily limit or the mailbox stops a part, the rest are listed as left out instead of being tried.
+  function sendInParts(list, size, post) {
+    var parts = [], i, out = null;
+    for (i = 0; i < list.length; i += size) parts.push(list.slice(i, i + size));
+    var rest = function (from, why) {
+      return [].concat.apply([], parts.slice(from)).map(function (t) { return { supplier_id: t.s.id, name: t.s.name, reason: why }; });
+    };
+    var step = function (k) {
+      if (k >= parts.length) return Promise.resolve(out);
+      return post(parts[k]).then(function (r) {
+        if (!r.sent && !r.failed) {
+          if (!out) return r;                       // nothing has gone yet: the plain error
+          out.skipped = out.skipped.concat(rest(k, r.error || "it could not be sent"));
+          return out;
+        }
+        var was = out || { sent: [], failed: [], skipped: [], warnings: [], suppliers: [] };
+        out = Object.assign({}, r);
+        ["sent", "failed", "skipped", "warnings", "suppliers"].forEach(function (f) { out[f] = was[f].concat(r[f] || []); });
+        out.warnings = out.warnings.filter(function (w, j, a) { return a.indexOf(w) === j; });
+        out.ok = out.sent.length > 0;
+        if (r.stopped) { out.failed = out.failed.concat(rest(k + 1, "not sent because an earlier email failed")); return out; }
+        return step(k + 1);
+      });
+    };
+    return step(0);
+  }
+
   function ago(iso, now) {
     if (!iso) return "";
     var t = Date.parse(String(iso).replace(" ", "T") + (/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? "" : "Z"));
@@ -166,7 +195,7 @@
               suggestKey: suggestKey, suggestReason: suggestReason, addWord: addWord,
               MERGE_FIELDS: MERGE_FIELDS, firstName: firstName, mergeValues: mergeValues, fillTemplate: fillTemplate,
               pickContact: pickContact, ago: ago, lastContactText: lastContactText, shortDate: shortDate, addDays: addDays,
-              mergeIntelResults: mergeIntelResults };
+              mergeIntelResults: mergeIntelResults, sendInParts: sendInParts };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof document === "undefined") return;
 
@@ -174,7 +203,7 @@
   var S = { data: null, f: { q: "", status: "", profile: "", reach: "", trade: "" }, view: "list", openId: null,
             editContact: null, found: null, busy: false, msg: "", err: "", intel: { q: "", results: null, busy: false },
             sugg: { pid: null, words: null, key: "", data: null, busy: false, err: "", hidden: false, adding: null },
-            sel: {}, mail: null, mailBusy: false, act: {}, log: null, compose: null };
+            picked: {}, picking: false, sel: {}, mail: null, mailBusy: false, act: {}, log: null, compose: null };
   var BODY = null;
 
   function call(url, method, body) {
@@ -226,9 +255,9 @@
       "@media (max-width:820px){.ts-grid{grid-template-columns:1fr}.ts-hide-sm{display:none}}" +
       // phones: the contact goes under the name, so Add is on the screen without scrolling sideways
       "@media (max-width:560px){.ts-intel thead{display:none}.ts-intel,.ts-intel tbody{display:block}" +
-      ".ts-intel tr{display:grid;grid-template-columns:minmax(0,1fr) auto;border-bottom:1px solid var(--line,#eef2f7);padding:10px 0}" +
-      ".ts-intel tr td{border:0;padding:2px 8px 2px 0;grid-column:1;overflow-wrap:anywhere}" +
-      ".ts-intel tr td:last-child:not([colspan]){grid-column:2;grid-row:1/span 2;align-self:center;padding-right:0}.ts-intel tr td[colspan]{grid-column:1/-1}}" +
+      ".ts-intel tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;border-bottom:1px solid var(--line,#eef2f7);padding:10px 0}" +
+      ".ts-intel tr td{border:0;padding:2px 8px 2px 0;grid-column:2;overflow-wrap:anywhere}.ts-intel tr td.ts-selc{grid-column:1;grid-row:1/span 2;align-self:center}" +
+      ".ts-intel tr td:last-child:not([colspan]){grid-column:3;grid-row:1/span 2;align-self:center;padding-right:0}.ts-intel tr td[colspan]{grid-column:1/-1}}" +
       ".ts-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}.ts-form .ts-wide{grid-column:1/-1}" +
       "@media (max-width:560px){.ts-form{grid-template-columns:1fr}}" +
       ".ts-form label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--muted,#64748b)}" +
@@ -251,6 +280,9 @@
       ".ts-why{font-size:12.5px;color:var(--ink,#334155);margin-top:3px}.ts-eg{font-size:12px;color:var(--muted,#64748b);margin-top:2px}" +
       ".ts-near{background:#dcfce7;color:#166534}.ts-sme{background:#ede9fe;color:#5b21b6}" +
       ".ts-selc{width:28px;text-align:center}.ts-selc input{width:16px;height:16px;cursor:pointer}" +
+      ".ts-pick{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:0 0 10px;padding:10px 12px;border:1px solid var(--line,#e2e8f0);border-radius:10px;background:var(--ground,#f8fafc);font-size:13.5px}" +
+      ".ts-pick label{display:inline-flex;gap:8px;align-items:center;font-weight:600;cursor:pointer}.ts-pick input{width:16px;height:16px}" +
+      ".ts-pick .ts-pickb{display:flex;flex-wrap:wrap;gap:8px;margin-left:auto}" +
       ".ts-fu{background:#fef3c7;color:#92400e}" +
       ".ts-tl{list-style:none;margin:0;padding:0}.ts-ev{border-left:3px solid var(--line,#e2e8f0);padding:6px 0 8px 10px;margin:0 0 6px}" +
       ".ts-evh{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;font-size:13px}.ts-evh .ts-sp{flex:1 1 auto}" +
@@ -323,7 +355,7 @@
              go: go, call: call, ask: ask, can: can, sup: sup, data: function () { return S.data; }, stillHere: stillHere,
              mail: function () { return S.mail; }, loadMail: loadMail, pickContact: pickContact, mergeValues: mergeValues,
              MERGE_FIELDS: MERGE_FIELDS, FIELD_LABEL: FIELD_LABEL, openCompose: openCompose,
-             unselect: function (id) { delete S.sel[id]; }, replaceSup: replaceSup,
+             sendInParts: sendInParts, unselect: function (id) { delete S.sel[id]; }, replaceSup: replaceSup,
              me: function () { return (root.TFTeam && root.TFTeam.data && root.TFTeam.data() && root.TFTeam.data().me) || ""; },
              redrawHistory: function (sid) { if (stillHere() && S.view === "card" && S.openId === sid) { var box = BODY.querySelector("#tsHist"); if (box) { box.outerHTML = historyHtml(sup(sid)); wireHistory(sup(sid)); } } },
              setActivity: function (s, r, msg) { afterActivity(s, r, msg); },
@@ -384,7 +416,7 @@
 
   // ── List ───────────────────────────────────────────────────────────────────────────────────────────────────
   function drawList() {
-    var d = S.data, f = S.f, rows = filterSuppliers(d.suppliers, f), trades = allTrades(d.suppliers);
+    var d = S.data, f = S.f, rows = filterSuppliers(d.suppliers, f), trades = allTrades(d.suppliers), mayPick = can("contact") || can("rfq");
     var h = (root.TFTeamRfq ? '<div class="ts-subnav" role="group" aria-label="Suppliers area"><button type="button" data-go="list" aria-pressed="true">Suppliers</button>' +
         '<button type="button" data-go="rfqs" aria-pressed="false">Quote requests</button></div>' : "") +
       '<div class="ts-bar">' +
@@ -395,9 +427,9 @@
       '<select class="tm-sel" id="tsReach" aria-label="Contact details"><option value="">Any contact details</option>' +
         [["email", "Has an email"], ["phone", "Has a phone"], ["none", "No way to contact"]].map(function (o) { return '<option value="' + o[0] + '"' + (f.reach === o[0] ? " selected" : "") + ">" + o[1] + "</option>"; }).join("") + "</select>" +
       '<div class="ts-actions">' +
-        (can("contact") && selCount() ? '<button type="button" class="tm-btn tm-btn--p" id="tsMailSel">Email selected (' + selCount() + ")</button>" : "") +
-        (can("rfq") && root.TFTeamRfq && selCount() ? '<button type="button" class="tm-btn" id="tsQuoteSel">Request quotes (' + selCount() + ")</button>" : "") +
-        (can("edit") ? '<button type="button" class="tm-btn' + (can("contact") && selCount() ? "" : " tm-btn--p") + '" data-go="add">+ Add supplier</button>' : "") +
+        (can("rfq") && root.TFTeamRfq && selCount() ? '<button type="button" class="tm-btn tm-btn--p" id="tsQuoteSel">Send requirements (' + selCount() + ")</button>" : "") +
+        (can("contact") && selCount() ? '<button type="button" class="tm-btn" id="tsMailSel">Email selected (' + selCount() + ")</button>" : "") +
+        (can("edit") ? '<button type="button" class="tm-btn' + (mayPick && selCount() ? "" : " tm-btn--p") + '" data-go="add">+ Add supplier</button>' : "") +
         (can("edit") && can("intel") ? '<button type="button" class="tm-btn" data-go="intel">Add from Supplier intelligence</button>' : "") +
         (can("manage") ? '<button type="button" class="tm-btn" data-go="import">Import CSV</button>' : "") +
         (can("manage") && d.suppliers.length ? '<a class="tm-btn" href="/api/team/suppliers/export.csv" download>Export CSV</a>' : "") +
@@ -415,13 +447,14 @@
       h += '<p class="tm-muted">No supplier matches these filters. <button type="button" class="tm-btn tm-btn--link" id="tsClear">Clear filters</button></p>';
     } else {
       h += '<p class="tm-muted" style="margin:0 0 8px">' + (rows.length === d.suppliers.length ? rows.length + (rows.length === 1 ? " supplier" : " suppliers") : rows.length + " of " + d.suppliers.length + " suppliers") + "</p>" +
+        (mayPick && !selCount() ? '<p class="tm-muted" style="margin:0 0 8px">Tick suppliers, or the box at the top for all of them, to send them your requirements or an email together.</p>' : "") +
         '<table class="tm-tbl ts-tbl"><thead><tr>' +
-        (can("contact") ? '<th class="ts-selc"><input type="checkbox" id="tsSelAll" aria-label="Select all suppliers shown"' + (rows.every(function (s) { return S.sel[s.id]; }) ? " checked" : "") + "></th>" : "") +
+        (mayPick ? '<th class="ts-selc"><input type="checkbox" id="tsSelAll" aria-label="Select all suppliers shown"' + (rows.every(function (s) { return S.sel[s.id]; }) ? " checked" : "") + "></th>" : "") +
         '<th>Supplier</th><th class="ts-hide-sm">Companies</th><th>Main contact</th><th class="ts-hide-sm">Last contact</th><th>Status</th><th class="ts-hide-sm">Rating</th></tr></thead><tbody>' +
         rows.map(function (s) {
           var c = mainContact(s), fu = s.follow_ups;
           return '<tr data-open="' + s.id + '" tabindex="0" aria-label="Open ' + esc(s.name) + '">' +
-            (can("contact") ? '<td class="ts-selc" data-stop><input type="checkbox" data-sel="' + s.id + '" aria-label="Select ' + esc(s.name) + '"' + (S.sel[s.id] ? " checked" : "") + "></td>" : "") +
+            (mayPick ? '<td class="ts-selc" data-stop><input type="checkbox" data-sel="' + s.id + '" aria-label="Select ' + esc(s.name) + '"' + (S.sel[s.id] ? " checked" : "") + "></td>" : "") +
             '<td><div class="ts-name">' + esc(s.name) + "</div>" +
               '<div class="ts-sub">' + esc([s.company_number ? "No. " + s.company_number : "", s.region].filter(Boolean).join(" · ")) + "</div>" +
               (s.trades || []).slice(0, 4).map(function (t) { return '<span class="ts-chip">' + esc(t) + "</span>"; }).join("") + "</td>" +
@@ -512,11 +545,12 @@
     else if (d && !words.length) h += '<p class="tm-muted">The company profile doesn\'t say enough about what the company does. Add a word above, for example a trade or a service.</p>';
     else if (d && !d.suggestions.length) h += '<p class="tm-muted">No suppliers found for these words that aren\'t already in your list. Try other words.</p>';
     else if (d) {
-      h += '<table class="tm-tbl ts-tbl"><thead><tr><th>Supplier</th><th class="ts-hide-sm">Contact on record</th><th></th></tr></thead><tbody>' +
+      var tick = can("edit");
+      h += (tick ? pickBarHtml(suggRows()) : "") + '<table class="tm-tbl ts-tbl"><thead><tr>' + (tick ? '<th class="ts-selc"></th>' : "") + '<th>Supplier</th><th class="ts-hide-sm">Contact on record</th><th></th></tr></thead><tbody>' +
         d.suggestions.map(function (r) {
           var reach = (r.email ? '<a href="mailto:' + esc(r.email) + '">Email</a>' : "") + (r.phone && telLink(r.phone) ? '<a href="' + esc(telLink(r.phone)) + '">Call</a>' : "") +
             (r.website ? '<a href="' + esc(r.website) + '" target="_blank" rel="noopener noreferrer">Website</a>' : "");
-          return "<tr><td><div class=\"ts-name\">" + esc(r.name) + "</div>" +
+          return "<tr>" + (tick ? pickCell(r.supplier_id, r.name) : "") + "<td><div class=\"ts-name\">" + esc(r.name) + "</div>" +
             '<div class="ts-sub">' + esc([r.company_number ? "No. " + r.company_number : "", r.region && r.region !== "UK" ? r.region : ""].filter(Boolean).join(" · ")) +
               (r.near ? ' <span class="ts-chip ts-near">Near you</span>' : "") + (r.sme ? ' <span class="ts-chip ts-sme">SME</span>' : "") + "</div>" +
             '<div class="ts-why">' + esc(suggestReason(r)) + "</div>" +
@@ -528,7 +562,11 @@
     box.innerHTML = h;
     wireSugg(box);
   }
+  function suggRows() {
+    return ((S.sugg.data && S.sugg.data.suggestions) || []).map(function (r) { return { id: r.supplier_id, name: r.name, email: r.email, have: 0 }; });
+  }
   function wireSugg(box) {
+    wirePick(box, suggRows, function () { return suggPid(); }, drawSugg);
     var hide = box.querySelector("#tsSgHide");
     if (hide) hide.addEventListener("click", function () { S.sugg.hidden = !S.sugg.hidden; drawSugg(); });
     var sel = box.querySelector("#tsSgProf");
@@ -568,6 +606,78 @@
           if (stillHere() && S.view === "list") drawList();
         });
       });
+    });
+  }
+
+  // ── Tick suppliers that were found (search results, suggestions) and use them together ──────────────────────
+  // rows = [{id: Supplier intelligence id, name, email, have: id in the team's list or 0}]. Ticks are kept in S.picked by
+  // that id. Pressing a button first puts the new ones in the team's list (emails and requests go to suppliers there).
+  function pickCell(id, name) {
+    return '<td class="ts-selc"><input type="checkbox" data-pick="' + id + '" aria-label="Select ' + esc(name) + '"' + (S.picked[id] ? " checked" : "") + (S.picking ? " disabled" : "") + "></td>";
+  }
+  function canMailRow(r) { return !!(r.have ? pickContact(sup(r.have)).contact : r.email); }
+  function pickedRows(rows) { return rows.filter(function (r) { return S.picked[r.id]; }); }
+  function pickBarHtml(rows) {
+    var on = pickedRows(rows), n = on.length, fresh = on.filter(function (r) { return !r.have; }).length, off = S.picking ? ' disabled aria-busy="true"' : "";
+    var mail = on.filter(canMailRow).length;
+    return '<div class="ts-pick" role="group" aria-label="Selected suppliers"><label><input type="checkbox" data-pickall' + (n && n === rows.length ? " checked" : "") + (S.picking ? " disabled" : "") + "> <span>Select all (" + rows.length + ")</span></label>" +
+      (n ? '<span class="tm-muted" aria-live="polite">' + n + " selected, " + mail + " with an email address</span>" +
+        (mail && mail < n ? '<button type="button" class="tm-btn tm-btn--link" data-pickmail' + off + ">Only those with an email (" + mail + ")</button>" : "") +
+        '<span class="ts-pickb">' +
+          (can("rfq") && root.TFTeamRfq ? '<button type="button" class="tm-btn tm-btn--p" data-pickgo="rfq"' + off + ">Send my requirements (" + n + ")</button>" : "") +
+          (can("contact") ? '<button type="button" class="tm-btn" data-pickgo="mail"' + off + ">Email (" + n + ")</button>" : "") +
+          (fresh ? '<button type="button" class="tm-btn" data-pickgo="add"' + off + ">Add to list (" + fresh + ")</button>" : "") + "</span>"
+        : '<span class="tm-muted">Tick some suppliers, or all of them, then send them your requirements in one go.</span>') + "</div>";
+  }
+  function wirePick(box, rowsOf, profileOf, redraw) {
+    Array.prototype.forEach.call(box.querySelectorAll("[data-pick]"), function (cb) {
+      cb.addEventListener("change", function () {
+        var id = cb.getAttribute("data-pick");
+        if (cb.checked) S.picked[id] = true; else delete S.picked[id];
+        redraw(); var n = BODY.querySelector('[data-pick="' + id + '"]'); if (n) n.focus();
+      });
+    });
+    var all = box.querySelector("[data-pickall]");
+    if (all) all.addEventListener("change", function () {
+      rowsOf().forEach(function (r) { if (all.checked) S.picked[r.id] = true; else delete S.picked[r.id]; });
+      redraw(); var n = BODY.querySelector("[data-pickall]"); if (n) n.focus();
+    });
+    var only = box.querySelector("[data-pickmail]");
+    if (only) only.addEventListener("click", function () {
+      rowsOf().forEach(function (r) { if (!canMailRow(r)) delete S.picked[r.id]; });
+      redraw(); var n = BODY.querySelector('[data-pickgo]'); if (n) n.focus();
+    });
+    Array.prototype.forEach.call(box.querySelectorAll("[data-pickgo]"), function (b) {
+      b.addEventListener("click", function () { usePicked(pickedRows(rowsOf()), b.getAttribute("data-pickgo"), profileOf(), redraw); });
+    });
+  }
+  function usePicked(rows, what, pid, redraw) {
+    var view = S.view, fresh = rows.filter(function (r) { return !r.have; });
+    if (S.picking || !rows.length) return;
+    S.picking = true; S.msg = ""; S.err = ""; redraw();
+    (fresh.length ? call("/api/team/suppliers/from-intel-many", "POST", { supplier_ids: fresh.map(function (r) { return r.id; }), profile_ids: pid ? [+pid] : [] })
+                  : Promise.resolve({ ok: true, results: [], suppliers: [] })).then(function (d) {
+      S.picking = false;
+      var at = {}, names = {}, added = 0, bad = [];
+      rows.forEach(function (r) { names[r.id] = r.name; if (r.have) at[r.id] = r.have; });
+      (d.suppliers || []).forEach(replaceSup);
+      (d.results || []).forEach(function (x) {
+        if (x.id) { at[x.supplier_id] = x.id; if (x.state === "added") added++; }
+        else bad.push((names[x.supplier_id] || "A supplier") + " (" + x.error + ")");
+      });
+      if (added) setCount();
+      var here = stillHere() && S.view === view;
+      if (!d.ok) { S.err = d.error || "The suppliers could not be added."; if (here) draw(); return; }
+      var ids = rows.map(function (r) { return at[r.id]; }).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+      rows.forEach(function (r) { if (at[r.id]) delete S.picked[r.id]; });
+      if (S.sugg.data) S.sugg.data.suggestions = S.sugg.data.suggestions.filter(function (x) { return !at[x.supplier_id]; });
+      var note = bad.length ? "Not added: " + bad.join(", ") + "." : "";
+      if (!here) return;
+      if (what === "add" || !ids.length) {
+        S.msg = added ? added + (added === 1 ? " supplier was" : " suppliers were") + " added to your list." : ids.length ? "They are already in your list." : "";
+        S.err = note; draw();
+      } else if (what === "rfq") root.TFTeamRfq.start(ctx(), ids, { note: note, profile: pid });
+      else openCompose(ids, {}, view, { note: note, profile: pid });
     });
   }
 
@@ -1000,10 +1110,9 @@
     var o = opts || {};
     var first = sup(ids[0]) || {};
     var prof = o.profile || (first.profiles && first.profiles[0] && first.profiles[0].id) || S.f.profile || ((S.data.profiles || [])[0] || {}).id || "";
-    S.compose = { ids: ids.slice(0, (S.mail && S.mail.max_bulk) || 25), pick: pick || {}, back: back || (S.view === "card" ? "card" : "list"), backId: o.backId || S.openId,
-                  template: o.template || "", subject: "", body: "", tender: o.tender || "", deadline: "", account: "", profile: prof ? String(prof) : "", follow: "", result: null, busy: false,
-                  dropped: Math.max(0, ids.length - 25) };
-    S.view = "email"; S.msg = ""; S.err = "";
+    S.compose = { ids: ids.slice(), pick: pick || {}, back: back || (S.view === "card" ? "card" : "list"), backId: o.backId || S.openId,
+                  template: o.template || "", subject: "", body: "", tender: o.tender || "", deadline: "", account: "", profile: prof ? String(prof) : "", follow: "", result: null, busy: false };
+    S.view = "email"; S.msg = ""; S.err = o.note || "";
     drawCompose();
     if (BODY && BODY.scrollIntoView && BODY.getBoundingClientRect().top < 0) BODY.scrollIntoView({ block: "start" });
   }
@@ -1047,7 +1156,7 @@
     if (!C) { go("list"); return; }
     if (!S.mail) loadMail();
     var M = S.mail, t = composeTargets();
-    var backLabel = C.back === "rfq" ? "← Quote request" : C.back === "card" && sup(C.backId) ? "← " + sup(C.backId).name : "← All suppliers";
+    var backLabel = C.back === "rfq" ? "← Quote request" : C.back === "card" && sup(C.backId) ? "← " + sup(C.backId).name : C.back === "intel" ? "← Search results" : "← All suppliers";
     var h = '<button type="button" class="tm-btn tm-btn--link ts-back" id="tsCBack">' + esc(backLabel) + "</button>" +
       '<div class="ts-head"><h3>Email ' + (C.ids.length === 1 ? esc((sup(C.ids[0]) || {}).name || "supplier") : C.ids.length + " suppliers") + "</h3></div>" +
       '<div id="tsMsg"></div>' + msgHtml();
@@ -1064,7 +1173,7 @@
         (C.ids.length > 1 ? ' <button type="button" class="tm-btn tm-btn--link" data-rdrop="' + x.s.id + '" aria-label="Leave ' + esc(x.s.name) + ' out">Leave out</button>' : "") + "</li>";
     }).join("") + t.skipped.map(function (x) {
       return '<li class="ts-skip"><strong>' + esc(x.s ? x.s.name : "A supplier") + '</strong> <span class="tm-muted">won\'t be emailed: ' + esc(x.why) + "</span></li>";
-    }).join("") + "</ul>" + (C.dropped ? '<p class="tm-muted">Only the first 25 suppliers are in this email. Send again for the rest.</p>' : "") + "</div>";
+    }).join("") + "</ul></div>";
     if (!M.available) {
       BODY.innerHTML = h + '<div class="tm-card"><p class="tm-err">Sending email is not switched on for this server yet. Ask your administrator.</p>' + mailtoHtml(t) + "</div>";
       wireCompose(); return;
@@ -1122,7 +1231,7 @@
   function composeBack() {
     var C = S.compose; S.compose = null;
     if (C && C.back === "rfq" && root.TFTeamRfq) root.TFTeamRfq.open(ctx(), C.backId);
-    else if (C && C.back === "card" && sup(C.backId)) go("card", C.backId); else go("list");
+    else if (C && C.back === "card" && sup(C.backId)) go("card", C.backId); else go(C && C.back === "intel" ? "intel" : "list");
   }
 
   function wireCompose() {
@@ -1155,9 +1264,11 @@
       ask("Send " + (n === 1 ? "this email" : n + " emails") + "?", (n === 1 ? "It goes to " + t.ok[0].s.name : "Each of the " + n + " suppliers gets its own email") + ", from " + acc.from_email + ". Replies come to that mailbox.", "Send", false).then(function (yes) {
         if (!yes) return;
         C.busy = true; drawCompose();
-        call("/api/team/suppliers/email", "POST", {
-          recipients: t.ok.map(function (x) { return { supplier_id: x.s.id, contact_id: x.c.id }; }),
-          subject: C.subject, body: C.body, account_id: acc.id, profile_id: C.profile || null, tender: C.tender, deadline: C.deadline, follow_up: C.follow
+        sendInParts(t.ok, (S.mail && S.mail.max_bulk) || 25, function (part) {
+          return call("/api/team/suppliers/email", "POST", {
+            recipients: part.map(function (x) { return { supplier_id: x.s.id, contact_id: x.c.id }; }),
+            subject: C.subject, body: C.body, account_id: acc.id, profile_id: C.profile || null, tender: C.tender, deadline: C.deadline, follow_up: C.follow
+          });
         }).then(function (r) {
           C.busy = false;
           if (!r.sent && !r.failed) { S.err = r.error || "The email could not be sent."; if (stillHere() && S.view === "email") drawCompose(); return; }
@@ -1196,9 +1307,18 @@
     return { ok: true, results: out.slice(0, tradeOk && byTrade.place ? 50 : 40), place: tradeOk && byTrade.place ? String(byTrade.place) : "", trade: tradeOk && byTrade.trade ? String(byTrade.trade) : "" };
   }
 
-  function drawIntel() {
-    var I = S.intel, inList = {};
+  // Where each result already is in the team's list (by its Supplier intelligence id or Companies House number)
+  function intelRows() {
+    var inList = {};
     (S.data.suppliers || []).forEach(function (s) { if (s.supplier_id) inList[s.supplier_id] = s.id; if (s.company_number) inList["c" + s.company_number] = s.id; });
+    return (S.intel.results || []).map(function (r) {
+      var cnum = r.company_number && r.company_number !== "Not available" ? r.company_number : "";
+      return { id: r.id, name: r.name, email: r.email, have: inList[r.id] || (cnum && inList["c" + cnum]) || 0 };
+    });
+  }
+
+  function drawIntel() {
+    var I = S.intel, found = intelRows();
     var profs = S.data.profiles || [];
     var h = '<button type="button" class="tm-btn tm-btn--link ts-back" data-go="list">← All suppliers</button>' +
       '<div class="ts-head"><h3>Add from Supplier intelligence</h3></div>' +
@@ -1213,17 +1333,17 @@
     else if (I.results) {
       if (I.place) h += '<p class="tm-muted" id="tsIPlace">' + esc("Suppliers of " + I.trade + " in or near " + I.place + ", or with contracts there") + "</p>";
       var restAt = I.place ? I.results.findIndex(function (r) { return r.located === false; }) : -1;
-      h += '<table class="tm-tbl ts-tbl ts-intel"><thead><tr><th>Supplier</th><th class="ts-hide-sm">Region</th><th>Contact on record</th><th class="ts-hide-sm">Awards</th><th></th></tr></thead><tbody>' +
+      h += pickBarHtml(found) + '<table class="tm-tbl ts-tbl ts-intel"><thead><tr><th class="ts-selc"></th><th>Supplier</th><th class="ts-hide-sm">Region</th><th>Contact on record</th><th class="ts-hide-sm">Awards</th><th></th></tr></thead><tbody>' +
         I.results.map(function (r, i) {
           var cnum = r.company_number && r.company_number !== "Not available" ? r.company_number : "";
-          var have = inList[r.id] || (cnum && inList["c" + cnum]);
+          var have = found[i].have;
           var won = r.why === "trade" && r.example
             ? '<div class="ts-sub">' + (+r.matching_awards || 0) + " matching contract" + (+r.matching_awards === 1 ? "" : "s") + ", e.g. " + esc(r.example) + "</div>" : "";
           // why a company is in a "trade in place" list: where it is, and what it won there
           if (r.based) won += '<div class="ts-sub">' + esc("Based in or near " + I.place) + "</div>";
           if (r.here) won += '<div class="ts-sub">' + esc(r.here + (r.here === 1 ? " contract" : " contracts") + " in " + I.place) + "</div>";
-          return (i === restAt ? '<tr><td colspan="5"><b>Location not on record</b><div class="ts-sub">These won work of this kind, but nothing says where they are based.</div></td></tr>' : "") +
-            "<tr><td><div class=\"ts-name\">" + esc(r.name) + '</div><div class="ts-sub">' + esc(cnum ? "No. " + cnum : "No Companies House number") + "</div>" + won + "</td>" +
+          return (i === restAt ? '<tr><td colspan="6"><b>Location not on record</b><div class="ts-sub">These won work of this kind, but nothing says where they are based.</div></td></tr>' : "") +
+            "<tr>" + pickCell(r.id, r.name) + "<td><div class=\"ts-name\">" + esc(r.name) + '</div><div class="ts-sub">' + esc(cnum ? "No. " + cnum : "No Companies House number") + "</div>" + won + "</td>" +
             '<td class="ts-hide-sm">' + esc(r.region || "") + "</td>" +
             "<td>" + esc([r.email, r.phone].filter(Boolean).join(" · ") || "None on record") + "</td>" +
             '<td class="ts-hide-sm">' + (+r.total_awards || 0) + "</td>" +
@@ -1231,12 +1351,14 @@
         }).join("") + "</tbody></table>";
     }
     BODY.innerHTML = h + "</div>";
+    S.msg = ""; S.err = "";   // shown once: ticking a box draws the page again
     wireGo();
+    wirePick(BODY, intelRows, function () { return I.profile; }, drawIntel);
     var q = BODY.querySelector("#tsIQ");
     var run = function () {
       I.q = q.value.trim();
       if (!I.q) { q.focus(); return; }
-      I.busy = true; I.error = ""; drawIntel();
+      I.busy = true; I.error = ""; S.picked = {}; drawIntel();
       var asked = I.q;
       // Names and numbers from Supplier intelligence, and the trade from the work suppliers won (live test 23 Dec: the text
       // promises "by name, trade or Companies House number", but "data analytics" found 1 company by its name).
@@ -1332,7 +1454,7 @@
   // Leaving the Team panel and coming back reads the list again (someone else may have changed it).
   function reset() {
     S.data = null; S.view = "list"; S.openId = null; S.intel = { q: "", results: null, busy: false }; IMP.preview = null;
-    S.sel = {}; S.mail = null; S.act = {}; S.log = null; S.compose = null;
+    S.sel = {}; S.picked = {}; S.picking = false; S.mail = null; S.act = {}; S.log = null; S.compose = null;
     if (root.TFTeamRfq) root.TFTeamRfq.reset();
   }
 

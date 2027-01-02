@@ -757,6 +757,57 @@ def api_team_supplier_from_intel():
     return _done(conn, cur, {"ok": True, "id": sid, "supplier": s})
 
 
+@team_bp.post("/api/team/suppliers/from-intel-many")
+@csrf_required
+@rate_limit(20, 60)
+def api_team_suppliers_from_intel_many():
+    """Put several suppliers from Supplier intelligence in the team list at once, so one email or request can go to all
+    of them. One already in the list is not added again: its id comes back. Each supplier gets its own result."""
+    conn, cur, username, team, bad = _sup_team("edit")
+    if bad:
+        return bad
+    if not _can(team, "intel.suppliers", True):
+        return _fail(conn, cur, tp.refusal("intel.suppliers", team.get("role_name", "")), 403)
+    body = request.get_json(silent=True) or {}
+    raw = body.get("supplier_ids")
+    try:
+        wanted = list(dict.fromkeys(int(i) for i in (raw if isinstance(raw, list) else [])))
+    except (TypeError, ValueError):
+        return _fail(conn, cur, "Choose the suppliers again.")
+    if not wanted:
+        return _fail(conn, cur, "Choose at least one supplier.")
+    if len(wanted) > ts.MAX_INTEL_ADD:
+        return _fail(conn, cur, f"Add up to {ts.MAX_INTEL_ADD} suppliers at a time.")
+    results, ids = [], []
+    for supplier_id in wanted:
+        cur.execute("SELECT id FROM team_suppliers WHERE team_id = %s AND supplier_id = %s ORDER BY id LIMIT 1", (team["id"], supplier_id))
+        row = cur.fetchone()
+        sid, state, error = (row[0] if row else None), "existing", ""
+        found = None if sid else ts.from_intel(cur, supplier_id)
+        if not sid and not found:
+            error = "it was not found"
+        elif not sid:
+            sup, contacts = found
+            sup.update(profile_ids=body.get("profile_ids") or [], status="new", trades=[])
+            sid, err = _add_supplier(cur, team, username, sup, "intel", supplier_id, contacts)
+            state = "added"
+            dup = err[2].get("duplicate") if err else None
+            if dup:
+                # The same name with another Companies House number is another company: never write to the wrong one.
+                other = (ts.get_supplier(cur, team["id"], dup["id"]) or {}).get("company_number") or ""
+                if dup["why"] == "name" and other and sup.get("company_number") and other != sup["company_number"]:
+                    sid, err = _add_supplier(cur, team, username, dict(sup, allow_duplicate=True), "intel", supplier_id, contacts)
+                else:
+                    sid, state, err = dup["id"], "existing", None
+            if err:
+                error = err[0].rstrip(".")
+        if sid and sid not in ids:
+            ids.append(sid)
+        results.append({"supplier_id": supplier_id, "id": sid, "state": state if sid else "failed", "error": error})
+    suppliers = [ts.get_supplier(cur, team["id"], i) for i in ids]
+    return _done(conn, cur, {"ok": True, "results": results, "suppliers": suppliers})
+
+
 @team_bp.patch("/api/team/suppliers/<int:sid>")
 @csrf_required
 def api_team_supplier_update(sid):

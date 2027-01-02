@@ -26,6 +26,34 @@ t("WhatsApp links turn UK numbers into international ones", () => {
   assert.strictEqual(ts.waLink(""), "");
 });
 
+const people = (k) => Array.from({ length: k }, (_, i) => ({ s: { id: i + 1, name: "S" + (i + 1) }, c: { id: 100 + i } }));
+const sentAll = (part) => Promise.resolve({ ok: true, sent: part.map((x) => ({ supplier_id: x.s.id })), failed: [], skipped: [], warnings: [] });
+const later = [];
+later.push(["60 suppliers go in three parts and come back as one answer", async () => {
+  const sizes = [];
+  const r = await ts.sendInParts(people(60), 25, (p) => { sizes.push(p.length); return sentAll(p); });
+  assert.deepStrictEqual(sizes, [25, 25, 10]);
+  assert.ok(r.ok && r.sent.length === 60 && new Set(r.sent.map((x) => x.supplier_id)).size === 60);
+}]);
+later.push(["a daily limit part way lists the rest as left out, and nothing more is tried", async () => {
+  let k = 0;
+  const r = await ts.sendInParts(people(60), 25, (p) => (k++ ? Promise.resolve({ ok: false, error: "Limit used up." }) : sentAll(p)));
+  assert.strictEqual(k, 2);
+  assert.ok(r.ok && r.sent.length === 25 && r.skipped.length === 35 && r.skipped[0].name === "S26" && r.skipped[34].reason === "Limit used up.");
+}]);
+later.push(["a mailbox that stops part way, and an error before anything went", async () => {
+  const r = await ts.sendInParts(people(30), 25, (p) => Promise.resolve({ ok: true, sent: [{ supplier_id: 1 }], failed: p.slice(1).map((x) => ({ supplier_id: x.s.id })), stopped: "Sign-in refused" }));
+  assert.ok(r.sent.length === 1 && r.failed.length === 29 && /earlier email failed/.test(r.failed[28].reason));
+  const e = await ts.sendInParts(people(30), 25, () => Promise.resolve({ ok: false, error: "No mailbox" }));
+  assert.ok(e.error === "No mailbox" && !e.sent);
+}]);
+
+t("search results and suggestions can be ticked together and sent the requirements", () => {
+  const src = fs.readFileSync(path.join(ROOT, "web", "team-suppliers.js"), "utf8");
+  assert.ok(src.includes("pickBarHtml(found)") && src.includes("pickBarHtml(suggRows())"));
+  assert.ok(src.includes('root.TFTeamRfq.start(ctx(), ids, { note: note, profile: pid })'));
+});
+
 t("phone links keep a leading + only", () => {
   assert.strictEqual(ts.telLink("01702 000 000"), "tel:01702000000");
   assert.strictEqual(ts.telLink("+44 (0)1702 000000"), "tel:+4401702000000");
@@ -178,4 +206,7 @@ t("phase 2: the screen uses the server's routes and its permissions", () => {
   assert.ok(send.includes("ts.PER_USER_DAILY") && send.includes('account["daily_cap"]'), "both daily limits");
 });
 
-console.log(n + " passed");
+(async () => {
+  for (const [name, fn] of later) { await fn(); n++; console.log("ok -", name); }
+  console.log(n + " passed");
+})().catch((e) => { console.error(e); process.exit(1); });

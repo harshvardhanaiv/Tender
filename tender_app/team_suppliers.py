@@ -31,6 +31,7 @@ MAX_LIST = 20
 MAX_ITEM = 60
 MAX_SUPPLIERS = 5000          # per team
 MAX_CONTACTS = 50             # per supplier
+MAX_INTEL_ADD = 60            # added from Supplier intelligence in one go (a search shows up to 50)
 MAX_IMPORT_ROWS = 2000
 MAX_IMPORT_BYTES = 1_000_000
 
